@@ -13,7 +13,7 @@ import {UnifiedRetrieval} from '../src/memory/retrieval.js'
 import type {PersonalMemoryResource} from '../src/memory/personal-memory.js'
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
-import {mkdtemp,readFile,writeFile,rm,realpath} from 'node:fs/promises'
+import {mkdtemp,readFile,writeFile,rm,realpath,stat} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {PersonalAgentHost} from '../src/personal-agent/host.js'
@@ -2057,6 +2057,64 @@ test('a delegated Build asks the Space before a conversation-tool write and neve
   assert.deepEqual(asks.map(ask=>ask.critical),[false,true])
   assert.equal(f.invocations.some(call=>call.name==='feishu_send'||call.name==='memory__remember'),false)
  }finally{f.host.endSpaceBuild('space-task-gate');await f.close()}
+})
+
+test('a delegated Build runs its shell in the OS sandbox; in read-only mode without a card and unable to write',{skip:!supported||process.platform!=='darwin'},async()=>{
+ const {shellSandboxAvailable}=await import('../src/personal-agent/space-sandbox.js')
+ if(!shellSandboxAvailable())return
+ const f=await fixture((_request,step)=>step===0?{call:{name:'shell_execute',arguments:{command:'echo hi > read-only.txt'}}}:step===1?{call:{name:'shell_execute',arguments:{command:'ls'}}}:step===2?{call:{name:'shell_execute',arguments:{command:'echo pushed > pushed.txt; git push --force origin main'}}}:{text:'已完成'})
+ const asks:{summary:string;critical:boolean}[]=[];let readOnly=true
+ try{
+  f.host.setCodingTargets({list:()=>Promise.resolve([]),validate:()=>Promise.reject(Error('unused')),resolve:()=>Promise.reject(Error('unused')),workspaces:{resolve:()=>Promise.resolve(f.root)} as never})
+  // As SpaceTasks answers in read-only mode: every asked step is refused.
+  await f.host.beginSpaceBuild({id:'space-task-sandbox',title:'委派',text:'只看看',readOnly:()=>readOnly,approve:(ask,critical)=>{asks.push({summary:ask.summary,critical});return Promise.resolve(!readOnly)}})
+  await f.host.waitConversation('space-task-sandbox')
+  // The sandbox stands in for the card of an ordinary command only: a critical one still asks, and is refused.
+  assert.deepEqual(asks,[{summary:'运行命令',critical:true}])
+  const outputs=[1,2,3].map(index=>toolOutputs(f.script.requests[index]!).at(-1)) as ({sandbox?:string;exit_code?:number;status?:string}|undefined)[]
+  assert.equal(outputs[0]?.sandbox,'read_only');assert.notEqual(outputs[0]?.exit_code,0)
+  assert.equal(outputs[1]?.sandbox,'read_only');assert.equal(outputs[1]?.exit_code,0)
+  assert.equal(outputs[2]?.sandbox,undefined,'the critical command never ran');assert.equal(outputs[2]?.status,'denied')
+  await assert.rejects(stat(join(f.root,'read-only.txt')));await assert.rejects(stat(join(f.root,'pushed.txt')))
+ }finally{f.host.endSpaceBuild('space-task-sandbox');readOnly=false;await f.close()}
+})
+
+test('a delegated Build escalates out of the sandbox only through a critical card',{skip:!supported||process.platform!=='darwin'},async()=>{
+ const {shellSandboxAvailable}=await import('../src/personal-agent/space-sandbox.js')
+ if(!shellSandboxAvailable())return
+ const outside=await mkdtemp(join(await realpath(process.env.HOME??'/tmp'),'.nova-escalate-'))
+ const target=join(outside,'escalated.txt')
+ const f=await fixture((_request,step)=>step===0?{call:{name:'shell_execute',arguments:{command:`echo a > ${JSON.stringify(target)}`}}}:step===1?{call:{name:'shell_execute',arguments:{command:`echo b > ${JSON.stringify(target)}`,escalate:'写入共享目录'}}}:{text:'已完成'})
+ const asks:{summary:string;critical:boolean}[]=[]
+ try{
+  f.host.setCodingTargets({list:()=>Promise.resolve([]),validate:()=>Promise.reject(Error('unused')),resolve:()=>Promise.reject(Error('unused')),workspaces:{resolve:()=>Promise.resolve(f.root)} as never})
+  await f.host.beginSpaceBuild({id:'space-task-escalate',title:'委派',text:'写一个文件',readOnly:()=>false,approve:(ask,critical)=>{asks.push({summary:ask.summary,critical});return Promise.resolve(true)}})
+  await f.host.waitConversation('space-task-escalate')
+  assert.deepEqual(asks,[{summary:'运行命令',critical:false},{summary:'在沙盒外运行命令',critical:true}])
+  assert.equal(await readFile(target,'utf8'),'b\n','the sandboxed write failed; the approved escalation wrote')
+ }finally{f.host.endSpaceBuild('space-task-escalate');await f.close();await rm(outside,{recursive:true,force:true})}
+})
+
+for(const readOnly of [false,true])test(`a delegated Build's Computer Use connection is critical (read_only=${readOnly}); the steps after it are not`,{skip:!supported},async()=>{
+ const app={name:'Fixture Editor',bundleId:'test.fixture.editor',path:'/Applications/Fixture Editor.app'}
+ let actions=0
+ const f=await fixture((_request,step)=>step===0?{call:{name:'computer_screenshot',arguments:{application:app.name}}}:step===1?{call:{name:'computer_type',arguments:{observationId:'test-observation',text:'test'}}}:{text:'done'},'ask',undefined,options=>({
+  observe:async()=>{
+   if(!await options.approve('Connect',{mode:'background',application:app,window:{pid:123,windowId:456}}))throw Error('declined')
+   return observation({media_type:'image/png',data_base64:'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aS00AAAAASUVORK5CYII=',width:1,height:1,captured_at:new Date().toISOString()})
+  },action:async()=>{if(await options.approve('Input',{value:'test'}))actions++;return {executionMode:'background' as const}},close:()=>Promise.resolve(),
+ }))
+ f.host.computerUseState=()=>({enabled:true,direct:true})
+ const asks:{summary:string;critical:boolean}[]=[]
+ try{
+  f.host.setCodingTargets({list:()=>Promise.resolve([]),validate:()=>Promise.reject(Error('unused')),resolve:()=>Promise.reject(Error('unused')),workspaces:{resolve:()=>Promise.resolve(f.root)} as never})
+  // As SpaceTasks answers: auto approves an ordinary step and (here, the user) a critical one; read_only refuses all.
+  await f.host.beginSpaceBuild({id:'space-task-computer',title:'委派',text:'打开编辑器输入',readOnly:()=>readOnly,approve:(ask,critical)=>{asks.push({summary:ask.summary,critical});return Promise.resolve(!readOnly)}})
+  await f.host.waitConversation('space-task-computer')
+  assert.deepEqual(asks[0],{summary:'操作电脑',critical:true},'connecting asks as a critical step')
+  if(readOnly){assert.equal(asks.length,1);assert.equal(actions,0)}
+  else{assert.deepEqual(asks.slice(1).map(ask=>ask.critical),[false]);assert.equal(actions,1)}
+ }finally{f.host.endSpaceBuild('space-task-computer');await f.close()}
 })
 
 test('a handoff records the running Build and the side taking over resumes it once',{skip:!supported},async()=>{

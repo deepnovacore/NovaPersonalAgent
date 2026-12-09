@@ -59,6 +59,11 @@ export interface TaskRunInput {
    * hold, after which the run must stop and let its workspace go (Q18); a later approval runs the task again.
    */
   approve: (ask: ApprovalAsk, critical: boolean) => Promise<boolean>
+  /**
+   * Whether the Space's task mode is read-only right now (read per step). A runner that can confine a step at the OS
+   * level may then run it without asking (a shell in a read-only sandbox); `approve` still refuses everything else.
+   */
+  readOnly?: () => boolean
 }
 
 /** How this device runs a delegated task: the desktop maps it to TaskService.delegate, the phone to a headless turn. */
@@ -575,7 +580,7 @@ export class SpaceTasks {
     void (async () => {
       let result: TaskRunResult
       try {
-        result = await executor.run({task, spec, signal: controller.signal, approve, progress})
+        result = await executor.run({task, spec, signal: controller.signal, approve, progress, readOnly: () => (this.#options.mode?.() ?? 'auto') === 'read_only'})
       } catch (error) {
         result = {status: 'failed', text: error instanceof Error ? error.message : String(error)}
         if (error instanceof ApprovalReleased) {
