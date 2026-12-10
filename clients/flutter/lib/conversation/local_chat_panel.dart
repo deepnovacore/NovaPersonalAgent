@@ -1,4 +1,6 @@
 import 'reminder_card.dart';
+import '../ui/goal_card.dart';
+import '../personal/life_reducer.dart' show lifeRow;
 import '../ui/motion.dart';
 import '../memory/memory_tool_history.dart' show receiptStatus;
 import '../ui/connector_approval.dart';
@@ -288,6 +290,7 @@ class LocalChatPanel extends StatefulWidget {
     this.scheduleRule,
     this.scheduleIds,
     this.onOpenSchedule,
+    this.onOpenGoal,
     this.shellJobs,
     this.onOpenLocalUrl,
   });
@@ -311,6 +314,10 @@ class LocalChatPanel extends StatefulWidget {
   /// Opens the schedules page, from the source line of a message one of
   /// [scheduleIds] sent.
   final ValueChanged<String>? onOpenSchedule;
+
+  /// Opens a goal's detail on the Goals tab, from the card under a reply
+  /// that set the goal up.
+  final ValueChanged<String>? onOpenGoal;
 
   /// The phone call being placed for this conversation, shown as a card.
   final CallController? calls;
@@ -3284,6 +3291,68 @@ class LocalChatPanelState extends State<LocalChatPanel>
     }
   }
 
+  /// The card under a reply for a goal its turn set up (`life_create` with
+  /// `kind: goal` that completed): the goal as the Goals tab shows it, read
+  /// live, opening its detail there. Gone once the goal is.
+  Widget? _goalCard(Map message, Map? arguments) {
+    if (message['tool_name'] != 'life_create' ||
+        arguments == null ||
+        arguments['kind'] != 'goal') {
+      return null;
+    }
+    final registry = widget.host.tools?.registry;
+    if (registry == null) return null;
+    try {
+      final result = jsonDecode(message['content'] as String) as Map;
+      final data = result['data'] is Map ? result['data'] as Map : result;
+      final id = data['id'];
+      if (id is! String || (result['status'] ?? 'completed') != 'completed') {
+        return null;
+      }
+      final goal = lifeRow(registry.snapshot(), id);
+      if (goal == null || goal['status'] == 'archived') return null;
+      final title = '${goal['title'] ?? arguments['title'] ?? ''}';
+      final status = goal['status'] as String? ?? 'active';
+      final progress = goal['progress'] as Map?;
+      final total = progress?['total'] as num? ?? 0;
+      final done = progress?['done'] as num? ?? 0;
+      final line = switch (status) {
+        'paused' => t('已暂停', 'Paused'),
+        'completed' => t('已完成', 'Completed'),
+        _ when total > 0 => t(
+          '已加到目标 · 完成 $done / $total 步',
+          'Added to goals · $done of $total steps done',
+        ),
+        _ => t('已加到目标，点开规划下一步', 'Added to goals. Tap to plan a step'),
+      };
+      final open = widget.onOpenGoal;
+      return GoalCard(
+        key: ValueKey('chat-goal:$id'),
+        emoji: goalEmoji(title),
+        title: title,
+        line: line,
+        quiet: status != 'active',
+        surface: Nova.cell,
+        margin: const EdgeInsets.only(top: 8),
+        onTap: open == null ? null : () => open(id),
+        trailing: open == null
+            ? null
+            : ExcludeSemantics(
+                child: SizedBox.square(
+                  dimension: 36,
+                  child: Icon(
+                    LucideIcons.chevronRight,
+                    size: 18,
+                    color: Nova.tertiary,
+                  ),
+                ),
+              ),
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
   Widget _message(Map message, {Widget? steps, List<Widget> after = const []}) {
     final dimmed =
         _regenerating != null &&
@@ -4016,6 +4085,8 @@ class LocalChatPanelState extends State<LocalChatPanel>
       // Reminders the steps being gathered set, shown under their reply.
       final turnReminders = <Widget>[];
       final callArguments = _toolCallArguments(messages);
+      // Cards of hidden steps, by the row of the reply they sit under.
+      final hiddenStepCards = <int, List<Widget>>{};
       var firstToolIndex = 0;
       // First [toolSteps] entry after the assistant message walked last: the
       // results of the round now being reached.
@@ -4306,7 +4377,21 @@ class LocalChatPanelState extends State<LocalChatPanel>
           }
         }
         if (!widget.showProcess) {
-          if (message['role'] == 'tool') continue;
+          if (message['role'] == 'tool') {
+            // The steps are hidden, but what they made (a goal, a reminder)
+            // still shows as a card under the reply they led to.
+            final callId = message['tool_call_id'];
+            final card =
+                _reminderCard(message, callArguments[callId]) ??
+                _goalCard(message, callArguments[callId]);
+            if (card != null && replyMessage != null && replyAt >= 0) {
+              final cards = hiddenStepCards[replyAt] ??= [];
+              // Walking backwards: older results go first.
+              cards.insert(0, card);
+              messageWidgets[replyAt] = _message(replyMessage!, after: cards);
+            }
+            continue;
+          }
           // A message Nova sent on its own is not a step of the turn
           // before it, nor does it stand in for that turn's reply.
           if (message['role'] == 'assistant' &&
@@ -4382,6 +4467,9 @@ class LocalChatPanelState extends State<LocalChatPanel>
           toolStepCallIds.add(callId is String ? callId : null);
           toolStepTaskIds.add(result.taskId);
           if (_reminderCard(message, callArguments[callId]) case final card?) {
+            turnReminders.add(card);
+          }
+          if (_goalCard(message, callArguments[callId]) case final card?) {
             turnReminders.add(card);
           }
           firstToolIndex = index;

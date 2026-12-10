@@ -205,9 +205,24 @@ class McpServerRows {
         id: 'amap',
         language: language,
         title: t('高德 Web 服务 Key', 'Amap Web Service key'),
+        steps: [
+          t(
+            '登录高德开放平台，在「应用管理」里创建一个应用',
+            'Sign in to the Amap open platform and create an app under My Apps',
+          ),
+          t('在这个应用里点「添加 Key」', 'In that app, choose Add Key'),
+          t(
+            '服务平台选「Web 服务」，提交后复制 Key 粘贴到上面',
+            'Pick Web Service as the platform, submit, then copy the key into the field above',
+          ),
+        ],
+        link: (
+          label: t('打开高德应用管理 ›', 'Open Amap My Apps ›'),
+          url: McpHub.amapKeyPage,
+        ),
         blurb: t(
-          '在高德开放平台创建「Web 服务」类型的 Key，粘贴到这里。只存在这台手机里，保存前先连一次确认可用。',
-          'Create a “Web Service” key on the Amap open platform and paste it here. It stays on this phone and is tried once before saving.',
+          'Key 只存在这台手机里，保存前先连一次确认可用。',
+          'The key stays on this phone and is tried once before saving.',
         ),
         submit: _saveAmapKey,
       ),
@@ -732,6 +747,60 @@ class _AddServerSheetState extends State<_AddServerSheet> {
   );
 }
 
+/// Numbered steps for making a key: a real sequence, so the numbers carry
+/// meaning.
+class _KeySteps extends StatelessWidget {
+  const _KeySteps(this.steps);
+  final List<String> steps;
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.fromLTRB(4, 4, 4, 0),
+    child: Column(
+      key: const ValueKey('key-steps'),
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        for (final (i, step) in steps.indexed)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Container(
+                  width: 20,
+                  height: 20,
+                  margin: const EdgeInsets.only(top: 1, right: 10),
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: Nova.wash,
+                    shape: BoxShape.circle,
+                  ),
+                  child: Text(
+                    '${i + 1}',
+                    style: TextStyle(
+                      color: Nova.accentInk,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+                Expanded(
+                  child: Text(
+                    step,
+                    style: TextStyle(
+                      color: Nova.text,
+                      fontSize: 14,
+                      height: 1.45,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+      ],
+    ),
+  );
+}
+
 /// One field: a key from the user's own account. It tries the key itself,
 /// so a refusal keeps the field as typed. [link] opens where the key is made;
 /// Paste reads the clipboard only when pressed, so iOS asks nothing first.
@@ -743,9 +812,13 @@ class _KeySheet extends StatefulWidget {
     required this.submit,
     this.blurb,
     this.link,
+    this.steps,
   });
   final String id, language, title;
   final String? blurb;
+
+  /// How to make the key, in order; shown as numbered steps above [link].
+  final List<String>? steps;
   final ({String label, String url})? link;
   final Future<String?> Function(String key) submit;
 
@@ -799,7 +872,31 @@ class _KeySheetState extends State<_KeySheet> {
 
   @override
   Widget build(BuildContext context) {
-    final link = widget.link;
+    final link = widget.link, steps = widget.steps;
+    final Widget? linkButton = link == null
+        ? null
+        : Align(
+            alignment: Alignment.centerLeft,
+            child: CupertinoButton(
+              key: ValueKey('${widget.id}-key-page'),
+              padding: const EdgeInsets.fromLTRB(4, 8, 4, 4),
+              minimumSize: Size.zero,
+              onPressed: () => unawaited(
+                launchUrl(
+                  Uri.parse(link.url),
+                  mode: LaunchMode.externalApplication,
+                ),
+              ),
+              child: Text(
+                link.label,
+                style: TextStyle(
+                  color: Nova.accent,
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          );
     return _FormSheet(
       language: widget.language,
       title: widget.title,
@@ -839,6 +936,11 @@ class _KeySheetState extends State<_KeySheet> {
         ),
       ],
       below: [
+        if (steps != null) ...[
+          _KeySteps(steps),
+          ?linkButton,
+          const SizedBox(height: 8),
+        ],
         _blurb(
           widget.blurb ??
               t(
@@ -846,29 +948,7 @@ class _KeySheetState extends State<_KeySheet> {
                 'Kept in this phone’s secure storage only, never synced. It is tried once before saving.',
               ),
         ),
-        if (link != null)
-          Align(
-            alignment: Alignment.centerLeft,
-            child: CupertinoButton(
-              key: ValueKey('${widget.id}-key-page'),
-              padding: const EdgeInsets.fromLTRB(4, 8, 4, 4),
-              minimumSize: Size.zero,
-              onPressed: () => unawaited(
-                launchUrl(
-                  Uri.parse(link.url),
-                  mode: LaunchMode.externalApplication,
-                ),
-              ),
-              child: Text(
-                link.label,
-                style: TextStyle(
-                  color: Nova.accent,
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ),
-          ),
+        if (link != null && steps == null) linkButton!,
       ],
     );
   }

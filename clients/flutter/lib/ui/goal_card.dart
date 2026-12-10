@@ -61,7 +61,14 @@ class GoalCard extends StatelessWidget {
     this.quiet = false,
     this.checkLabel,
     this.checkBusy = false,
+    this.surface,
+    this.margin = const EdgeInsets.fromLTRB(16, 0, 16, 12),
   });
+
+  /// The card's fill: [Nova.sheetCell] on the Goals tab's grey; the chat,
+  /// white itself, passes [Nova.cell].
+  final Color? surface;
+  final EdgeInsetsGeometry margin;
   final String emoji, title;
 
   /// Drawn in place of [emoji] when set.
@@ -124,9 +131,9 @@ class GoalCard extends StatelessWidget {
                 ),
               ));
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+      padding: margin,
       child: Material(
-        color: Nova.sheetCell,
+        color: surface ?? Nova.sheetCell,
         borderRadius: BorderRadius.circular(24),
         clipBehavior: Clip.antiAlias,
         child: InkWell(

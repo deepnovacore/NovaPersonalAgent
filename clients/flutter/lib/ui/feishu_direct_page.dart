@@ -407,9 +407,18 @@ class _FeishuDirectPageState extends State<FeishuDirectPage>
     if (date != null) await host.sources.select(id, date, updateRange: true);
   }
 
-  Future<void> _read(String id) => host.collection.start(chat: id);
+  // A sync runs on its own: the page does not hold its busy flag for the
+  // whole sync (binding and pause-then-generate stay usable), and the
+  // collection keeps its own error.
+  Future<void> _read(String id) async =>
+      unawaited(host.collection.start(chat: id));
 
-  Future<void> _readScope() => host.collection.start();
+  Future<void> _readScope() async => unawaited(host.collection.start());
+
+  /// Generation in progress, on this page or through the coordinator: no
+  /// sync may start meanwhile, since it would write what generation reads.
+  bool get _generating =>
+      profile.busy || widget.generation?.working == true || _pausing;
 
   Future<void> _processing() async {
     await _loadProvider();
@@ -493,6 +502,8 @@ class _FeishuDirectPageState extends State<FeishuDirectPage>
     session = null;
     chats.clear();
     chatPage = null;
+    _chatSearch.clear();
+    _chatQuery = '';
   }
 
   Future<void> _disconnect() async {
@@ -585,32 +596,733 @@ class _FeishuDirectPageState extends State<FeishuDirectPage>
     ],
   );
 
-  Widget _running(String label, {required String id}) => Semantics(
-    liveRegion: true,
-    child: Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Padding(
-          padding: const EdgeInsets.only(top: 3, right: 10),
-          child: ExcludeSemantics(
-            child: SizedBox.square(
-              dimension: 18,
-              child: CircularProgressIndicator(
-                key: ValueKey('feishu.$id.spinner'),
-                strokeWidth: 2,
+  /// The connected account at the top: whose Feishu it is and whether access
+  /// is granted, with the one next step when it is not.
+  Widget _connectedHeader() {
+    final authorized = host.auth.authorized;
+    final name = (host.auth.identity?['name'] as String?)?.trim();
+    final pending = host.auth.revocationPending;
+    return Container(
+      key: const ValueKey('feishu.header'),
+      margin: const EdgeInsets.only(bottom: 16),
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
+      decoration: novaSurface(
+        context,
+        level: NovaLevel.resting,
+        radius: BorderRadius.circular(16),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              AppIconTile.asset('assets/connectors/feishu.png', size: 46),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Semantics(
+                  header: true,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        authorized
+                            ? t('已连接飞书', 'Connected to Feishu')
+                            : t('应用已绑定', 'App connected'),
+                        style: TextStyle(color: Nova.secondary, fontSize: 13),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        authorized
+                            ? (name?.isNotEmpty == true
+                                  ? name!
+                                  : t('授权已完成', 'Authorization complete'))
+                            : t('需要前往飞书授权', 'Authorization required in Feishu'),
+                        style: TextStyle(
+                          color: Nova.text,
+                          fontSize: 18,
+                          fontWeight: FontWeight.w600,
+                          height: 1.3,
+                        ),
+                      ),
+                      // Under the name, so a long one or large text never
+                      // squeezes it off the row.
+                      const SizedBox(height: 6),
+                      NovaStatusChip(
+                        pending
+                            ? t('待撤销授权', 'Revocation pending')
+                            : authorized
+                            ? t('已授权', 'Authorized')
+                            : t('待授权', 'Authorization needed'),
+                        tone: authorized && !pending
+                            ? NovaTone.success
+                            : NovaTone.warning,
+                      ),
+                    ],
+                  ),
+                ),
               ),
+            ],
+          ),
+          if (!authorized && !pending) ...[
+            const SizedBox(height: 14),
+            FilledButton(
+              onPressed: busy ? null : () => _run(_authorize),
+              child: Text(t('前往飞书授权', 'Authorize in Feishu')),
+            ),
+          ],
+          if (pending) ...[
+            const SizedBox(height: 14),
+            FilledButton(
+              onPressed: busy ? null : () => _run(host.auth.retryRevocation),
+              child: Text(t('重试撤销授权', 'Retry revoking access')),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  static String _grouped(num value) => value
+      .toInt()
+      .toString()
+      .replaceAllMapped(RegExp(r'\B(?=(\d{3})+(?!\d))'), (_) => ',');
+
+  Widget _stat(int value, String unit) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      NovaCount(
+        value,
+        format: _grouped,
+        style: TextStyle(
+          color: Nova.text,
+          fontSize: 26,
+          fontWeight: FontWeight.w600,
+          height: 1.15,
+        ),
+      ),
+      const SizedBox(height: 2),
+      Text(unit, style: TextStyle(color: Nova.secondary, fontSize: 13)),
+    ],
+  );
+
+  /// 聊天记录: what is on this phone, the sync while it runs, and the one
+  /// action (sync or pause).
+  Widget _historyCard(
+    ({Map<String, int> byStatus, Map<String, int> byChat}) counts,
+  ) {
+    final saved = counts.byStatus['available'] ?? 0;
+    final chatCount = host.sources.sources.length;
+    final running = host.collection.running;
+    return _card(
+      icon: LucideIcons.history,
+      title: t('聊天记录', 'Chat history'),
+      children: [
+        Semantics(
+          container: true,
+          label: t(
+            '已保存 $saved 条消息 · $chatCount 个对话',
+            '$saved messages saved · $chatCount chats',
+          ),
+          child: ExcludeSemantics(
+            child: Wrap(
+              spacing: 32,
+              runSpacing: 12,
+              children: [
+                _stat(saved, t('条消息已保存', 'messages saved')),
+                _stat(chatCount, t('个对话', 'chats')),
+              ],
             ),
           ),
         ),
-        Expanded(
-          child: Text(
-            label,
-            style: TextStyle(color: Nova.secondary, height: 1.5),
+        NovaSwitcher(
+          sized: true,
+          alignment: Alignment.topCenter,
+          child: running
+              ? Padding(
+                  key: const ValueKey('feishu.sync.running'),
+                  padding: const EdgeInsets.only(top: 14),
+                  child: _syncProgress(),
+                )
+              : const SizedBox(
+                  key: ValueKey('feishu.sync.idle'),
+                  width: double.infinity,
+                ),
+        ),
+        if (host.collection.error != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Semantics(
+              liveRegion: true,
+              child: NovaNotice(_message(host.collection.error!)),
+            ),
           ),
+        const SizedBox(height: 12),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: OutlinedButton.icon(
+            onPressed: running
+                ? host.collection.pause
+                : _busy || _generating
+                ? null
+                : () => _run(_readScope),
+            icon: Icon(
+              running ? LucideIcons.pause : LucideIcons.refreshCw,
+              size: 16,
+            ),
+            label: Text(
+              running ? t('暂停同步', 'Pause sync') : t('同步消息', 'Sync messages'),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// The running sync: what it is doing, and how many chats of this round
+  /// are done. The bar appears only once the round's size is known, so it
+  /// never shows a made-up percentage.
+  Widget _syncProgress() {
+    final c = host.collection;
+    // A new round keeps the last round's total until its own queue is built;
+    // only trust it once this round has saved something.
+    final known =
+        !c.discovering && c.total > 0 && (c.completed > 0 || c.pages > 0);
+    final fraction = known ? (c.completed / c.total).clamp(0.0, 1.0) : 0.0;
+    final phase = c.discovering
+        ? t('正在查找可访问的对话…', 'Finding chats you can access…')
+        : !known
+        ? t('正在准备同步…', 'Getting ready to sync…')
+        : c.pausedBySystem
+        ? t('回到前台后继续同步', 'Continues when the app is in front')
+        : t('正在读取聊天记录', 'Reading chat history');
+    final small = TextStyle(color: Nova.tertiary, fontSize: 12, height: 1.4);
+    return Container(
+      padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
+      decoration: BoxDecoration(
+        color: Nova.wash.withValues(alpha: Nova.dark ? .5 : .6),
+        borderRadius: BorderRadius.circular(NovaRadius.panel),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _running(
+            phase,
+            id: 'sync',
+            trailing: known
+                ? Text(
+                    t(
+                      '${c.completed} / ${c.total} 个对话',
+                      '${c.completed} / ${c.total} chats',
+                    ),
+                    style: TextStyle(
+                      color: Nova.accentInk,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  )
+                : null,
+          ),
+          if (known) ...[
+            const SizedBox(height: 10),
+            ExcludeSemantics(
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(3),
+                child: SizedBox(
+                  height: 6,
+                  child: Stack(
+                    children: [
+                      Positioned.fill(
+                        child: ColoredBox(
+                          color: Nova.accent.withValues(alpha: .15),
+                        ),
+                      ),
+                      TweenAnimationBuilder<double>(
+                        tween: Tween(end: fraction),
+                        duration: NovaMotion.of(context).reduced
+                            ? Duration.zero
+                            : NovaMotion.page,
+                        curve: NovaMotion.standard,
+                        builder: (context, value, _) => FractionallySizedBox(
+                          key: const ValueKey('feishu.sync.bar'),
+                          widthFactor: value,
+                          heightFactor: 1,
+                          child: ColoredBox(color: Nova.accent),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ],
+          const SizedBox(height: 8),
+          Text(
+            [
+              t('正在同步，可继续使用其他页面。', 'Syncing. You can use other pages.'),
+              if (c.pages > 0)
+                t('本次已存 ${c.pages} 页', '${c.pages} pages saved this round'),
+              if (c.failures > 0)
+                t('${c.failures} 个对话读取失败', '${c.failures} chats failed'),
+            ].join(t('', ' ')),
+            style: small,
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// While messages sync, updates can still be generated from what is
+  /// already here once the sync is paused; say so, and offer to do both.
+  Widget _syncingHint(
+    ({Map<String, int> byStatus, Map<String, int> byChat}) counts,
+  ) {
+    final saved = counts.byStatus['available'] ?? 0;
+    final canGenerate = widget.publication.canPublish && saved > 0;
+    return Container(
+      key: const ValueKey('feishu.syncing-hint'),
+      margin: const EdgeInsets.symmetric(vertical: 8),
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 4),
+      decoration: BoxDecoration(
+        color: Nova.inset,
+        borderRadius: BorderRadius.circular(NovaRadius.panel),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            canGenerate
+                ? t(
+                    '消息还在同步。不想等的话，可以先暂停同步，用已同步的 ${_grouped(saved)} 条消息生成近况；之后继续同步，新消息会在下次更新时补上。',
+                    'Messages are still syncing. To see updates now, pause the sync and generate from the ${_grouped(saved)} messages already here; new messages are added on the next refresh.',
+                  )
+                : t(
+                    '消息还在同步。暂停同步后，就能用已同步的部分生成近况。',
+                    'Messages are still syncing. Pause the sync to generate updates from what is already here.',
+                  ),
+            style: TextStyle(color: Nova.secondary, fontSize: 13, height: 1.5),
+          ),
+          if (canGenerate)
+            TextButton.icon(
+              key: const ValueKey('feishu.pause-and-generate'),
+              style: TextButton.styleFrom(padding: EdgeInsets.zero),
+              onPressed: _busy || _pausing ? null : _pauseAndGenerate,
+              icon: const Icon(LucideIcons.sparkles, size: 16),
+              label: Text(
+                _pausing
+                    ? t('正在暂停同步…', 'Pausing sync…')
+                    : t('暂停同步，先生成', 'Pause sync and generate'),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  /// Pauses the sync, waits for its current page to settle, then generates
+  /// from what has been saved. Generation never runs alongside a sync: the
+  /// sync may still be writing the messages it would read.
+  /// True from the tap until the sync has stopped and generation started.
+  bool _pausing = false;
+
+  Future<void> _pauseAndGenerate() async {
+    if (_pausing) return;
+    final collection = host.collection;
+    setState(() {
+      _pausing = true;
+      error = null;
+      processingError = null;
+    });
+    try {
+      // No model, no generation: leave the sync running and say why.
+      await _loadProvider();
+      if (provider == null) throw StateError('model_required');
+      collection.pause();
+      if (collection.running) {
+        final settled = Completer<void>();
+        void check() {
+          if (!collection.running && !settled.isCompleted) settled.complete();
+        }
+
+        collection.addListener(check);
+        try {
+          await settled.future.timeout(const Duration(seconds: 30));
+        } on TimeoutException {
+          // Reported below; the sync stays paused.
+        } finally {
+          collection.removeListener(check);
+        }
+      }
+      if (!mounted) return;
+      if (collection.running) {
+        setState(
+          () => processingError = t(
+            '同步还在收尾，稍后再点一次生成。',
+            'The sync is still finishing a page. Try generating again shortly.',
+          ),
+        );
+        return;
+      }
+      await _organize();
+    } catch (failure) {
+      // The coordinator path of _organize reports nothing itself.
+      if (mounted) setState(() => processingError = _message(failure));
+    } finally {
+      if (mounted) setState(() => _pausing = false);
+    }
+  }
+
+  /// A folded group: an icon well, a title and its state, opening in place
+  /// without Material's divider lines.
+  Widget _fold({
+    required IconData icon,
+    required String title,
+    String? subtitle,
+    bool initiallyExpanded = false,
+    ValueChanged<bool>? onExpansionChanged,
+    EdgeInsetsGeometry childrenPadding = const EdgeInsets.fromLTRB(
+      16,
+      0,
+      16,
+      16,
+    ),
+    required List<Widget> children,
+  }) => NovaSection(
+    margin: const EdgeInsets.only(bottom: 12),
+    children: [
+      Material(
+        type: MaterialType.transparency,
+        child: ExpansionTile(
+          leading: NovaIconTile(icon),
+          shape: const Border(),
+          collapsedShape: const Border(),
+          tilePadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
+          childrenPadding: childrenPadding,
+          expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
+          iconColor: Nova.tertiary,
+          collapsedIconColor: Nova.tertiary,
+          title: Text(
+            title,
+            style: TextStyle(
+              color: Nova.text,
+              fontSize: 16,
+              fontWeight: FontWeight.w500,
+            ),
+          ),
+          subtitle: subtitle == null
+              ? null
+              : Text(
+                  subtitle,
+                  style: TextStyle(color: Nova.secondary, fontSize: 13),
+                ),
+          initiallyExpanded: initiallyExpanded,
+          onExpansionChanged: onExpansionChanged,
+          children: children,
+        ),
+      ),
+    ],
+  );
+
+  Widget _detail(String title, String body) => Padding(
+    padding: const EdgeInsets.only(bottom: 10),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(title, style: TextStyle(color: Nova.text, fontSize: 15)),
+        const SizedBox(height: 2),
+        Text(
+          body,
+          style: TextStyle(color: Nova.secondary, fontSize: 13, height: 1.45),
         ),
       ],
     ),
   );
+
+  final _chatSearch = TextEditingController();
+  String _chatQuery = '';
+
+  String _chatName(String id) {
+    final name =
+        (chats.where((c) => c['chat_id'] == id).firstOrNull?['name'] as String?)
+            ?.trim();
+    return name == null || name.isEmpty ? id : name;
+  }
+
+  /// 同步范围, open: everything or a choice of chats, the chats to choose
+  /// from (searchable once there are many), then each synced chat with its
+  /// progress and controls.
+  List<Widget> _scope(
+    ({Map<String, int> byStatus, Map<String, int> byChat}) counts,
+  ) {
+    final query = _chatQuery.trim().toLowerCase();
+    final shown = query.isEmpty
+        ? chats
+        : [
+            for (final chat in chats)
+              if (((chat['name'] as String?) ?? chat['chat_id'] as String)
+                  .toLowerCase()
+                  .contains(query))
+                chat,
+          ];
+    final note = TextStyle(color: Nova.secondary, fontSize: 13, height: 1.5);
+    return [
+      NovaSwitchRow(
+        title: t('全部可访问的聊天', 'All accessible chats'),
+        surface: Colors.transparent,
+        value: host.sources.allAccessible,
+        onChanged: busy
+            ? null
+            : (value) => _run(() => host.sources.setAllAccessible(value)),
+      ),
+      Padding(
+        padding: const EdgeInsets.fromLTRB(4, 4, 4, 12),
+        child: Text(
+          '读取全部可访问的文本历史。原文自本次成功读取起在手机保留 30 天；消息的原始日期不会改变。暂停或移除的对话不会自动恢复。达到本机容量上限会停止并保留续传进度，不代表全量读取完成。',
+          style: note,
+        ),
+      ),
+      if (chats.length > 6)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: CupertinoSearchTextField(
+            key: const ValueKey('feishu.chat-search'),
+            controller: _chatSearch,
+            placeholder: t('搜索聊天', 'Search chats'),
+            onChanged: (value) => setState(() => _chatQuery = value),
+          ),
+        ),
+      for (final chat in shown) _chatRow(chat),
+      if (query.isNotEmpty && shown.isEmpty)
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 12),
+          child: Text(
+            t('没有名字含「$_chatQuery」的聊天', 'No chats match “$_chatQuery”'),
+            style: note,
+          ),
+        ),
+      Padding(
+        padding: const EdgeInsets.only(top: 4, bottom: 8),
+        child: OutlinedButton.icon(
+          onPressed: busy ? null : () => _run(_listChats),
+          icon: Icon(
+            chats.isEmpty
+                ? LucideIcons.messagesSquare
+                : LucideIcons.chevronDown,
+            size: 16,
+          ),
+          label: Text(hasMoreChats ? '加载更多聊天' : '查看可访问聊天'),
+        ),
+      ),
+      for (final id in host.sources.sources) _sourceTile(id, counts),
+    ];
+  }
+
+  /// One synced chat: what is cached, how far reading got, and its controls.
+  Widget _sourceTile(
+    String id,
+    ({Map<String, int> byStatus, Map<String, int> byChat}) counts,
+  ) {
+    final checkpoint = host.sources.checkpoint(id);
+    final paused = checkpoint['paused'] == true;
+    final small = TextStyle(color: Nova.tertiary, fontSize: 12, height: 1.45);
+    return Container(
+      margin: const EdgeInsets.only(top: 8),
+      padding: const EdgeInsets.fromLTRB(12, 12, 12, 4),
+      decoration: BoxDecoration(
+        color: Nova.inset,
+        borderRadius: BorderRadius.circular(NovaRadius.panel),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  _chatName(id),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: Nova.text,
+                    fontSize: 15,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+              ),
+              if (paused)
+                NovaStatusChip(t('已暂停', 'Paused'), tone: NovaTone.warning),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Text(
+            '${counts.byChat[id] ?? 0} 条缓存 · ${checkpoint['read_through'] == null ? '尚未完成首次读取' : '已读取至 ${checkpoint['read_through']}'}',
+            style: TextStyle(color: Nova.secondary, fontSize: 13, height: 1.45),
+          ),
+          if (checkpoint['history_refresh_pending'] == true)
+            Text('部分缓存已过期，当前分页完成后再次读取可刷新历史。', style: small),
+          if (checkpoint['page_token'] != null)
+            Text('历史读取尚未完成，可继续下一页', style: small),
+          Wrap(
+            spacing: 4,
+            children: [
+              TextButton(
+                onPressed: busy || paused || _generating
+                    ? null
+                    : () => _run(() => _read(id)),
+                child: const Text('继续读取选定范围'),
+              ),
+              TextButton(
+                onPressed: busy
+                    ? null
+                    : () => _run(() => host.sources.pause(id, !paused)),
+                child: Text(
+                  paused ? t('继续同步', 'Resume sync') : t('暂停同步', 'Pause sync'),
+                ),
+              ),
+              TextButton(
+                style: TextButton.styleFrom(foregroundColor: Nova.red),
+                onPressed: busy ? null : () => _removeChat(id),
+                child: Text(t('停止同步并删除', 'Stop syncing and delete')),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// A chat to pick: its avatar (or a group/person mark), name, and a clear
+  /// check once it is synced.
+  Widget _chatRow(Map<String, dynamic> chat) {
+    final id = chat['chat_id'] as String;
+    final name = (chat['name'] as String?)?.trim();
+    final label = name == null || name.isEmpty ? id : name;
+    final selected = host.sources.sources.contains(id);
+    final avatar =
+        chat['avatar'] is String &&
+            (chat['avatar'] as String).startsWith('https://')
+        ? chat['avatar'] as String
+        : null;
+    final group = chat['chat_mode'] != 'p2p';
+    Widget fallback() => ColoredBox(
+      color: Nova.accent.withValues(alpha: .12),
+      child: Icon(
+        group ? LucideIcons.usersRound : LucideIcons.userRound,
+        size: 18,
+        color: Nova.accentInk,
+      ),
+    );
+    return Semantics(
+      selected: selected,
+      button: true,
+      child: InkWell(
+        key: ValueKey('feishu.chat.$id'),
+        borderRadius: BorderRadius.circular(NovaRadius.panel),
+        onTap: busy ? null : () => _run(() => _select(id)),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+          child: Row(
+            children: [
+              ClipRRect(
+                borderRadius: BorderRadius.circular(10),
+                child: SizedBox.square(
+                  dimension: 36,
+                  child: avatar == null
+                      ? fallback()
+                      : Image.network(
+                          avatar,
+                          fit: BoxFit.cover,
+                          errorBuilder: (_, _, _) => fallback(),
+                        ),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: Nova.text, fontSize: 15),
+                    ),
+                    if (selected || chat['external'] == true)
+                      Text(
+                        [
+                          if (selected)
+                            host.sources.checkpoint(id)['paused'] == true
+                                ? t('已暂停', 'Paused')
+                                : t('已选', 'Selected'),
+                          if (chat['external'] == true) t('外部群', 'External'),
+                        ].join(' · '),
+                        style: TextStyle(color: Nova.tertiary, fontSize: 12),
+                      ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              NovaSwitcher.icon(
+                child: selected
+                    ? Container(
+                        key: const ValueKey('on'),
+                        width: 24,
+                        height: 24,
+                        decoration: BoxDecoration(
+                          color: Nova.accent,
+                          shape: BoxShape.circle,
+                        ),
+                        child: Icon(
+                          LucideIcons.check,
+                          size: 15,
+                          color: Nova.onAccent,
+                        ),
+                      )
+                    : Container(
+                        key: const ValueKey('off'),
+                        width: 24,
+                        height: 24,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          border: Border.all(color: Nova.separator, width: 1.5),
+                        ),
+                      ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _running(String label, {required String id, Widget? trailing}) =>
+      Semantics(
+        liveRegion: true,
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: const EdgeInsets.only(top: 3, right: 10),
+              child: ExcludeSemantics(
+                child: SizedBox.square(
+                  dimension: 16,
+                  child: CircularProgressIndicator(
+                    key: ValueKey('feishu.$id.spinner'),
+                    strokeWidth: 2,
+                  ),
+                ),
+              ),
+            ),
+            Expanded(
+              child: Text(
+                label,
+                style: TextStyle(color: Nova.secondary, height: 1.5),
+              ),
+            ),
+            if (trailing != null) ...[const SizedBox(width: 8), trailing],
+          ],
+        ),
+      );
 
   @override
   Widget build(BuildContext context) {
@@ -618,13 +1330,17 @@ class _FeishuDirectPageState extends State<FeishuDirectPage>
         ? host.sources.messageCounts
         : (byStatus: const <String, int>{}, byChat: const <String, int>{});
     final skipped = host.sources.skippedSummaryFor(counts.byStatus);
-    return Scaffold(
-      // Opaque background: the page is pushed over the translucent shell, and a
-      // transparent Scaffold leaves the previous tab visible mid-transition.
-      backgroundColor: Nova.page,
-      appBar: AppBar(title: Text(t('飞书', 'Feishu'))),
+    // NovaPage paints an opaque ground, so the translucent shell never shows
+    // through mid-transition.
+    return NovaPage(
+      title: t('飞书', 'Feishu'),
       body: ListView(
-        padding: const EdgeInsets.all(20),
+        padding: EdgeInsets.fromLTRB(
+          16,
+          8,
+          16,
+          24 + MediaQuery.paddingOf(context).bottom,
+        ),
         children: [
           if (!host.auth.configured) ...[
             Text(
@@ -724,49 +1440,8 @@ class _FeishuDirectPageState extends State<FeishuDirectPage>
               ),
               const SizedBox(height: 4),
             ],
-          ] else ...[
-            _card(
-              icon: LucideIcons.link,
-              title: host.auth.authorized
-                  ? t('已连接飞书', 'Connected to Feishu')
-                  : t('应用已绑定', 'App connected'),
-              subtitle: host.auth.authorized
-                  ? ((host.auth.identity?['name'] as String?)
-                                ?.trim()
-                                .isNotEmpty ==
-                            true
-                        ? host.auth.identity!['name'] as String
-                        : t('授权已完成', 'Authorization complete'))
-                  : t('需要前往飞书授权', 'Authorization required in Feishu'),
-              children: [
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: NovaStatusChip(
-                    host.auth.revocationPending
-                        ? t('待撤销授权', 'Revocation pending')
-                        : host.auth.authorized
-                        ? t('已授权', 'Authorized')
-                        : t('待授权', 'Authorization needed'),
-                    tone: host.auth.authorized
-                        ? NovaTone.success
-                        : NovaTone.warning,
-                  ),
-                ),
-                if (!host.auth.authorized && !host.auth.revocationPending)
-                  FilledButton(
-                    onPressed: busy ? null : () => _run(_authorize),
-                    child: Text(t('前往飞书授权', 'Authorize in Feishu')),
-                  ),
-                if (host.auth.revocationPending)
-                  FilledButton(
-                    onPressed: busy
-                        ? null
-                        : () => _run(host.auth.retryRevocation),
-                    child: Text(t('重试撤销授权', 'Retry revoking access')),
-                  ),
-              ],
-            ),
-          ],
+          ] else
+            _connectedHeader(),
           if (session != null)
             _card(
               icon: LucideIcons.clock,
@@ -797,53 +1472,7 @@ class _FeishuDirectPageState extends State<FeishuDirectPage>
               ],
             ),
           if (host.ready) ...[
-            _card(
-              icon: LucideIcons.history,
-              title: t('聊天记录', 'Chat history'),
-              children: [
-                Text(
-                  t(
-                    '已保存 ${counts.byStatus['available'] ?? 0} 条消息 · ${host.sources.sources.length} 个对话',
-                    '${counts.byStatus['available'] ?? 0} messages saved · ${host.sources.sources.length} chats',
-                  ),
-                ),
-                if (host.collection.running) ...[
-                  const SizedBox(height: 12),
-                  _running(
-                    t('正在同步，可继续使用其他页面。', 'Syncing. You can use other pages.'),
-                    id: 'sync',
-                  ),
-                ],
-                if (host.collection.error != null)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 8),
-                    child: Semantics(
-                      liveRegion: true,
-                      child: NovaNotice(_message(host.collection.error!)),
-                    ),
-                  ),
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: TextButton.icon(
-                    onPressed: host.collection.running
-                        ? host.collection.pause
-                        : _busy
-                        ? null
-                        : () => _run(_readScope),
-                    icon: Icon(
-                      host.collection.running
-                          ? LucideIcons.pause
-                          : LucideIcons.refreshCw,
-                    ),
-                    label: Text(
-                      host.collection.running
-                          ? t('暂停同步', 'Pause sync')
-                          : t('同步消息', 'Sync messages'),
-                    ),
-                  ),
-                ),
-              ],
-            ),
+            _historyCard(counts),
             if (host.sources.sources.isNotEmpty) ...[
               _card(
                 icon: LucideIcons.sparkles,
@@ -862,7 +1491,7 @@ class _FeishuDirectPageState extends State<FeishuDirectPage>
                             : profile.repository.value != null
                             ? t('已有近况', 'Updates available')
                             : host.collection.running
-                            ? t('等待同步', 'Waiting for sync')
+                            ? t('同步中', 'Syncing')
                             : t('待生成', 'Ready to generate'),
                         tone: processingError != null
                             ? NovaTone.warning
@@ -893,7 +1522,8 @@ class _FeishuDirectPageState extends State<FeishuDirectPage>
                         child: Text(t('取消生成', 'Cancel')),
                       ),
                     ),
-                  ] else if (processingError != null)
+                  ],
+                  if (processingError != null && !profile.busy)
                     Padding(
                       padding: const EdgeInsets.symmetric(vertical: 8),
                       child: Semantics(
@@ -902,15 +1532,7 @@ class _FeishuDirectPageState extends State<FeishuDirectPage>
                       ),
                     ),
                   if (host.collection.running && !profile.busy)
-                    Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 8),
-                      child: Text(
-                        t(
-                          '消息同步完成后即可生成或更新近况。',
-                          'You can generate or refresh updates after messages finish syncing.',
-                        ),
-                      ),
-                    ),
+                    _syncingHint(counts),
                   if (profile.repository.value != null) ...[
                     FilledButton(
                       onPressed: _showResults,
@@ -972,278 +1594,119 @@ class _FeishuDirectPageState extends State<FeishuDirectPage>
                     ),
                 ],
               ),
-              NovaSection(
-                margin: const EdgeInsets.only(bottom: 12),
+              _fold(
+                icon: LucideIcons.shieldCheck,
+                title: t('模型与隐私', 'Model and privacy'),
+                subtitle: processingAllowed
+                    ? t('已允许使用消息', 'Model access allowed')
+                    : t('使用前需要同意', 'Consent required'),
                 children: [
-                  Material(
-                    color: Nova.cell,
-                    borderRadius: BorderRadius.circular(12),
-                    clipBehavior: Clip.antiAlias,
-                    child: ExpansionTile(
-                      leading: Icon(
-                        LucideIcons.shieldCheck,
-                        color: Nova.secondary,
+                  _detail(
+                    processingAllowed
+                        ? t('已允许模型使用消息', 'Model access allowed')
+                        : t('尚未允许模型使用消息', 'Model access not yet allowed'),
+                    providerLabel,
+                  ),
+                  if (profile.budget != null)
+                    _detail(
+                      t(
+                        '已记账（保守估算）¥${(profile.budget!.reservedMicroyuan / 1000000).toStringAsFixed(3)}',
+                        'Recorded (conservative estimate): ¥${(profile.budget!.reservedMicroyuan / 1000000).toStringAsFixed(3)}',
                       ),
-                      title: Text(t('模型与隐私', 'Model and privacy')),
-                      subtitle: Text(
+                      t(
+                        '非账单；实际费用以模型服务账单为准。',
+                        'Not a bill. Actual charges are determined by your model provider.',
+                      ),
+                    ),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton(
+                      style: processingAllowed
+                          ? TextButton.styleFrom(foregroundColor: Nova.red)
+                          : null,
+                      onPressed: busy
+                          ? null
+                          : () => _run(
+                              processingAllowed
+                                  ? _revokeProcessing
+                                  : _processing,
+                            ),
+                      child: Text(
                         processingAllowed
-                            ? t('已允许使用消息', 'Model access allowed')
-                            : t('使用前需要同意', 'Consent required'),
+                            ? t('停止模型使用消息', 'Stop model access')
+                            : t('允许模型使用消息', 'Allow model access'),
                       ),
-                      children: [
-                        ListTile(
-                          title: Text(
-                            processingAllowed
-                                ? t('已允许模型使用消息', 'Model access allowed')
-                                : t(
-                                    '尚未允许模型使用消息',
-                                    'Model access not yet allowed',
-                                  ),
-                          ),
-                          subtitle: Text(providerLabel),
-                        ),
-
-                        if (profile.budget != null)
-                          ListTile(
-                            title: Text(
-                              t(
-                                '已记账（保守估算）¥${(profile.budget!.reservedMicroyuan / 1000000).toStringAsFixed(3)}',
-                                'Recorded (conservative estimate): ¥${(profile.budget!.reservedMicroyuan / 1000000).toStringAsFixed(3)}',
-                              ),
-                            ),
-                            subtitle: Text(
-                              t(
-                                '非账单；实际费用以模型服务账单为准。',
-                                'Not a bill. Actual charges are determined by your model provider.',
-                              ),
-                            ),
-                          ),
-                        TextButton(
-                          onPressed: busy
-                              ? null
-                              : () => _run(
-                                  processingAllowed
-                                      ? _revokeProcessing
-                                      : _processing,
-                                ),
-                          child: Text(
-                            processingAllowed
-                                ? t('停止模型使用消息', 'Stop model access')
-                                : t('允许模型使用消息', 'Allow model access'),
-                          ),
-                        ),
-                      ],
                     ),
                   ),
                 ],
               ),
             ],
-            NovaSection(
-              margin: const EdgeInsets.only(bottom: 12),
+            _fold(
+              icon: LucideIcons.info,
+              title: t('同步详情', 'Sync details'),
               children: [
-                Material(
-                  color: Nova.cell,
-                  borderRadius: BorderRadius.circular(12),
-                  clipBehavior: Clip.antiAlias,
-                  child: ExpansionTile(
-                    leading: Icon(LucideIcons.info, color: Nova.secondary),
-                    tilePadding: const EdgeInsets.symmetric(horizontal: 16),
-                    title: Text(t('同步详情', 'Sync details')),
-                    childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-                    expandedCrossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(host.collection.status),
-                      if (skipped.isNotEmpty)
-                        Text(
-                          t(
-                            '以下消息仅保留基本信息，不会发送给模型：$skipped',
-                            'Only metadata is retained for these messages; they are not sent to the model: $skipped',
-                          ),
-                        ),
-                    ],
+                Text(
+                  host.collection.status,
+                  style: TextStyle(
+                    color: Nova.secondary,
+                    fontSize: 14,
+                    height: 1.5,
                   ),
                 ),
+                if (skipped.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    t(
+                      '以下消息仅保留基本信息，不会发送给模型：$skipped',
+                      'Only metadata is retained for these messages; they are not sent to the model: $skipped',
+                    ),
+                    style: TextStyle(
+                      color: Nova.tertiary,
+                      fontSize: 13,
+                      height: 1.5,
+                    ),
+                  ),
+                ],
               ],
             ),
-            NovaSection(
-              margin: const EdgeInsets.only(bottom: 12),
-              children: [
-                Material(
-                  color: Nova.cell,
-                  borderRadius: BorderRadius.circular(12),
-                  clipBehavior: Clip.antiAlias,
-                  child: ExpansionTile(
-                    leading: Icon(
-                      LucideIcons.listFilter,
-                      color: Nova.secondary,
-                    ),
-                    title: Text(t('同步范围', 'Sync scope')),
-                    initiallyExpanded: _scopeExpanded,
-                    onExpansionChanged: (value) =>
-                        setState(() => _scopeExpanded = value),
-                    subtitle: Text(
-                      host.sources.allAccessible
-                          ? t('全部可访问的聊天记录', 'All accessible chat history')
-                          : t('已选聊天', 'Selected chats'),
-                    ),
-                    children: _scopeExpanded
-                        ? [
-                            SwitchListTile(
-                              title: Text(
-                                t('全部可访问的聊天', 'All accessible chats'),
-                              ),
-                              value: host.sources.allAccessible,
-                              onChanged: busy
-                                  ? null
-                                  : (value) => _run(
-                                      () =>
-                                          host.sources.setAllAccessible(value),
-                                    ),
-                            ),
-                            const Padding(
-                              padding: EdgeInsets.all(16),
-                              child: Text(
-                                '读取全部可访问的文本历史。原文自本次成功读取起在手机保留 30 天；消息的原始日期不会改变。暂停或移除的对话不会自动恢复。达到本机容量上限会停止并保留续传进度，不代表全量读取完成。',
-                              ),
-                            ),
-                            OutlinedButton(
-                              onPressed: busy ? null : () => _run(_listChats),
-                              child: Text(hasMoreChats ? '加载更多聊天' : '查看可访问聊天'),
-                            ),
-                            for (final chat in chats)
-                              ListTile(
-                                title: Text(
-                                  chat['name'] as String? ?? chat['chat_id'],
-                                ),
-
-                                trailing:
-                                    host.sources.sources.contains(
-                                      chat['chat_id'],
-                                    )
-                                    ? const Icon(LucideIcons.check)
-                                    : null,
-                                onTap: busy
-                                    ? null
-                                    : () =>
-                                          _run(() => _select(chat['chat_id'])),
-                              ),
-                            for (final id in host.sources.sources)
-                              Card(
-                                child: Padding(
-                                  padding: const EdgeInsets.all(12),
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        chats
-                                                    .where(
-                                                      (c) => c['chat_id'] == id,
-                                                    )
-                                                    .firstOrNull?['name']
-                                                as String? ??
-                                            id,
-                                      ),
-                                      Text(
-                                        '${counts.byChat[id] ?? 0} 条缓存 · ${host.sources.checkpoint(id)['read_through'] == null ? '尚未完成首次读取' : '已读取至 ${host.sources.checkpoint(id)['read_through']}'}',
-                                      ),
-                                      if (host.sources.checkpoint(
-                                            id,
-                                          )['history_refresh_pending'] ==
-                                          true)
-                                        const Text('部分缓存已过期，当前分页完成后再次读取可刷新历史。'),
-                                      if (host.sources.checkpoint(
-                                            id,
-                                          )['page_token'] !=
-                                          null)
-                                        const Text('历史读取尚未完成，可继续下一页'),
-                                      Wrap(
-                                        spacing: 8,
-                                        children: [
-                                          TextButton(
-                                            onPressed:
-                                                busy ||
-                                                    host.sources.checkpoint(
-                                                          id,
-                                                        )['paused'] ==
-                                                        true
-                                                ? null
-                                                : () => _run(() => _read(id)),
-                                            child: const Text('继续读取选定范围'),
-                                          ),
-                                          TextButton(
-                                            onPressed: busy
-                                                ? null
-                                                : () => _run(
-                                                    () => host.sources.pause(
-                                                      id,
-                                                      host.sources.checkpoint(
-                                                            id,
-                                                          )['paused'] !=
-                                                          true,
-                                                    ),
-                                                  ),
-                                            child: Text(
-                                              host.sources.checkpoint(
-                                                        id,
-                                                      )['paused'] ==
-                                                      true
-                                                  ? t('继续同步', 'Resume sync')
-                                                  : t('暂停同步', 'Pause sync'),
-                                            ),
-                                          ),
-                                          TextButton(
-                                            onPressed: busy
-                                                ? null
-                                                : () => _removeChat(id),
-                                            child: Text(
-                                              t(
-                                                '停止同步并删除',
-                                                'Stop syncing and delete',
-                                              ),
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                          ]
-                        : const [],
-                  ),
-                ),
-              ],
+            _fold(
+              icon: LucideIcons.listFilter,
+              title: t('同步范围', 'Sync scope'),
+              subtitle: host.sources.allAccessible
+                  ? t('全部可访问的聊天记录', 'All accessible chat history')
+                  : t('已选聊天', 'Selected chats'),
+              initiallyExpanded: _scopeExpanded,
+              onExpansionChanged: (value) =>
+                  setState(() => _scopeExpanded = value),
+              childrenPadding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+              children: _scopeExpanded ? _scope(counts) : const [],
             ),
           ],
           if (host.auth.configured && !host.auth.revocationPending)
-            NovaSection(
-              margin: const EdgeInsets.only(bottom: 12),
+            _fold(
+              icon: LucideIcons.settings2,
+              title: t('连接管理', 'Connection settings'),
               children: [
-                Material(
-                  color: Nova.cell,
-                  borderRadius: BorderRadius.circular(12),
-                  clipBehavior: Clip.antiAlias,
-                  child: ExpansionTile(
-                    leading: Icon(LucideIcons.settings2, color: Nova.secondary),
-                    title: Text(t('连接管理', 'Connection settings')),
-                    children: [
-                      // Disconnecting keeps the app, so authorizing again is
-                      // one step; only then can the app itself be replaced.
-                      if (host.auth.identity != null)
-                        TextButton(
+                // Disconnecting keeps the app, so authorizing again is
+                // one step; only then can the app itself be replaced.
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: host.auth.identity != null
+                      ? TextButton(
                           key: const ValueKey('feishu.disconnect'),
+                          style: TextButton.styleFrom(
+                            foregroundColor: Nova.red,
+                            padding: EdgeInsets.zero,
+                          ),
                           onPressed: busy ? null : _disconnect,
                           child: Text(t('断开飞书', 'Disconnect Feishu')),
                         )
-                      else
-                        TextButton(
+                      : TextButton(
                           key: const ValueKey('feishu.forget'),
+                          style: TextButton.styleFrom(padding: EdgeInsets.zero),
                           onPressed: busy ? null : _forgetApp,
                           child: Text(t('改用其他飞书应用', 'Use another Feishu app')),
                         ),
-                    ],
-                  ),
                 ),
               ],
             ),
@@ -1268,6 +1731,7 @@ class _FeishuDirectPageState extends State<FeishuDirectPage>
     host.removeListener(_changed);
     app.dispose();
     secret.dispose();
+    _chatSearch.dispose();
     super.dispose();
   }
 }

@@ -4126,6 +4126,21 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     }
   }
 
+  /// A goal the Goals tab should open, set from a goal card in the chat.
+  final _focusGoal = ValueNotifier<String?>(null);
+
+  /// From a goal card in the chat: back to the shell, onto the Goals tab,
+  /// and that goal's detail open.
+  void _openGoal(String id) {
+    FocusManager.instance.primaryFocus?.unfocus();
+    final shell = ModalRoute.of(context);
+    Navigator.of(context).popUntil((route) => route == shell || route.isFirst);
+    setState(() => _tab = HomeTab.goals);
+    // Without a store the goals page is not built to take it; a request
+    // left waiting would open later, on whatever tab is showing then.
+    if (lifeHost.store != null) _focusGoal.value = id;
+  }
+
   Widget _workbench(int page) => ListenableBuilder(
     listenable: Listenable.merge([lifeHost, _profileChanges, _photoChanges]),
     builder: (context, _) {
@@ -4152,6 +4167,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                 size: 72,
                 borderRadius: BorderRadius.circular(36),
               ),
+        focusGoal: page == 4 ? _focusGoal : null,
         onSettings: _settings,
         onDelegate: _delegate,
         // Topics are left in the composer too, never sent for the user.
@@ -4498,6 +4514,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     _reminders?.dispose();
     _remindersWork?.$2();
     _scheduleSpaceTick.dispose();
+    _focusGoal.dispose();
     _topCards.dispose();
     _settingsChanges.dispose();
     if (_remindersPrefs) {
@@ -5526,6 +5543,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                                           _taskOpen = false;
                                           _taskSegment = HomeSegment.schedules;
                                         }),
+                                        onOpenGoal: _openGoal,
                                         onConnectWeather:
                                             _weather == null ||
                                                 _weather!.connected

@@ -281,7 +281,15 @@ class _NovaFadeIndexedStackState extends State<NovaFadeIndexedStack>
       opacity: NovaMotion.standard.transform(_fade.value),
       child: child,
     ),
-    child: IndexedStack(index: widget.index, children: widget.children),
+    // IndexedStack keeps hidden children animating; only the page in view
+    // may tick, so a loop on a hidden tab costs no frames.
+    child: IndexedStack(
+      index: widget.index,
+      children: [
+        for (final (i, child) in widget.children.indexed)
+          TickerMode(enabled: i == widget.index, child: child),
+      ],
+    ),
   );
 }
 
