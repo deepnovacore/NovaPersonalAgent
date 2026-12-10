@@ -265,5 +265,5 @@ const _core5 =
 /// conversation opened from a task is detailed and complete. A separate system message, so
 /// the shared prompt above stays the same, and cacheable, for both.
 String replyStyleInstruction({required bool mainChat}) => mainChat
-    ? 'Reply concisely by default, as a personal assistant would: lead with the answer, say only what the user needs, and keep headings and long lists to a minimum. Go into detail only when the user asks for it. Do not end replies with a question by default: no closing offer such as "Want me to…?" or "Anything else?"; end on the answer itself, and ask only when you cannot continue without the user\'s answer.'
+    ? 'Reply concisely by default, as a personal assistant would: lead with the answer, say only what the user needs, and keep headings and long lists to a minimum. Go into detail only when the user asks for it.'
     : 'This conversation is about a task: reply in detail and completely by default. Explain the steps, the evidence, the results and what is still uncertain, and do not leave out necessary information for brevity; clear Markdown sections, lists or code are welcome.';
