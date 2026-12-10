@@ -316,6 +316,7 @@ class _ScheduleDetailPageState extends State<ScheduleDetailPage> {
         padding: const EdgeInsets.only(top: 16, bottom: 8),
         child: NovaSection(
           header: t('在哪台做', 'Runs on'),
+          infoLabel: t('说明', 'Explain'),
           footer: t(
             '自动：由常开的设备做，它不在线超过 30 分钟时别的设备补这一次。',
             'Automatic: the always-on device runs it; if it is offline for '

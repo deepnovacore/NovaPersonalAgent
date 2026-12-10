@@ -28,6 +28,7 @@ import 'profile/profile_detail_sheet.dart' show ProfileSourceRow;
 import 'profile/profile_view.dart' show ProfileItem;
 import 'nova_notice.dart';
 import 'pending_delete.dart';
+import 'date_words.dart';
 
 /// Readable source messages behind a local profile [item], oldest first.
 /// Only references the repository still vouches for are opened.
@@ -56,10 +57,7 @@ List<ProfileSourceRow> localProfileSources(
               final at = DateTime.fromMillisecondsSinceEpoch(
                 m['created_at'] as int,
               );
-              return t(
-                '${at.month}月${at.day}日',
-                '${at.year}-${at.month}-${at.day}',
-              );
+              return t(dayLabel(at, 'zh'), '${at.year}-${at.month}-${at.day}');
             }(),
             switch (m['relation']) {
               'self' => t('我', 'You'),
@@ -162,7 +160,7 @@ class LocalProfileResults extends StatelessWidget
     final time =
         '${date.hour.toString().padLeft(2, '0')}:${date.minute.toString().padLeft(2, '0')}';
     return t(
-      '${date.year}年${date.month}月${date.day}日 $time',
+      '${dayLabel(date, 'zh', year: true)} $time',
       '${date.year}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')} $time',
     );
   }
@@ -547,7 +545,7 @@ class LocalProfileResults extends StatelessWidget
             'Updated ${two(generated.hour)}:${two(generated.minute)}',
           )
         : t(
-            '${generated.month}月${generated.day}日 更新',
+            '${dayLabel(generated, 'zh')} 更新',
             'Updated ${const ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][generated.month - 1]} ${generated.day}',
           );
     final historical = value['historical'] == true;

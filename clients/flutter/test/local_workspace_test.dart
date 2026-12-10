@@ -121,14 +121,14 @@ void main() {
     },
   );
 
-  testWidgets('the ideas pill shows only with ideas; one tap makes a goal', (
-    tester,
-  ) async {
+  testWidgets('the ideas pill is always there and counts ideas; one tap '
+      'makes a goal', (tester) async {
     final repo = LocalLife(MemoryLifePersistence());
     await repo.open();
     await mount(tester, repo);
     await openLibrary(tester, 'Goals');
-    expect(find.byKey(const ValueKey('goals.ideas')), findsNothing);
+    expect(find.byKey(const ValueKey('goals.ideas')), findsOneWidget);
+    expect(find.bySemanticsLabel('Ideas'), findsOneWidget);
 
     await repo.mutate({
       'op': 'create',
@@ -151,11 +151,11 @@ void main() {
     expect((goals.single as Map)['idea_id'], idea['id']);
     expect((goals.single as Map)['title'], 'Learn pottery');
     expect(find.textContaining('Now a goal'), findsOneWidget);
-    // Nothing left to decide: the sheet says so and the pill goes.
+    // Nothing left to decide: the sheet says so and the pill stays, uncounted.
     expect(find.text('No ideas left'), findsOneWidget);
     await tester.tapAt(const Offset(20, 20));
     await settle(tester);
-    expect(find.byKey(const ValueKey('goals.ideas')), findsNothing);
+    expect(find.bySemanticsLabel('Ideas'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
   });
 

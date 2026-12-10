@@ -49,6 +49,9 @@ import CryptoKit
     let data = try! JSONSerialization.data(withJSONObject: value, options: .sortedKeys)
     return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
   }
+  static func holidayCalendar(_ title: String) -> Bool {
+    title.range(of: "节假日|节气|假期|農曆|农历|holiday|solar term", options: [.regularExpression, .caseInsensitive]) != nil
+  }
   private func event(_ value: EKEvent) -> [String: Any] {
     var row: [String: Any] = ["id": value.eventIdentifier ?? "", "title": value.title ?? "", "note": value.notes ?? "",
       "start": ISO8601DateFormatter().string(from: value.startDate), "end": ISO8601DateFormatter().string(from: value.endDate),
@@ -75,7 +78,11 @@ import CryptoKit
     guard (1...200).contains(limit) else { throw LocalAgentError("invalid_query_limit") }
     let includeCompleted = input["include_completed"] as? Bool ?? false
     let type: EKEntityType = scope == "calendar" ? .event : .reminder
-    let calendars = store.calendars(for: type)
+    // skip_holidays (the timeline): public-holiday and solar-term calendars
+    // say nothing about the user. Same pattern as Android's
+    // LocalEventTools.holidayCalendar.
+    let skipHolidays = input["skip_holidays"] as? Bool == true
+    let calendars = store.calendars(for: type).filter { !skipHolidays || !Self.holidayCalendar($0.title) }
     let rows: [[String: Any]]
     if type == .event {
       let from = input["start"] == nil ? Calendar.current.startOfDay(for: Date()) : date(input["start"])

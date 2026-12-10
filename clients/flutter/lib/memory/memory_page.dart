@@ -14,6 +14,7 @@ import '../ui/pending_delete.dart';
 import '../ui/profile/recency_group.dart';
 import '../ui/theme.dart';
 import 'local_memory_store.dart';
+import '../ui/date_words.dart';
 
 /// Opens the list of what the assistant remembers. Returns once a forget
 /// still inside its undo window is written too, so a count read right after
@@ -657,9 +658,7 @@ class _MemoryListState extends State<MemoryList> {
     final local = at.toLocal();
     final now = DateTime.now();
     if (widget.language == 'zh') {
-      return local.year == now.year
-          ? '${local.month}月${local.day}日'
-          : '${local.year}年${local.month}月${local.day}日';
+      return dayLabel(local, 'zh', year: local.year != now.year);
     }
     return '${local.year}-${local.month.toString().padLeft(2, '0')}-'
         '${local.day.toString().padLeft(2, '0')}';

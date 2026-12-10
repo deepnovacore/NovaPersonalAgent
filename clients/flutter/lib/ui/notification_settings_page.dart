@@ -51,6 +51,7 @@ class NotificationSettingsPage extends StatelessWidget {
         children: [
           NovaSection(
             surface: Nova.sheetCell,
+            infoLabel: _t('说明', 'Explain'),
             footer: _t(
               '关掉后只显示「有新结果」。内容在这台手机上解密，服务器和推送服务都看不到。',
               'When off, notifications only say there is something new. '

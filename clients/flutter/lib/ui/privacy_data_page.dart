@@ -99,6 +99,7 @@ class PrivacyDataPage extends StatelessWidget {
             ),
             NovaSection(
               surface: Nova.sheetCell,
+              infoLabel: _t('说明', 'Explain'),
               footer: _t(
                 'NearSide 开源，发送哪些字段、怎么脱敏都可以在代码里查到。自己编译的版本不会发送任何统计。',
                 'NearSide is open source: every field sent, and how it is '

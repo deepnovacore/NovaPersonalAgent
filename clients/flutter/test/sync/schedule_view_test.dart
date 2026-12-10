@@ -15,7 +15,10 @@ void main() {
     expect(scheduleWhen(DateTime(2026, 12, 3, 8), now, 'zh'), '昨天 8:00');
     expect(scheduleWhen(DateTime(2026, 12, 2, 8), now, 'zh'), '前天 8:00');
     expect(scheduleWhen(DateTime(2026, 12, 7, 7, 30), now, 'zh'), '周一 7:30');
-    expect(scheduleWhen(DateTime(2026, 12, 20, 9), now, 'zh'), '12月20日 9:00');
+    expect(
+      scheduleWhen(DateTime(2026, 12, 20, 9), now, 'zh'),
+      '12月20日 周日 9:00',
+    );
     expect(scheduleWhen(DateTime(2026, 12, 5, 8), now, 'en'), 'Tomorrow 8:00');
     expect(scheduleNext({'enabled': false}, now, 'zh'), '已暂停');
     expect(scheduleNext({'enabled': true}, now, 'zh'), '没有下一次了');

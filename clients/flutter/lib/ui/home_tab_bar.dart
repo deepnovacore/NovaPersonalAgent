@@ -245,7 +245,8 @@ class BottomAppBarTabs extends StatelessWidget {
                 item == HomeTab.chat
                     ? _novaFace(value)
                     : HomeTabIcon(item, color: color, fill: value),
-                const SizedBox(height: 9),
+                // Glyph and label read as one key (board ui-polish-1209).
+                const SizedBox(height: 3),
                 Text(
                   item.label(language),
                   maxLines: 1,

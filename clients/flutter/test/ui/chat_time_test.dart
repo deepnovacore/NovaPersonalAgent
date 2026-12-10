@@ -12,11 +12,11 @@ void main() {
     expect(chatTimeLabel(DateTime(2026, 12, 7, 9, 10), now, 'zh'), '周一 09:10');
     expect(
       chatTimeLabel(DateTime(2026, 11, 8, 9, 10), now, 'zh'),
-      '11月8日 09:10',
+      '11月8日 周日 09:10',
     );
     expect(
       chatTimeLabel(DateTime(2025, 12, 8, 9, 10), now, 'zh'),
-      '2025年12月8日 09:10',
+      '2025年12月8日 周一 09:10',
     );
     expect(
       chatTimeLabel(DateTime(2026, 12, 8, 21, 3), now, 'en'),
@@ -25,7 +25,7 @@ void main() {
     expect(chatTimeLabel(DateTime(2026, 12, 7, 9, 10), now, 'en'), 'Mon 09:10');
     expect(
       chatTimeLabel(DateTime(2025, 12, 8, 9, 10), now, 'en'),
-      'Dec 8, 2025 09:10',
+      'Mon, Dec 8, 2025 09:10',
     );
   });
 

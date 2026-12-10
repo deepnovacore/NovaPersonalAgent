@@ -41,12 +41,16 @@ TightReply? tightReply(
   );
   try {
     final widths = [
-      for (final line in literal ? _rawLines(markdown) : _lines(markdown))
-        _paragraphWidth(
-          painter,
-          literal ? TextSpan(text: line, style: style) : _span(line, style),
-          maxWidth,
-        ),
+      if (literal)
+        for (final line in _rawLines(markdown))
+          _paragraphWidth(painter, TextSpan(text: line, style: style), maxWidth)
+      else
+        for (final (line, heading) in _lines(markdown))
+          _paragraphWidth(
+            painter,
+            _span(line, heading ? replyHeadingStyle(style) : style),
+            maxWidth,
+          ),
     ];
     if (widths.isEmpty) return null;
     return TightReply(widths.reduce(math.max), widths);
@@ -135,11 +139,20 @@ bool _plain(String markdown) =>
     markdown.split('\n').every((line) => '**'.allMatches(line).length.isEven);
 
 /// The reply's paragraphs as it renders them: one per non-blank line, with
-/// heading marks dropped.
-List<String> _lines(String markdown) => [
+/// heading marks dropped and whether the line was a heading.
+List<(String, bool)> _lines(String markdown) => [
   for (final line in markdown.split('\n'))
-    if (line.trim().isNotEmpty) line.replaceFirst(RegExp(r'^#{1,6} +'), ''),
+    if (line.trim().isNotEmpty)
+      (line.replaceFirst(_heading, ''), _heading.hasMatch(line)),
 ];
+
+final _heading = RegExp(r'^#{1,6} +');
+
+/// A reply heading: a point larger than the reply's words, and semibold.
+TextStyle replyHeadingStyle(TextStyle words) => words.copyWith(
+  fontSize: (words.fontSize ?? 16) + 1,
+  fontWeight: FontWeight.w600,
+);
 
 /// The text's paragraphs as a plain [Text] shows them: one per non-blank line.
 List<String> _rawLines(String text) => [

@@ -63,8 +63,14 @@ void main() {
     expect(find.text('直接做'), findsOneWidget);
     expect(find.text('改动前问我'), findsOneWidget);
     expect(find.text('只看不改'), findsOneWidget);
+    // Explanations wait behind the ⓘ.
+    expect(find.byKey(const ValueKey('tasks.mode.footer')), findsNothing);
+    expect(find.text('每一步要改东西前，先等你点允许'), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('tasks.mode.info')));
+    await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('tasks.mode.footer')), findsOneWidget);
     expect(find.textContaining('总会先问你'), findsOneWidget);
+    expect(find.text('每一步要改东西前，先等你点允许'), findsOneWidget);
     // The current one carries the check.
     expect(
       find.descendant(
@@ -98,6 +104,8 @@ void main() {
     expect(find.text('Just do it'), findsOneWidget);
     expect(find.text('Ask before changes'), findsOneWidget);
     expect(find.text("Look, don't change"), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('tasks.mode.info')));
+    await tester.pumpAndSettle();
     expect(find.textContaining('always asks you first'), findsOneWidget);
   });
 

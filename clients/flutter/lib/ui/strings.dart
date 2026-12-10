@@ -328,7 +328,7 @@ const _zh = <String, String>{
   'No next step yet. Tap to plan one': '还没有下一步，点开一起排',
   'Not decided yet': '还没定下来的事',
   'Make it a goal': '设为目标',
-  'No ideas left': '想法都处理完了',
+  'No ideas left': '还没有想法。在对话里随口提一句，就会记在这里。',
   'Swipe left to archive; you can undo for a few seconds.': '左滑归档，几秒内可以撤销。',
   'Note a to-do': '记一件事',
   'Note an idea': '记个想法',

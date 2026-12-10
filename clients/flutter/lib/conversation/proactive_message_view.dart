@@ -13,8 +13,8 @@ import '../ui/theme.dart';
 import 'proactive_envelope.dart';
 
 // How a message Nova sent on its own (one with a valid `proactive`
-// envelope) is set apart in the chat: where it came from, why now, a fold
-// for long ones.
+// envelope) is set apart in the chat: where it came from and a fold for
+// long ones.
 
 /// A proactive message's text folds past this many lines of chat text.
 const proactiveFoldLines = 8;
@@ -79,24 +79,6 @@ class ProactiveSource extends StatelessWidget {
             ),
     );
   }
-}
-
-/// The envelope's `why_now`, one quiet line.
-class ProactiveWhy extends StatelessWidget {
-  const ProactiveWhy(this.text, {super.key});
-  final String text;
-
-  @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.only(bottom: 4),
-    child: Text(
-      text,
-      key: const ValueKey('message.proactive.why'),
-      maxLines: 1,
-      overflow: TextOverflow.ellipsis,
-      style: TextStyle(color: Nova.secondary, fontSize: 13, height: 1.4),
-    ),
-  );
 }
 
 /// A proactive message's text, cut at [proactiveFoldLines] lines with a

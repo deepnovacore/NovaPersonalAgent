@@ -1,4 +1,5 @@
 import 'work_log.dart';
+import '../ui/date_words.dart';
 
 // Board B ④: what the schedule
 // list and detail say. Normally only the next time; which device runs a task
@@ -85,7 +86,7 @@ class ScheduleSpaceView {
   };
 }
 
-/// "今天 8:00", "明天 7:30", "周五 17:00", "12月8日 8:00", in this phone's
+/// "今天 8:00", "明天 7:30", "周五 17:00", "12月8日 周一 8:00", in this phone's
 /// local time.
 String scheduleWhen(DateTime at, DateTime now, String language) {
   final local = at.toLocal(), today = now.toLocal();
@@ -102,22 +103,8 @@ String scheduleWhen(DateTime at, DateTime now, String language) {
     1 => zh ? '明天' : 'Tomorrow',
     -1 => zh ? '昨天' : 'Yesterday',
     -2 when zh => '前天',
-    > 1 && < 7 =>
-      zh
-          ? const ['周一', '周二', '周三', '周四', '周五', '周六', '周日'][local.weekday - 1]
-          : const [
-              'Mon',
-              'Tue',
-              'Wed',
-              'Thu',
-              'Fri',
-              'Sat',
-              'Sun',
-            ][local.weekday - 1],
-    _ =>
-      zh
-          ? '${local.month}月${local.day}日'
-          : '${const ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][local.month - 1]} ${local.day}',
+    > 1 && < 7 => weekdayWord(local, language),
+    _ => dayLabel(local, language),
   };
   return '$day $clock';
 }
