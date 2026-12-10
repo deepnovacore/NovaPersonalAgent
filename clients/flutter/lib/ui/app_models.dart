@@ -114,9 +114,11 @@ extension _ModelRoutes on _WorkbenchShellState {
     final inUse = await _conversationInUse();
     final label =
         inUse?.$2 ??
-        (_canUseExperience && _experienceEnrolled == true
-            ? _t('体验模型', 'Trial model')
-            : null);
+        (!_canUseExperience || _experienceEnrolled != true
+            ? null
+            : _experiencePaused
+            ? _t('体验模型已停用', 'Trial paused')
+            : _t('体验模型', 'Trial model'));
     if (mounted && label != _conversationModelLabel) {
       _conversationModelLabel = label;
       _settingsChanges.changed();
@@ -225,6 +227,7 @@ extension _ModelRoutes on _WorkbenchShellState {
       // frame. Only someone with a redeemed code has two models to choose
       // between, so only they get the card.
       final trial = _canUseExperience && await _experienceSession.enrolled();
+      var trialPaused = trial && await _experienceSession.paused();
       var inUse = await _conversationInUse();
       Future<int> keyCount() async {
         try {
@@ -269,7 +272,13 @@ extension _ModelRoutes on _WorkbenchShellState {
       void Function()? redraw;
       void coreChanged() => redraw?.call();
       final core = agentCore?..addListener(coreChanged);
+      // Pausing, resuming or an Undo from the notice redraws the card.
+      void Function()? trialChanged;
+      final trialChanges = ExperienceSession.changed.listen(
+        (_) => trialChanged?.call(),
+      );
       void stopWatching() {
+        unawaited(trialChanges.cancel());
         VoiceSettings.saved.removeListener(voiceSaved);
         AutoRead.enabled.removeListener(voiceSaved);
         core?.removeListener(coreChanged);
@@ -292,17 +301,50 @@ extension _ModelRoutes on _WorkbenchShellState {
                     final notes = await _voiceNotes(localModels);
                     if (context.mounted) update(() => voiceNotes = notes);
                   };
+                  trialChanged = () async {
+                    final paused = await _experienceSession.paused();
+                    if (mounted && paused == false) {
+                      // A turn that failed for the pause can be sent again.
+                      _update(() {
+                        if (agentCore?.error == 'experience_paused') {
+                          agentCore?.error = null;
+                        }
+                      });
+                    }
+                    if (context.mounted) update(() => trialPaused = paused);
+                  };
+                  Future<void> setPaused(bool pause) async {
+                    final ok = await setTrialPaused(
+                      context,
+                      _experienceSession,
+                      pause: pause,
+                      language: language,
+                    );
+                    if (!ok && context.mounted) {
+                      NovaFloatingNotice.show(
+                        context,
+                        title: _t('没能保存，请重试。', 'Could not save. Try again.'),
+                        tone: NovaNoticeTone.error,
+                      );
+                    }
+                  }
+
                   return NovaPage(
                     title: _t('模型服务', 'Model services'),
                     body: ListView(
                       padding: const EdgeInsets.fromLTRB(4, 20, 4, 28),
                       children: [
                         if (trial)
-                          _ModelStatusCard(
+                          TrialStatusCard(
                             key: const ValueKey('modelServices.status'),
                             language: language,
                             inUse: inUse,
+                            paused: trialPaused,
                             busy: agentCore?.busy == true,
+                            onPause: () => unawaited(setPaused(true)),
+                            onResume: () => unawaited(setPaused(false)),
+                            onAddKey: () =>
+                                unawaited(_openSetting('credentials')),
                             onRevert: () async {
                               // A second tap before the card redraws must
                               // not clear twice.
@@ -554,76 +596,5 @@ extension _ModelRoutes on _WorkbenchShellState {
         );
       }
     }
-  }
-}
-
-/// The top of 模型服务 for someone with a redeemed code: which model the
-/// conversation is on, and, when it is their own, the way back to the trial
-/// model. The switch happens at once and is undone from the notice.
-class _ModelStatusCard extends StatelessWidget {
-  const _ModelStatusCard({
-    super.key,
-    required this.language,
-    required this.inUse,
-    required this.busy,
-    required this.onRevert,
-  });
-  final String language;
-
-  /// The provider and model chosen; null is the trial model.
-  final (String, String)? inUse;
-  final bool busy;
-  final VoidCallback onRevert;
-
-  String _t(String zh, String en) => language == 'zh' ? zh : en;
-
-  @override
-  Widget build(BuildContext context) {
-    final own = inUse;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: Nova.sheetCell,
-          borderRadius: BorderRadius.circular(NovaRadius.panel),
-        ),
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Text(
-                    _t('正在使用', 'In use'),
-                    style: NovaText.caption.copyWith(color: Nova.tertiary),
-                  ),
-                  const SizedBox(width: 6),
-                  NovaStatusChip(
-                    own == null ? _t('体验模型', 'Trial') : _t('自选', 'Your pick'),
-                    tone: own == null ? NovaTone.success : NovaTone.active,
-                  ),
-                ],
-              ),
-              const SizedBox(height: 4),
-              Text(
-                own == null
-                    ? _t('体验模型', 'Trial model')
-                    : '${own.$1} · ${own.$2}',
-                style: NovaText.heading,
-              ),
-              if (own != null) ...[
-                const SizedBox(height: 10),
-                FilledButton.tonal(
-                  key: const ValueKey('modelServices.revert'),
-                  onPressed: busy ? null : onRevert,
-                  child: Text(_t('改回体验模型', 'Back to the trial model')),
-                ),
-              ],
-            ],
-          ),
-        ),
-      ),
-    );
   }
 }

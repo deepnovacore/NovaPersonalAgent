@@ -51,6 +51,10 @@ final class ExperienceSession {
   );
   static const _installationKey = 'novacore.experience.installation.v1';
   static const _testerKey = 'novacore.experience.tester.v1';
+
+  /// Set while the user has paused the trial on this phone: nothing is sent
+  /// through the gateway, but the code, its allowance and its days stay.
+  static const _pausedKey = 'novacore.experience.paused.v1';
   static final _credential = RegExp(r'^[A-Za-z0-9_-]{43}$');
   static final _tester = RegExp(r'^[A-Za-z0-9_-]{8,64}$');
   static const profileRequestTimeout = Duration(seconds: 245);
@@ -137,6 +141,37 @@ final class ExperienceSession {
   /// what it opens (video calls, say) can follow at once.
   static Stream<void> get redeemed => _redeemed.stream;
 
+  static final _changed = StreamController<void>.broadcast();
+
+  /// Fires after a code is redeemed, paused or resumed on this device.
+  static Stream<void> get changed => _changed.stream;
+
+  /// Whether the user paused the trial on this phone.
+  Future<bool> paused() async {
+    try {
+      return await _storage.read(key: _pausedKey) != null;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Stops every use of the gateway on this phone until [resume]: chat,
+  /// scheduled runs, voice and avatar calls. Local only; the server keeps
+  /// the code and its allowance.
+  Future<void> pause() async {
+    await _storage.write(key: _pausedKey, value: '1');
+    _tokens.clear();
+    _changed.add(null);
+  }
+
+  Future<void> resume() async {
+    await _storage.delete(key: _pausedKey);
+    _changed.add(null);
+  }
+
+  /// Redeemed and not paused: whether the gateway may be used now.
+  Future<bool> active() async => await enrolled() && !await paused();
+
   Future<String> redeem(String code) {
     if (_redeeming != null) {
       return Future.error(const ExperienceFailure('redeem_in_progress'));
@@ -164,8 +199,11 @@ final class ExperienceSession {
       throw const ExperienceFailure('invalid_response');
     }
     await _storage.write(key: _testerKey, value: testerId);
+    // Redeeming a code is asking for the trial: a pause ends with it.
+    await _storage.delete(key: _pausedKey);
     _tokens.clear();
     _redeemed.add(null);
+    _changed.add(null);
     return testerId;
   }
 
@@ -209,7 +247,13 @@ final class ExperienceSession {
       data['expires_at'] is int &&
       (data['expires_at'] as int) > DateTime.now().millisecondsSinceEpoch;
 
+  /// A gateway token for [scope]; throws `paused` while the trial is paused.
   Future<String> token(String testerId, String scope) async {
+    if (await paused()) throw const ExperienceFailure('paused');
+    return _token(testerId, scope);
+  }
+
+  Future<String> _token(String testerId, String scope) async {
     if (await _storage.read(key: _testerKey) != testerId) {
       throw const ExperienceFailure('enrollment_inactive');
     }
@@ -280,7 +324,9 @@ final class ExperienceSession {
     if (testerId == null || !_tester.hasMatch(testerId)) return null;
     _tokens.remove((testerId, scope));
     try {
-      await token(testerId, scope);
+      // Only asks whether the code is still honoured, which a pause does
+      // not change; nothing of the user's is sent.
+      await _token(testerId, scope);
       return testerId;
     } on ExperienceFailure catch (error) {
       if (error.code == 'enrollment_inactive' ||
@@ -309,9 +355,10 @@ final class ExperienceSession {
     );
   }
 
-  /// The experience model when a code is redeemed on this device, else null.
+  /// The experience model when a code is redeemed on this device and not
+  /// paused, else null.
   Future<ModelConfiguration?> modelIfEnrolled() async =>
-      await enrolled() ? await model() : null;
+      await active() ? await model() : null;
 
   Future<ModelConfiguration> model() async {
     try {

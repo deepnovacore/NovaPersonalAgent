@@ -55,8 +55,12 @@ Future<VoiceConfiguration?> experienceVoice(
     };
   } on ExperienceFailure catch (failure) {
     switch (failure.code) {
-      // No code; or an older gateway that does not know the voice scopes.
-      case 'enrollment_required' || 'cancelled' || 'invalid_request':
+      // No code, a paused one, or an older gateway that does not know the
+      // voice scopes.
+      case 'enrollment_required' ||
+          'paused' ||
+          'cancelled' ||
+          'invalid_request':
         return null;
       case 'enrollment_inactive' || 'invalid_installation':
         throw const AgentFailure('experience_inactive');
