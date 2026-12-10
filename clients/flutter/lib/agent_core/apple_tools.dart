@@ -194,7 +194,7 @@ String _tail(String name) => _notConnected.replaceAll('NAME', name);
 
 final appleToolDescriptions = {
   'maps.search':
-      'Search Apple Maps for places or addresses: shops, restaurants, landmarks. With latitude and longitude the search is centred there within radius_m metres (default 5000); without them results are not tied to the user\'s position, so put the city in query. Returns name, address, coordinates, phone and category, which can feed maps_directions or maps_open. Nova does not know where the user is unless they say; ask for a place when it matters. ${_tail('maps')}',
+      'Search Apple Maps for places or addresses: shops, restaurants, landmarks. With latitude and longitude the search is centred there within radius_m metres (default 5000); without them results are not tied to the user\'s position, so put the city in query. Returns name, address, coordinates, phone and category, which can feed maps_directions or maps_open. For something near the user (附近, nearby, from here) with no place given, call location_now first and pass its latitude and longitude; ask for a place only when location_now is not offered or says it is unavailable. ${_tail('maps')}',
   'maps.geocode':
       'Turn an address or place name into coordinates through Apple Maps (up to 5 matches). ${_tail('maps')}',
   'maps.directions':

@@ -126,6 +126,10 @@ SkillAccess skillAccess(
 /// connector is not connected: nothing was loaded and no tools were offered.
 const skillNeedsConnection = 'needs_connection';
 
+/// The `reason` of a `skill_read` result for a connector skill that is
+/// connected but whose tools could not be loaded (its server gave none).
+const skillToolsUnavailable = 'tools_unavailable';
+
 const customSkillBodyLimit = 16 * 1024;
 const customSkillLimit = 20;
 const _descriptionLimit = 120;
@@ -418,7 +422,9 @@ bool _completed(Object? content) {
     if (decoded is! Map || decoded['status'] != 'completed') return false;
     // A connector skill that was not connected loaded nothing.
     final data = decoded['data'];
-    return !(data is Map && data['reason'] == skillNeedsConnection);
+    return !(data is Map &&
+        (data['reason'] == skillNeedsConnection ||
+            data['reason'] == skillToolsUnavailable));
   } catch (_) {
     return false;
   }

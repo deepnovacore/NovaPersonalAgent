@@ -3255,9 +3255,13 @@ class LocalChatPanelState extends State<LocalChatPanel>
     return out;
   }
 
-  /// The card under a reply for a reminder its turn set (`life_create`
-  /// with `remind_at` that completed).
+  /// The card under a reply for a reminder its turn set: `life_create`
+  /// with `remind_at`, or on the iPhone `reminders_save` creating one in
+  /// the Reminders app, that completed.
   Widget? _reminderCard(Map message, Map? arguments) {
+    if (message['tool_name'] == 'reminders_save' && arguments != null) {
+      return _systemReminderCard(message, arguments);
+    }
     if (message['tool_name'] != 'life_create' || arguments == null) return null;
     final at = arguments['remind_at'], title = arguments['title'];
     if (at is! String || title is! String) return null;
@@ -3277,6 +3281,29 @@ class LocalChatPanelState extends State<LocalChatPanel>
         remindAt: at,
         snapshot: registry.snapshot,
         mutate: registry.mutate,
+        language: widget.language,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Widget? _systemReminderCard(Map message, Map arguments) {
+    if (arguments['op'] != 'create') return null;
+    try {
+      final result = jsonDecode(message['content'] as String) as Map;
+      final data = result['data'];
+      final reminder = data is Map ? data['reminder'] : null;
+      if (result['status'] != 'completed' || reminder is! Map) return null;
+      final id = reminder['id'], title = reminder['title'];
+      if (id is! String || title is! String) return null;
+      final due = reminder['due'];
+      return SystemReminderCard(
+        key: ValueKey('system_reminder:$id'),
+        title: title,
+        due: due is String && due.isNotEmpty
+            ? DateTime.tryParse(due)?.toLocal()
+            : null,
         language: widget.language,
       );
     } catch (_) {

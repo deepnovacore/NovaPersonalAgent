@@ -210,6 +210,39 @@ void main() {
     File('${temp.path}/amap.json'),
   );
 
+  test('a server whose tools are all filtered out is not ready', () async {
+    final filtered = McpToolSource(
+      McpServer(
+        id: 'qqdocs',
+        name: 'Tencent Docs',
+        endpoint: fake.endpoint,
+        allowedTools: const {'manage.search_file'},
+      ),
+      File('${temp.path}/qqdocs.json'),
+    );
+    addTearDown(filtered.close);
+    await filtered.refresh();
+    // Not "Connected" with no tools behind it.
+    expect(filtered.status, isNot(McpStatus.ready));
+    expect(filtered.definitions, isEmpty);
+  });
+
+  test('allowed names match across dots and underscores', () async {
+    final listed = McpToolSource(
+      McpServer(
+        id: 'qqdocs',
+        name: 'Tencent Docs',
+        endpoint: fake.endpoint,
+        allowedTools: const {'maps.weather'},
+      ),
+      File('${temp.path}/qqdocs.json'),
+    );
+    addTearDown(listed.close);
+    await listed.refresh();
+    expect(listed.status, McpStatus.ready);
+    expect(listed.definitions.single.name, 'mcp.qqdocs.maps_weather');
+  });
+
   test('a replacement takes over a pin not yet on disk', () async {
     final first = source();
     addTearDown(first.close);

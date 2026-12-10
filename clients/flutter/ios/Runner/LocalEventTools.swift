@@ -209,9 +209,22 @@ import CryptoKit
     } else if reminder(value)["version"] as? String != input["expected_version"] as? String { throw LocalAgentError("version_conflict") }
     if let title = input["title"] as? String { value.title = title }
     if let note = input["note"] as? String { value.notes = note }
-    if let due = date(input["due"]) { value.dueDateComponents = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute, .timeZone], from: due) }
+    if let due = date(input["due"]) {
+      value.dueDateComponents = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute, .timeZone], from: due)
+      // A due time alone does not notify: the alert at that moment is what
+      // makes "remind me at 8" ring. Relative and location alerts the user
+      // set stay; only an alert at a fixed time moves with the due time.
+      let kept = (value.alarms ?? []).filter { $0.absoluteDate == nil }
+      value.alarms = kept + [EKAlarm(absoluteDate: due)]
+    }
     if let completed = input["completed"] as? Bool { value.isCompleted = completed }
     try store.save(value, commit: true)
-    return reminder(value)
+    // Read back from the store: only a reminder EventKit now holds counts.
+    guard let saved = store.calendarItem(withIdentifier: value.calendarItemIdentifier) as? EKReminder,
+      saved.title == value.title else { throw LocalAgentError("reminder_not_saved") }
+    var row = reminder(saved)
+    row["verified"] = true
+    row["alert"] = saved.alarms?.isEmpty == false
+    return row
   }
 }

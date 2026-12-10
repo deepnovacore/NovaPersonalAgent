@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../agent_core/schedule_wake.dart';
 import '../agent_core/tool_registry.dart' show LifeMutation;
@@ -284,4 +285,110 @@ class _ReminderCardState extends State<ReminderCard>
       ),
     );
   }
+}
+
+/// A reminder the chat wrote to the iPhone's Reminders app
+/// (`reminders_save` that completed): what was saved and where, with a way
+/// to open it there. The Reminders app owns it from then on.
+class SystemReminderCard extends StatelessWidget {
+  const SystemReminderCard({
+    super.key,
+    required this.title,
+    required this.due,
+    required this.language,
+    this.openReminders = openRemindersApp,
+  });
+
+  final String title, language;
+
+  /// As read back from Reminders; null for a reminder with no time.
+  final DateTime? due;
+  final Future<void> Function() openReminders;
+
+  String t(String zh, String en) => language == 'zh' ? zh : en;
+
+  @override
+  Widget build(BuildContext context) {
+    final due = this.due;
+    final status = due == null
+        ? t('已加入「提醒事项」', 'Added to Reminders')
+        : '${reminderLabel(due, language)} · ${t('提醒事项', 'Reminders')}';
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(NovaRadius.panel),
+        child: ColoredBox(
+          color: Nova.cell,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(12, 8, 4, 8),
+            child: Row(
+              children: [
+                Container(
+                  width: 28,
+                  height: 28,
+                  decoration: BoxDecoration(
+                    color: Nova.wash,
+                    borderRadius: BorderRadius.circular(NovaRadius.control),
+                  ),
+                  child: Icon(
+                    LucideIcons.bell,
+                    size: 16,
+                    color: Nova.accentInk,
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        title,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w600,
+                          color: Nova.text,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        status,
+                        key: const ValueKey('system_reminder.card.status'),
+                        style: TextStyle(fontSize: 13, color: Nova.secondary),
+                      ),
+                    ],
+                  ),
+                ),
+                TextButton(
+                  key: const ValueKey('system_reminder.card.open'),
+                  onPressed: () => unawaited(openReminders()),
+                  style: TextButton.styleFrom(
+                    minimumSize: const Size(44, 44),
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    foregroundColor: Nova.accentInk,
+                  ),
+                  child: Text(
+                    t('打开', 'Open'),
+                    style: const TextStyle(fontSize: 14),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Opens the Reminders app.
+Future<void> openRemindersApp() async {
+  try {
+    await launchUrl(
+      Uri.parse('x-apple-reminderkit://'),
+      mode: LaunchMode.externalApplication,
+    );
+  } catch (_) {}
 }

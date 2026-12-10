@@ -51,7 +51,7 @@ void main() {
     expect(tool.alwaysConfirm, isTrue);
     expect(
       tool.wire['function']['description'],
-      contains('only when the user names that app'),
+      contains('never as a Nova todo'),
     );
     // calendar_save points Reminders app items here, not at a phone task.
     final calendar = _registry(
