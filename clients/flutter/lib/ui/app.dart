@@ -1,6 +1,7 @@
 import '../context/owner_gate.dart';
 import 'owner_gate_notice.dart';
 import '../persona/persona.dart';
+import '../voice/voice_remote_tasks.dart';
 import '../voice/voice_self_test.dart';
 import '../persona/user_name.dart';
 import '../persona/user_name_editor.dart';
@@ -1590,6 +1591,11 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         companion: _companion,
         requestMicrophone: requestMicrophone,
         store: host.store,
+        remote: SpaceVoiceRemoteTasks(
+          source: _delegateTool,
+          tasks: _tasks,
+          spaceDevices: _spaceDevices,
+        ),
       )..addListener(_phoneVoiceChanged);
       setState(() {
         agentCore = host..addListener(_agentChanged);
@@ -2132,8 +2138,16 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   late final _delegateTool = SpaceDelegateSource(
     tasks: _tasks,
     targets: _delegateTargets,
-    conversation: () =>
-        agentCore?.activeConversationId ?? ConversationStore.mainId,
+    // The conversation of the lane making the call: the voice task lane's
+    // when it hands work on, so the result comes back to that task and not
+    // to the chat. The lane travels with the call ([ToolOwner]).
+    conversation: () {
+      final worker = voiceDelegates?.worker;
+      final host = worker != null && ToolOwner.current == worker.owner
+          ? worker
+          : agentCore;
+      return host?.activeConversationId ?? ConversationStore.mainId;
+    },
   );
   bool? _agentBusy;
 
