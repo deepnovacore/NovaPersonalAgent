@@ -478,6 +478,8 @@ Connector rows show the service's own logo so it can be recognised. These are th
 | `clients/flutter/assets/connectors/feishu.png` | `d14bdd87a95f69e5e69e36a9a6a515210c890a6cbc4bc6ee5aed9acbdef1c113` | Feishu logo supplied by the project owner on 2026-11-27; trimmed, squared on white and scaled to 192 px |
 | `clients/flutter/assets/connectors/github.png` | `1290519b51e21c8b0121847581d0f39a4cbd4686cb6c23fbd8d57de70c613692` | GitHub logo supplied by the project owner on 2026-11-28; grey ground lifted to white, trimmed, squared and scaled to 192 px |
 | `clients/flutter/assets/connectors/notion.png` | `5176e54c76ae66d2cce126991938b2eb04cc4bc730677853d80e8055f3c5f7b0` | Notion logo supplied by the project owner on 2026-11-28; grey ground lifted to white, trimmed, squared and scaled to 192 px |
+| `clients/flutter/assets/connectors/qqdocs.png` | `74cb7d7077171e1ec27521147449899ee239486bd72c33d7e40b7b7dac4c7420` | Tencent Docs (腾讯文档) app icon, requested by the project owner on 2026-12-10; the 512 px artwork of App Store app 1370780836 (seller Tencent Technology (Shenzhen) Company Limited, source SHA-256 `51e332ee1fd541af7bfb4e715ae73f0271250c165bdd8375bd75159e6a33acee`), scaled to 192 px, shown full-bleed |
+| `clients/flutter/assets/connectors/didi.png` | `0effda1be387e1a07fa9521ae87d6d3ef1a71e876da65ba5528069f8c0304030` | DiDi (滴滴出行) app icon, requested by the project owner on 2026-12-10; the 512 px artwork of App Store app 554499054 (seller Didi Chuxing (Beijing) Network Platform Technology Co., Ltd, source SHA-256 `612435316d9f8de959ca03754c9c927d0b17d61891fae46c31b9e4dc2114e605`), scaled to 192 px, shown full-bleed |
 
 
 ## PENDING OWNER PUBLICATION REVIEW: model and speech provider marks, NOT approved (2026-12-06)

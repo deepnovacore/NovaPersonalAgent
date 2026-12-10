@@ -8,7 +8,9 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import '../agent_core/tool_registry.dart';
 import '../agent_core/web_search.dart';
+import 'didi_trips.dart';
 import 'mcp_client.dart';
+import 'qq_docs_files.dart';
 import 'mcp_tool_source.dart';
 
 /// Every remote MCP server Nova talks to. With an Alibaba Bailian key saved,
@@ -50,7 +52,11 @@ final class McpHub extends ChangeNotifier implements ExternalToolSource {
   /// Bailian's search and Amap, with [amapKey] Amap goes to Amap's own hosted
   /// server instead; it keeps the id `amap`, so the Map skill, its links and
   /// its quota state stay as they are. Either key alone is enough for Amap.
-  static List<McpServer> builtin(String? key, {String? amapKey}) => [
+  static List<McpServer> builtin(
+    String? key, {
+    String? amapKey,
+    Map<KeyedService, String> keys = const {},
+  }) => [
     if (key != null && key.isNotEmpty)
       for (final (id, name, path) in const [
         ('search', 'web search', 'WebSearch'),
@@ -65,8 +71,11 @@ final class McpHub extends ChangeNotifier implements ExternalToolSource {
             ),
             headers: {'Authorization': 'Bearer $key'},
             builtin: true,
+            keyFailure: id == 'amap' ? amapKeyFailure : null,
           ),
     if (amapKey != null && amapKey.isNotEmpty) ownAmap(amapKey),
+    for (final MapEntry(key: service, value: serviceKey) in keys.entries)
+      if (serviceKey.isNotEmpty) service.server(serviceKey),
   ];
 
   static McpServer ownAmap(String key) => McpServer(
@@ -74,6 +83,7 @@ final class McpHub extends ChangeNotifier implements ExternalToolSource {
     name: 'Amap maps',
     endpoint: Uri.https('mcp.amap.com', '/mcp', {'key': key}),
     builtin: true,
+    keyFailure: amapKeyFailure,
   );
 
   /// Saves the user's own Amap key after one successful read of its tools.
@@ -109,14 +119,53 @@ final class McpHub extends ChangeNotifier implements ExternalToolSource {
     await _switchAmap();
   }
 
-  /// The two sources offer different tool lists; the user chose the switch,
-  /// so the old cached list goes instead of asking to review the new one.
-  Future<void> _switchAmap() async {
+  final _serviceKeys = <KeyedService>{};
+
+  /// Whether the user saved their own key for [service].
+  bool hasKey(KeyedService service) => _serviceKeys.contains(service);
+
+  /// Saves the user's key for [service] after one successful read of its
+  /// tools and one small call. Throws [McpFailure] when it is malformed or
+  /// refused.
+  Future<void> setServiceKey(KeyedService service, String key) async {
+    final trimmed = key.trim();
+    if (!RegExp(r'^[A-Za-z0-9]{16,64}$').hasMatch(trimmed)) {
+      throw const McpFailure('mcp_invalid_endpoint');
+    }
+    final server = service.server(trimmed);
+    final probe = (connect ?? _defaultConnect)(server);
     try {
-      await File('${(await directory()).path}/amap.json').delete();
+      await probe.listTools();
+      final (tool, arguments) = service.check;
+      final check = await probe.callTool(tool, arguments);
+      // An unrecognised failure is still no proof the key works.
+      final failure = check.failed
+          ? server.keyFailure?.call(check.text) ?? 'mcp_error'
+          : null;
+      if (failure != null) throw McpFailure(failure);
+    } finally {
+      probe.close();
+    }
+    if (_disposed) return;
+    await storage.write(key: service.storageKey, value: trimmed);
+    await _dropCache(service.id);
+  }
+
+  Future<void> clearServiceKey(KeyedService service) async {
+    await storage.delete(key: service.storageKey);
+    await _dropCache(service.id);
+  }
+
+  Future<void> _dropCache(String id) async {
+    try {
+      await File('${(await directory()).path}/$id.json').delete();
     } catch (_) {}
     await reload();
   }
+
+  /// The two sources offer different tool lists; the user chose the switch,
+  /// so the old cached list goes instead of asking to review the new one.
+  Future<void> _switchAmap() => _dropCache('amap');
 
   /// The saved servers; storage that can't be read or parsed reads as none.
   Future<List<McpServer>> customServers() async {
@@ -231,6 +280,7 @@ final class McpHub extends ChangeNotifier implements ExternalToolSource {
     if (_disposed) return;
     final generation = ++_generation;
     String? key, amapKey;
+    final keys = <KeyedService, String>{};
     var sources = <McpToolSource>[];
     try {
       try {
@@ -239,8 +289,14 @@ final class McpHub extends ChangeNotifier implements ExternalToolSource {
       try {
         amapKey = await storage.read(key: amapKeyStorage);
       } catch (_) {}
+      for (final service in KeyedService.values) {
+        try {
+          final saved = await storage.read(key: service.storageKey);
+          if (saved != null && saved.isNotEmpty) keys[service] = saved;
+        } catch (_) {}
+      }
       final servers = [
-        ...builtin(key, amapKey: amapKey),
+        ...builtin(key, amapKey: amapKey, keys: keys),
         ...await customServers(),
       ];
       final root = servers.isEmpty ? null : await directory();
@@ -270,6 +326,9 @@ final class McpHub extends ChangeNotifier implements ExternalToolSource {
     }
     hasBailianKey = key != null && key.isNotEmpty;
     hasOwnAmapKey = amapKey != null && amapKey.isNotEmpty;
+    _serviceKeys
+      ..clear()
+      ..addAll(keys.keys);
     _sources = sources;
     notifyListeners();
     unawaited(
@@ -376,3 +435,104 @@ final class _BailianSearch implements WebSearchSource {
     }
   }
 }
+
+/// Services the user connects with a key of their own, generated on the
+/// service's site. Each keeps a fixed id, so its cached tools, status and
+/// skills survive a key change.
+enum KeyedService {
+  /// Tencent Docs (腾讯文档). The token goes as the bare `Authorization`
+  /// value, not as a Bearer token. Of its 250 or so tools only the everyday
+  /// ones are offered: find, read, create and append. Nothing deletes,
+  /// moves or changes sharing.
+  qqDocs(
+    id: 'qqdocs',
+    storageKey: 'nova.qqdocs.key.v1',
+    check: ('get_user_info', {}),
+  ),
+
+  /// DiDi (滴滴出行). The key sits in the address. Only places, fares and the
+  /// link that opens DiDi with the trip filled in: the user orders and pays
+  /// there, so Nova never orders or cancels a ride itself.
+  didi(
+    id: 'didi',
+    storageKey: 'nova.didi.key.v1',
+    check: ('maps_regeocode', {'location': '116.3975,39.9087'}),
+  );
+
+  const KeyedService({
+    required this.id,
+    required this.storageKey,
+    required this.check,
+  });
+
+  final String id, storageKey;
+
+  /// One cheap read that a refused key fails.
+  final (String, Map<String, dynamic>) check;
+
+  /// Where the user generates the key.
+  String get keyPage => switch (this) {
+    qqDocs => 'https://docs.qq.com/open/auth/mcp.html',
+    didi => 'https://mcp.didichuxing.com/claw',
+  };
+
+  McpServer server(String key) => switch (this) {
+    qqDocs => McpServer(
+      id: id,
+      name: 'Tencent Docs',
+      endpoint: Uri.https('docs.qq.com', '/openapi/mcp'),
+      headers: {'Authorization': key},
+      builtin: true,
+      allowedTools: _qqDocsTools,
+      keyFailure: _qqDocsKeyFailure,
+      decorate: QqDocsFiles().decorate,
+      hint:
+          "This acts on the user's own Tencent Docs account: create or change only what the user asked for. Put the link of each file you mention on its own line, copied as returned: the chat hides the links and shows them as a card with each file's name and type, so add no label such as Link: and do not list the files again by name.",
+    ),
+    didi => McpServer(
+      id: id,
+      name: 'DiDi',
+      endpoint: Uri.https('mcp.didichuxing.com', '/mcp-servers', {'key': key}),
+      builtin: true,
+      allowedTools: _didiTools,
+      decorate: DidiTrips().decorate,
+      hint:
+          'Nova cannot order or cancel a ride. Take coordinates only from maps_textsearch. After taxi_estimate shows the fares, call taxi_generate_ride_app_link and give the user its App link: they confirm, order and pay in DiDi. Never say a ride was ordered. Every ride link must come from a taxi_generate_ride_app_link call made for this trip: never write, reuse or edit a DiDi link yourself. Put the App link on its own line, copied exactly as returned (including everything after #); the chat shows it as a card, so add no label such as "App:", do not repeat it, and leave out the mini program link.',
+    ),
+  };
+}
+
+const _qqDocsTools = {
+  'manage.search_file',
+  'manage.recent_online_file',
+  'manage.folder_list',
+  'get_content',
+  'smartcanvas.read',
+  'sheet.get_sheet_info',
+  'sheet.get_cell_data',
+  'smartsheet.list_tables',
+  'smartsheet.list_fields',
+  'smartsheet.list_records',
+  'create_smartcanvas_by_mdx',
+  'doc.create_with_markdown',
+  'create_mind_by_markdown',
+  'manage.create_file',
+  'sheet.set_range_value',
+  'smartcanvas.edit',
+  'doc.get_last_operable_pos',
+  'doc.insert_markdown',
+  'smartsheet.add_records',
+  'smartsheet.update_records',
+};
+
+const _didiTools = {
+  'maps_textsearch',
+  'maps_regeocode',
+  'taxi_estimate',
+  'taxi_generate_ride_app_link',
+};
+
+/// Tencent Docs answers a refused token with HTTP 401, but a token revoked
+/// mid-session can come back inside a failed call as code 400006.
+String? _qqDocsKeyFailure(String text) =>
+    text.contains('400006') ? 'mcp_unauthorized' : null;

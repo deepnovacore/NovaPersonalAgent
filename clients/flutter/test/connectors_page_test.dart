@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter/cupertino.dart' show CupertinoTextField;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -917,6 +918,74 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(seconds: 1));
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Tencent Docs and DiDi connect with a pasted key; a refused '
+      'one keeps the field', (tester) async {
+    FlutterSecureStorage.setMockInitialValues({});
+    final hub = await _bailianHub(tester, failure: null);
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async =>
+          call.method == 'Clipboard.getData' ? {'text': '  short  '} : null,
+    );
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        null,
+      ),
+    );
+    await tester.pumpWidget(_app(hub: hub));
+    await tester.pumpAndSettle();
+    expect(find.text('腾讯文档'), findsOneWidget);
+    expect(find.text('滴滴出行'), findsOneWidget);
+
+    await tester.tap(_end('connect', 'didi'));
+    await tester.pumpAndSettle();
+    expect(find.text('滴滴出行 Key'), findsOneWidget);
+    expect(find.byKey(const ValueKey('didi-key-page')), findsOneWidget);
+    // Paste reads the clipboard only when pressed, trimmed.
+    await tester.tap(find.byKey(const ValueKey('didi-key-paste')));
+    await tester.pumpAndSettle();
+    final field = find.byKey(const ValueKey('didi-key'));
+    expect(tester.widget<CupertinoTextField>(field).controller!.text, 'short');
+    await tester.tap(find.byKey(const ValueKey('didi-key-save')));
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 50)),
+    );
+    await tester.pumpAndSettle();
+    expect(find.textContaining('这个 Key 不能用'), findsOneWidget);
+    expect(tester.widget<CupertinoTextField>(field).controller!.text, 'short');
+    expect(hub.hasKey(KeyedService.didi), isFalse);
+  });
+
+  testWidgets('a refused Tencent Docs token turns its row into Reconnect', (
+    tester,
+  ) async {
+    FlutterSecureStorage.setMockInitialValues({
+      KeyedService.qqDocs.storageKey: '0123456789abcdef0123456789abcdef',
+    });
+    final dir = await tester.runAsync(
+      () => Directory.systemTemp.createTemp('connectors'),
+    );
+    addTearDown(() => dir!.delete(recursive: true));
+    final hub = McpHub(
+      directory: () async => dir!,
+      bailianKey: () async => null,
+      connect: (_) => throw const McpFailure('mcp_unauthorized'),
+    );
+    addTearDown(hub.dispose);
+    await tester.runAsync(hub.reload);
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 50)),
+    );
+    await tester.pumpWidget(_app(hub: hub));
+    await tester.pumpAndSettle();
+    expect(hub.hasKey(KeyedService.qqDocs), isTrue);
+    expect(find.byKey(const ValueKey('connector.fix.qqdocs')), findsOneWidget);
+    await tester.tap(find.text('腾讯文档'));
+    await tester.pumpAndSettle();
+    expect(find.text('腾讯文档 Token'), findsOneWidget);
   });
 }
 

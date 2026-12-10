@@ -716,6 +716,21 @@ class AppIconTile extends StatelessWidget {
         child: Image.asset(asset, filterQuality: FilterQuality.medium),
       );
 
+  /// A service's own full-bleed app icon (Tencent Docs, DiDi), shown 1:1 and
+  /// clipped to the continuous corner like Apple's.
+  factory AppIconTile.appIcon(String asset, {Key? key, double size = 30}) =>
+      AppIconTile(
+        key: key,
+        color: const Color(0x00000000),
+        size: size,
+        glyph: 1,
+        child: Image.asset(
+          asset,
+          fit: BoxFit.cover,
+          filterQuality: FilterQuality.high,
+        ),
+      );
+
   /// Any other row: a white symbol on [color].
   factory AppIconTile.symbol(
     IconData icon, {

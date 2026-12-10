@@ -1,7 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:nova_mobile/mcp/didi_trips.dart';
+import 'package:nova_mobile/ui/app_link_card.dart';
 import 'package:nova_mobile/ui/assistant_text.dart';
 import 'package:nova_mobile/ui/reply_bubble.dart';
 
@@ -224,31 +227,91 @@ void main() {
     expect(opened.last, '/workspace/index.html');
   });
 
-  testWidgets('Amap links become one navigation button each', (tester) async {
+  testWidgets('Amap links become one card each, and leave the words', (
+    tester,
+  ) async {
     const reply =
         '到那里开车约 25 分钟。\n'
         '[导航](https://uri.amap.com/navigation?to=120.21,30.25,%E5%A4%96%E5%A9%86%E5%AE%B6&mode=car&callnative=1)\n'
         'https://uri.amap.com/navigation?to=120.21,30.25,%E5%A4%96%E5%A9%86%E5%AE%B6&mode=car&callnative=1\n'
         '也可以看 https://uri.amap.com/marker?position=120.21,30.25&name=x。 别的链接 https://example.com/navigation?to=1';
-    expect(const AssistantText(reply).mapLinks.map((e) => e.path), [
-      '/navigation',
-      '/marker',
-    ]);
-    expect(
-      const AssistantText(reply).mapLinks.first.queryParameters['to'],
-      '120.21,30.25,外婆家',
-    );
+    final links = const AssistantText(reply).links;
+    expect(links.map((e) => e.uri.path), ['/navigation', '/marker']);
+    expect(links.first.to, '外婆家');
+    expect(links.first.car, 'car');
     await tester.pumpWidget(
       const MaterialApp(home: Scaffold(body: AssistantText(reply))),
     );
     expect(find.text('Navigate with Amap'), findsOneWidget);
+    expect(find.text('To 外婆家 · driving'), findsOneWidget);
     expect(find.text('Open in Amap'), findsOneWidget);
-    expect(const AssistantText('没有地图链接').mapLinks, isEmpty);
+    expect(find.textContaining('uri.amap.com'), findsNothing);
+    expect(find.textContaining('example.com'), findsOneWidget);
+    expect(const AssistantText('没有地图链接').links, isEmpty);
     final native = const AssistantText(
       '点这里：amapuri://navi?sourceApplication=amap_mcp&lon=120.15&lat=30.24&dev=1&style=2。',
-    ).mapLinks.single;
-    expect(native.scheme, 'amapuri');
-    expect(native.queryParameters['style'], '2');
+    ).links.single;
+    expect(native.uri.scheme, 'amapuri');
+    expect(native.uri.queryParameters['style'], '2');
+  });
+
+  testWidgets('a DiDi ride link becomes a card with its route; the mini '
+      'program link and the labels go', (tester) async {
+    const reply =
+        '快车约 29 元，在滴滴里确认下单就行。\n\n'
+        '**DiDi App:**\n'
+        'https://v.didi.cn/XvYQEWe?dlat=39.98399&dlng=116.31647#from=%E8%A5%BF%E4%BA%8C%E6%97%97%E5%9C%B0%E9%93%81%E7%AB%99&to=%E4%B8%AD%E5%85%B3%E6%9D%91%E5%9C%B0%E9%93%81%E7%AB%99&car=%E5%BF%AB%E8%BD%A6\n\n'
+        '【小程序】\n'
+        'https://v.didi.cn/p/Oqv8e3r?fromlat=40.05&source=dache_mcp\n\n'
+        '**Mini Program (小程序):** https://v.didi.cn/p/Oqv8e3r?fromlat=40.05';
+    final link = const AssistantText(reply).links.single;
+    expect(link.kind, AppLinkKind.didi);
+    expect(link.uri.hasFragment, isFalse);
+    expect(link.uri.queryParameters['dlat'], '39.98399');
+    expect((link.from, link.to, link.car), ('西二旗地铁站', '中关村地铁站', '快车'));
+    expect(withoutAppLinks(reply), '快车约 29 元，在滴滴里确认下单就行。');
+    await tester.pumpWidget(
+      const MaterialApp(
+        locale: Locale('zh'),
+        localizationsDelegates: GlobalMaterialLocalizations.delegates,
+        supportedLocales: [Locale('zh'), Locale('en')],
+        home: Scaffold(body: AssistantText(reply)),
+      ),
+    );
+    expect(find.text('在滴滴里叫车'), findsOneWidget);
+    expect(find.textContaining('Mini Program'), findsNothing);
+    expect(find.text('快车'), findsOneWidget);
+    expect(find.text('西二旗地铁站'), findsOneWidget);
+    expect(find.text('中关村地铁站'), findsOneWidget);
+    expect(find.text('打开'), findsOneWidget);
+    expect(find.textContaining('v.didi.cn'), findsNothing);
+
+    // Without Nova's notes the card still says what the link holds.
+    final bare = appLinks('https://v.didi.cn/XvYQEWe?dlat=1').single;
+    expect((bare.from, bare.to, bare.car), (null, null, null));
+
+    // Without notes, the places seen earlier in this run name the trip.
+    DidiTrips().decorate('taxi_estimate', {
+      'from_lat': '39.996675',
+      'from_lng': '116.481078',
+      'from_name': '望京SOHO',
+      'to_lat': '39.934926',
+      'to_lng': '116.451756',
+      'to_name': '三里屯',
+    }, '1. 快车 (product_category: 1)');
+    final seen = appLinks(
+      'https://v.didi.cn/XvYQEWe?dlat=39.934926&dlng=116.451756&estimate_params=%7B%22multi_require_product%22%3A%22%5B%7B%5C%22product_category%5C%22%3A%5C%221%5C%22%7D%5D%22%7D&slat=39.996675&slng=116.481078',
+    ).single;
+    expect((seen.from, seen.to, seen.car), ('望京SOHO', '三里屯', '快车'));
+
+    // The chat draws the cards under its bubble instead.
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(body: AssistantText(reply, showAppLinks: false)),
+      ),
+    );
+    expect(find.byType(AppLinkCard), findsNothing);
+    expect(find.textContaining('v.didi.cn'), findsNothing);
   });
 
   testWidgets('nested lists and code wrap: no sideways scroll in a reply', (

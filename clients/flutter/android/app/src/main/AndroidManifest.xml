@@ -186,6 +186,11 @@
         <intent><action android:name="android.content.pm.action.REQUEST_PERMISSIONS" /></intent>
         <intent><action android:name="android.intent.action.REVIEW_PERMISSIONS" /></intent>
         <intent><action android:name="android.intent.action.CHOOSER" /></intent>
+        <!-- DiDi's ride links redirect into its app: check it is there first. -->
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="onetravel" />
+        </intent>
         <intent>
             <action android:name="android.intent.action.OPEN_DOCUMENT" />
             <category android:name="android.intent.category.OPENABLE" />

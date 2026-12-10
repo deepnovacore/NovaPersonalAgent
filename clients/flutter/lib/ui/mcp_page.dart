@@ -2,6 +2,7 @@ import 'dart:async';
 import '../persona/persona.dart' show named;
 
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../mcp/mcp_client.dart';
@@ -198,8 +199,144 @@ class McpServerRows {
     if (!context.mounted || _disposed) return;
     await showCupertinoDialog<void>(
       context: context,
-      builder: (_) => _AmapKeyDialog(language: language, submit: _saveAmapKey),
+      builder: (_) => _KeyDialog(
+        id: 'amap',
+        language: language,
+        title: t('高德 Web 服务 Key', 'Amap Web Service key'),
+        submit: _saveAmapKey,
+      ),
     );
+  }
+
+  String _serviceName(KeyedService service) => switch (service) {
+    KeyedService.qqDocs => t('腾讯文档', 'Tencent Docs'),
+    KeyedService.didi => t('滴滴出行', 'DiDi'),
+  };
+
+  /// Tencent Docs and DiDi: each runs on a key from the user's own account.
+  /// Connect opens the key form; a working row offers a new key or
+  /// disconnecting; a refused key is the one amber fix.
+  Widget keyedRow(BuildContext context, KeyedService service) {
+    final source = _builtin(service.id);
+    void retry() => unawaited(hub.reload());
+    Future<void> enter() => enterServiceKey(context, service);
+    Future<void> manage() => manageServiceKey(context, service);
+    final (end, onTap) = !hub.hasKey(service)
+        ? (ConnectorConnect(enter), enter)
+        : source == null
+        ? (ConnectorState(t('连不上', 'Can’t connect')), retry)
+        : switch (source.status) {
+            McpStatus.ready when source.hasUpdate => (
+              ConnectorState(t('工具有变化', 'Tools changed')),
+              () => unawaited(review(context, source)),
+            ),
+            McpStatus.ready => (ConnectorState(t('已连接', 'Connected')), manage),
+            McpStatus.unauthorized => (
+              ConnectorFix(t('重新连接', 'Reconnect'), enter),
+              enter,
+            ),
+            McpStatus.rateLimited => (
+              ConnectorState(t('额度用完了', 'Out of quota')),
+              manage,
+            ),
+            McpStatus.notEnabled || McpStatus.unreachable => (
+              ConnectorState(t('连不上', 'Can’t connect')),
+              retry,
+            ),
+            McpStatus.unknown => (
+              ConnectorState(t('正在连接…', 'Connecting…')),
+              null,
+            ),
+          };
+    return ConnectorRow(
+      id: service.id,
+      icon: AppIconTile.appIcon('assets/connectors/${service.id}.png'),
+      title: _serviceName(service),
+      language: language,
+      end: end,
+      onTap: onTap == null ? null : () => onTap(),
+    );
+  }
+
+  Future<void> manageServiceKey(
+    BuildContext context,
+    KeyedService service,
+  ) async {
+    final choice = await showNovaActions(
+      context,
+      language: language,
+      title: t(
+        '${_serviceName(service)}已连接，用的是你自己账号的 Key。',
+        '${_serviceName(service)} is connected with a key from your own account.',
+      ),
+      actions: [
+        (
+          value: 'key',
+          label: t('换一个 Key', 'Use another key'),
+          destructive: false,
+        ),
+        (value: 'off', label: t('断开', 'Disconnect'), destructive: true),
+      ],
+    );
+    if (!context.mounted || _disposed) return;
+    if (choice == 'key') await enterServiceKey(context, service);
+    if (choice == 'off') await hub.clearServiceKey(service);
+  }
+
+  /// The key form: saved only once the service answers with it.
+  Future<void> enterServiceKey(
+    BuildContext context,
+    KeyedService service,
+  ) async {
+    if (!context.mounted || _disposed) return;
+    await showCupertinoDialog<void>(
+      context: context,
+      builder: (_) => _KeyDialog(
+        id: service.id,
+        language: language,
+        title: switch (service) {
+          KeyedService.qqDocs => t('腾讯文档 Token', 'Tencent Docs token'),
+          KeyedService.didi => t('滴滴出行 Key', 'DiDi key'),
+        },
+        blurb: switch (service) {
+          KeyedService.qqDocs => t(
+            '在腾讯文档登录后复制 Token，回到这里粘贴。只存在这台手机里。',
+            'Sign in to Tencent Docs, copy the token and paste it here. It stays on this phone.',
+          ),
+          KeyedService.didi => t(
+            'Nova 只帮你查价，并打开滴滴把起终点填好；下单和付款在滴滴里由你确认。只存在这台手机里。',
+            'Nova only checks fares and opens DiDi with the trip filled in; you order and pay in DiDi. It stays on this phone.',
+          ),
+        },
+        link: (
+          label: switch (service) {
+            KeyedService.qqDocs => t('去腾讯文档获取 ›', 'Get it from Tencent Docs ›'),
+            KeyedService.didi => t('去滴滴获取 Key ›', 'Get a key from DiDi ›'),
+          },
+          url: service.keyPage,
+        ),
+        submit: (key) => _saveServiceKey(service, key),
+      ),
+    );
+  }
+
+  Future<String?> _saveServiceKey(KeyedService service, String key) async {
+    try {
+      await hub.setServiceKey(service, key);
+      return null;
+    } on McpFailure catch (failure) {
+      final name = _serviceName(service);
+      return switch (failure.code) {
+        'mcp_invalid_endpoint' || 'mcp_unauthorized' => t(
+          '这个 Key 不能用，请重新复制一次。',
+          'That key doesn’t work. Copy it again.',
+        ),
+        'mcp_rate_limited' => t('这个 Key 的额度用完了。', 'That key is out of quota.'),
+        _ => t('连不上$name，请稍后再试。', 'Couldn’t reach $name. Try again later.'),
+      };
+    } catch (_) {
+      return t('没能保存，请重试。', 'Couldn’t save. Try again.');
+    }
   }
 
   /// Null once saved; otherwise what to tell the user.
@@ -469,18 +606,28 @@ class _AddServerDialogState extends State<_AddServerDialog> {
   }
 }
 
-/// One field: the user's own Amap Web Service key. It tries the key itself,
-/// so a refusal keeps the field as typed.
-class _AmapKeyDialog extends StatefulWidget {
-  const _AmapKeyDialog({required this.language, required this.submit});
-  final String language;
+/// One field: a key from the user's own account. It tries the key itself,
+/// so a refusal keeps the field as typed. [link] opens where the key is made;
+/// Paste reads the clipboard only when pressed, so iOS asks nothing first.
+class _KeyDialog extends StatefulWidget {
+  const _KeyDialog({
+    required this.id,
+    required this.language,
+    required this.title,
+    required this.submit,
+    this.blurb,
+    this.link,
+  });
+  final String id, language, title;
+  final String? blurb;
+  final ({String label, String url})? link;
   final Future<String?> Function(String key) submit;
 
   @override
-  State<_AmapKeyDialog> createState() => _AmapKeyDialogState();
+  State<_KeyDialog> createState() => _KeyDialogState();
 }
 
-class _AmapKeyDialogState extends State<_AmapKeyDialog> {
+class _KeyDialogState extends State<_KeyDialog> {
   final _key = TextEditingController();
   String? _problem;
   bool _busy = false;
@@ -491,6 +638,12 @@ class _AmapKeyDialogState extends State<_AmapKeyDialog> {
   void dispose() {
     _key.dispose();
     super.dispose();
+  }
+
+  Future<void> _paste() async {
+    final text = (await Clipboard.getData(Clipboard.kTextPlain))?.text;
+    if (!mounted || text == null) return;
+    _key.text = text.trim();
   }
 
   Future<void> _save() async {
@@ -513,8 +666,9 @@ class _AmapKeyDialogState extends State<_AmapKeyDialog> {
   @override
   Widget build(BuildContext context) {
     final shown = _problem;
+    final link = widget.link;
     return CupertinoAlertDialog(
-      title: Text(t('高德 Web 服务 Key', 'Amap Web Service key')),
+      title: Text(widget.title),
       content: Column(
         children: [
           if (shown != null) ...[
@@ -523,20 +677,50 @@ class _AmapKeyDialogState extends State<_AmapKeyDialog> {
           ],
           const SizedBox(height: 6),
           Text(
-            t(
-              '只存在这台手机的安全存储里，不同步。保存前先连一次确认可用。',
-              'Kept in this phone’s secure storage only, never synced. It is tried once before saving.',
-            ),
+            widget.blurb ??
+                t(
+                  '只存在这台手机的安全存储里，不同步。保存前先连一次确认可用。',
+                  'Kept in this phone’s secure storage only, never synced. It is tried once before saving.',
+                ),
             style: TextStyle(color: Nova.secondary, fontSize: 13),
           ),
-          const SizedBox(height: 12),
+          if (link != null)
+            CupertinoButton(
+              key: ValueKey('${widget.id}-key-page'),
+              padding: const EdgeInsets.symmetric(vertical: 6),
+              minimumSize: Size.zero,
+              onPressed: () => unawaited(
+                launchUrl(
+                  Uri.parse(link.url),
+                  mode: LaunchMode.externalApplication,
+                ),
+              ),
+              child: Text(
+                link.label,
+                style: const TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          const SizedBox(height: 8),
           CupertinoTextField(
-            key: const ValueKey('amap-key'),
+            key: ValueKey('${widget.id}-key'),
             controller: _key,
             enabled: !_busy,
             placeholder: t('粘贴 Key', 'Paste the key'),
             autocorrect: false,
             obscureText: true,
+            suffix: CupertinoButton(
+              key: ValueKey('${widget.id}-key-paste'),
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              minimumSize: Size.zero,
+              onPressed: _busy ? null : () => unawaited(_paste()),
+              child: Text(
+                t('粘贴', 'Paste'),
+                style: const TextStyle(fontSize: 13),
+              ),
+            ),
           ),
         ],
       ),
@@ -546,7 +730,7 @@ class _AmapKeyDialogState extends State<_AmapKeyDialog> {
           child: Text(t('取消', 'Cancel')),
         ),
         CupertinoDialogAction(
-          key: const ValueKey('amap-key-save'),
+          key: ValueKey('${widget.id}-key-save'),
           isDefaultAction: true,
           onPressed: _busy ? null : () => unawaited(_save()),
           child: _busy

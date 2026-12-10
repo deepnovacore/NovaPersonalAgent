@@ -568,6 +568,8 @@ class _ConnectorsPageState extends State<ConnectorsPage>
                   if (mcp != null) ...[
                     mcp.searchRow(context),
                     mcp.amapRow(context, onAddKey: widget.onAddBailianKey),
+                    for (final service in KeyedService.values)
+                      mcp.keyedRow(context, service),
                   ],
                   _feishu(),
                   for (final account in widget.accounts) _account(account),

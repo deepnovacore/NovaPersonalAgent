@@ -5,6 +5,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nova_mobile/agent_core/tool_registry.dart';
 import 'package:nova_mobile/agent_core/web_search.dart';
+import 'package:nova_mobile/mcp/didi_trips.dart';
 import 'package:nova_mobile/mcp/mcp_client.dart';
 import 'package:nova_mobile/mcp/mcp_hub.dart';
 import 'package:nova_mobile/mcp/mcp_tool_source.dart';
@@ -804,4 +805,208 @@ void main() {
       await hub.reload();
     },
   );
+
+  test('an allowlist keeps only the named tools, dotted names included, '
+      'and never two that meet on the wire', () async {
+    fake.tools = [
+      for (final name in [
+        'manage.search_file',
+        'manage_search_file',
+        'manage.delete_file',
+        'get_content',
+      ])
+        {
+          'name': name,
+          'description': 'd',
+          'inputSchema': {'type': 'object', 'properties': {}},
+        },
+    ];
+    final source = McpToolSource(
+      McpServer(
+        id: 'qqdocs',
+        name: 'Tencent Docs',
+        endpoint: fake.endpoint,
+        allowedTools: const {
+          'manage.search_file',
+          'manage_search_file',
+          'get_content',
+        },
+        hint: 'Only what the user asked.',
+      ),
+      File('${temp.path}/qqdocs.json'),
+    );
+    addTearDown(source.close);
+    await source.refresh();
+    // Sorted, so `manage.search_file` claims the wire name first.
+    expect(source.toolNames, ['get_content', 'manage.search_file']);
+    final definitions = source.definitions;
+    expect(definitions.map((d) => d.wireName), [
+      'mcp_qqdocs_get_content',
+      'mcp_qqdocs_manage_search_file',
+    ]);
+    expect(
+      definitions.first.description,
+      contains('Only what the user asked.'),
+    );
+    fake.callText = 'found';
+    final result = await source.execute('mcp.qqdocs.manage.search_file', {});
+    expect(result['text'], 'found');
+    expect(
+      (fake.requests.last.body['params'] as Map)['name'],
+      'manage.search_file',
+    );
+    expect(
+      (await source.execute('mcp.qqdocs.manage.delete_file', {}))['reason'],
+      'mcp_tool_unavailable',
+    );
+  });
+
+  test('Tencent Docs sends its token bare; DiDi carries its key in the '
+      'address and offers no ordering', () {
+    final docs = KeyedService.qqDocs.server('tok123');
+    expect(docs.id, 'qqdocs');
+    expect('${docs.endpoint}', 'https://docs.qq.com/openapi/mcp');
+    expect(docs.headers, {'Authorization': 'tok123'});
+    expect(
+      docs.allowedTools!.length,
+      lessThanOrEqualTo(McpToolSource.toolLimit),
+    );
+    expect(docs.allowedTools, isNot(contains('manage.delete_file')));
+
+    final didi = KeyedService.didi.server('key456');
+    expect(didi.id, 'didi');
+    expect(
+      '${didi.endpoint}',
+      'https://mcp.didichuxing.com/mcp-servers?key=key456',
+    );
+    expect(didi.headers, isEmpty);
+    expect(didi.allowedTools, isNot(contains('taxi_create_order')));
+    expect(didi.allowedTools, isNot(contains('taxi_cancel_order')));
+
+    expect(
+      McpHub.builtin(
+        null,
+        keys: {KeyedService.qqDocs: 'a', KeyedService.didi: ''},
+      ).map((s) => s.id),
+      ['qqdocs'],
+    );
+    for (final service in KeyedService.values) {
+      expect(McpServer.idPattern.hasMatch(service.id), isTrue);
+    }
+  });
+
+  test('a JSON-RPC error that names auth or quota is read as such', () {
+    expect(
+      rpcErrorFailure({'code': -32002, 'message': 'auth failed'}),
+      'mcp_unauthorized',
+    );
+    expect(
+      rpcErrorFailure({'code': -32001, 'message': 'Rate limit exceeded'}),
+      'mcp_rate_limited',
+    );
+    expect(rpcErrorFailure({'code': -32601, 'message': 'x'}), 'mcp_error');
+    expect(rpcErrorFailure('odd'), 'mcp_error');
+  });
+
+  test('a service key is saved only after its check call, and the server '
+      'comes and goes with it', () async {
+    FlutterSecureStorage.setMockInitialValues({});
+    final probed = <McpServer>[];
+    final hub = McpHub(
+      directory: () async => temp,
+      bailianKey: () async => null,
+      connect: (server) {
+        probed.add(server);
+        return McpClient(fake.endpoint, headers: server.headers);
+      },
+    );
+    addTearDown(hub.dispose);
+    await hub.reload();
+    expect(hub.hasKey(KeyedService.qqDocs), isFalse);
+
+    await expectLater(
+      hub.setServiceKey(KeyedService.qqDocs, 'short'),
+      throwsA(isA<McpFailure>()),
+    );
+    const token = '0123456789abcdef0123456789abcdef';
+    fake.callFails = true;
+    fake.callText = '{"code":400006,"msg":"auth"}';
+    await expectLater(
+      hub.setServiceKey(KeyedService.qqDocs, token),
+      throwsA(
+        isA<McpFailure>().having((f) => f.code, 'code', 'mcp_unauthorized'),
+      ),
+    );
+    fake.callText = 'something new';
+    await expectLater(
+      hub.setServiceKey(KeyedService.qqDocs, token),
+      throwsA(isA<McpFailure>().having((f) => f.code, 'code', 'mcp_error')),
+    );
+    expect(hub.hasKey(KeyedService.qqDocs), isFalse);
+
+    fake.callFails = false;
+    fake.callText = '{"nick":"n"}';
+    await hub.setServiceKey(KeyedService.qqDocs, ' $token ');
+    expect((fake.requests.last.body['params'] as Map)['name'], 'get_user_info');
+    expect(probed.last.headers, {'Authorization': token});
+    expect(hub.hasKey(KeyedService.qqDocs), isTrue);
+    expect(hub.sources.map((s) => s.server.id), ['qqdocs']);
+
+    await hub.clearServiceKey(KeyedService.qqDocs);
+    expect(hub.hasKey(KeyedService.qqDocs), isFalse);
+    expect(hub.sources, isEmpty);
+  });
+
+  test('DiDi ride links gain the place names and car seen before', () {
+    final trips = DidiTrips();
+    trips.decorate(
+      'maps_textsearch',
+      {},
+      '[{"display_name":"西二旗-地铁站","location":{"lng":116.306205,"lat":40.053061}}]',
+    );
+    trips.decorate(
+      'taxi_estimate',
+      {
+        'from_lat': '40.053061',
+        'from_lng': '116.306205',
+        'from_name': '西二旗地铁站',
+        'to_lat': '39.98399',
+        'to_lng': '116.31647',
+        'to_name': '中关村地铁站',
+      },
+      '可用车型：\n1. 惊喜特价 (product_category: 191)\n3. 快车 (product_category: 1)\n',
+    );
+    final text = trips.decorate(
+      'taxi_generate_ride_app_link',
+      {
+        'from_lat': '40.053061',
+        'from_lng': '116.306205',
+        'to_lat': '39.98399',
+        'to_lng': '116.31647',
+        'product_category': '1',
+      },
+      '【App】\nhttps://v.didi.cn/XvYQEWe?dlat=39.98399&slat=40.053061\n\n【小程序】\nhttps://v.didi.cn/p/Oqv8e3r?x=1',
+    );
+    final app = Uri.parse(text.split('\n')[1]);
+    expect(Uri.splitQueryString(app.fragment), {
+      'from': '西二旗地铁站',
+      'to': '中关村地铁站',
+      'car': '快车',
+    });
+    expect(app.queryParameters['slat'], '40.053061');
+    expect(text, contains('https://v.didi.cn/p/Oqv8e3r?x=1'));
+    expect(text, isNot(contains('p/Oqv8e3r?x=1#')));
+
+    // A card can name a trip whose link lost its notes: what was seen in
+    // this run is looked up by coordinate and product code.
+    expect(DidiTrips.nameAt('39.98399', '116.31647'), '中关村地铁站');
+    expect(DidiTrips.carFor('1'), '快车');
+
+    // Nothing known: the answer is left as it came.
+    const plain = 'https://v.didi.cn/abc?dlat=1';
+    expect(
+      DidiTrips().decorate('taxi_generate_ride_app_link', {}, plain),
+      plain,
+    );
+  });
 }

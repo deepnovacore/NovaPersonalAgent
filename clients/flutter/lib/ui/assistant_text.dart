@@ -2,9 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'app_link_card.dart';
+import 'doc_link_card.dart';
 import 'theme.dart';
 import 'tight_bubble.dart';
-import 'nova_notice.dart';
 
 /// The Swift client strips heading markers and renders each line separately;
 /// reply cards measure each line's width the same way (see [tightReply]).
@@ -14,11 +15,16 @@ class AssistantText extends StatelessWidget {
     super.key,
     this.onArtifactLink,
     this.showFileLinks = true,
+    this.showAppLinks = true,
   });
   final String text;
 
   /// Off in the chat, which shows [fileLinks] as cards under the bubble.
   final bool showFileLinks;
+
+  /// Off in the chat, which shows [links] as cards under the bubble, where
+  /// a folded long reply cannot hide them.
+  final bool showAppLinks;
 
   /// Opens a workspace URL/path or a legacy artifact ID inside Nova.
   final Future<void> Function(String pathOrId)? onArtifactLink;
@@ -64,20 +70,9 @@ class AssistantText extends StatelessWidget {
     }
   }
 
-  /// Amap links in the reply, each offered as one tap into the Amap app: its
-  /// web links (which fall back to a web page without the app) and the
-  /// `amapuri://` links Amap's own navigation tool returns.
-  List<Uri> get mapLinks {
-    final links = <String, Uri>{};
-    for (final match in RegExp(
-      // Only Amap's map actions: never its web view or mini programs.
-      r'''(https://uri\.amap\.com/(navigation|marker)|amapuri://(route/plan|route|navi|poi/detail|viewMap)/?)\?[^\s`<>"\[\]，。；！？、（）)]+''',
-    ).allMatches(text)) {
-      final uri = Uri.tryParse(match[0]!);
-      if (uri != null) links.putIfAbsent(match[0]!, () => uri);
-    }
-    return links.values.take(3).toList();
-  }
+  /// Links in the reply that open another app (Amap, DiDi), each shown as
+  /// a card under the words instead of as a raw address.
+  List<AppLink> get links => appLinks(text);
 
   @override
   Widget build(BuildContext context) {
@@ -85,7 +80,7 @@ class AssistantText extends StatelessWidget {
     // never Material's default body size or its extra letter spacing.
     final words = DefaultTextStyle.of(context).style.copyWith(letterSpacing: 0);
     // Set by a reply card that measured its paragraphs (see ReplyBubble).
-    final blocks = replyBlocks(text);
+    final blocks = replyBlocks(withoutAppLinks(text));
     var widths = ReplyParagraphWidths.of(context);
     // Widths are measured one per plain line; when the card counted the
     // reply differently (a fence it did not know), none of them line up.
@@ -187,23 +182,18 @@ class AssistantText extends StatelessWidget {
               child: sized(markdown(block.text, heading: block.heading)),
             ),
         ],
-        for (final uri in mapLinks)
-          Padding(
-            padding: const EdgeInsets.only(top: 8),
-            child: FilledButton.tonalIcon(
-              onPressed: () => _openMap(context, uri),
-              icon: const Icon(LucideIcons.navigation, size: 18),
-              label: Text(
-                uri.path == '/navigation' || uri.host == 'navi'
-                    ? (Localizations.localeOf(context).languageCode == 'zh'
-                          ? '用高德导航'
-                          : 'Navigate with Amap')
-                    : (Localizations.localeOf(context).languageCode == 'zh'
-                          ? '在高德地图中查看'
-                          : 'Open in Amap'),
-              ),
+        if (showAppLinks) ...[
+          for (final link in links)
+            Padding(
+              padding: const EdgeInsets.only(top: 10),
+              child: AppLinkCard(link),
             ),
-          ),
+          if (docLinks(text) case final docs when docs.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 10),
+              child: DocLinksCard(docs),
+            ),
+        ],
         if (showFileLinks && onArtifactLink != null)
           for (final uri in fileLinks)
             TextButton.icon(
@@ -219,23 +209,6 @@ class AssistantText extends StatelessWidget {
       ],
     );
   }
-}
-
-/// Opens a map link; says so when nothing on the phone could open it.
-Future<void> _openMap(BuildContext context, Uri uri) async {
-  var opened = false;
-  try {
-    opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
-  } catch (_) {}
-  if (opened || !context.mounted) return;
-  final zh = Localizations.localeOf(context).languageCode == 'zh';
-  NovaFloatingNotice.show(
-    context,
-    title: zh
-        ? '没能打开高德地图。装好高德后再点一次。'
-        : 'Couldn’t open Amap. Install it and tap again.',
-    tone: NovaNoticeTone.error,
-  );
 }
 
 /// One piece of a reply as [AssistantText] renders it. [fenced] pieces (a
