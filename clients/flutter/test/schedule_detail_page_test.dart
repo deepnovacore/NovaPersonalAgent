@@ -84,7 +84,6 @@ void main() {
     _Runner runner,
     String id, {
     ScheduleSpaceView space = ScheduleSpaceView.alone,
-    List<Map<String, dynamic>> opened = const [],
     Map<String, dynamic>? Function(String)? conversationOf,
   }) => MaterialApp(
     home: ScheduleDetailPage(
@@ -95,7 +94,6 @@ void main() {
       changes: runner.repository,
       permissionLabel: (key) => key,
       onEdit: (_) async {},
-      onResult: (run) async => opened.add(run),
       conversationOf: conversationOf,
       onOpenConversation: (_) {},
       now: () => clock,
@@ -140,12 +138,10 @@ void main() {
         own: true,
       ),
     ]);
-    final opened = <Map<String, dynamic>>[];
     await tester.pumpWidget(
       page(
         runner,
         id,
-        opened: opened,
         space: ScheduleSpaceView(self: 'phone', work: work),
       ),
     );
@@ -154,7 +150,81 @@ void main() {
     expect(find.text('The whole'), findsNothing);
     await tester.tap(find.text('The whole answer'));
     await tester.pumpAndSettle();
-    expect(opened.single['run_id'], run['run_id']);
+    // Full screen, under when and how it went.
+    expect(find.byKey(const ValueKey('message.reader')), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('schedule.result')),
+        matching: find.textContaining('The whole answer', findRichText: true),
+      ),
+      findsOneWidget,
+    );
+    expect(find.textContaining(RegExp(r'^今天 .* · 完成$')), findsOneWidget);
+  });
+
+  testWidgets('a run left to the computer says its result has not come yet, '
+      'and opens it once the log has it', (tester) async {
+    final (runner, id, run) = await open(tester);
+    final slot = (run['slot'] as Map)['scheduled_at'] as String;
+    await runner.repository.settleElsewhere(
+      run['run_id'],
+      'skipped',
+      'ran_elsewhere',
+    );
+    final work = WorkModel('phone');
+    await work.apply([
+      (
+        op: {'type': 'schedule.claim', 'schedule': id, 'slot': slot},
+        from: 'mac',
+        own: false,
+      ),
+    ]);
+    final space = ScheduleSpaceView(
+      self: 'phone',
+      members: const {'phone', 'mac'},
+      names: const {'mac': 'MacBook'},
+      work: work,
+    );
+    await tester.pumpWidget(page(runner, id, space: space));
+    await tester.pumpAndSettle();
+    expect(find.text('在 MacBook 上运行，结果还没同步过来'), findsOneWidget);
+    // Nothing to open yet: no dialog with an empty result.
+    await tester.tap(find.text('在 MacBook 上运行，结果还没同步过来'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('message.reader')), findsNothing);
+
+    await work.apply([
+      (
+        op: {
+          'type': 'schedule.result',
+          'schedule': id,
+          'slot': slot,
+          'status': 'done',
+          'result': {'text': 'Quotes from the computer'},
+        },
+        from: 'mac',
+        own: false,
+      ),
+    ]);
+    await tester.pumpWidget(page(runner, id, space: space));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Quotes from the computer'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('message.reader')), findsOneWidget);
+    expect(
+      find.textContaining(RegExp(r'^今天 .* · MacBook · 完成$')),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('delete is one trash key', (tester) async {
+    final (runner, id, _) = await open(tester);
+    await tester.pumpWidget(page(runner, id));
+    await tester.pumpAndSettle();
+    final key = find.byKey(const ValueKey('schedule.delete'));
+    expect(key, findsOneWidget);
+    expect(find.byTooltip('删除定时任务'), findsOneWidget);
+    expect(find.text('删除这个定时任务'), findsNothing);
   });
 
   testWidgets('the setup chat counts only the messages the user sees', (

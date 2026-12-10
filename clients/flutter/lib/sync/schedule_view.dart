@@ -148,11 +148,13 @@ List<ScheduleEntry> scheduleRecent(
     final slot = (run['slot'] as Map?)?['scheduled_at'];
     final at = slot is String ? DateTime.tryParse(slot) : null;
     if (at == null) continue;
-    // Settled elsewhere: the log says who; without it, nobody known.
+    // Settled elsewhere: the log's claim says who; without it, nobody known.
     final elsewhere = run['status'] == 'skipped';
+    final claim = id is String ? space.work?.item(scheduleKey(id, slot)) : null;
+    final claimer = claim?['claimer'];
     bySlot[slot] = (
       at: at,
-      device: elsewhere ? null : space.self,
+      device: elsewhere ? (claimer is String ? claimer : null) : space.self,
       status: run['status'] as String? ?? '',
       run: run,
       executor:

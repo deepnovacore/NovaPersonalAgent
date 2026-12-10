@@ -709,4 +709,36 @@ void main() {
     ]);
     expect(_rowGap(tester, 'before you wrote'), 16);
   });
+
+  testWidgets('a scheduled message has its time above it, however soon it '
+      'follows the last turn', (tester) async {
+    final at = DateTime.now().toUtc();
+    String time(int minutes) =>
+        at.add(Duration(minutes: minutes)).toIso8601String();
+    await _pump(tester, [
+      {'id': 'u', 'role': 'user', 'content': 'hi', 'time': time(0)},
+      {'id': 'a', 'role': 'assistant', 'content': 'hello', 'time': time(1)},
+      {
+        'id': 'p1',
+        'role': 'assistant',
+        'content': 'calendar note',
+        'time': time(2),
+        'proactive': _envelope(type: 'calendar'),
+      },
+      {
+        'id': 'p2',
+        'role': 'assistant',
+        'content': 'quotes',
+        'time': time(3),
+        'proactive': _envelope(),
+      },
+    ]);
+    // The first message's line, and the scheduled one's; not the calendar's.
+    final lines = find.byWidgetPredicate(
+      (w) =>
+          w.key is ValueKey<String> &&
+          (w.key! as ValueKey<String>).value.startsWith('time:'),
+    );
+    expect(lines, findsNWidgets(2));
+  });
 }

@@ -3553,6 +3553,13 @@ class LocalChatPanelState extends State<LocalChatPanel>
     return group is String && group == (below['proactive'] as Map)['group'];
   }
 
+  /// Whether [message] is one a scheduled task sent.
+  static bool _scheduled(Map message) {
+    final envelope = message['proactive'];
+    return validProactiveEnvelope(envelope) &&
+        (envelope as Map)['source']['type'] == 'schedule';
+  }
+
   /// [LocalChatPanel.scheduleIds] for the build under way.
   Set<String>? _scheduleIds;
 
@@ -4017,6 +4024,9 @@ class LocalChatPanelState extends State<LocalChatPanel>
       // or between a reply and the steps that led to it.
       DateTime? newerAt;
       var newerLined = false;
+      // A scheduled task's message has its time above it, gap or not, unless
+      // another one sits right above it.
+      var newerScheduled = false;
       Widget timeLine(DateTime at) => Padding(
         key: ValueKey('time:${at.toIso8601String()}'),
         padding: const EdgeInsets.only(top: 14, bottom: 8),
@@ -4032,6 +4042,7 @@ class LocalChatPanelState extends State<LocalChatPanel>
         if (at != null) {
           newerAt = at;
           newerLined = false;
+          newerScheduled = _scheduled(message);
         }
       }
 
@@ -4211,7 +4222,8 @@ class LocalChatPanelState extends State<LocalChatPanel>
             !(below != null &&
                 belowAt == messageWidgets.length - 1 &&
                 _sameGroup(message, below)) &&
-            needsChatTime(at, newerAt!)) {
+            (newerScheduled && !_scheduled(message) ||
+                needsChatTime(at, newerAt!))) {
           messageWidgets.add(timeLine(newerAt!));
           newerLined = true;
         }
