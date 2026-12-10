@@ -29,6 +29,24 @@ test('the profile denies writes outside its paths, hides secrets and gives the p
  assert.ok(spaceShellSandbox({project:'/d/schedules/a',readOnly:false,dataRoot:'/d',home:'/h',temporary:'/t'}).deniedReads.includes('/d'))
  // A data root at or above home would hide everything: the named secret folders cover it then.
  for(const root of ['/h','/'])assert.ok(!spaceShellSandbox({project:'/w/p',readOnly:false,dataRoot:root,home:'/h',temporary:'/t'}).deniedReads.includes(root),root)
+ // An unattended run hides every user's files, then gives back scratch, toolchains and tool caches; never their sources.
+ assert.equal(write.confinedReads,undefined);assert.doesNotMatch(profile,/file-read-data/u)
+ const confined=spaceShellSandbox({project:'/h/d/schedules/a',readOnly:false,home:'/h',temporary:'/t',confineReads:true,path:'/usr/bin'})
+ const confinedProfile=seatbeltProfile(confined)
+ assert.deepEqual(confined.confinedReads,['/Users','/Volumes','/h'])
+ assert.deepEqual(confined.readable,['/h/d/schedules/a'])
+ for(const path of ['/t','/h/.npm','/h/.nvm','/h/.cargo/bin','/h/go/bin'])assert.ok(confined.toolReadable?.includes(path),path)
+ for(const path of ['/h/.cargo','/h/go','/h/.cache'])assert.ok(!confined.toolReadable?.includes(path),path)
+ assert.ok(confined.toolReadable?.includes('/h/.cache/pip'))
+ assert.ok(confined.writable.includes('/h/.cache/pip')&&!confined.writable.includes('/h/.cache'))
+ // Secrets are denied after the tool paths, by name too, and the project comes back last.
+ const at=(rule:string)=>confinedProfile.indexOf(rule)
+ assert.ok(at('(allow file-read-data (subpath "/t")')<at('(deny file-read-data (subpath "/h/.ssh")'))
+ assert.ok(at('(deny file-read-data (subpath "/h/.ssh")')<at('(allow file-read-data (subpath "/h/d/schedules/a"))'))
+ // PATH entries in home bring themselves and their prefix's libraries; personal and secret folders, home and `.` never.
+ const viaPath=spaceShellSandbox({project:'/w/p',readOnly:false,home:'/h',temporary:'/t',confineReads:true,path:'/h/miniconda3/envs/a/bin:/h/projects/tool/bin:/h/Documents/bin:/h/.ssh/bin:/h:/h/.:/h/./x/..:relative/bin:/h/Library/pnpm:/usr/bin'}).toolReadable??[]
+ for(const path of ['/h/miniconda3/envs/a/bin','/h/miniconda3/envs/a/lib','/h/projects/tool/bin','/h/Library/pnpm'])assert.ok(viaPath.includes(path),path)
+ for(const path of ['/h/miniconda3','/h/projects','/h/Documents/bin','/h/.ssh/bin','/h','/h/Library','relative/bin'])assert.ok(!viaPath.includes(path),path)
  assert.equal(shellSandboxAvailable('win32'),false)
  assert.equal(shellSandboxAvailable('darwin',()=>false),false)
 })
@@ -91,6 +109,24 @@ test('a scheduled run works in its own folder: outside paths, dangerous commands
   const shell=record(await runScheduledLocalTool('shell_execute',{command:`wc -l report.md && echo x > ${JSON.stringify(join(other,'leak'))}`},folder,signal()))
   assert.equal(shell.sandbox,'project_write');assert.notEqual(shell.exit_code,0);assert.match(shell.stdout as string,/1 report\.md/u)
   assert.equal(await exists(join(other,'leak')),false)
+  // The user's ordinary files are out of reach too, read or listed; the shell still runs system tools.
+  const documents=await realpath(await mkdtemp(join(process.env.HOME??tmpdir(),'.nova-schedule-docs-')))
+  try{
+   await writeFile(join(documents,'plan.txt'),'private plan')
+   const read=record(await runScheduledLocalTool('shell_execute',{command:`cat ${JSON.stringify(join(documents,'plan.txt'))}`},folder,signal()))
+   assert.notEqual(read.exit_code,0);assert.doesNotMatch(read.stdout as string,/private plan/u)
+   const listed=record(await runScheduledLocalTool('shell_execute',{command:`ls ${JSON.stringify(documents)}`},folder,signal()))
+   assert.notEqual(listed.exit_code,0);assert.doesNotMatch(listed.stdout as string,/plan\.txt/u)
+   // A Nova data root in a scratch folder stays hidden although scratch is readable; the run's own folder is not.
+   const data=await realpath(await mkdtemp(join(tmpdir(),'nova-schedule-data-'))),run=join(data,'schedules','a')
+   try{
+    await mkdir(run,{recursive:true});await writeFile(join(data,'personal.json'),'{"key":"secret"}');await writeFile(join(run,'mine.txt'),'mine')
+    const inData=record(await runScheduledLocalTool('shell_execute',{command:`cat mine.txt && cat ${JSON.stringify(join(data,'personal.json'))}`},run,signal(),data))
+    assert.notEqual(inData.exit_code,0);assert.match(inData.stdout as string,/^mine/u);assert.doesNotMatch(inData.stdout as string,/secret/u)
+   }finally{await rm(data,{recursive:true,force:true})}
+   const own=record(await runScheduledLocalTool('shell_execute',{command:'pwd && ls && git init -q scratch && echo "$HOME"'},folder,signal()))
+   assert.equal(own.exit_code,0,own.stderr as string);assert.match(own.stdout as string,/report\.md/u);assert.ok((own.stdout as string).trimEnd().endsWith(folder))
+  }finally{await rm(documents,{recursive:true,force:true})}
 
   const names=(tools:{schemas:readonly Readonly<Record<string,JsonValue>>[]})=>tools.schemas.map(schema=>(schema.function as {name:string}).name)
   const {compileToolSchema}=await import('../src/core/tool-schema.js')

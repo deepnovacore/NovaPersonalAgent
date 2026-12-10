@@ -23,7 +23,9 @@ export type Fetch = typeof fetch
 export function retryAfterSeconds(header: string | null, now = Date.now()): number | undefined {
   if (header === null) return undefined
   const value = header.trim()
-  if (/^\d+$/u.test(value)) return Number(value)
+  // Seconds, or the first of several a proxy added (joined into `45, 90`).
+  const seconds = /^(\d+)\s*(?:,|$)/u.exec(value)
+  if (seconds) return Number.isSafeInteger(Number(seconds[1])) ? Number(seconds[1]) : undefined
   const at = Date.parse(value)
   return Number.isNaN(at) ? undefined : Math.max(0, Math.ceil((at - now) / 1000))
 }
@@ -54,22 +56,29 @@ export class HubClient {
         ...(options.body === undefined ? {} : {body: JSON.stringify(options.body)}),
         signal: AbortSignal.timeout(60_000),
       })
+    } catch {
+      throw new HubFailure('unreachable')
+    }
+    // A 429 is a rate limit whoever answered it: the hub, or a proxy in front of it with its own body (none, HTML or
+    // JSON in some other shape). Decided on the headers, so a body that never finishes cannot lose the wait.
+    if (response.status === 429) {
+      void response.body?.cancel().catch(() => undefined)
+      throw new HubFailure('rate_limited', 429, retryAfterSeconds(response.headers.get('retry-after')))
+    }
+    try {
       text = await response.text()
     } catch {
       throw new HubFailure('unreachable')
     }
-    // A limit set in front of the hub (a reverse proxy) answers 429 without the hub's JSON.
-    const wait = response.status === 429 ? retryAfterSeconds(response.headers.get('retry-after')) : undefined
     let value: unknown
     try {
       value = JSON.parse(text)
     } catch {
-      if (response.status === 429) throw new HubFailure('rate_limited', 429, wait)
       throw new HubFailure('invalid_response', response.status)
     }
     if (response.status !== 200) {
       const code = value !== null && typeof value === 'object' && typeof (value as {error?: unknown}).error === 'string' ? (value as {error: string}).error : 'hub_error'
-      throw new HubFailure(code, response.status, wait)
+      throw new HubFailure(code, response.status)
     }
     return value
   }

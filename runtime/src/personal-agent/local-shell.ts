@@ -25,7 +25,7 @@ export function localShellProcessGone(owner:LocalShellProcess):boolean{
 const SHELL_ENVIRONMENT = new Set([
  'PATH','HOME','USER','LOGNAME','SHELL','TMPDIR','TMP','TEMP','LANG','LC_ALL','LC_CTYPE','TERM','COLORTERM',
  'SYSTEMROOT','WINDIR','COMSPEC','PATHEXT','USERPROFILE','HOMEDRIVE','HOMEPATH','APPDATA','LOCALAPPDATA',
- 'DEVELOPER_DIR','SDKROOT','VIRTUAL_ENV',
+ 'DEVELOPER_DIR','SDKROOT','VIRTUAL_ENV','RUSTUP_HOME','CARGO_HOME',
 ])
 export function localShellEnvironment(source:NodeJS.ProcessEnv=process.env):Record<string,string>{
  const result:Record<string,string>={}

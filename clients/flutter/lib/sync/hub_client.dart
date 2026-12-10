@@ -29,7 +29,9 @@ class HubFailure implements Exception {
 int? retryAfterSeconds(String? header, {DateTime? now}) {
   if (header == null) return null;
   final value = header.trim();
-  if (RegExp(r'^\d+$').hasMatch(value)) return int.parse(value);
+  // Seconds, or the first of several a proxy added (folded into `45, 90`).
+  final seconds = RegExp(r'^(\d+)\s*(?:,|$)').firstMatch(value);
+  if (seconds != null) return int.tryParse(seconds[1]!);
   try {
     final at = HttpDate.parse(value);
     final left = at.difference(now ?? DateTime.now()).inMilliseconds;
@@ -67,6 +69,21 @@ class HubClient {
         req.write(jsonEncode(body));
       }
       response = await req.close().timeout(const Duration(seconds: 30));
+      // A 429 is a rate limit whoever answered it: the hub, or a proxy in
+      // front of it with its own body (none, HTML or JSON in another shape).
+      // Decided on the headers, so a body that never finishes cannot lose
+      // the wait.
+      if (response.statusCode == 429) {
+        // The body is not read: cancelling closes the connection at once.
+        unawaited(response.listen(null).cancel());
+        // Several Retry-After headers (a proxy adding its own) never fail
+        // the read: the first one counts.
+        throw HubFailure(
+          'rate_limited',
+          429,
+          retryAfterSeconds(response.headers['retry-after']?.first),
+        );
+      }
       bytes = await response
           .fold<List<int>>([], (all, chunk) => all..addAll(chunk))
           .timeout(const Duration(seconds: 60));
@@ -75,25 +92,17 @@ class HubClient {
     } on IOException {
       throw const HubFailure('unreachable');
     }
-    // A limit in front of the hub (a reverse proxy) answers 429 without the
-    // hub's JSON.
-    final wait = response.statusCode == 429
-        ? retryAfterSeconds(response.headers.value('retry-after'))
-        : null;
     final Object? value;
     try {
       value = jsonDecode(utf8.decode(bytes));
     } catch (_) {
-      if (response.statusCode == 429) {
-        throw HubFailure('rate_limited', 429, wait);
-      }
       throw HubFailure('invalid_response', response.statusCode);
     }
     if (response.statusCode != 200) {
+      final error = value is Map ? value['error'] : null;
       throw HubFailure(
-        value is Map ? (value['error'] as String? ?? 'hub_error') : 'hub_error',
+        error is String ? error : 'hub_error',
         response.statusCode,
-        wait,
       );
     }
     return value;

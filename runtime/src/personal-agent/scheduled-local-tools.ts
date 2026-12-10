@@ -1,5 +1,6 @@
 import {createHash} from 'node:crypto'
 import {mkdir,realpath} from 'node:fs/promises'
+import {homedir} from 'node:os'
 import {dirname,join} from 'node:path'
 import type {JsonValue} from '../core/events.js'
 import {executeLocalTool,isLocalTool,LOCAL_TOOLS,localPathEscapesProject,localToolArguments,type LocalToolName} from './local-tools.js'
@@ -7,7 +8,7 @@ import {shellSandboxAvailable,spaceShellSandbox} from './space-sandbox.js'
 
 /**
  * A scheduled run's own folder (docs/specs/space-task-sandbox.md). Nobody is there to approve anything, so the run
- * works inside this folder only: file paths may not leave it, the shell runs in a sandbox that can write only it, and
+ * works inside this folder only: file paths may not leave it, the shell runs in a sandbox that can write only it and read none of the user's other files, and
  * whatever would need a card (a dangerous command, escalation) is refused with a code the result reports.
  */
 export function scheduleWorkspacePath(hostPath:string,scheduleId:string):string{
@@ -40,5 +41,8 @@ export async function runScheduledLocalTool(name:LocalToolName,args:unknown,work
   const {spaceCritical}=await import('./workbench-runtime.js')
   if(spaceCritical(name,parsed.command,parsed))throw new ScheduledLocalToolRefused('dangerous_command_unattended')
  }
- return executeLocalTool(name,parsed,workspace,signal,name==='shell_execute'?{sandbox:spaceShellSandbox({project:workspace,readOnly:false,...(dataRoot?{dataRoot}:{})})}:{})
+ // Home is the run's folder: git, python, npm and cargo keep their user files there instead of in the unreadable
+ // real one. rustup still finds the toolchains installed under the real home.
+ const environment={...process.env,HOME:workspace,RUSTUP_HOME:process.env.RUSTUP_HOME??join(homedir(),'.rustup'),CARGO_HOME:join(workspace,'.cargo')}
+ return executeLocalTool(name,parsed,workspace,signal,name==='shell_execute'?{sandbox:spaceShellSandbox({project:workspace,readOnly:false,confineReads:true,...(dataRoot?{dataRoot}:{})}),environment}:{})
 }

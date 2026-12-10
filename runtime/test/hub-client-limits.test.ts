@@ -21,11 +21,22 @@ test('a 429 from a proxy in front of the hub, without its JSON, is still rate_li
   assert.equal(failure.retryAfter, 7)
 })
 
+test('a proxy 429 with JSON of its own shape is still rate_limited, with its wait', async () => {
+  for (const body of [{message: 'Too Many Requests'}, {error: {code: 429, message: 'slow down'}}]) {
+    const client = new HubClient('https://hub.example', () => Promise.resolve(json(429, body, {'retry-after': '30'})))
+    const failure = await client.request('GET', '/v1/chain?space=s').catch((error: unknown) => error) as HubFailure
+    assert.equal(failure.code, 'rate_limited')
+    assert.equal(failure.retryAfter, 30)
+  }
+})
+
 test('Retry-After reads seconds and HTTP dates', () => {
   assert.equal(retryAfterSeconds(null), undefined)
   assert.equal(retryAfterSeconds('120'), 120)
   assert.equal(retryAfterSeconds(new Date(90_000).toUTCString(), 0), 90)
   assert.equal(retryAfterSeconds('soon'), undefined)
+  assert.equal(retryAfterSeconds('45, 90'), 45)
+  assert.equal(retryAfterSeconds('9'.repeat(40)), undefined)
 })
 
 test('calls made at the same time share one login', async () => {
