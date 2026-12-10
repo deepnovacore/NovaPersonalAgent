@@ -296,28 +296,6 @@ class _LocalSchedulesPageState extends State<LocalSchedulesPage> {
   String t(String zh, String en) => widget.language == 'zh' ? zh : en;
   String? error;
   bool busy = false;
-  Future<void> _result(Map<String, dynamic> run) async {
-    final text = await widget.runner.result(run['run_id']);
-    if (!mounted) return;
-    await showDialog<void>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text(run['definition']['title']),
-        content: SingleChildScrollView(
-          child: SelectableText(
-            '${_runStatus(run['status'])}\n${humanReason(run['reason'], language: widget.language)}\n\n$text',
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: Text(t('关闭', 'Close')),
-          ),
-        ],
-      ),
-    );
-  }
-
   Future<void> _run(Future<void> Function() action) async {
     if (busy) return;
     setState(() => busy = true);
@@ -383,23 +361,6 @@ class _LocalSchedulesPageState extends State<LocalSchedulesPage> {
       ),
     );
   }
-
-  String _runStatus(Object? status) => switch (status) {
-    'completed' => t('已执行完毕，请核对结果', 'Done — please check the result'),
-    'claimed' => t('等待执行', 'Queued'),
-    'running' => t('执行中', 'Running'),
-    'waiting_approval' => t('等待你确认', 'Waiting for you'),
-    'deferred' => t('回到前台后继续', 'Continues when you open the app'),
-    'outcome_unknown' => t(
-      '结果没有回执，我没有重试',
-      'No result came back; I didn’t retry',
-    ),
-    'cancelled' => t('已取消', 'Cancelled'),
-    'failed' => t('未完成', 'Didn’t finish'),
-    'skipped' => t('这次由另一台设备运行', 'Another device ran this one'),
-    'missed' => t('到点时没有设备运行，已错过', 'No device ran it in time'),
-    _ => t('已绑定任务', 'Task linked'),
-  };
 
   ScheduleSpaceView get _space =>
       widget.space?.call() ?? ScheduleSpaceView.alone;
@@ -503,7 +464,6 @@ class _LocalSchedulesPageState extends State<LocalSchedulesPage> {
             permissionLabel: (key) =>
                 _permission(_permissionLabels, key, widget.language),
             onEdit: _edit,
-            onResult: _result,
             conversationOf: widget.conversationOf,
             onOpenConversation: widget.onOpenConversation,
             language: widget.language,

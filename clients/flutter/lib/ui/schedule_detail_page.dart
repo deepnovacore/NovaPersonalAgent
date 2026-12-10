@@ -2,10 +2,13 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../agent_core/scheduled_agent_runner.dart';
 import '../conversation/local_conversation_store.dart' show shownMessages;
+import '../conversation/proactive_message_view.dart' show showMessageReader;
 import '../sync/schedule_view.dart';
+import 'assistant_text.dart';
 import 'components.dart';
 import 'pending_delete.dart';
 import 'reason_copy.dart';
@@ -91,7 +94,6 @@ class ScheduleDetailPage extends StatefulWidget {
     required this.space,
     required this.permissionLabel,
     required this.onEdit,
-    required this.onResult,
     this.changes,
     this.conversationOf,
     this.onOpenConversation,
@@ -105,7 +107,6 @@ class ScheduleDetailPage extends StatefulWidget {
 
   /// Opens the form for [item]; throws to say why it could not be saved.
   final Future<void> Function(Map<String, dynamic> item) onEdit;
-  final Future<void> Function(Map<String, dynamic> run) onResult;
 
   /// The Space's changes (the work log, members), besides the runner's.
   final Listenable? changes;
@@ -126,10 +127,8 @@ class _ScheduleDetailPageState extends State<ScheduleDetailPage> {
   String? error;
 
   /// Results of this phone's own runs, read once per run and status (a run
-  /// still going is read again once it settles); and the runs whose result
-  /// is shown in full.
+  /// still going is read again once it settles).
   final _texts = <String, String?>{};
-  final _open = <String>{};
 
   String? _localText(Map<String, dynamic>? run) {
     if (run == null) return null;
@@ -201,6 +200,21 @@ class _ScheduleDetailPageState extends State<ScheduleDetailPage> {
     );
   }
 
+  /// [entry]'s result full screen, under one line of when, where and how.
+  Future<void> _openResult(String meta, String body) => showMessageReader(
+    context,
+    language: widget.language,
+    child: Column(
+      key: const ValueKey('schedule.result'),
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(meta, style: TextStyle(color: Nova.tertiary, fontSize: 13)),
+        const SizedBox(height: 12),
+        AssistantText(body),
+      ],
+    ),
+  );
+
   /// One run in "每次结果": when, where and how, then its result.
   Widget _entry(
     Map<String, dynamic> item,
@@ -212,38 +226,56 @@ class _ScheduleDetailPageState extends State<ScheduleDetailPage> {
     // characters for a run elsewhere.
     final text = _localText(entry.run) ?? entry.text;
     final key = entry.at.toIso8601String();
-    final full = _open.contains(key);
+    // Left to another device whose result has not reached this phone.
+    final pending = text == null && entry.status == 'skipped';
+    final reason = entry.run?['reason'];
+    // A run of this phone's that ended without an answer says why.
+    final body =
+        text ??
+        (!pending && reason is String && reason.isNotEmpty
+            ? humanReason(reason, language: widget.language)
+            : null);
     final status = [
       if (entry.device != null && space.shared)
         space.name(entry.device!, widget.language),
       scheduleEntryStatus(item, entry, space, widget.language),
     ].join(' · ');
     final good = entry.status == 'completed';
+    final when = scheduleWhen(entry.at, now, widget.language);
+    final shown =
+        body ??
+        (pending
+            ? entry.device == null
+                  ? t(
+                      '由另一台设备运行，结果还没同步过来',
+                      'Another device ran it; its result hasn’t arrived yet',
+                    )
+                  : t(
+                      '在 ${space.name(entry.device!, widget.language)} 上运行，结果还没同步过来',
+                      'Ran on ${space.name(entry.device!, widget.language)}; '
+                          'its result hasn’t arrived yet',
+                    )
+            : null);
     return NovaTile(
       key: ValueKey('schedule.run:$key'),
       surface: Nova.sheetCell,
-      title: scheduleWhen(entry.at, now, widget.language),
+      title: when,
       titleDetail: status,
       titleLines: 1,
-      subtitle: text == null
+      subtitle: shown == null
           ? null
           : Text(
-              text,
-              maxLines: full ? null : 3,
-              overflow: full ? null : TextOverflow.ellipsis,
+              shown,
+              maxLines: 3,
+              overflow: TextOverflow.ellipsis,
               style: TextStyle(
                 color: good ? Nova.text : Nova.secondary,
                 fontSize: 14.5,
                 height: 1.45,
               ),
             ),
-      // A run of this phone's opens its full result; one elsewhere unfolds
-      // the log's text in place.
-      onTap: entry.run != null
-          ? () => _run(() => widget.onResult(entry.run!))
-          : text == null
-          ? null
-          : () => setState(() => full ? _open.remove(key) : _open.add(key)),
+      // The whole result, full screen.
+      onTap: body == null ? null : () => _openResult('$when · $status', body),
       trailing: _cancel(entry.run),
     );
   }
@@ -513,12 +545,18 @@ class _ScheduleDetailPageState extends State<ScheduleDetailPage> {
               ],
             ),
             Center(
-              child: TextButton(
-                key: const ValueKey('schedule.delete'),
-                onPressed: busy ? null : () => _delete(item),
-                child: Text(
-                  t('删除这个定时任务', 'Delete this schedule'),
-                  style: TextStyle(color: Nova.red, fontSize: 15),
+              child: Padding(
+                padding: const EdgeInsets.only(top: 12),
+                child: IconButton.filledTonal(
+                  key: const ValueKey('schedule.delete'),
+                  tooltip: t('删除定时任务', 'Delete schedule'),
+                  style: IconButton.styleFrom(
+                    backgroundColor: Nova.red.withValues(alpha: 0.1),
+                    foregroundColor: Nova.red,
+                    minimumSize: const Size(44, 44),
+                  ),
+                  onPressed: busy ? null : () => _delete(item),
+                  icon: const Icon(LucideIcons.trash2, size: 20),
                 ),
               ),
             ),
