@@ -755,7 +755,7 @@ body.nova-window-settings footer {
 .workbench .message-time{font-weight:400;font-size:12px;color:var(--ink-faint);font-variant-numeric:tabular-nums;opacity:0;transition:opacity var(--dur-press)}
 .workbench .message:hover .message-time,.workbench .message:focus-within .message-time{opacity:1}
 .workbench .message-avatar{margin-top:0;border:0;border-radius:50%;background:var(--nova-plate);box-shadow:0 0 0 .6px var(--nova-rim),var(--nova-level-resting)}
-.workbench .message-date{font-size:12px;color:var(--ink-faint)}
+.workbench .message-date{font-size:12px;color:var(--ink-faint);margin:14px 0 8px;letter-spacing:.02em}
 .workbench .chat-intro h1{font-size:22px;font-weight:600;letter-spacing:-.01em}
 
 /* Tool steps: a process chip that opens into the list of steps. */

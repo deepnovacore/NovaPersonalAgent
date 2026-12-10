@@ -1,3 +1,4 @@
+import {effectiveTimezone} from './daily-brief.js'
 import {lifeEvidenceMatches} from './life.js'
 import {withUsageContext} from '../usage/context.js'
 import {inspectProject} from './project-history.js'
@@ -139,7 +140,7 @@ export class SourceProcessingAgent{
    const status=await this.operation({action:'status'}) as {active_batch:ProcessingBatch|null;reconciliation_required:boolean}
    const active=status.active_batch
    if(active&&(status.reconciliation_required||active.task_id))await this.operation({action:'retire',batch_id:active.id,task_id:active.task_id,run_id:active.run_id,reason:active.task_id?'task_terminal':'no_task_dispatched'})
-   const batch=await this.operation({action:'claim',local_day:new Date().toLocaleDateString('en-CA',{timeZone:this.host.snapshot().settings.timezone??'UTC'})}) as ProcessingBatch|null
+   const batch=await this.operation({action:'claim',local_day:new Date().toLocaleDateString('en-CA',{timeZone:effectiveTimezone(this.host.snapshot().settings)})}) as ProcessingBatch|null
    if(!batch||job.stopped)return
    processed=true;await this.#process(await job.start(batch.id,batch.provider))
   })
@@ -224,12 +225,12 @@ export class SourceProcessingAgent{
    const previousProducts=await this.operation({action:'products',include_dismissed:true}) as UnderstandingSnapshot
    // Anyone can write an issue that mentions the user, so GitHub informs Profile but never proposes Workbench items.
    const offered=entries.filter((_,index)=>original.items[index]!.source_metadata?.provider!=='github')
-   const products=batch.profile_only||!memory?.sourceProcessingProducts?undefined:entries.length&&!offered.length?{projects:[],suggestions:[]}:await memory.sourceProcessingProducts(offered,{projects,identities:identities??[],previous:previousProducts,corrections:this.#products.corrections,timezone:this.host.snapshot().settings.timezone??'UTC',todos:todoContext?.todos??[]},signal,authorizeWithProjects,modelCall)
+   const products=batch.profile_only||!memory?.sourceProcessingProducts?undefined:entries.length&&!offered.length?{projects:[],suggestions:[]}:await memory.sourceProcessingProducts(offered,{projects,identities:identities??[],previous:previousProducts,corrections:this.#products.corrections,timezone:effectiveTimezone(this.host.snapshot().settings),todos:todoContext?.todos??[]},signal,authorizeWithProjects,modelCall)
    let profileEntries=entries,observations:ProfileObservation[]|undefined,profileContextKey:string|undefined,profileRefs=processingRefs,deferProfile=false,unchangedProfile=false
    // Append between compactions: the observe call proposes new entries and the host appends them. A compaction runs on the
    // first generation, a rebuild, a manual refresh, an oversized kind, or once per new local day after appends.
    let candidates:ProfileCandidates|undefined,compaction:string|null=null,stats:Record<string,number>={}
-   const localDay=new Date().toLocaleDateString('en-CA',{timeZone:this.host.snapshot().settings.timezone??'UTC'})
+   const localDay=new Date().toLocaleDateString('en-CA',{timeZone:effectiveTimezone(this.host.snapshot().settings)})
    if(memory?.sourceProcessingObserve){
     if(!batch.profile_only){
     const observed=await memory.sourceProcessingObserve(entries,signal,authorizeWithProjects,modelCall,previous.draft)

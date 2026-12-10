@@ -112,5 +112,29 @@
     "name": "少数派",
     "url": "https://sspai.com/feed",
     "language": "zh-CN"
+  },
+  {
+    "id": "hn-best",
+    "name": "Hacker News · Best",
+    "url": "https://hnrss.org/best",
+    "language": "en"
+  },
+  {
+    "id": "techmeme",
+    "name": "Techmeme",
+    "url": "https://www.techmeme.com/feed.xml",
+    "language": "en"
+  },
+  {
+    "id": "huggingface-blog",
+    "name": "Hugging Face Blog",
+    "url": "https://huggingface.co/blog/feed.xml",
+    "language": "en"
+  },
+  {
+    "id": "simonwillison",
+    "name": "Simon Willison",
+    "url": "https://simonwillison.net/atom/everything/",
+    "language": "en"
   }
 ]

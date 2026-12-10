@@ -1,3 +1,4 @@
+import {effectiveTimezone} from './daily-brief.js'
 import {z} from 'zod'
 import {scheduleInputSchema,type Schedule,type ScheduleRun,type ScheduleCreateAuthority} from './scheduled-tasks.js'
 import {nextOccurrence,scheduleRuleSchema} from './scheduled-time.js'
@@ -10,7 +11,7 @@ export function scheduleRunView(run:ScheduleRun){return {run_id:run.run_id,sched
 /** Both frontends use this API after their own authority has been established. */
 export async function executeScheduleCommand(host:PersonalAgentHost,method:string,params:unknown,requestId:string,source:Omit<ScheduleCreateAuthority,'allowed_context'>,allowedContext?:ScheduleCreateAuthority['allowed_context']):Promise<unknown>{
  const service=host.schedules
- if(method==='schedules.presets'){const q=z.object({timezone:z.string().optional()}).strict().parse(params);return {items:schedulePresets(q.timezone??host.snapshot().settings.timezone??'UTC')}}
+ if(method==='schedules.presets'){const q=z.object({timezone:z.string().optional()}).strict().parse(params);return {items:schedulePresets(q.timezone??effectiveTimezone(host.snapshot().settings))}}
  if(method==='schedules.preview'){const q=z.object({rule:scheduleRuleSchema}).strict().parse(params);return {next_slot:nextOccurrence(q.rule,host.options.now?.()??new Date())}}
  if(method==='schedules.list'){
   const q=page.parse(params),items=service.list(),offset=q.cursor?items.findIndex(item=>item.id===q.cursor)+1:0
