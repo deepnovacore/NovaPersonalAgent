@@ -117,16 +117,81 @@ abstract interface class TaskExecutor {
     required Future<void> cancelled,
     required Future<bool> Function(ApprovalAsk ask, bool critical) approve,
 
-    /// One step. Kept on this device only (the last few per task): the
-    /// creator asks for them while its card is open ("查看进展", board
-    /// space-task-progress-1207); nothing of it goes to the log.
-    required void Function(String step) progress,
+    /// One step, or a later status of one (same [TaskStep.index]). Kept on
+    /// this device only (the latest [taskStepsKeep] per task): the creator
+    /// asks for them for its timeline (board space-task-progress-1207,
+    /// feedback 12-10); nothing of it goes to the log. [TaskStep.at] is set
+    /// here.
+    required void Function(TaskStep step) progress,
   });
 }
 
 /// One of the executor's latest steps, as `task.progress` answers them
-/// (12 §7.1).
-typedef TaskStep = ({String text, String? at});
+/// (12 §7.1). [text] is the one line every version reads ("运行命令：npm
+/// test"). Since 12-10 an executor adds the [tool], its [status] (`running`,
+/// `done`, `failed`), its [index] in the run (a later report of the same
+/// index replaces the earlier one) and the raw command or path as [detail];
+/// older steps carry [text] and [at] only.
+class TaskStep {
+  const TaskStep(
+    this.text, {
+    this.at,
+    this.tool,
+    this.status,
+    this.index,
+    this.detail,
+  });
+  final String text;
+  final String? at, tool, status, detail;
+  final int? index;
+
+  static const statuses = {'running', 'done', 'failed'};
+
+  /// A step as another device sent it; null when malformed. Junk in the
+  /// structured fields is dropped, the line itself kept.
+  static TaskStep? fromJson(Object? e) {
+    if (e is! Map || e['text'] is! String) return null;
+    final text = e['text'] as String, at = e['at'], tool = e['tool'];
+    final status = e['status'], index = e['index'], detail = e['detail'];
+    return TaskStep(
+      text.length > taskStepMax ? text.substring(0, taskStepMax) : text,
+      at: at is String ? at : null,
+      tool: tool is String && tool.isNotEmpty ? tool : null,
+      status: status is String && statuses.contains(status) ? status : null,
+      index: index is num && index >= 0 && index == index.truncate()
+          ? index.toInt()
+          : null,
+      detail: detail is String && detail.isNotEmpty
+          ? (detail.length > _taskStepDetailMax
+                ? detail.substring(0, _taskStepDetailMax)
+                : detail)
+          : null,
+    );
+  }
+
+  Map<String, Object> toJson() => {
+    'text': text,
+    'at': ?at,
+    'tool': ?tool,
+    'status': ?status,
+    'index': ?index,
+    'detail': ?detail,
+  };
+
+  TaskStep withAt(String? at) => TaskStep(
+    text,
+    at: at,
+    tool: tool,
+    status: status,
+    index: index,
+    detail: detail,
+  );
+
+  @override
+  String toString() => 'TaskStep(${toJson()})';
+}
+
+const _taskStepDetailMax = 500;
 
 /// A card's "查看进展" from an executor that could be reached (board
 /// space-task-progress-1207 B ④⑤). [unsupported]: it runs a version from
@@ -139,22 +204,19 @@ class TaskProgress {
   final bool unsupported;
 }
 
-/// Steps an executor keeps per task for "查看进展", and how many tasks' worth.
-const taskStepsKeep = 5;
+/// Steps an executor keeps per task for the creator's timeline, and how many
+/// tasks' worth.
+const taskStepsKeep = 40;
 const _taskStepsTasks = 64;
 
 /// The steps a `task.progress` answer carries; null for an answer without them.
 List<TaskStep>? readTaskSteps(Object? v) {
   final steps = v is Map ? v['steps'] : null;
   if (steps is! List) return null;
-  return [
-    for (final e in steps)
-      if (e is Map && e['text'] is String)
-        (
-          text: e['text'] as String,
-          at: e['at'] is String ? e['at'] as String : null,
-        ),
-  ].reversed.take(taskStepsKeep).toList().reversed.toList();
+  final read = [for (final e in steps) ?TaskStep.fromJson(e)];
+  return read.length > taskStepsKeep
+      ? read.sublist(read.length - taskStepsKeep)
+      : read;
 }
 
 /// The card a conversation shows (board A ①). A task that finished `done`
@@ -374,18 +436,35 @@ class SpaceTasks extends ChangeNotifier {
     return List.of(_steps[task] ?? const <TaskStep>[]);
   }
 
-  /// A card's "查看进展": this device's own steps, or the executor's, asked
-  /// now. Null when the executor cannot be reached (board B ④⑤).
+  /// The steps last read for a task this device handed over (its timeline
+  /// in the conversation): they stay once the task ends and the executor
+  /// forgets them, until this process stops.
+  List<TaskStep>? seenSteps(String task) => _seen[task];
+  final _seen = <String, List<TaskStep>>{};
+
+  TaskProgress _saw(String task, TaskProgress got) {
+    if (got.steps.isNotEmpty) {
+      _seen.remove(task);
+      _seen[task] = List.unmodifiable(got.steps);
+      while (_seen.length > _taskStepsTasks) {
+        _seen.remove(_seen.keys.first);
+      }
+    }
+    return got;
+  }
+
+  /// A task's steps for its timeline: this device's own, or the executor's,
+  /// asked now. Null when the executor cannot be reached (board B ④⑤).
   Future<TaskProgress?> progress(TaskCard card) async {
     if (card.executor == _model?.device) {
       final own = progressOf(card.task);
-      return own == null ? null : TaskProgress(own);
+      return own == null ? null : _saw(card.task, TaskProgress(own));
     }
     final ask = askProgress;
     if (ask == null) return null;
     try {
       final steps = await ask(card.executor, card.task);
-      return steps == null ? null : TaskProgress(steps);
+      return steps == null ? null : _saw(card.task, TaskProgress(steps));
     } on DeviceCallError catch (e) {
       // An executor from before the call existed answers it as unknown: it is
       // there but will never say more, so the card must not keep calling it
@@ -399,11 +478,7 @@ class SpaceTasks extends ChangeNotifier {
 
   List<TaskStep> _loggedSteps(String task) => [
     for (final e in (_model?.item(taskKey(task))?['progress'] as List?) ?? [])
-      if (e is Map && e['text'] is String)
-        (
-          text: e['text'] as String,
-          at: e['at'] is String ? e['at'] as String : null,
-        ),
+      ?TaskStep.fromJson(e),
   ];
 
   /// Hands a task to `executor`; returns its id. Throws [StateError] without
@@ -880,17 +955,32 @@ class SpaceTasks extends ChangeNotifier {
       return answer.decision == 'approve';
     }
 
-    void progress(String text) {
-      var step = text.replaceAll(RegExp(r'\s+'), ' ').trim();
-      if (step.length > taskStepMax) step = step.substring(0, taskStepMax);
-      if (step.isEmpty ||
+    void progress(TaskStep input) {
+      var text = input.text.replaceAll(RegExp(r'\s+'), ' ').trim();
+      if (text.length > taskStepMax) text = text.substring(0, taskStepMax);
+      if (text.isEmpty ||
           running.quiet ||
           !identical(_running[task], running)) {
         return;
       }
+      final step = TaskStep.fromJson({
+        ...input.toJson(),
+        'text': text,
+        'at': DateTime.now().toUtc().toIso8601String(),
+      })!;
       final steps = _steps.remove(task) ?? <TaskStep>[];
-      if (steps.isEmpty || steps.last.text != step) {
-        steps.add((text: step, at: DateTime.now().toUtc().toIso8601String()));
+      // A later report of the same step (its status) replaces it in place
+      // and keeps when it started.
+      final same = step.index == null
+          ? -1
+          : steps.indexWhere((s) => s.index == step.index);
+      if (same >= 0) {
+        steps[same] = step.withAt(steps[same].at);
+      } else if (step.index != null ||
+          steps.isEmpty ||
+          steps.last.index != null ||
+          steps.last.text != text) {
+        steps.add(step);
       }
       _steps[task] = steps.length > taskStepsKeep
           ? steps.sublist(steps.length - taskStepsKeep)

@@ -79,6 +79,8 @@ class SpaceDelegateSource implements ExternalToolSource {
         mention.target.name,
         failed ? '${result['code'] ?? 'failed'}' : null,
       ),
+      // Its steps' timeline sits under this reply (feedback 12-10).
+      if (!failed && result['task'] is String) 'space_task': result['task'],
     });
     return true;
   }
@@ -191,10 +193,7 @@ class SpaceDelegateSource implements ExternalToolSource {
       // assistant says so instead of "unreachable".
       if (unsupported) 'live': false,
       if (got != null && (!unsupported || got.steps.isNotEmpty))
-        'steps': [
-          for (final s in got.steps)
-            {'text': s.text, if (s.at != null) 'at': s.at},
-        ],
+        'steps': [for (final s in got.steps) s.toJson()],
     };
   }
 
@@ -282,7 +281,7 @@ class PhoneTaskExecutor implements TaskExecutor {
     required TaskSpec spec,
     required Future<void> cancelled,
     required Future<bool> Function(ApprovalAsk ask, bool critical) approve,
-    required void Function(String step) progress,
+    required void Function(TaskStep step) progress,
   }) async {
     final h = host();
     if (h == null || h.busy) throw StateError('agent_unavailable');
@@ -302,9 +301,21 @@ class PhoneTaskExecutor implements TaskExecutor {
     // The person may have started a turn meanwhile; `send` would then return
     // without running ours. Checked and sent in the same synchronous step.
     if (h.busy) throw StateError('agent_unavailable');
+    var steps = 0;
     registry
       ?..delegatedRun = true
-      ..onDelegatedStep = (tool, args) => progress(phoneStep(tool, args));
+      ..onDelegatedStep = (tool, args) {
+        final index = steps++;
+        progress(phoneStep(tool, args, index: index));
+        return (result) => progress(
+          phoneStep(
+            tool,
+            args,
+            index: index,
+            status: phoneStepFailed(result) ? 'failed' : 'done',
+          ),
+        );
+      };
     sending = true;
     try {
       await h.send(
@@ -416,19 +427,55 @@ class PhoneTaskExecutor implements TaskExecutor {
   );
 }
 
-/// One step of a phone run as its creator sees it live ("查看进展"). The
-/// log keeps it, so a read shows only which tool ran: its arguments (a
-/// memory query, a profile lookup) stay on this phone; a write shows the
-/// command or path its approval card already shows.
-String phoneStep(ToolDefinition tool, Map<String, dynamic> args) {
-  if (tool.risk == 'read') return '查看（${tool.name}）';
+/// One step of a phone run as its creator sees it live (its timeline). A
+/// read shows only which tool ran: its arguments (a memory query, a profile
+/// lookup) stay on this phone; a write shows the command or path its
+/// approval card already shows, as [TaskStep.detail] too. [index] is the
+/// step's place in the run, so its [status] later replaces the running one.
+TaskStep phoneStep(
+  ToolDefinition tool,
+  Map<String, dynamic> args, {
+  int? index,
+  String status = 'running',
+}) {
+  final wire = tool.name.replaceAll('.', '_');
+  if (tool.risk == 'read') {
+    return TaskStep(
+      '查看（${tool.name}）',
+      tool: wire,
+      status: status,
+      index: index,
+    );
+  }
   final what = PhoneTaskExecutor.summary(tool.name);
-  final detail = [
-    args['command'],
-    args['path'],
-  ].whereType<String>().where((d) => d.trim().isNotEmpty).firstOrNull;
+  final detail = [args['command'], args['path']]
+      .whereType<String>()
+      .map((d) => d.replaceAll(RegExp(r'\s+'), ' ').trim())
+      .where((d) => d.isNotEmpty)
+      .firstOrNull;
   final text = detail == null ? '$what（${tool.name}）' : '$what：$detail';
-  return text.length > 200 ? text.substring(0, 200) : text;
+  return TaskStep(
+    text.length > 200 ? text.substring(0, 200) : text,
+    tool: wire,
+    status: status,
+    index: index,
+    detail: detail == null || detail.length <= 500
+        ? detail
+        : detail.substring(0, 500),
+  );
+}
+
+/// Whether a phone step's result says it did not do what it was asked:
+/// none at all (it threw), refused, denied, cancelled, failed or unknown, or
+/// a command that exited non-zero.
+bool phoneStepFailed(Map<String, dynamic>? result) {
+  if (result == null) return true;
+  final status = result['status'];
+  if (status is String && status != 'completed' && status != 'running') {
+    return true;
+  }
+  final exit = result['exit_code'];
+  return exit is num && exit != 0 || result['error'] != null;
 }
 
 /// Puts a finished task's result into the conversation it came from, once.

@@ -100,6 +100,7 @@ import {ORCHESTRATION_READ_METHODS} from '../orchestration/methods.js';
 import {executeScheduleCommand,scheduleView,scheduleRunView} from './schedule-api.js';
 import {ScheduleService,SCHEDULED_WITHHELD_TEXT,type ScheduleRun} from './scheduled-tasks.js';
 import {noticeTag,type SpaceSchedules} from './space-schedules.js';
+import type {TaskStepInput} from './space-tasks.js';
 import {NOTICE_ID,type Notice} from '../ledger-v2/push-notice.js';
 import type {ProactiveEnvelope} from './proactive-envelope.js';
 import {DIGEST_MAX_ITEMS,DIGEST_WINDOW_MS,arbitrates,avoidsConversation,conversing,decideTier,digestGroups,digestWaiting,downgradedClasses,dueDigestSlots,FEEDBACK_WINDOW_MS,feedbackSignals,GROUP_TTL_MS,SOURCES_HOLD_MS,sourcesHoldOver,pruneDigestClaims,pruneProactiveSaid,releaseCovered,type DigestSlot} from './arbitration.js';
@@ -321,12 +322,12 @@ export class PersonalAgentHost {
         }finally{this.#voiceTransition=false}
     }
     /** 15 §P4: Builds running a task another device delegated here, and how each asks for approval (through SpaceApprovals). */
-    readonly #spaceBuilds=new Map<string,{approve:(ask:{summary:string;detail?:string},critical:boolean)=>Promise<boolean>;progress?:((step:string)=>void)|undefined;readOnly?:(()=>boolean)|undefined}>();
+    readonly #spaceBuilds=new Map<string,{approve:(ask:{summary:string;detail?:string},critical:boolean)=>Promise<boolean>;progress?:((step:TaskStepInput)=>void)|undefined;readOnly?:(()=>boolean)|undefined}>();
     /**
      * Starts a Build for a delegated task. It is not selected and takes no voice: the person asked for it on another
      * device. `workspace` is a managed workspace's name; without one the default workspace.
      */
-    async beginSpaceBuild(input:{id:string;title:string;text:string;workspace?:string|undefined;approve:(ask:{summary:string;detail?:string},critical:boolean)=>Promise<boolean>;progress?:((step:string)=>void)|undefined;readOnly?:(()=>boolean)|undefined}):Promise<void>{
+    async beginSpaceBuild(input:{id:string;title:string;text:string;workspace?:string|undefined;approve:(ask:{summary:string;detail?:string},critical:boolean)=>Promise<boolean>;progress?:((step:TaskStepInput)=>void)|undefined;readOnly?:(()=>boolean)|undefined}):Promise<void>{
         if(!['darwin','win32'].includes(process.platform))throw Error('local_build_unavailable')
         if(this.activeLocalBuild())throw Error('build_stop_required')
         const workspaces=this.#codingTargets?.workspaces

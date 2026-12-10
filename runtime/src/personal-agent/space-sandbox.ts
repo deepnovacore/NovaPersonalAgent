@@ -31,6 +31,21 @@ export function shellSandboxAvailable(platform:NodeJS.Platform=process.platform,
 function real(path:string):string{try{return realpathSync(path)}catch{return path}}
 
 /**
+ * The scratch folders a delegated task may always write: the user's temporary folder and the system ones, resolved
+ * through links (/tmp is /private/tmp on macOS). The sandbox keeps them writable; a file tool writing inside one is
+ * not "outside the project" either (feedback 12-10: a scratch file needs no approval card).
+ */
+export function scratchDirs(temporary:string=tmpdir()):string[]{
+ return [...new Set([temporary,'/tmp','/private/tmp','/var/tmp','/private/var/tmp'].map(real))]
+}
+/** Whether `resolved` (a path already resolved through links) lies strictly inside one of the scratch folders. */
+export function inScratch(resolved:string,temporary?:string):boolean{
+ if(!isAbsolute(resolved))return false
+ const path=resolve(resolved)
+ return scratchDirs(temporary).some(dir=>path.startsWith(dir.endsWith(sep)?dir:dir+sep))
+}
+
+/**
  * Where package managers keep caches: a sandboxed `npm install` still needs them. Not in read-only mode. Named tool
  * caches only: the rest of ~/Library/Caches (other apps, Nova's own build caches) stays read-only.
  */
@@ -83,8 +98,8 @@ function dataRoot(path:string|undefined,home:string):string[]{
  * only the project, scratch folders, toolchains and tool caches are, besides the system itself.
  */
 export function spaceShellSandbox(input:{project:string;readOnly:boolean;dataRoot?:string;home?:string;temporary?:string;confineReads?:boolean;path?:string}):ShellSandbox{
- const home=real(input.home??homedir()),project=real(input.project),temporary=real(input.temporary??tmpdir())
- const scratch=[temporary,'/private/tmp','/private/var/tmp'],caches=CACHE_DIRS.map(dir=>join(home,dir))
+ const home=real(input.home??homedir()),project=real(input.project)
+ const scratch=scratchDirs(input.temporary),caches=CACHE_DIRS.map(dir=>join(home,dir))
  return {
   readOnly:input.readOnly,
   // A confined run writes only the caches it may read: a token under ~/.cache is not overwritten either.

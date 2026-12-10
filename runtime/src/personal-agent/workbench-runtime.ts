@@ -11,12 +11,13 @@ import type {Conversation,ConversationRuntime,ConversationTurnContext} from './c
 import type {PersonalAgentHost} from './host.js'
 import {identityContext} from '../composition/identity-context.js'
 import {mergeTurnText,type CascadedLlmFactory,type CascadedLlmSession,type CascadedLlmTool,type CascadedLlmInput} from '../realtime/cascaded/llm.js'
-import {LOCAL_TOOLS,executeLocalTool,isLocalTool,localPathEscapesProject,localToolArguments,projectResourceKey} from './local-tools.js'
+import {LOCAL_TOOLS,executeLocalTool,isLocalTool,localPathEscapesProject,localToolArguments,projectResourceKey,resolveLocalPath} from './local-tools.js'
 import {acquireTaskResources,taskResourcesBusy,taskResourcesUncertain,quarantineTaskResources,releaseQuarantinedTaskResources} from '../executors/task-resources.js'
 import {localShellTreeState,type LocalShellOptions} from './local-shell.js'
-import {shellSandboxAvailable,spaceShellSandbox} from './space-sandbox.js'
+import {inScratch,shellSandboxAvailable,spaceShellSandbox} from './space-sandbox.js'
 import {approvalClasses,classDenied,commandLine,stepPhrase,workbenchCopy,DENIED_MESSAGE,DENIED_BEFORE_MESSAGE,SKIPPED_MESSAGE,DENIED_RESUME_INSTRUCTION} from './workbench-copy.js'
 import type {JsonValue} from '../core/events.js'
+import type {TaskStepInput} from './space-tasks.js'
 import type {WorkbenchCall} from './workbench-store.js'
 import {MAX_WORKBENCH_THOUGHTS,MAX_WORKBENCH_THOUGHT_CODEPOINTS} from './workbench-store.js'
 import type {ComputerSession,ComputerSessionOptions} from './computer-use/session.js'
@@ -48,11 +49,24 @@ const SPACE_ASK_SUMMARY:Record<string,string>={shell_execute:'运行命令',file
 const spaceAskSummary=(name:string)=>SPACE_ASK_SUMMARY[name]??(name.startsWith('computer_')?'操作电脑':'执行操作')
 /** One step of a delegated Build as the creator sees it live ("查看进展", 15 §P4). */
 const SPACE_STEP:Record<string,string>={file_read:'读取文件',file_list:'查看目录',file_search:'搜索文件',finish_build:'收尾'}
-const spaceStep=(call:Pick<WorkbenchCall,'name'|'arguments'>):string=>{
+/**
+ * A step as the creator's timeline shows it (feedback 12-10): the tool, where it stands and its place in the run, plus
+ * `text`, the one line older phones show. `index` is the call's place among this Build's calls, so its later status
+ * replaces the running one even after a restart.
+ */
+export const spaceStep=(call:Pick<WorkbenchCall,'name'|'arguments'>,status:'running'|'done'|'failed',index:number):TaskStepInput&object=>{
  const args=(call.arguments??{}) as Record<string,unknown>
  const what=SPACE_STEP[call.name]??spaceAskSummary(call.name)
- const detail=typeof args.command==='string'?args.command:typeof args.path==='string'?args.path:''
- return (detail?`${what}：${detail.replace(/\s+/gu,' ')}`:what).slice(0,200)
+ const raw=typeof args.command==='string'?args.command:typeof args.path==='string'?args.path:''
+ const detail=raw.replace(/\s+/gu,' ').trim()
+ return {text:(detail?`${what}：${detail}`:what).slice(0,200),tool:call.name,status,index,...(detail?{detail:detail.slice(0,500)}:{})}
+}
+/** Whether a finished call did what it was asked: refused, denied, stopped, unknown or a failing command is not. */
+export function spaceStepFailed(result:unknown):boolean{
+ if(result===null||typeof result!=='object'||Array.isArray(result))return false
+ const r=result as {status?:unknown;code?:unknown;exit_code?:unknown;state?:unknown;error?:unknown}
+ if(typeof r.status==='string'&&r.status!=='completed'&&r.status!=='ok'&&r.status!=='success')return true
+ return typeof r.code==='string'||r.state==='refused'||r.error!==undefined&&r.error!==null||typeof r.exit_code==='number'&&r.exit_code!==0
 }
 /**
  * Q16 critical operations, never approved by the executing device itself and never covered by an approval for the whole task:
@@ -75,6 +89,16 @@ export function gitRewritesHistory(command:string):boolean{
  return /\bclean\b/iu.test(command)||/\breset\b/iu.test(command)&&/--hard\b/iu.test(command)||
   /\bcommit\b[^\n]*--amend\b|\b(rebase|filter-branch|filter-repo)\b/iu.test(command)||
   /\bpush\b/iu.test(command)&&/(^|\s)(-[a-z]*f[a-z]*|--force\S*|\+\S+)(?=\s|$|["'])/iu.test(command)
+}
+/**
+ * Whether a delegated file call reaches outside the project (Q16: critical). A write or edit whose target, resolved
+ * through links, lies in a scratch folder is not (feedback 12-10); a read there still is, and an unresolvable path is.
+ */
+export async function fileOutsideProject(project:string,name:string,path:string):Promise<boolean>{
+ try{
+  if(!await localPathEscapesProject(project,path))return false
+  return !(['file_write','file_edit'].includes(name)&&inScratch(await resolveLocalPath(project,path)))
+ }catch{return true}
 }
 const RESUME_CHECK='Resume the Build goal. Inspect actual state before continuing any cancelled, timed-out or unknown operation. Never replay a completed call.'
 export async function createWorkbenchRuntime(options:{contextConsumer?:string|null;/** On-device model: only the local tool set (conversation-tool-policy). */localModel?:boolean;conversation:Readonly<Conversation>;host:PersonalAgentHost;factory:CascadedLlmFactory;createBridge:()=>Promise<ConversationRuntime>;emit:(frame:Record<string,unknown>)=>void;lifetime:AbortSignal;language:'zh-CN'|'en';telemetry?:RealtimeTelemetry;approval:'ask'|'never'|(()=>'ask'|'never');shell?:LocalShellOptions;computerSession?:(options:ComputerSessionOptions)=>Pick<ComputerSession,'observe'|'action'|'close'>;onDiagnostic?:(message:string)=>void;reasoning?:boolean}):Promise<ConversationRuntime>{
@@ -170,7 +194,8 @@ export async function createWorkbenchRuntime(options:{contextConsumer?:string|nu
    try{
     if(signal.aborted)return false
     // A file outside the project is critical too: an approval for the task covers the project only.
-    const outside=build&&(typeof args.path==='string'&&['file_read','file_write','file_edit'].includes(shown.name)&&await localPathEscapesProject(conversation.build!.project,args.path).catch(()=>true)||
+    // A write into a scratch folder (/tmp, the user's temporary folder) is not: the sandbox keeps those writable anyway.
+    const outside=build&&(typeof args.path==='string'&&['file_read','file_write','file_edit'].includes(shown.name)&&await fileOutsideProject(conversation.build!.project,shown.name,args.path)||
      // A sandboxed command may start outside the project: it still writes only inside it.
      shown.name==='shell_execute'&&typeof args.cwd==='string'&&(escalate!==undefined||!shellSandboxAvailable())&&await localPathEscapesProject(conversation.build!.project,args.cwd).catch(()=>true))
     const answer=remote({summary:escalate?'在沙盒外运行命令':spaceAskSummary(shown.name),detail:escalate?`${detail}\n\n理由：${escalate.slice(0,500)}`:detail},outside||escalate!==undefined||spaceCritical(shown.name,command,args))
@@ -287,13 +312,14 @@ export async function createWorkbenchRuntime(options:{contextConsumer?:string|nu
     }
     while(true){
      signal.throwIfAborted();if(version!==runVersion)throw Error('build_stale')
-     const executeCall=async(call:WorkbenchCall)=>{
+     const runCall=async(call:WorkbenchCall)=>{
       signal.throwIfAborted()
       const wasCompleted=call.state==='completed'
       if(!wasCompleted&&toolRounds>=turnToolLimit)return
       if(call.state!=='completed'){
        toolRounds++
-       try{spaceProgress()?.(spaceStep(call))}catch{/* progress is display only */}
+       const stepIndex=state.calls.findIndex(item=>item.id===call.id)
+       try{spaceProgress()?.(spaceStep(call,'running',stepIndex))}catch{/* progress is display only */}
        if(isComputerTool(call.name)&&!computerState().enabled){call.result={code:'computer_use_disabled',message:'在 Build 会话里打开 Computer Use 后才能操作电脑'};call.state='completed'}
        else if(isComputerTool(call.name)&&!computerState().direct){call.result={code:'vision_model_required',message:COMPUTER_VISION_REQUIRED_MESSAGE};call.state='completed'}
        else if(!allowed.has(call.name)){call.result={code:'tool_not_authorized',state:'refused'};call.state='completed'}
@@ -458,6 +484,18 @@ export async function createWorkbenchRuntime(options:{contextConsumer?:string|nu
         if(typeof result.exit_code==='number')call.result={...(call.result as Record<string,JsonValue>),message:'The command exited, but some child processes could not be confirmed stopped. The host holds this project and verifies before the next local operation; continue with work that does not touch the project.'}
        }
        if(result?.status==='outcome_unknown'){state.reason='outcome_unknown';unknownCall=call}
+      }
+     }
+     // A delegated run's creator sees each step end too (feedback 12-10); every way out of runCall reports it.
+     const executeCall=async(call:WorkbenchCall)=>{
+      const started=call.state!=='completed'
+      let threw=false
+      try{await runCall(call)}catch(error){threw=true;throw error}
+      finally{
+       if(started&&(threw||call.state==='completed')){
+        const failed=threw||spaceStepFailed(call.result)
+        try{spaceProgress()?.(spaceStep(call,failed?'failed':'done',state.calls.findIndex(item=>item.id===call.id)))}catch{/* progress is display only */}
+       }
       }
      }
      // The approval slot is single; a read that must ask therefore runs alone like a write.

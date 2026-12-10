@@ -4,7 +4,9 @@ import 'package:flutter/material.dart';
 
 import '../sync/space_task_runner.dart' show DelegateTarget;
 import '../sync/space_tasks.dart';
+import 'task_tool_steps.dart';
 import 'theme.dart';
+import 'tool_timeline.dart';
 import 'motion.dart';
 
 /// 15 §P4, board A ①: tasks handed to another device of the Space, for the
@@ -12,6 +14,8 @@ import 'motion.dart';
 /// for; a finished task is an ordinary result message, so only a result that
 /// needs the person (unknown, expired) keeps its card. Only the device that
 /// handed it over moves or cancels it; any device answers "still want it?".
+/// A running task's card is its title, device, time and 取消 only: its steps
+/// are a [TaskTimeline] in the conversation (feedback 12-10).
 class SpaceTaskCards extends StatefulWidget {
   const SpaceTaskCards({
     super.key,
@@ -38,7 +42,7 @@ class SpaceTaskCards extends StatefulWidget {
 }
 
 class _SpaceTaskCardsState extends State<SpaceTaskCards> {
-  final closed = <String>{}, busy = <String>{}, open = <String>{};
+  final closed = <String>{}, busy = <String>{};
   final errors = <String, String>{};
   String t(String zh, String en) => widget.language == 'zh' ? zh : en;
 
@@ -157,7 +161,7 @@ class _SpaceTaskCardsState extends State<SpaceTaskCards> {
     final swap =
         others.isNotEmpty &&
         !c.cancelRequested &&
-        (c.state == TaskCardState.waiting || c.state == TaskCardState.running);
+        c.state == TaskCardState.waiting;
     late final String status;
     String? note;
     var color = Nova.accent;
@@ -169,23 +173,6 @@ class _SpaceTaskCardsState extends State<SpaceTaskCards> {
       icon: Icon(Icons.close, size: 18, color: Nova.tertiary),
       onPressed: () => setState(() => closed.add(c.task)),
     );
-    // "查看进展": asked of the executor while open (board
-    // space-task-progress-1207 A); nothing of it is on the log.
-    final expanded = open.contains(c.task);
-    final canView =
-        c.state == TaskCardState.running || c.state == TaskCardState.unknown;
-    if (canView) {
-      actions.add(
-        TextButton(
-          onPressed: () => setState(() {
-            if (!open.remove(c.task)) open.add(c.task);
-          }),
-          child: Text(
-            expanded ? t('收起进展', 'Hide progress') : t('查看进展', 'View progress'),
-          ),
-        ),
-      );
-    }
     switch (c.state) {
       case TaskCardState.running:
         final since = DateTime.tryParse(c.since ?? '');
@@ -196,11 +183,6 @@ class _SpaceTaskCardsState extends State<SpaceTaskCards> {
             ? t('在 $where 上做', 'On $where')
             : t('在 $where 上做 · $minutes 分钟', 'On $where · $minutes min');
         if (c.cancelRequested) note = t('正在停下…', 'Stopping…');
-        if (swap) {
-          actions.add(
-            link(t('换一台', 'Use another device'), () => _swap(c, others)),
-          );
-        }
         if (c.mine && !c.cancelRequested) {
           actions.add(
             link(
@@ -351,14 +333,6 @@ class _SpaceTaskCardsState extends State<SpaceTaskCards> {
                       style: TextStyle(color: Nova.secondary, fontSize: 14),
                     ),
                   ),
-                if (canView && expanded)
-                  TaskProgressPanel(
-                    key: ValueKey('progress-${c.task}'),
-                    load: () => widget.tasks.progress(c),
-                    where: where,
-                    unknown: c.state == TaskCardState.unknown,
-                    language: widget.language,
-                  ),
                 if (actions.isNotEmpty || error != null)
                   Wrap(
                     spacing: 8,
@@ -381,205 +355,186 @@ class _SpaceTaskCardsState extends State<SpaceTaskCards> {
   }
 }
 
-/// While a card is open it asks again this often; closing it stops (board
-/// space-task-progress-1207 A ③).
-const progressRefresh = Duration(seconds: 15);
+/// While a task runs, its timeline asks the executor again this often; off
+/// screen it does not ask.
+const progressRefresh = Duration(seconds: 8);
 
-/// The executor's latest steps, asked of it now (board A ②③). An executor
-/// that cannot be reached says so without an error or a retry button; the
-/// next ask fills it in once it is back (board B ④⑤). One too old to answer
-/// says that instead, with any steps the log still holds from it.
-class TaskProgressPanel extends StatefulWidget {
-  const TaskProgressPanel({
+/// A delegated task's steps as the chat shows a run of tools (feedback
+/// 12-10): the live rail under the message that handed it over while it
+/// runs, one folded line once it ends. Asked of the executor (board
+/// space-task-progress-1207 A); one that cannot be reached, or runs a
+/// version too old to answer, says so in one quiet line, and the next ask
+/// fills it in. The steps last read stay once the task ends.
+class TaskTimeline extends StatefulWidget {
+  const TaskTimeline({
     super.key,
-    required this.load,
-    required this.where,
-    required this.unknown,
+    required this.tasks,
+    required this.task,
+    required this.names,
     this.language = 'zh',
     this.refresh = progressRefresh,
   });
-  final Future<TaskProgress?> Function() load;
-  final String where;
-  final bool unknown;
+  final SpaceTasks tasks;
+  final String task;
+  final Map<String, String> Function() names;
   final String language;
   final Duration refresh;
 
   @override
-  State<TaskProgressPanel> createState() => _TaskProgressPanelState();
+  State<TaskTimeline> createState() => _TaskTimelineState();
 }
 
-class _TaskProgressPanelState extends State<TaskProgressPanel> {
-  TaskProgress? steps;
-  bool loading = true;
+enum _Reach { asking, ok, unreachable, unsupported }
+
+class _TaskTimelineState extends State<TaskTimeline> {
+  List<TaskStep>? steps;
+  var reach = _Reach.asking;
   Timer? timer;
+  bool asking = false;
+  TaskCardState? asked;
   String t(String zh, String en) => widget.language == 'zh' ? zh : en;
+
+  TaskCard? get card =>
+      widget.tasks.cards().where((c) => c.task == widget.task).firstOrNull;
 
   @override
   void initState() {
     super.initState();
-    _ask();
-    timer = Timer.periodic(widget.refresh, (_) => _ask());
+    steps = widget.tasks.seenSteps(widget.task);
+    widget.tasks.addListener(_changed);
+    _sync(rebuild: false);
+  }
+
+  @override
+  void didUpdateWidget(TaskTimeline old) {
+    super.didUpdateWidget(old);
+    if (!identical(old.tasks, widget.tasks)) {
+      old.tasks.removeListener(_changed);
+      widget.tasks.addListener(_changed);
+    }
   }
 
   @override
   void dispose() {
     timer?.cancel();
+    widget.tasks.removeListener(_changed);
     super.dispose();
   }
 
+  /// Asks while the task runs; once when it broke off (the executor keeps
+  /// those steps); never once it ended with a result.
+  void _changed() => _sync(rebuild: true);
+
+  void _sync({required bool rebuild}) {
+    final state = card?.state;
+    final live = state == TaskCardState.running;
+    if (live && timer == null) {
+      timer = Timer.periodic(widget.refresh, (_) => _ask());
+    } else if (!live) {
+      timer?.cancel();
+      timer = null;
+    }
+    if (state != asked && (live || state == TaskCardState.unknown)) {
+      asked = state;
+      unawaited(_ask());
+    } else if (rebuild && mounted) {
+      setState(() {});
+    }
+  }
+
   Future<void> _ask() async {
+    final c = card;
+    if (c == null || asking) return;
+    asking = true;
     TaskProgress? got;
     try {
-      got = await widget.load();
+      got = await widget.tasks.progress(c);
     } catch (_) {
       got = null;
+    } finally {
+      asking = false;
     }
     if (!mounted) return;
     setState(() {
-      loading = false;
-      steps = got;
+      reach = got == null
+          ? _Reach.unreachable
+          : got.unsupported
+          ? _Reach.unsupported
+          : _Reach.ok;
+      if (got != null && (got.steps.isNotEmpty || steps == null)) {
+        steps = got.steps;
+      }
     });
   }
 
   @override
   Widget build(BuildContext context) {
-    final where = widget.where;
-    Widget note(String text) => Text(
-      text,
-      style: TextStyle(color: Nova.secondary, fontSize: 14, height: 1.45),
-    );
-    Widget meta(String text, {bool live = false}) => Padding(
-      padding: const EdgeInsets.only(top: 6),
-      child: Row(
-        children: [
-          if (live)
-            Container(
-              width: 6,
-              height: 6,
-              margin: const EdgeInsets.only(right: 6),
-              decoration: BoxDecoration(color: Nova.ok, shape: BoxShape.circle),
-            ),
-          Text(text, style: TextStyle(color: Nova.tertiary, fontSize: 12.5)),
-        ],
-      ),
-    );
-    final List<Widget> body;
-    final got = steps;
-    if (loading) {
-      body = [
-        Row(
-          children: [
-            SizedBox(
-              width: 14,
-              height: 14,
-              child: CircularProgressIndicator(
-                strokeWidth: 2,
-                color: Nova.accent,
-              ),
-            ),
-            const SizedBox(width: 8),
-            note(t('正在问 $where…', 'Asking $where…')),
-          ],
-        ),
-      ];
-    } else if (got == null) {
-      body = [
-        note(
-          widget.unknown
-              ? t(
-                  '$where 上线后可以在这里看它做到了哪一步。',
-                  'Once $where is back online, you can see here how far it got.',
-                )
-              : t(
-                  '$where 暂时连不上，看不到进展。任务还在它那里继续做，做完结果会发回这里。',
-                  '$where can’t be reached right now, so progress isn’t available. The task keeps running there and the result will come back here.',
-                ),
-        ),
-        if (!widget.unknown)
-          meta(t('$where 上线后自动刷新', 'Refreshes when $where is back online')),
-      ];
-    } else {
-      final list = [
-        for (final (i, step) in got.steps.indexed)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 2),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                if (_clock(step.at) case final at?)
-                  Padding(
-                    padding: const EdgeInsets.only(right: 8),
-                    child: Text(
-                      at,
-                      style: TextStyle(
-                        color: Nova.tertiary,
-                        fontSize: 13,
-                        fontFeatures: const [FontFeature.tabularFigures()],
-                      ),
-                    ),
-                  ),
-                Expanded(
-                  child: Text(
-                    step.text,
-                    style: TextStyle(
-                      color: i == got.steps.length - 1
-                          ? Nova.text
-                          : Nova.secondary,
-                      fontSize: 13,
-                      height: 1.4,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-      ];
-      body = got.unsupported
-          ? [
-              note(
-                widget.unknown
-                    ? t(
-                        '$where 的版本较旧，看不到它做到了哪一步。',
-                        '$where runs an older version, so it can’t show how far it got.',
-                      )
-                    : t(
-                        '$where 的版本较旧，看不到实时进展。任务还在它那里继续做，做完结果会发回这里。',
-                        '$where runs an older version, so live progress isn’t available. The task keeps running there and the result will come back here.',
-                      ),
-              ),
-              if (list.isNotEmpty) ...[
-                const SizedBox(height: 6),
-                ...list,
-                meta(t('$where 早先报告的步骤', 'Steps $where reported earlier')),
-              ],
-            ]
-          : [
-              if (list.isEmpty) note(t('还没有可以看的步骤', 'No steps to show yet')),
-              ...list,
-              meta(t('来自 $where · 刚刚', 'From $where · just now'), live: true),
-            ];
+    final c = card;
+    final state = c?.state;
+    // Not started yet: the card above says what it waits for.
+    if (state == TaskCardState.waiting ||
+        state == TaskCardState.confirm ||
+        state == TaskCardState.expired) {
+      return const SizedBox.shrink();
     }
-    return Container(
-      margin: const EdgeInsets.only(top: 8),
-      padding: const EdgeInsets.only(top: 8),
-      decoration: BoxDecoration(
-        border: Border(top: BorderSide(color: Nova.separator, width: .5)),
-      ),
+    final running = state == TaskCardState.running;
+    final where = c == null ? '' : widget.names()[c.executor] ?? c.executor;
+    final shown = steps ?? const <TaskStep>[];
+    String? note;
+    if (running || state == TaskCardState.unknown) {
+      note = switch (reach) {
+        _Reach.asking when shown.isEmpty => t(
+          '正在问 $where 做到哪一步…',
+          'Asking $where how far it got…',
+        ),
+        _Reach.unreachable => t(
+          '$where 暂时连不上，${shown.isEmpty ? '看不到进展' : '下面是上次看到的进展'}。任务还在它那里继续做，做完结果会发回这里。',
+          '$where can’t be reached right now${shown.isEmpty ? ', so progress isn’t available' : '; these are the last steps seen'}. The task keeps running there and the result will come back here.',
+        ),
+        _Reach.unsupported => t(
+          '$where 的版本较旧，看不到实时进展。',
+          '$where runs an older version, so live progress isn’t available.',
+        ),
+        _ when shown.isEmpty && running => t(
+          '$where 已开始，还没有步骤',
+          '$where has started; no steps yet',
+        ),
+        _ => null,
+      };
+    }
+    if (shown.isEmpty && note == null) return const SizedBox.shrink();
+    final end = switch (state) {
+      TaskCardState.running => TaskTimelineEnd.running,
+      TaskCardState.done => TaskTimelineEnd.done,
+      TaskCardState.unknown => TaskTimelineEnd.unknown,
+      _ => TaskTimelineEnd.stopped,
+    };
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
       child: Semantics(
-        liveRegion: true,
+        container: true,
+        liveRegion: running,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
-          children: body,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (shown.isNotEmpty)
+              ToolTimeline(
+                steps: taskStepsToToolSteps(
+                  shown,
+                  end: end,
+                  language: widget.language,
+                ),
+                running: running,
+              ),
+            if (note != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 2),
+                child: Text(note, style: novaProcessText(color: Nova.tertiary)),
+              ),
+          ],
         ),
       ),
     );
   }
-}
-
-/// A step's time as the clock shows it (local hours and minutes).
-String? _clock(String? at) {
-  final t = at == null ? null : DateTime.tryParse(at)?.toLocal();
-  if (t == null) return null;
-  String two(int v) => v.toString().padLeft(2, '0');
-  return '${two(t.hour)}:${two(t.minute)}';
 }

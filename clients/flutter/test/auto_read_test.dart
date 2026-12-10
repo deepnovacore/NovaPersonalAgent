@@ -113,6 +113,7 @@ Future<_Chat> _open(
   WidgetTester tester,
   String reply, {
   SpeechOutcome outcome = SpeechOutcome.completed,
+  bool autoRead = true,
 }) async {
   final store = ConversationStore(MemoryPersistence());
   await store.open();
@@ -140,6 +141,7 @@ Future<_Chat> _open(
             active: active.value,
             language: 'en',
             speech: speech,
+            autoRead: autoRead,
           ),
         ),
       ),
@@ -179,6 +181,16 @@ void main() {
       '**Hi** there. See [docs](https://x.y).',
     );
     expect(speech.spoken, ['Hi there. See docs.']);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('a task conversation is not read aloud (feedback 12-10)', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({AutoRead.prefsKey: true});
+    final chat = await _open(tester, 'Hi there.', autoRead: false);
+    await chat.send('hello');
+    expect(chat.speech.spoken, isEmpty);
     await tester.pumpWidget(const SizedBox());
   });
 

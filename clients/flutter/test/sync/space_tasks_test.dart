@@ -16,7 +16,7 @@ import '../support/sync_fake_hub.dart';
 
 class _Run {
   _Run(this.task, this.spec, this.cancelled, this.approve, this.progress);
-  final void Function(String) progress;
+  final void Function(TaskStep) progress;
   final String task;
   final TaskSpec spec;
   final Future<void> cancelled;
@@ -34,7 +34,7 @@ class _Executor implements TaskExecutor {
     required TaskSpec spec,
     required Future<void> cancelled,
     required Future<bool> Function(ApprovalAsk ask, bool critical) approve,
-    required void Function(String step) progress,
+    required void Function(TaskStep step) progress,
   }) {
     onRun?.call(task);
     final run = _Run(task, spec, cancelled, approve, progress);
@@ -632,7 +632,7 @@ void main() {
       'b',
       'c',
     ]) {
-      run.progress(step);
+      run.progress(TaskStep(step));
     }
     await mac.round();
     await phone.round();
@@ -640,7 +640,15 @@ void main() {
     expect(mac.model.item(taskKey(task))?['progress'], isNull);
     expect(
       [for (final p in mac.tasks.progressOf(task)!) p.text],
-      ['运行命令：npm outdated', '运行命令：npm install', 'a', 'b', 'c'],
+      [
+        '读取文件：package.json',
+        '运行命令：npm outdated',
+        '运行命令：npm install',
+        'a',
+        'b',
+        'c',
+      ],
+      reason: 'repeats folded, spaces collapsed',
     );
     expect(mac.tasks.progressOf(task)!.first.at, isNotNull);
     expect(phone.tasks.progressOf(task), isNull, reason: 'only the executor');
@@ -649,7 +657,12 @@ void main() {
         executor == 'mac' ? mac.tasks.progressOf(t) : null;
     final card = phone.tasks.cards().single;
     final live = await phone.tasks.progress(card);
-    expect(live!.steps, hasLength(5));
+    expect(live!.steps, hasLength(6));
+    expect(
+      phone.tasks.seenSteps(task),
+      hasLength(6),
+      reason: 'kept for the timeline',
+    );
     expect(live.unsupported, isFalse);
     phone.tasks.askProgress = (_, _) async => throw StateError('offline');
     expect(await phone.tasks.progress(card), isNull, reason: 'unreachable');
@@ -683,20 +696,95 @@ void main() {
     expect(mac.tasks.progressOf(task), isNull);
   });
 
-  test('readTaskSteps keeps the last five well-formed steps', () {
+  test('readTaskSteps keeps the latest well-formed steps, structured or '
+      'plain', () {
     expect(readTaskSteps(null), isNull);
     expect(readTaskSteps({'steps': 1}), isNull);
     expect(
       [
         for (final s in readTaskSteps({
           'steps': [
-            for (var i = 0; i < 7; i++) {'text': 's$i', 'at': 'x'},
+            for (var i = 0; i < taskStepsKeep + 2; i++)
+              {'text': 's$i', 'at': 'x'},
             {'oops': true},
           ],
         })!)
           s.text,
       ],
-      ['s2', 's3', 's4', 's5', 's6'],
+      [for (var i = 2; i < taskStepsKeep + 2; i++) 's$i'],
     );
+    final read = readTaskSteps({
+      'steps': [
+        {'text': '旧格式', 'at': 'x'},
+        {
+          'text': '运行命令：npm test',
+          'at': 'y',
+          'tool': 'shell_execute',
+          'status': 'failed',
+          'index': 3,
+          'detail': 'npm test',
+        },
+        // Junk in the structured fields is dropped, the line kept.
+        {'text': '查看目录', 'tool': 7, 'status': 'bogus', 'index': -1.5},
+      ],
+    })!;
+    expect(
+      [for (final s in read) s.toJson()],
+      [
+        {'text': '旧格式', 'at': 'x'},
+        {
+          'text': '运行命令：npm test',
+          'at': 'y',
+          'tool': 'shell_execute',
+          'status': 'failed',
+          'index': 3,
+          'detail': 'npm test',
+        },
+        {'text': '查看目录'},
+      ],
+    );
+  });
+
+  test('a later status of a step replaces it in place and keeps its start; '
+      'plain lines still fold repeats', () async {
+    final hub = FakeHub('space-1'), keys = Keyring();
+    final phone = _Device(hub, keys, 'phone');
+    final mac = _Device(hub, keys, 'mac', executor: true);
+    _create(phone);
+    await phone.round();
+    await mac.round();
+    await mac.round();
+    final run = mac.executor!.runs.single;
+    final task = phone.tasks.cards().single.task;
+    run.progress(const TaskStep('旧'));
+    run.progress(const TaskStep('旧'));
+    run.progress(
+      const TaskStep(
+        '运行命令：npm   test',
+        tool: 'shell_execute',
+        status: 'running',
+        index: 0,
+        detail: 'npm test',
+      ),
+    );
+    final started = mac.tasks.progressOf(task)!.last.at;
+    run.progress(
+      const TaskStep(
+        '运行命令：npm test',
+        tool: 'shell_execute',
+        status: 'done',
+        index: 0,
+        detail: 'npm test',
+      ),
+    );
+    run.progress(
+      const TaskStep('写入文件', tool: 'file_write', status: 'running', index: 1),
+    );
+    final steps = mac.tasks.progressOf(task)!;
+    expect(
+      [for (final s in steps) (s.text, s.status, s.index)],
+      [('旧', null, null), ('运行命令：npm test', 'done', 0), ('写入文件', 'running', 1)],
+    );
+    expect(steps[1].at, started);
   });
 }

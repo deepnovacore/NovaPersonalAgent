@@ -290,7 +290,27 @@ class LocalChatPanel extends StatefulWidget {
     this.onOpenSchedule,
     this.shellJobs,
     this.onOpenLocalUrl,
+    this.autoRead = true,
+    this.proactiveSource = true,
+    this.timelineTasks,
+    this.taskTimeline,
   });
+
+  /// Whether finished replies are read aloud here when [AutoRead] is on. A
+  /// task conversation is not read (feedback 12-10).
+  final bool autoRead;
+
+  /// Whether a proactive message shows its source line (「主动提醒」). A task
+  /// conversation's result is its plain answer (feedback 12-10).
+  final bool proactiveSource;
+
+  /// The delegated tasks of this conversation whose step timeline it shows
+  /// (feedback 12-10), each under the message that handed it over (its
+  /// `space_task`), else under the last message.
+  final List<String> Function()? timelineTasks;
+
+  /// One task's timeline, for [timelineTasks].
+  final Widget Function(String task)? taskTimeline;
 
   /// The command Nova keeps running (iOS), shown above the composer.
   final ShellJobs? shellJobs;
@@ -1000,6 +1020,7 @@ class LocalChatPanelState extends State<LocalChatPanel>
     }
     final speech = widget.speech;
     if (speech == null ||
+        !widget.autoRead ||
         !AutoRead.reading ||
         !widget.active ||
         widget.voiceBusy ||
@@ -3451,7 +3472,7 @@ class LocalChatPanelState extends State<LocalChatPanel>
               ],
             ],
           );
-    final sourced = envelope == null
+    final sourced = envelope == null || !widget.proactiveSource
         ? body
         : _proactive(message, envelope, body);
     final id = message['id'];
@@ -4190,6 +4211,26 @@ class LocalChatPanelState extends State<LocalChatPanel>
         }
       }
 
+      // Delegated tasks' step timelines (feedback 12-10): under the message
+      // that handed each over, else under the last message.
+      final timelineTasks = widget.taskTimeline == null
+          ? const <String>[]
+          : widget.timelineTasks?.call() ?? const <String>[];
+      final anchored = {
+        for (final m in messages)
+          if (m is Map && m['space_task'] is String) m['space_task'] as String,
+      };
+      for (final task in timelineTasks.reversed) {
+        if (!anchored.contains(task)) {
+          messageWidgets.add(
+            KeyedSubtree(
+              key: ValueKey('task-timeline:$task'),
+              child: widget.taskTimeline!(task),
+            ),
+          );
+        }
+      }
+
       // The files of a turn close it, under its last reply.
       var turnEnd = messageWidgets.length;
       var newTurn = false;
@@ -4426,6 +4467,15 @@ class LocalChatPanelState extends State<LocalChatPanel>
           if (belowAt == messageWidgets.length - 1 &&
               _sameGroup(message, below)) {
             _groupedWithNext.add(message);
+          }
+          final task = message['space_task'];
+          if (task is String && timelineTasks.contains(task)) {
+            messageWidgets.add(
+              KeyedSubtree(
+                key: ValueKey('task-timeline:$task'),
+                child: widget.taskTimeline!(task),
+              ),
+            );
           }
           messageWidgets.add(_message(message));
           drawn(message);
