@@ -56,6 +56,57 @@ void main() {
     expect(hubWaitText(failure, 'zh'), '操作太频繁，请 20 秒后再试');
   });
 
+  test('a proxy 429 with JSON of its own shape is still rate_limited', () async {
+    for (final body in [
+      {'message': 'Too Many Requests'},
+      {
+        'error': {'code': 429},
+      },
+    ]) {
+      final (server, url) = await _serve((r) async {
+        r.response.headers.set('retry-after', '30');
+        await _json(r, 429, body);
+      });
+      addTearDown(() => server.close(force: true));
+      final failure = await HubClient(url)
+          .request('GET', '/v1/chain?space=s')
+          .then<Object?>((_) => null, onError: (Object e) => e);
+      expect((failure as HubFailure).code, 'rate_limited');
+      expect(failure.retryAfter, 30);
+      expect(hubWaitText(failure, 'zh'), '操作太频繁，请 30 秒后再试');
+    }
+  });
+
+  test('several Retry-After headers keep the 429 and read the first', () async {
+    final (server, url) = await _serve((r) async {
+      r.response.headers
+        ..add('retry-after', '45')
+        ..add('retry-after', '90');
+      await _json(r, 429, {'message': 'busy'});
+    });
+    addTearDown(() => server.close(force: true));
+    final failure = await HubClient(url)
+        .request('GET', '/v1/chain?space=s')
+        .then<Object?>((_) => null, onError: (Object e) => e);
+    expect((failure as HubFailure).code, 'rate_limited');
+    expect(failure.retryAfter, 45);
+    expect(retryAfterSeconds('9' * 40), isNull);
+  });
+
+  test('an error that is not a string reads as hub_error', () async {
+    final (server, url) = await _serve(
+      (r) => _json(r, 503, {
+        'error': {'code': 'busy'},
+      }),
+    );
+    addTearDown(() => server.close(force: true));
+    final failure = await HubClient(url)
+        .request('GET', '/v1/chain?space=s')
+        .then<Object?>((_) => null, onError: (Object e) => e);
+    expect((failure as HubFailure).code, 'hub_error');
+    expect(failure.status, 503);
+  });
+
   test('wait words: a minute when the hub gave no time, none otherwise', () {
     expect(
       hubWaitText(const HubFailure('rate_limited', 429), 'zh'),

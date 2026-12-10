@@ -451,6 +451,23 @@ void main() {
     },
   );
 
+  test('another store of the Space loading keeps this one\'s undo', () async {
+    final store = storeWith(pickImage: () async => _png(64, 64));
+    await store.load();
+    expect(await store.pickCustomImage(), isTrue);
+    final undo = (await store.installDefault())!;
+    // A second store of the same Space opens (another page, a call) and
+    // tidies the folder on load.
+    final other = PetAvatarStore(supportDirectory: () async => support);
+    addTearDown(other.dispose);
+    await other.load();
+    // Its tidy runs unawaited after load.
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    expect(File(undo.kept!).existsSync(), isTrue);
+    expect(await store.restore(undo), isTrue);
+    expect(store.hasCustom, isTrue);
+  });
+
   test(
     'a pick saved while load checks an old preset copy is not undone',
     () async {

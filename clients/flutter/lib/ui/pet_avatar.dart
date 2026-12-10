@@ -358,16 +358,24 @@ class PetAvatarStore extends ChangeNotifier {
   }
 
   /// Removes portraits set aside for an undo that a closed app never used.
+  /// Every open store of this Space shares the folder, so what any of them
+  /// can still restore or shows stays.
   Future<void> _pruneUndo() async {
     try {
       final directory = await _supportDirectory();
       if (!await directory.exists()) return;
+      // Asked per file, at the moment of deleting: a store may set a
+      // portrait aside while the folder is being listed.
+      bool held(String path) => _open.any(
+        (store) =>
+            (identical(store, this) || store._space?.id == _space?.id) &&
+            (store._kept.contains(path) || store._customPath == path),
+      );
       await for (final entry in directory.list()) {
         final name = entry.path.split(Platform.pathSeparator).last;
         if (entry is File &&
             name.startsWith(petAvatarUndoPrefix) &&
-            !_kept.contains(entry.path) &&
-            entry.path != _customPath) {
+            !held(entry.path)) {
           await _deleteAvatarFile(entry.path);
         }
       }
@@ -584,11 +592,16 @@ class PetAvatarStore extends ChangeNotifier {
       _kept.add(kept);
       return kept;
     }
+    // Claimed before the file appears, so another store's tidy that lists
+    // the folder meanwhile never takes it for a leftover.
+    final target =
+        '${directory.path}${Platform.pathSeparator}$petAvatarUndoPrefix${DateTime.now().microsecondsSinceEpoch}.${_extensionOf(path)}';
+    _kept.add(target);
     try {
-      kept = (await File(path).rename(
-        '${directory.path}${Platform.pathSeparator}$petAvatarUndoPrefix${DateTime.now().microsecondsSinceEpoch}.${_extensionOf(path)}',
-      )).path;
-    } catch (_) {}
+      kept = (await File(path).rename(target)).path;
+    } catch (_) {
+      _kept.remove(target);
+    }
     _kept.add(kept);
     return kept;
   }
@@ -624,11 +637,20 @@ class PetAvatarStore extends ChangeNotifier {
         _customPath = undo.installed;
         _revision++;
         _error = 'image_failed';
-        if (path != null) {
+        if (path != null && path == kept) {
+          // A file that was never renamed (a legacy portrait): still held.
+          _kept.add(path);
+        } else if (path != null) {
+          // Both names held while the file moves back, so no tidy of another
+          // store takes either for a leftover.
+          _kept
+            ..add(path)
+            ..add(kept!);
           try {
-            _kept.add((await File(path).rename(kept!)).path);
+            await File(path).rename(kept);
+            _kept.remove(path);
           } catch (_) {
-            _kept.add(path);
+            _kept.remove(kept);
           }
         }
         return false;
