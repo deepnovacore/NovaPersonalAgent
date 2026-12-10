@@ -8,6 +8,7 @@ import '../mcp/mcp_hub.dart';
 import '../mcp/mcp_tool_source.dart';
 import '../permissions/system_permissions.dart';
 import '../photos/photo_insight.dart';
+import '../location/location_connector.dart';
 import '../weather/weather_connector.dart';
 import 'account_connect.dart';
 import 'components.dart';
@@ -94,6 +95,7 @@ String? connectorPurpose(String id, String language) {
     'notifications' =>
       zh ? '有要紧的事第一时间告诉你' : 'Tells you right away when something matters',
     'weather' => zh ? '出门前提醒你带伞加衣' : 'Reminds you of an umbrella or a coat',
+    'location' => zh ? '问到「附近」「我在哪」时用' : 'For “nearby” and “where am I”',
     'maps' => zh ? '查路线和地点，算好出门时间' : 'Routes and places, and when to leave',
     'music' => zh ? '按心情和场景放你爱听的歌' : 'Plays what you like for the moment',
     'alarms' => zh ? '帮你定闹钟和计时' : 'Sets alarms and timers for you',
@@ -172,6 +174,8 @@ List<ConnectorItem> systemConnectorItems(
   WeatherConnector? weather,
   String? nextCalendarEvent,
   VoidCallback? onConnectWeather,
+  LocationConnector? location,
+  VoidCallback? onConnectLocation,
   Map<AppleConnectorKind, AppleConnector> apple = const {},
   void Function(AppleConnectorKind)? onConnectApple,
   DateTime? now,
@@ -310,6 +314,38 @@ List<ConnectorItem> systemConnectorItems(
     );
   }
 
+  // Location shares Weather's permission: each has its own Connect.
+  ConnectorItem? locationRow() {
+    if (location == null) return null;
+    final access = !location.wanted
+        ? ConnectorAccess.notRequested
+        : switch (location.location) {
+            PermissionStatus.denied => ConnectorAccess.turnedOff,
+            PermissionStatus.restricted => ConnectorAccess.restricted,
+            PermissionStatus.granted => ConnectorAccess.connected,
+            _ => ConnectorAccess.notRequested,
+          };
+    return ConnectorItem(
+      id: 'location',
+      title: t('定位', 'Location'),
+      icon: AppIconTile.location(),
+      access: access,
+      purpose: connectorPurpose('location', language),
+      end: switch (access) {
+        ConnectorAccess.connected => connected,
+        ConnectorAccess.turnedOff => ConnectorFix(turnOn, onOpenSettings),
+        ConnectorAccess.restricted => restricted,
+        _ => ConnectorConnect(onConnectLocation),
+      },
+      disconnect: !location.wanted
+          ? null
+          : (
+              label: t('断开定位', 'Disconnect Location'),
+              run: () => unawaited(location.disconnect()),
+            ),
+    );
+  }
+
   // Maps, Music and Alarms (iOS standalone). Alarms need iOS 26: below it
   // there is no row at all, so there is no switch to turn on.
   ConnectorItem? appleRow(AppleConnectorKind kind) {
@@ -360,6 +396,7 @@ List<ConnectorItem> systemConnectorItems(
     ?photoRow(),
     ?notifications(),
     ?weatherRow(),
+    ?locationRow(),
     for (final kind in AppleConnectorKind.values) ?appleRow(kind),
   ];
 }

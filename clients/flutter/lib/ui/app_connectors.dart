@@ -59,6 +59,7 @@ extension _ConnectorRoutes on _WorkbenchShellState {
             // was built (a retried open, say).
             _photoChanges,
             ?_weather,
+            ?_location,
             ..._apple.values,
             ..._accounts,
           ]),
@@ -79,6 +80,8 @@ extension _ConnectorRoutes on _WorkbenchShellState {
               onOpenPhotos: _openPhotoSettings,
               weather: _weather,
               onConnectWeather: () => unawaited(_connectWeather()),
+              location: _location,
+              onConnectLocation: () => unawaited(_connectLocation()),
               apple: _apple,
               onConnectApple: (kind) {
                 final connector = _apple[kind];
@@ -157,6 +160,29 @@ extension _ConnectorRoutes on _WorkbenchShellState {
     return await weather.connect() == PermissionStatus.granted;
   }
 
+  /// Connect on the Location row, or under a reply that needed it. It
+  /// shares Weather's permission; already refused, the tap goes to Settings.
+  Future<bool> _connectLocation() async {
+    final location = _location;
+    if (location == null) return false;
+    final status = location.location;
+    if (location.wanted &&
+        (status == PermissionStatus.denied ||
+            status == PermissionStatus.restricted)) {
+      unawaited(openAppSystemSettings());
+      return false;
+    }
+    return await location.connect() == PermissionStatus.granted;
+  }
+
+  /// The Location connector of this Space, opened with Weather.
+  void _openLocation() {
+    if (_location != null) return;
+    _location = LocationConnector(permissions: _permissions)
+      ..addListener(_weatherChanged);
+    unawaited(_location!.load());
+  }
+
   /// The Weather connector of this Space (iOS standalone only), made inside
   /// the setState that adopts the chat. Reading the saved choice never asks
   /// for anything.
@@ -193,6 +219,7 @@ extension _ConnectorRoutes on _WorkbenchShellState {
   /// the Apple ones that this iOS supports (Alarms needs iOS 26), GitHub
   /// and Notion. Connector skills follow this.
   Map<String, bool> _connectorStates() => {
+    if (_location case final location?) 'location': location.connected,
     for (final entry in _apple.entries)
       if (entry.value.supported) entry.key.name: entry.value.connected,
     for (final account in _accounts)
@@ -202,6 +229,7 @@ extension _ConnectorRoutes on _WorkbenchShellState {
   /// Connect under a reply whose skill needed it. True once the connector
   /// is connected.
   Future<bool> _connectForSkill(String id) async {
+    if (id == 'location') return _connectLocation();
     final apple = AppleConnectorKind.values.where((k) => k.name == id);
     if (apple.isNotEmpty) {
       final connector = _apple[apple.first];
@@ -214,6 +242,31 @@ extension _ConnectorRoutes on _WorkbenchShellState {
     if (account.state != AccountState.on) await _connectAccount(account);
     return account.state == AccountState.on;
   }
+
+  /// What Settings › Skills reads: the chat's skills with their access,
+  /// MCP server names, and Connect in place.
+  SkillSources get _skillSources => SkillSources(
+    skills: () => agentCore?.tools?.registry.phoneSkills,
+    mcpServer: (id) {
+      final server = _mcp.sources
+          .where((e) => e.server.id == id)
+          .firstOrNull
+          ?.server;
+      if (server == null) return null;
+      final zh = language == 'zh';
+      return (
+        name: switch (id) {
+          'search' when server.builtin => zh ? '联网搜索' : 'Web search',
+          'qqdocs' when server.builtin => zh ? '腾讯文档' : 'Tencent Docs',
+          'didi' when server.builtin => zh ? '滴滴出行' : 'DiDi',
+          _ => server.name,
+        },
+        builtin: server.builtin,
+      );
+    },
+    connect: _connectForSkill,
+    changes: Listenable.merge([..._apple.values, ..._accounts, _mcp]),
+  );
 
   /// Which connectors a reply can offer a Connect button for: one on this
   /// phone that is not connected yet.

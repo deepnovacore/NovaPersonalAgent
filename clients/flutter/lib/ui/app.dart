@@ -108,6 +108,7 @@ import 'home_widgets.dart';
 import '../permissions/system_permissions.dart';
 import '../apple/apple_connector.dart';
 import '../weather/weather_connector.dart';
+import '../location/location_connector.dart';
 import '../photos/photo_evidence_source.dart';
 import '../photos/photo_index.dart';
 import '../photos/photo_insight.dart';
@@ -560,6 +561,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
 
   /// The Weather connector (iOS, personal standalone Space only).
   WeatherConnector? _weather;
+  LocationConnector? _location;
 
   /// Apple Maps, Apple Music and Alarms (iOS, personal standalone Space only).
   final Map<AppleConnectorKind, AppleConnector> _apple = {};
@@ -1509,6 +1511,14 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                                 'available': false,
                                 'reason': 'weather_not_connected',
                               },
+                    readLocation: iosTasks == null && !android
+                        ? null
+                        : () async =>
+                              await _location?.now() ??
+                              {
+                                'available': false,
+                                'reason': 'location_not_connected',
+                              },
                     appleMaps: _appleTool(AppleConnectorKind.maps),
                     appleMusic: _appleTool(AppleConnectorKind.music),
                     appleAlarms: _appleTool(AppleConnectorKind.alarms),
@@ -1652,6 +1662,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
             !_experience &&
             nativeWeatherSupported(defaultTargetPlatform)) {
           _openWeather();
+          _openLocation();
         }
         if (spaceMode == SpaceMode.standalone &&
             !_experience &&
@@ -3797,6 +3808,8 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
           onOpenPhotos: _openPhotoSettings,
           weather: _weather,
           onConnectWeather: () => unawaited(_connectWeather()),
+          location: _location,
+          onConnectLocation: () => unawaited(_connectLocation()),
           apple: _apple,
           onConnectApple: (kind) {
             final apple = _apple[kind];
@@ -4516,6 +4529,8 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     _photos?.dispose();
     _weather?.removeListener(_weatherChanged);
     _weather?.dispose();
+    _location?.removeListener(_weatherChanged);
+    _location?.dispose();
     for (final connector in _apple.values) {
       connector.removeListener(_weatherChanged);
       connector.dispose();

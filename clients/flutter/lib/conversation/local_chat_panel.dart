@@ -504,6 +504,7 @@ class LocalChatPanelState extends State<LocalChatPanel>
     'calendar_list' => t('正在读取系统日历', 'Reading Calendar'),
     'reminders_list' => t('正在读取提醒事项', 'Reading Reminders'),
     'weather_now' => t('正在看天气', 'Checking the weather'),
+    'location_now' => t('正在看你在哪', 'Checking where you are'),
     'device_run_task' => t('正在执行手机任务', 'Working on your phone'),
     final String name when name.startsWith('browser_') => t(
       '正在浏览网页',
@@ -2698,6 +2699,19 @@ class LocalChatPanelState extends State<LocalChatPanel>
     for (var i = messages.length - 1; i >= 0; i--) {
       final message = messages[i];
       if (message is! Map || message['role'] == 'user') return null;
+      if (message['tool_name'] == 'location_now') {
+        // Location is a connector of its own, with no skill in between.
+        try {
+          final result = jsonDecode(message['content'] as String) as Map;
+          final data = result['data'] is Map ? result['data'] as Map : result;
+          if (data['available'] == false &&
+              (data['reason'] == 'location_not_connected' ||
+                  data['reason'] == 'location_off')) {
+            return 'location';
+          }
+        } catch (_) {}
+        continue;
+      }
       if (message['tool_name'] != 'skill_read') continue;
       try {
         final result = jsonDecode(message['content'] as String) as Map;
@@ -2779,6 +2793,7 @@ class LocalChatPanelState extends State<LocalChatPanel>
               'maps' => AppIconTile.maps(size: 24),
               'music' => AppIconTile.music(size: 24),
               'alarms' => AppIconTile.alarms(size: 24),
+              'location' => AppIconTile.location(size: 24),
               _ => accountIcon(connector, size: 24),
             },
             const SizedBox(width: 8),
@@ -2787,6 +2802,7 @@ class LocalChatPanelState extends State<LocalChatPanel>
                 'maps' => t('连接地图', 'Connect Maps'),
                 'music' => t('连接音乐', 'Connect Music'),
                 'alarms' => t('连接闹钟', 'Connect Alarms'),
+                'location' => t('连接定位', 'Connect Location'),
                 _ => t(
                   '连接 ${accountTitle(connector)}',
                   'Connect ${accountTitle(connector)}',

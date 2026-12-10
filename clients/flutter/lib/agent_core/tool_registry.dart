@@ -24,6 +24,7 @@ import 'tool_owner.dart';
 import 'web_fetch.dart' show WebFetchRedirectRefused;
 import 'web_search.dart';
 import '../agent/native_chat_task.dart' show nativeActionsSettled;
+import '../location/location_connector.dart' show locationToolDescriptions;
 
 typedef LifeMutation =
     Future<Map<String, dynamic>> Function(
@@ -153,6 +154,7 @@ class ToolDefinition {
           description ??
           scheduleToolDescriptions[name] ??
           appleToolDescriptions[name] ??
+          locationToolDescriptions[name] ??
           _androidDescription(name, parameters) ??
           (name == 'device.run_task'
               ? _deviceRunTaskDescription(
@@ -402,6 +404,7 @@ class ToolRegistry {
     this.readProfile,
     this.readPhotos,
     this.readWeather,
+    this.readLocation,
     this.appleMaps,
     this.appleMusic,
     this.appleAlarms,
@@ -527,6 +530,10 @@ class ToolRegistry {
   /// Never asks for location; an unconnected connector answers so.
   final Future<Map<String, dynamic>> Function()? readWeather;
 
+  /// Where the phone is now, from the Location connector. Never asks for
+  /// location; an unconnected connector answers so.
+  final Future<Map<String, dynamic>> Function()? readLocation;
+
   /// The connectors that exist on this phone, by id, and whether each is
   /// connected right now (read for every request). A connector skill is
   /// listed in the skill catalog while its connector exists, and its tools
@@ -627,6 +634,25 @@ class ToolRegistry {
     for (final s in availableSkills) s.id: skillVersion(s),
   };
 
+  /// Every skill on this phone, switched off or not, with what `skill_read`
+  /// could give it now: what Settings › Skills lists.
+  List<({Skill skill, SkillAccess access})> get phoneSkills {
+    final catalog = _skills;
+    if (catalog == null) return const [];
+    final names = [for (final t in _definitions) t.name];
+    return [
+      for (final s in catalog.all(names, connectors: _connectorIds))
+        (
+          skill: s,
+          access: skillAccess(
+            s,
+            names,
+            connectors: connectors == null ? null : _connectorIds,
+          ),
+        ),
+    ];
+  }
+
   /// What `skill_read` can give for skill [id] right now.
   SkillAccess skillAccessOf(String id) {
     final skill = availableSkills.where((s) => s.id == id).firstOrNull;
@@ -721,6 +747,8 @@ class ToolRegistry {
               ),
             if (readWeather != null && !contextOnly)
               ToolDefinition('weather.now', 'read', false, _schema({}, [])),
+            if (readLocation != null && !contextOnly)
+              ToolDefinition('location.now', 'read', false, _schema({}, [])),
             if (appleMaps != null && !contextOnly && _connected('maps'))
               ...mapsToolDefinitions,
             if (appleMusic != null && !contextOnly && _connected('music'))
@@ -1343,6 +1371,8 @@ class ToolRegistry {
         return readPhotos!(args);
       case 'weather.now':
         return readWeather!();
+      case 'location.now':
+        return readLocation!();
       case 'maps.search':
       case 'maps.geocode':
       case 'maps.directions':

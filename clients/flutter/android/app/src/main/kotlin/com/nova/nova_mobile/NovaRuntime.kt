@@ -127,7 +127,7 @@ internal class NovaRuntime(context: Context) {
      * dialog or a position fix may take a while); true when [method] is one.
      */
     private fun nativeTool(method: String, arguments: String?, result: MethodChannel.Result): Boolean {
-        if (method !in setOf("permissionStatus", "requestPermission", "query", "save", "weatherNow", "weatherClear", "openAppSettings")) return false
+        if (method !in setOf("permissionStatus", "requestPermission", "query", "save", "weatherNow", "weatherClear", "locationNow", "openAppSettings")) return false
         val input = try { JSONObject(arguments ?: "{}") } catch (_: Exception) { JSONObject() }
         nativeWorker.execute {
             val reply: Result<Any> = runCatching {
@@ -173,6 +173,7 @@ internal class NovaRuntime(context: Context) {
                         JSONObject().put("opened", true)
                     }
                     "weatherNow" -> weather.now()
+                    "locationNow" -> weather.here()
                     else -> { weather.clear(); JSONObject().put("cleared", true) }
                 }
             }

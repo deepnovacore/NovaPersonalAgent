@@ -2,6 +2,7 @@ package com.nova.nova_mobile
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.location.Geocoder
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
@@ -121,11 +122,44 @@ class NovaWeather(context: Context) {
         return value
     }
 
+    /**
+     * The Location connector's location.now: where the phone is, to about a
+     * hundred metres, and the place the system geocoder names for it (left
+     * out when it cannot). Never prompts.
+     */
+    fun here(): JSONObject {
+        if (NovaPermissions.status(app, "location") != "granted") throw LocalEventException("location_not_authorized")
+        val fix = position(within = 1_000f, maxAgeMs = 5 * 60_000L)
+        fun round(value: Double) = Math.round(value * 1000) / 1000.0
+        val value = JSONObject()
+            .put("latitude", round(fix.latitude))
+            .put("longitude", round(fix.longitude))
+            .put("datum", "WGS-84")
+            .put("accuracy_m", Math.round(maxOf(fix.accuracy, 100f)))
+            .put("as_of", Instant.ofEpochMilli(fix.time).toString())
+        val place = runCatching {
+            @Suppress("DEPRECATION")
+            Geocoder(app, Locale.getDefault()).getFromLocation(fix.latitude, fix.longitude, 1)?.firstOrNull()
+        }.getOrNull()
+        if (place != null) {
+            val named = JSONObject()
+            fun put(key: String, text: String?) { if (!text.isNullOrBlank()) named.put(key, text) }
+            put("country", place.countryName)
+            put("province", place.adminArea)
+            put("city", place.locality ?: place.subAdminArea ?: place.adminArea)
+            put("district", place.subLocality)
+            put("street", place.thoroughfare)
+            put("name", place.featureName)
+            value.put("place", named)
+        }
+        return value
+    }
+
     @SuppressLint("MissingPermission")
-    private fun position(): Location {
+    private fun position(within: Float = 5_000f, maxAgeMs: Long = 30 * 60_000L): Location {
         val providers = manager.getProviders(true)
         val recent = providers.mapNotNull { runCatching { manager.getLastKnownLocation(it) }.getOrNull() }
-            .filter { System.currentTimeMillis() - it.time < 30 * 60_000L && it.accuracy <= 5_000f }
+            .filter { System.currentTimeMillis() - it.time < maxAgeMs && it.accuracy <= within }
             .maxByOrNull { it.time }
         if (recent != null) return recent
         val provider = when {

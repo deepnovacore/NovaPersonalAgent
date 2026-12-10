@@ -17,7 +17,7 @@ import 'proactive_envelope.dart';
 // long ones.
 
 /// A proactive message's text folds past this many lines of chat text.
-const proactiveFoldLines = 8;
+const proactiveFoldLines = 16;
 
 String _t(String language, String zh, String en) => language == 'zh' ? zh : en;
 

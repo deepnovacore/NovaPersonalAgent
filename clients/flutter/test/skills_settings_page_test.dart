@@ -5,6 +5,7 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nova_mobile/agent_core/skill_store.dart';
+import 'package:nova_mobile/agent_core/skills.dart';
 import 'package:nova_mobile/ui/nova_notice.dart';
 import 'package:nova_mobile/ui/skills_settings_page.dart';
 
@@ -37,7 +38,11 @@ void main() {
   });
   tearDown(() => dir.deleteSync(recursive: true));
 
-  Future<void> open(WidgetTester tester, {String language = 'zh'}) async {
+  Future<void> open(
+    WidgetTester tester, {
+    String language = 'zh',
+    SkillSources? sources,
+  }) async {
     // An iPhone-sized screen, so the whole page is laid out.
     tester.view.physicalSize = const Size(1170, 2532);
     tester.view.devicePixelRatio = 3;
@@ -45,7 +50,11 @@ void main() {
     await tester.runAsync(store.load);
     await tester.pumpWidget(
       MaterialApp(
-        home: SkillsSettingsPage(store: store, language: language),
+        home: SkillsSettingsPage(
+          store: store,
+          language: language,
+          sources: sources,
+        ),
       ),
     );
     await tester.pumpAndSettle();
@@ -257,5 +266,104 @@ void main() {
       300,
     );
     expect(find.byKey(const ValueKey('skills.add')), findsNothing);
+  });
+
+  group('from the skill catalog', () {
+    Skill skill(String id) => builtInSkills.firstWhere((s) => s.id == id);
+    late ValueNotifier<int> changes;
+    late Set<String> connected;
+    late List<String> asked;
+
+    SkillSources sources() => SkillSources(
+      skills: () => [
+        for (final id in ['workspace', 'browser', 'photos', 'github', 'notion'])
+          (
+            skill: skill(id),
+            access:
+                skill(id).connector == null ||
+                    connected.contains(skill(id).connector)
+                ? const SkillAccess(ready: true)
+                : SkillAccess(ready: false, connector: skill(id).connector),
+          ),
+        (
+          skill: mcpSkill('c1a2b3', ['lookup']),
+          access: const SkillAccess(ready: true),
+        ),
+      ],
+      mcpServer: (id) => (name: 'My tools', builtin: false),
+      connect: (connector) async {
+        asked.add(connector);
+        connected.add(connector);
+        changes.value++;
+        return true;
+      },
+      changes: changes,
+    );
+
+    setUp(() {
+      changes = ValueNotifier(0);
+      connected = {'notion'};
+      asked = [];
+    });
+
+    testWidgets('a skill waiting for its connector is greyed with Connect, '
+        'always-on has no switch, and only usable ones count', (tester) async {
+      final from = sources();
+      await open(tester, sources: from);
+      final github = find.byKey(const ValueKey('skill.github'));
+      expect(
+        find.descendant(of: github, matching: find.text('要先连接「GitHub」')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: github, matching: find.byType(CupertinoSwitch)),
+        findsNothing,
+      );
+      // Greyed, and after every skill that works now.
+      expect(
+        tester.getTopLeft(github).dy,
+        greaterThan(
+          tester.getTopLeft(find.byKey(const ValueKey('skill.notion'))).dy,
+        ),
+      );
+      final photos = find.byKey(const ValueKey('skill.photos'));
+      expect(
+        find.descendant(of: photos, matching: find.text('常开')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: photos, matching: find.byType(CupertinoSwitch)),
+        findsNothing,
+      );
+      // The user's MCP server has a section of its own, by its name.
+      expect(find.text('MCP 服务'), findsOneWidget);
+      expect(find.textContaining('My tools'), findsOneWidget);
+      // Workspace, browser, photos, Notion and the server; not GitHub.
+      expect(enabledSkillCount(store, from), 5);
+
+      await tester.tap(find.byKey(const ValueKey('skill.connect.github')));
+      await tester.pumpAndSettle();
+      expect(asked, ['github']);
+      expect(
+        find.descendant(of: github, matching: find.byType(CupertinoSwitch)),
+        findsOneWidget,
+      );
+      expect(enabledSkillCount(store, from), 6);
+    });
+
+    testWidgets('the detail page of a waiting skill offers Connect, not a '
+        'switch', (tester) async {
+      await open(tester, sources: sources());
+      await tester.tap(find.text('GitHub'));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('skill.needsConnection')),
+        findsOneWidget,
+      );
+      expect(find.byKey(const ValueKey('skill.enabled')), findsNothing);
+      await tester.tap(find.byKey(const ValueKey('skill.connect.github')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('skill.enabled')), findsOneWidget);
+    });
   });
 }

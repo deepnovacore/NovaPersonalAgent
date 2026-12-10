@@ -277,6 +277,9 @@ enum NovaPermissionLog {
       case "appleMusic": return try await NovaMusic.run(tool, args)
       default: return try await NovaAlarms.shared.run(tool, args)
       }
+    case "locationNow":
+      // The location_now tool: never prompts; Dart checks the connector first.
+      return try await NovaWeather.shared.here()
     case "weatherClear":
       NovaWeather.shared.clear()
       // A dictionary: the reply is serialized as a JSON object.

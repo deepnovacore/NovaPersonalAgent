@@ -10,6 +10,8 @@ import '../mcp/mcp_hub.dart';
 import '../mcp/mcp_tool_source.dart';
 import 'components.dart';
 import 'connector_row.dart';
+import 'local_dialog.dart';
+import 'motion.dart';
 import 'nova_notice.dart';
 import 'theme.dart';
 
@@ -142,7 +144,7 @@ class McpServerRows {
           };
     return ConnectorRow(
       id: 'amap',
-      icon: AppIconTile.amap(),
+      icon: AppIconTile.appIcon('assets/connectors/amap.png'),
       title: t('高德地图', 'Amap'),
       subtitle: own
           ? t('自有 Key', 'Your own key')
@@ -197,12 +199,16 @@ class McpServerRows {
   /// when it is refused.
   Future<void> enterAmapKey(BuildContext context) async {
     if (!context.mounted || _disposed) return;
-    await showCupertinoDialog<void>(
-      context: context,
-      builder: (_) => _KeyDialog(
+    await _showKeySheet(
+      context,
+      _KeySheet(
         id: 'amap',
         language: language,
         title: t('高德 Web 服务 Key', 'Amap Web Service key'),
+        blurb: t(
+          '在高德开放平台创建「Web 服务」类型的 Key，粘贴到这里。只存在这台手机里，保存前先连一次确认可用。',
+          'Create a “Web Service” key on the Amap open platform and paste it here. It stays on this phone and is tried once before saving.',
+        ),
         submit: _saveAmapKey,
       ),
     );
@@ -289,9 +295,9 @@ class McpServerRows {
     KeyedService service,
   ) async {
     if (!context.mounted || _disposed) return;
-    await showCupertinoDialog<void>(
-      context: context,
-      builder: (_) => _KeyDialog(
+    await _showKeySheet(
+      context,
+      _KeySheet(
         id: service.id,
         language: language,
         title: switch (service) {
@@ -412,52 +418,49 @@ class McpServerRows {
     }
   }
 
+  /// The add-a-server sheet. It tries the server itself and stays up with
+  /// what was typed and why when the server is refused.
   Future<void> add(BuildContext context) async {
-    var form = (name: '', address: '', header: '');
-    String? problem;
-    // A refused server reopens the form with what was typed and why.
-    while (context.mounted) {
-      final typed = await showCupertinoDialog<_ServerForm>(
-        context: context,
-        builder: (_) => _AddServerDialog(
-          language: language,
-          initial: form,
-          problem: problem,
+    if (!context.mounted || _disposed) return;
+    await showNovaSheet<void>(
+      context,
+      isScrollControlled: true,
+      enableDrag: false,
+      builder: (_) => _AddServerSheet(language: language, submit: _addServer),
+    );
+  }
+
+  /// Null once added; otherwise what to tell the user.
+  Future<String?> _addServer(_ServerForm form) async {
+    _setAdding(true);
+    try {
+      final headers = mcpAuthHeaders(form.header.trim());
+      if (headers == null) throw const McpFailure('mcp_invalid_endpoint');
+      await hub.addServer(form.name, form.address, headers: headers);
+      return null;
+    } on McpFailure catch (failure) {
+      return switch (failure.code) {
+        'mcp_invalid_endpoint' => t(
+          '名称、地址或令牌不对。地址要以 https:// 开头。',
+          'The name, address or token isn’t right. The address must start with https://.',
         ),
-      );
-      if (typed == null || !context.mounted || _disposed) return;
-      form = typed;
-      _setAdding(true);
-      problem = null;
-      try {
-        final headers = mcpAuthHeaders(form.header.trim());
-        if (headers == null) throw const McpFailure('mcp_invalid_endpoint');
-        await hub.addServer(form.name, form.address, headers: headers);
-      } on McpFailure catch (failure) {
-        problem = switch (failure.code) {
-          'mcp_invalid_endpoint' => t(
-            '名称、地址或令牌不对。地址要以 https:// 开头。',
-            'The name, address or token isn’t right. The address must start with https://.',
-          ),
-          'mcp_blocked_address' => t(
-            '这个地址指向本机网络的保留区（如云服务器元数据），不能作为 MCP 服务器。',
-            'That address points into a reserved network range (such as cloud metadata) and can’t be an MCP server.',
-          ),
-          'mcp_unauthorized' => t(
-            '服务器拒绝了访问，检查访问令牌。',
-            'The server refused access. Check the access token.',
-          ),
-          _ => t(
-            '连不上这个服务器，或者它不是 MCP 服务器。',
-            'Couldn’t reach that server, or it isn’t an MCP server.',
-          ),
-        };
-      } catch (_) {
-        problem = t('没能保存，请重试。', 'Couldn’t save. Try again.');
-      }
+        'mcp_blocked_address' => t(
+          '这个地址指向本机网络的保留区（如云服务器元数据），不能作为 MCP 服务器。',
+          'That address points into a reserved network range (such as cloud metadata) and can’t be an MCP server.',
+        ),
+        'mcp_unauthorized' => t(
+          '服务器拒绝了访问，检查访问令牌。',
+          'The server refused access. Check the access token.',
+        ),
+        _ => t(
+          '连不上这个服务器，或者它不是 MCP 服务器。',
+          'Couldn’t reach that server, or it isn’t an MCP server.',
+        ),
+      };
+    } catch (_) {
+      return t('没能保存，请重试。', 'Couldn’t save. Try again.');
+    } finally {
       _setAdding(false);
-      if (_disposed || !context.mounted) return;
-      if (problem == null) return;
     }
   }
 
@@ -511,26 +514,147 @@ class McpServerRows {
 
 typedef _ServerForm = ({String name, String address, String header});
 
-/// The add-a-server form. It owns its fields, so they go with the dialog
-/// itself once it has left the screen, however long that takes.
-class _AddServerDialog extends StatefulWidget {
-  const _AddServerDialog({
+Future<void> _showKeySheet(BuildContext context, Widget sheet) =>
+    showNovaSheet<void>(
+      context,
+      isScrollControlled: true,
+      enableDrag: false,
+      builder: (_) => sheet,
+    );
+
+/// A field in a form sheet: the sheet's cell on its ground.
+CupertinoTextField _field({
+  required Key key,
+  required TextEditingController controller,
+  required String placeholder,
+  bool enabled = true,
+  bool obscure = false,
+  bool autofocus = false,
+  TextInputType? keyboard,
+  Widget? suffix,
+}) => CupertinoTextField(
+  key: key,
+  controller: controller,
+  enabled: enabled,
+  autofocus: autofocus,
+  placeholder: placeholder,
+  keyboardType: keyboard,
+  autocorrect: false,
+  obscureText: obscure,
+  suffix: suffix,
+  style: TextStyle(color: Nova.text, fontSize: 16),
+  placeholderStyle: TextStyle(color: Nova.tertiary, fontSize: 16),
+  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+  decoration: BoxDecoration(
+    color: Nova.sheetCell,
+    borderRadius: BorderRadius.circular(10),
+  ),
+);
+
+/// The frame every form sheet here shares: Cancel · title · [done] on top
+/// (spinning while [busy]), then the fields, the reason a try failed right
+/// under them, and what the form is about. Leaving with something typed
+/// asks first; nothing leaves while a try runs.
+class _FormSheet extends StatelessWidget {
+  const _FormSheet({
     required this.language,
-    required this.initial,
+    required this.title,
+    required this.done,
+    required this.busy,
+    required this.dirty,
+    required this.onDone,
+    required this.fields,
     this.problem,
+    this.doneKey,
+    this.below = const [],
   });
-  final String language;
-  final _ServerForm initial;
+  final Key? doneKey;
+  final String language, title, done;
+  final bool busy;
+  final bool Function() dirty;
+  final VoidCallback? onDone;
+  final List<Widget> fields, below;
   final String? problem;
 
   @override
-  State<_AddServerDialog> createState() => _AddServerDialogState();
+  Widget build(BuildContext context) {
+    final shown = problem;
+    return UnsavedGuard(
+      dirty: dirty,
+      blocked: () => busy,
+      language: language,
+      child: Padding(
+        padding: EdgeInsets.only(
+          bottom: MediaQuery.viewInsetsOf(context).bottom,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SheetHeader(
+              title: title,
+              cancel: language == 'zh' ? '取消' : 'Cancel',
+              done: done,
+              busy: busy,
+              onDone: onDone,
+              doneKey: doneKey,
+            ),
+            Flexible(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    for (final (i, field) in fields.indexed) ...[
+                      if (i > 0) const SizedBox(height: 8),
+                      field,
+                    ],
+                    if (shown != null)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(4, 8, 4, 0),
+                        child: Text(
+                          shown,
+                          style: TextStyle(color: Nova.red, fontSize: 13),
+                        ),
+                      ),
+                    const SizedBox(height: 10),
+                    ...below,
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }
 
-class _AddServerDialogState extends State<_AddServerDialog> {
-  late final _name = TextEditingController(text: widget.initial.name);
-  late final _address = TextEditingController(text: widget.initial.address);
-  late final _header = TextEditingController(text: widget.initial.header);
+Widget _blurb(String text) => Padding(
+  padding: const EdgeInsets.symmetric(horizontal: 4),
+  child: Text(
+    text,
+    style: TextStyle(color: Nova.secondary, fontSize: 13, height: 1.45),
+  ),
+);
+
+/// The add-a-server form. It owns its fields, so they go with the sheet
+/// itself once it has left the screen, however long that takes.
+class _AddServerSheet extends StatefulWidget {
+  const _AddServerSheet({required this.language, required this.submit});
+  final String language;
+  final Future<String?> Function(_ServerForm form) submit;
+
+  @override
+  State<_AddServerSheet> createState() => _AddServerSheetState();
+}
+
+class _AddServerSheetState extends State<_AddServerSheet> {
+  final _name = TextEditingController();
+  final _address = TextEditingController();
+  final _header = TextEditingController();
+  late final _dirty = editedSince([_name, _address, _header]);
+  String? _problem;
+  bool _busy = false;
 
   String t(String zh, String en) => widget.language == 'zh' ? zh : en;
 
@@ -542,75 +666,77 @@ class _AddServerDialogState extends State<_AddServerDialog> {
     super.dispose();
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final shown = widget.problem;
-    return CupertinoAlertDialog(
-      title: Text(t('添加服务器', 'Add a server')),
-      content: Column(
-        children: [
-          if (shown != null) ...[
-            const SizedBox(height: 8),
-            Text(shown, style: TextStyle(color: Nova.red, fontSize: 13)),
-          ],
-          const SizedBox(height: 6),
-          Text(
-            t(
-              named('只添加你信任的服务器：Nova 会把查询内容发给它，并读取它返回的结果。'),
-              named(
-                'Add only servers you trust: Nova sends them your lookups and reads what they return.',
-              ),
-            ),
-            style: TextStyle(color: Nova.secondary, fontSize: 13),
-          ),
-          const SizedBox(height: 12),
-          CupertinoTextField(
-            key: const ValueKey('mcp-name'),
-            controller: _name,
-            placeholder: t('名称', 'Name'),
-          ),
-          const SizedBox(height: 8),
-          CupertinoTextField(
-            key: const ValueKey('mcp-address'),
-            controller: _address,
-            placeholder: 'https://…/mcp',
-            keyboardType: TextInputType.url,
-            autocorrect: false,
-          ),
-          const SizedBox(height: 8),
-          CupertinoTextField(
-            key: const ValueKey('mcp-header'),
-            controller: _header,
-            placeholder: t('访问令牌（可不填）', 'Access token (optional)'),
-            autocorrect: false,
-            obscureText: true,
-          ),
-        ],
-      ),
-      actions: [
-        CupertinoDialogAction(
-          onPressed: () => Navigator.pop(context),
-          child: Text(t('取消', 'Cancel')),
-        ),
-        CupertinoDialogAction(
-          isDefaultAction: true,
-          onPressed: () => Navigator.pop(context, (
-            name: _name.text,
-            address: _address.text,
-            header: _header.text,
-          )),
-          child: Text(t('添加', 'Add')),
-        ),
-      ],
-    );
+  Future<void> _save() async {
+    setState(() {
+      _busy = true;
+      _problem = null;
+    });
+    final problem = await widget.submit((
+      name: _name.text,
+      address: _address.text,
+      header: _header.text,
+    ));
+    if (!mounted) return;
+    if (problem == null) {
+      Navigator.pop(context);
+      return;
+    }
+    setState(() {
+      _busy = false;
+      _problem = problem;
+    });
   }
+
+  @override
+  Widget build(BuildContext context) => _FormSheet(
+    language: widget.language,
+    title: t('添加 MCP 服务', 'Add an MCP server'),
+    done: t('添加', 'Add'),
+    busy: _busy,
+    dirty: _dirty,
+    problem: _problem,
+    onDone: () => unawaited(_save()),
+    fields: [
+      _field(
+        key: const ValueKey('mcp-name'),
+        controller: _name,
+        enabled: !_busy,
+        autofocus: true,
+        placeholder: t('名称', 'Name'),
+      ),
+      _field(
+        key: const ValueKey('mcp-address'),
+        controller: _address,
+        enabled: !_busy,
+        placeholder: 'https://…/mcp',
+        keyboard: TextInputType.url,
+      ),
+      _field(
+        key: const ValueKey('mcp-header'),
+        controller: _header,
+        enabled: !_busy,
+        placeholder: t('访问令牌（可不填）', 'Access token (optional)'),
+        obscure: true,
+      ),
+    ],
+    below: [
+      _blurb(
+        t(
+          named('只添加你信任的服务器：Nova 会把查询内容发给它，并读取它返回的结果。'),
+          named(
+            'Add only servers you trust: Nova sends them your lookups and reads what they return.',
+          ),
+        ),
+      ),
+    ],
+  );
 }
 
 /// One field: a key from the user's own account. It tries the key itself,
 /// so a refusal keeps the field as typed. [link] opens where the key is made;
 /// Paste reads the clipboard only when pressed, so iOS asks nothing first.
-class _KeyDialog extends StatefulWidget {
-  const _KeyDialog({
+class _KeySheet extends StatefulWidget {
+  const _KeySheet({
     required this.id,
     required this.language,
     required this.title,
@@ -624,15 +750,23 @@ class _KeyDialog extends StatefulWidget {
   final Future<String?> Function(String key) submit;
 
   @override
-  State<_KeyDialog> createState() => _KeyDialogState();
+  State<_KeySheet> createState() => _KeySheetState();
 }
 
-class _KeyDialogState extends State<_KeyDialog> {
+class _KeySheetState extends State<_KeySheet> {
   final _key = TextEditingController();
+  late final _dirty = editedSince([_key]);
   String? _problem;
   bool _busy = false;
 
   String t(String zh, String en) => widget.language == 'zh' ? zh : en;
+
+  @override
+  void initState() {
+    super.initState();
+    // Connect lights up once there is something to try.
+    _key.addListener(() => setState(() {}));
+  }
 
   @override
   void dispose() {
@@ -651,7 +785,7 @@ class _KeyDialogState extends State<_KeyDialog> {
       _busy = true;
       _problem = null;
     });
-    final problem = await widget.submit(_key.text);
+    final problem = await widget.submit(_key.text.trim());
     if (!mounted) return;
     if (problem == null) {
       Navigator.pop(context);
@@ -665,29 +799,59 @@ class _KeyDialogState extends State<_KeyDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final shown = _problem;
     final link = widget.link;
-    return CupertinoAlertDialog(
-      title: Text(widget.title),
-      content: Column(
-        children: [
-          if (shown != null) ...[
-            const SizedBox(height: 8),
-            Text(shown, style: TextStyle(color: Nova.red, fontSize: 13)),
-          ],
-          const SizedBox(height: 6),
-          Text(
-            widget.blurb ??
-                t(
-                  '只存在这台手机的安全存储里，不同步。保存前先连一次确认可用。',
-                  'Kept in this phone’s secure storage only, never synced. It is tried once before saving.',
+    return _FormSheet(
+      language: widget.language,
+      title: widget.title,
+      done: t('连接', 'Connect'),
+      doneKey: ValueKey('${widget.id}-key-save'),
+      busy: _busy,
+      dirty: _dirty,
+      problem: _problem,
+      onDone: _key.text.trim().isEmpty ? null : () => unawaited(_save()),
+      fields: [
+        _field(
+          key: ValueKey('${widget.id}-key'),
+          controller: _key,
+          enabled: !_busy,
+          autofocus: true,
+          placeholder: t('粘贴 Key', 'Paste the key'),
+          obscure: true,
+          suffix: Padding(
+            padding: const EdgeInsets.only(right: 6),
+            child: CupertinoButton(
+              key: ValueKey('${widget.id}-key-paste'),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+              minimumSize: Size.zero,
+              color: Nova.wash,
+              borderRadius: BorderRadius.circular(8),
+              onPressed: _busy ? null : () => unawaited(_paste()),
+              child: Text(
+                t('粘贴', 'Paste'),
+                style: TextStyle(
+                  color: Nova.accentInk,
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
                 ),
-            style: TextStyle(color: Nova.secondary, fontSize: 13),
+              ),
+            ),
           ),
-          if (link != null)
-            CupertinoButton(
+        ),
+      ],
+      below: [
+        _blurb(
+          widget.blurb ??
+              t(
+                '只存在这台手机的安全存储里，不同步。保存前先连一次确认可用。',
+                'Kept in this phone’s secure storage only, never synced. It is tried once before saving.',
+              ),
+        ),
+        if (link != null)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: CupertinoButton(
               key: ValueKey('${widget.id}-key-page'),
-              padding: const EdgeInsets.symmetric(vertical: 6),
+              padding: const EdgeInsets.fromLTRB(4, 8, 4, 4),
               minimumSize: Size.zero,
               onPressed: () => unawaited(
                 launchUrl(
@@ -697,46 +861,14 @@ class _KeyDialogState extends State<_KeyDialog> {
               ),
               child: Text(
                 link.label,
-                style: const TextStyle(
+                style: TextStyle(
+                  color: Nova.accent,
                   fontSize: 13,
                   fontWeight: FontWeight.w600,
                 ),
               ),
             ),
-          const SizedBox(height: 8),
-          CupertinoTextField(
-            key: ValueKey('${widget.id}-key'),
-            controller: _key,
-            enabled: !_busy,
-            placeholder: t('粘贴 Key', 'Paste the key'),
-            autocorrect: false,
-            obscureText: true,
-            suffix: CupertinoButton(
-              key: ValueKey('${widget.id}-key-paste'),
-              padding: const EdgeInsets.symmetric(horizontal: 8),
-              minimumSize: Size.zero,
-              onPressed: _busy ? null : () => unawaited(_paste()),
-              child: Text(
-                t('粘贴', 'Paste'),
-                style: const TextStyle(fontSize: 13),
-              ),
-            ),
           ),
-        ],
-      ),
-      actions: [
-        CupertinoDialogAction(
-          onPressed: _busy ? null : () => Navigator.pop(context),
-          child: Text(t('取消', 'Cancel')),
-        ),
-        CupertinoDialogAction(
-          key: ValueKey('${widget.id}-key-save'),
-          isDefaultAction: true,
-          onPressed: _busy ? null : () => unawaited(_save()),
-          child: _busy
-              ? const CupertinoActivityIndicator()
-              : Text(t('保存并连接', 'Save and connect')),
-        ),
       ],
     );
   }

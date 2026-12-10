@@ -2,12 +2,14 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:flutter/cupertino.dart' show CupertinoTextField;
+import 'package:flutter/cupertino.dart'
+    show CupertinoAlertDialog, CupertinoButton, CupertinoTextField;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:nova_mobile/location/location_connector.dart';
 import 'package:nova_mobile/mcp/mcp_client.dart';
 import 'package:nova_mobile/agent/local_agent.dart';
 import 'package:nova_mobile/mcp/mcp_hub.dart';
@@ -536,6 +538,50 @@ void main() {
     );
   });
 
+  testWidgets('Location sits under Weather and connects without a second '
+      'prompt once Weather has location', (tester) async {
+    final backend = _FakeBackend({
+      PermissionPart.location: PermissionStatus.notDetermined,
+    });
+    final permissions = await _permissions(backend.current, backend);
+    final weather = await _weather(permissions);
+    final location = LocationConnector(
+      permissions: permissions,
+      agent: _WeatherAgent(),
+    );
+    addTearDown(location.dispose);
+    await tester.pumpWidget(
+      ListenableBuilder(
+        listenable: Listenable.merge([weather, location]),
+        builder: (_, _) => _app(
+          system: systemConnectorItems(
+            permissions,
+            language: 'zh',
+            weather: weather,
+            onConnectWeather: () => unawaited(weather.connect()),
+            location: location,
+            onConnectLocation: () => unawaited(location.connect()),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      tester.getTopLeft(find.text('定位')).dy,
+      greaterThan(tester.getTopLeft(find.text('天气')).dy),
+    );
+    await tester.tap(_end('connect', 'weather'));
+    await tester.pumpAndSettle();
+    expect(backend.requested, [SystemPermission.location]);
+    // Weather got location: Location is still off until its own Connect,
+    // which asks nothing more.
+    expect(_end('connect', 'location'), findsOneWidget);
+    await tester.tap(_end('connect', 'location'));
+    await tester.pumpAndSettle();
+    expect(backend.requested, [SystemPermission.location]);
+    expect(_state(tester, 'location'), '已连接');
+  });
+
   testWidgets('Weather with location turned off offers the fix', (
     tester,
   ) async {
@@ -665,6 +711,8 @@ void main() {
     await tester.tap(find.text('用我自己的高德 Key'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byKey(const ValueKey('amap-key')), 'not-a-key');
+    // Connect lights up once something is typed.
+    await tester.pump();
     await tester.tap(find.byKey(const ValueKey('amap-key-save')));
     await tester.runAsync(
       () => Future<void>.delayed(const Duration(milliseconds: 50)),
@@ -908,9 +956,14 @@ void main() {
     );
     final probe = storage.gate = Completer<void>();
     await tester.tap(find.text('添加'));
-    await tester.pumpAndSettle();
+    // The sheet's key spins while the server is tried.
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
     expect(find.text('正在连接…'), findsOneWidget);
 
+    // The sheet, then the page, leave while the probe still runs.
+    navigator.currentState!.pop();
+    await tester.pumpAndSettle();
     navigator.currentState!.pop();
     await tester.pumpAndSettle();
     expect(find.byType(ConnectorsPage), findsNothing);
@@ -944,6 +997,16 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('滴滴出行 Key'), findsOneWidget);
     expect(find.byKey(const ValueKey('didi-key-page')), findsOneWidget);
+    // A Nova sheet like every other form here, not a system alert; Connect
+    // waits for something to try.
+    expect(find.byType(CupertinoAlertDialog), findsNothing);
+    expect(find.byType(SheetHeader), findsOneWidget);
+    expect(
+      tester
+          .widget<CupertinoButton>(find.byKey(const ValueKey('didi-key-save')))
+          .onPressed,
+      isNull,
+    );
     // Paste reads the clipboard only when pressed, trimmed.
     await tester.tap(find.byKey(const ValueKey('didi-key-paste')));
     await tester.pumpAndSettle();
