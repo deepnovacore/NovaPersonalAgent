@@ -53,6 +53,7 @@ import 'package:nova_audio/nova_audio.dart';
 import '../voice/voice_settings.dart';
 import '../voice/voice_settings_sheet.dart';
 import '../ui/app_link_card.dart';
+import '../ui/doc_link_card.dart';
 import '../ui/assistant_text.dart';
 import '../ui/reply_bubble.dart';
 import '../ui/chat_time.dart';
@@ -3621,13 +3622,9 @@ class LocalChatPanelState extends State<LocalChatPanel>
             ),
           );
     final extras = <Widget>[
-      // Links that open another app, as cards under the reply.
-      if (!user)
-        for (final link in appLinks(text))
-          Padding(
-            padding: const EdgeInsets.only(top: 8),
-            child: AppLinkCard(link),
-          ),
+      // Links that open another app, and Tencent Docs files, as cards
+      // under the reply, in the order the reply first mentions them.
+      if (!user) ..._linkCards(text),
       if (quote.isNotEmpty)
         Padding(
           padding: EdgeInsets.only(top: text.isEmpty ? 0 : 10),
@@ -3748,6 +3745,28 @@ class LocalChatPanelState extends State<LocalChatPanel>
         ],
       ),
     );
+  }
+
+  static List<Widget> _linkCards(String text) {
+    final apps = [
+      for (final link in appLinks(text))
+        Padding(
+          padding: const EdgeInsets.only(top: 8),
+          child: AppLinkCard(link),
+        ),
+    ];
+    final docs = docLinks(text);
+    if (docs.isEmpty) return apps;
+    final card = Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: DocLinksCard(docs),
+    );
+    final docAt = text.indexOf('https://docs.qq.com/');
+    final appAt = [
+      for (final host in const ['v.didi.cn', 'uri.amap.com', 'amapuri://'])
+        if (text.indexOf(host) case final at when at >= 0) at,
+    ].fold<int?>(null, (a, b) => a == null || b < a ? b : a);
+    return appAt == null || docAt < appAt ? [card, ...apps] : [...apps, card];
   }
 
   bool get _floatingHeader => widget.headerCollapsed != null;

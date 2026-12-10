@@ -3,6 +3,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../mcp/didi_trips.dart';
 import 'components.dart';
+import 'doc_link_card.dart';
 import 'nova_notice.dart';
 import 'theme.dart';
 
@@ -106,7 +107,7 @@ bool _labelOnly(String line) {
       .toLowerCase();
   return bare.isNotEmpty &&
       RegExp(
-        r'^(didi|滴滴|出行|app|应用|小程序|微信|miniprogram|mini|program|link|links|链接|amap|高德|地图|导航|打开|open)+$',
+        r'^(didi|滴滴|出行|app|应用|小程序|微信|miniprogram|mini|program|link|links|链接|amap|高德|地图|导航|打开|open|腾讯文档|tencentdocs|tencent|docs|doc|文档|url)+$',
       ).hasMatch(bare);
 }
 
@@ -114,21 +115,43 @@ bool _labelOnly(String line) {
 /// whole) and the lines left holding only a label dropped. The chat shows
 /// the links as cards; the original text is still what a copy takes.
 String withoutAppLinks(String text) {
-  if (!_appLink.hasMatch(text)) return text;
-  var out = text
-      .replaceAllMapped(
-        RegExp(r'\[([^\]]*)\]\(<?\s*(' + _appLink.pattern + r')\s*>?\)'),
-        (_) => '',
-      )
-      .replaceAllMapped(RegExp('<(${_appLink.pattern})>'), (_) => '')
-      .replaceAll(_appLink, '');
-  final lines = <String>[];
-  for (final line in out.split('\n')) {
-    if (_labelOnly(line)) continue;
-    lines.add(line.replaceFirst(RegExp(r'[ \t]+$'), ''));
+  if (!_appLink.hasMatch(text) && !docLinkPattern.hasMatch(text)) return text;
+  String strip(String line) {
+    for (final link in [_appLink, docLinkPattern]) {
+      line = line
+          .replaceAllMapped(
+            RegExp(r'\[([^\]]*)\]\(<?\s*(' + link.pattern + r')\s*>?\)'),
+            (_) => '',
+          )
+          .replaceAllMapped(RegExp('<(${link.pattern})>'), (_) => '')
+          .replaceAll(link, '');
+    }
+    return line;
   }
-  out = lines.join('\n').replaceAll(RegExp(r'\n{3,}'), '\n\n').trim();
-  return out;
+
+  // A line that only names a file the card already lists goes too.
+  String bare(String line) => line
+      .replaceAll(RegExp(r'^\s*([-*•]|\d+[.)])\s*'), '')
+      .replaceAll(RegExp(r'[（(][^()（）]{0,24}[)）]\s*$'), '')
+      .replaceAll(RegExp(r'[*_`]'), '')
+      .replaceAll(RegExp(r'[\s:：。.,，]+$'), '')
+      .trim();
+  final named = {
+    for (final doc in docLinks(text))
+      if (doc.name case final name?) bare(name),
+  };
+  final lines = <String>[];
+  for (final line in text.split('\n')) {
+    final out = strip(line);
+    if (named.isNotEmpty && named.contains(bare(out))) continue;
+    // A list marker or a label the link leaves behind goes with it.
+    final emptied =
+        out != line &&
+        out.replaceAll(RegExp(r'[\s*_`>#\-•.\d)（）()]'), '').isEmpty;
+    if (emptied || _labelOnly(out)) continue;
+    lines.add(out.replaceFirst(RegExp(r'[ \t]+$'), ''));
+  }
+  return lines.join('\n').replaceAll(RegExp(r'\n{3,}'), '\n\n').trim();
 }
 
 /// The card: the app's icon, what one tap does, what the link already

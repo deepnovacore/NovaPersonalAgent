@@ -3,6 +3,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'app_link_card.dart';
+import 'doc_link_card.dart';
 import 'theme.dart';
 import 'tight_bubble.dart';
 
@@ -181,12 +182,18 @@ class AssistantText extends StatelessWidget {
               child: sized(markdown(block.text, heading: block.heading)),
             ),
         ],
-        if (showAppLinks)
+        if (showAppLinks) ...[
           for (final link in links)
             Padding(
               padding: const EdgeInsets.only(top: 10),
               child: AppLinkCard(link),
             ),
+          if (docLinks(text) case final docs when docs.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 10),
+              child: DocLinksCard(docs),
+            ),
+        ],
         if (showFileLinks && onArtifactLink != null)
           for (final uri in fileLinks)
             TextButton.icon(

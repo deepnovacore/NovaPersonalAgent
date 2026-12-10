@@ -10,6 +10,7 @@ import '../agent_core/tool_registry.dart';
 import '../agent_core/web_search.dart';
 import 'didi_trips.dart';
 import 'mcp_client.dart';
+import 'qq_docs_files.dart';
 import 'mcp_tool_source.dart';
 
 /// Every remote MCP server Nova talks to. With an Alibaba Bailian key saved,
@@ -484,8 +485,9 @@ enum KeyedService {
       builtin: true,
       allowedTools: _qqDocsTools,
       keyFailure: _qqDocsKeyFailure,
+      decorate: QqDocsFiles().decorate,
       hint:
-          "This acts on the user's own Tencent Docs account: create or change only what the user asked for.",
+          "This acts on the user's own Tencent Docs account: create or change only what the user asked for. Put the link of each file you mention on its own line, copied as returned: the chat hides the links and shows them as a card with each file's name and type, so add no label such as Link: and do not list the files again by name.",
     ),
     didi => McpServer(
       id: id,
