@@ -254,6 +254,7 @@ class LocalChatPanel extends StatefulWidget {
     this.onTuneThinking,
     this.onLocalModels,
     this.onExperienceCode,
+    this.onResumeExperience,
     this.modelRevision = 0,
     this.audioOwner,
     this.dictationAudio,
@@ -359,6 +360,9 @@ class LocalChatPanel extends StatefulWidget {
   /// stay shown.
   final Set<String>? Function(String id)? clearedThrough;
   final VoidCallback? onExperienceCode;
+
+  /// Resumes a trial paused in 模型服务; offered when a send fails for it.
+  final VoidCallback? onResumeExperience;
   final AudioOwner? audioOwner;
   final AudioPort? dictationAudio;
   final Future<bool> Function()? requestMicrophone;
@@ -2242,6 +2246,7 @@ class LocalChatPanelState extends State<LocalChatPanel>
       _experienceCodeError(code) ||
       const {
         'model_settings_required',
+        'experience_paused',
         'provider_credential_missing',
         'invalid_model_settings',
         'model_http_401',
@@ -2256,12 +2261,17 @@ class LocalChatPanelState extends State<LocalChatPanel>
   /// Nothing to chat with yet: no experience code and no model of one's own.
   bool _noModelError(String code) =>
       code == 'experience_enrollment_required' ||
+      code == 'experience_paused' ||
       code == 'model_settings_required';
 
   String _error(String code) => switch (code) {
     'experience_enrollment_required' => t(
       '还没有可用的模型，去设置里添加一个。',
       'No model to chat with yet. Add one in Settings.',
+    ),
+    'experience_paused' => t(
+      '体验模型已停用，还没有可用的模型。',
+      'The trial model is paused, and there is no other model yet.',
     ),
     'experience_enrollment_inactive' || 'experience_invalid_token' => t(
       '体验资格已失效，可以重新兑换或配置自己的模型。',
@@ -4720,6 +4730,15 @@ class LocalChatPanelState extends State<LocalChatPanel>
                                         : host.experienceModel != null
                                         ? t('配置自己的模型', 'Set up your own model')
                                         : t('选择模型', 'Choose model'),
+                                  ),
+                                ),
+                              if (host.error == 'experience_paused' &&
+                                  widget.onResumeExperience != null)
+                                TextButton(
+                                  key: const ValueKey('chat.error.resumeTrial'),
+                                  onPressed: widget.onResumeExperience,
+                                  child: Text(
+                                    t('恢复体验模型', 'Resume the trial model'),
                                   ),
                                 ),
                               if (widget.onLocalModels != null &&

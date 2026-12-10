@@ -169,7 +169,11 @@ extension _SettingsRoutes on _WorkbenchShellState {
         SettingsSection(
           null,
           [experience],
-          details: {'experience_code': _t('已开通', 'Active')},
+          details: {
+            'experience_code': _experiencePaused
+                ? _t('已停用', 'Paused')
+                : _t('已开通', 'Active'),
+          },
           disabled: locked,
           hue: NovaHue.outside,
         ),
@@ -332,6 +336,29 @@ extension _SettingsRoutes on _WorkbenchShellState {
       onModelServices: () => unawaited(_modelServices()),
       onSamples: SpaceSamplesScope.read(context),
     );
+  }
+
+  /// 「恢复体验模型」 under a send that failed for the pause.
+  Future<void> _resumeTrial() async {
+    if (!_canUseExperience) return;
+    final ok = await setTrialPaused(
+      context,
+      _experienceSession,
+      pause: false,
+      language: language,
+    );
+    if (!mounted) return;
+    if (ok) {
+      _update(() {
+        if (agentCore?.error == 'experience_paused') agentCore?.error = null;
+      });
+    } else {
+      NovaFloatingNotice.show(
+        context,
+        title: _t('没能保存，请重试。', 'Could not save. Try again.'),
+        tone: NovaNoticeTone.error,
+      );
+    }
   }
 
   Future<void> _openExperienceCode() async {

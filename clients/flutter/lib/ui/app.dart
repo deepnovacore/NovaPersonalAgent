@@ -1,5 +1,6 @@
 import '../context/owner_gate.dart';
 import 'owner_gate_notice.dart';
+import 'trial_status_card.dart';
 import '../persona/persona.dart';
 import '../voice/voice_remote_tasks.dart';
 import '../voice/voice_self_test.dart';
@@ -440,13 +441,14 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   final _avatarZoom = ValueNotifier<bool>(false);
   late final _avatarAvailability = AvatarAvailability(
     enrolled: () async =>
-        _canUseExperience && await _experienceSession.enrolled(),
+        _canUseExperience && await _experienceSession.active(),
     fetch: () async =>
         _rtcOrigin == null ? const [] : await _avatarService.characters(),
   )..addListener(_avatarChanged);
   // A code redeemed anywhere (settings, the sample chooser, the chat) may
   // open calls and dictation, and changes what Me says about the trial.
-  late final StreamSubscription<void> _redeemed = ExperienceSession.redeemed
+  // Pausing or resuming the trial changes the same things.
+  late final StreamSubscription<void> _redeemed = ExperienceSession.changed
       .listen((_) {
         unawaited(_avatarAvailability.refresh());
         _readExperienceEnrolled();
@@ -499,7 +501,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     experience: _canUseExperience
         ? (slot) => experienceVoice(_experienceSession, slot)
         : null,
-    experienceHeld: _canUseExperience ? _experienceSession.enrolled : null,
+    experienceHeld: _canUseExperience ? _experienceSession.active : null,
   );
   bool _phoneVoiceShown = false, _phoneVoiceExpanded = false;
   bool _phoneVoiceStarting = false;
@@ -3721,6 +3723,9 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   /// again after a redemption.
   bool? _experienceEnrolled;
 
+  /// Whether the trial is paused on this phone; read with [_experienceEnrolled].
+  bool _experiencePaused = false;
+
   /// How tall the notices and cards over the top of the pages are; the
   /// pages start that much lower so the cards never cover their first row.
   final _topCards = ValueNotifier<double>(0);
@@ -3735,17 +3740,21 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
 
   void _readExperienceEnrolled() {
     if (!_canUseExperience) return;
-    unawaited(
-      _experienceSession
-          .enrolled()
-          .then((value) {
-            if (mounted && value != _experienceEnrolled) {
-              setState(() => _experienceEnrolled = value);
-              _settingsChanges.changed();
-            }
-          })
-          .catchError((Object _) {}),
-    );
+    unawaited(() async {
+      try {
+        final enrolled = await _experienceSession.enrolled();
+        final paused = await _experienceSession.paused();
+        if (mounted &&
+            (enrolled != _experienceEnrolled || paused != _experiencePaused)) {
+          setState(() {
+            _experienceEnrolled = enrolled;
+            _experiencePaused = paused;
+          });
+          _settingsChanges.changed();
+          unawaited(_readConversationLabel());
+        }
+      } catch (_) {}
+    }());
   }
 
   Widget _myPage() => ListenableBuilder(
@@ -3843,6 +3852,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
             )
           : null,
       experienceActive: _experienceEnrolled == true,
+      experiencePaused: _experiencePaused,
     );
   }
 
@@ -5483,6 +5493,9 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                                             : null,
                                         onExperienceCode: _canUseExperience
                                             ? _openExperienceCode
+                                            : null,
+                                        onResumeExperience: _canUseExperience
+                                            ? () => unawaited(_resumeTrial())
                                             : null,
                                         voiceBusy:
                                             _phoneVoiceStarting ||

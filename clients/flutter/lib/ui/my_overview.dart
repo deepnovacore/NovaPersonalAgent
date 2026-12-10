@@ -48,6 +48,7 @@ class MyOverview extends StatelessWidget {
     this.onExperienceCode,
     this.experienceActive = false,
     this.experienceDaysLeft,
+    this.experiencePaused = false,
   });
 
   /// Opens a workspace page by number: 1 is News, 5 the profile.
@@ -78,6 +79,9 @@ class MyOverview extends StatelessWidget {
   /// A redeemed code, and how many days it has left when known.
   final bool experienceActive;
   final int? experienceDaysLeft;
+
+  /// Redeemed but paused on this phone (模型服务 › 停用体验模型).
+  final bool experiencePaused;
 
   String t(String zh, String en) => language == 'zh' ? zh : en;
 
@@ -168,7 +172,12 @@ class MyOverview extends StatelessWidget {
                 trailing: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    if (experienceActive)
+                    if (experienceActive && experiencePaused)
+                      Text(
+                        t('已停用', 'Paused'),
+                        style: TextStyle(color: Nova.tertiary, fontSize: 15),
+                      )
+                    else if (experienceActive)
                       Text(switch (experienceDaysLeft) {
                         final n? => t('已开通 · 剩 $n 天', 'Active · $n days left'),
                         null => t('已开通', 'Active'),
@@ -195,7 +204,12 @@ class MyOverview extends StatelessWidget {
                 trailing: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    if (experienceActive)
+                    if (experienceActive && experiencePaused)
+                      Text(
+                        t('已停用', 'Paused'),
+                        style: TextStyle(color: Nova.tertiary, fontSize: 15),
+                      )
+                    else if (experienceActive)
                       Text(switch (experienceDaysLeft) {
                         final n? => t('已开通 · 剩 $n 天', 'Active · $n days left'),
                         null => t('已开通', 'Active'),
