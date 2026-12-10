@@ -256,8 +256,8 @@ class SpaceLogs {
 
   /// The secure-storage key the credentials engine file is kept under: it
   /// holds the values themselves, so never a plain file (17 §5).
-  static String credentialsStorageKey(String hubSpace) =>
-      SpaceSync.credentialsStorageKey(hubSpace);
+  static String credentialsStorageKey(String hubSpace, String device) =>
+      SpaceSync.credentialsStorageKey(hubSpace, device);
   static const _secureOptions = IOSOptions(
     accessibility: KeychainAccessibility.unlocked_this_device,
   );
@@ -295,12 +295,15 @@ class SpaceLogs {
     FlutterSecureStorage storage = const FlutterSecureStorage(),
   }) async {
     if (_detachCredentials != null || _detached || sync.removed) return;
-    final key = credentialsStorageKey(sync.hubSpace);
+    final key = credentialsStorageKey(sync.hubSpace, sync.device);
     Json? saved;
     try {
       final raw = await storage.read(key: key, iOptions: _secureOptions);
       if (raw != null) saved = jsonDecode(raw) as Json;
       if (saved?['space'] != sync.hubSpace) saved = null;
+      // Baselines belong to the device that reconciled them: read as this
+      // device's, every value not yet adopted here would go out as a removal.
+      if (saved?['device'] != sync.device) saved = null;
     } catch (_) {
       saved = null;
     }
@@ -308,7 +311,7 @@ class SpaceLogs {
     var tail = Future<void>.value();
     var closed = false;
     void save(Json value) {
-      final text = jsonEncode(value);
+      final text = jsonEncode({...value, 'device': sync.device});
       tail = tail.then((_) async {
         if (closed) return;
         try {

@@ -89,14 +89,20 @@ void main() {
     for (final f in [...files, 'keep.json']) {
       File('${dir.path}/$f').writeAsStringSync('{}');
     }
-    // The credentials engine file is in the keychain under the Space id.
+    // The credentials engine file is in the keychain under the Space id and
+    // this device's id; another device's, or another Space's, stays.
     final store = _MemoryBindings()
-      ..values['nova.sync.binding.s'] = '{"space":"hub-1"}'
-      ..values[SpaceSync.credentialsStorageKey('hub-1')] = '{}'
-      ..values[SpaceSync.credentialsStorageKey('hub-2')] = '{}';
+      ..values['nova.sync.binding.s'] = '{"space":"hub-1","device":"d1"}'
+      ..values[SpaceSync.credentialsStorageKey('hub-1', 'd1')] = '{}'
+      ..values[SpaceSync.legacyCredentialsStorageKey('hub-1')] = '{}'
+      ..values[SpaceSync.credentialsStorageKey('hub-1', 'd2')] = '{}'
+      ..values[SpaceSync.credentialsStorageKey('hub-2', 'd1')] = '{}';
     await SpaceSync.unbind('s', store, directory: dir);
     expect(dir.listSync().map((e) => e.uri.pathSegments.last), ['keep.json']);
-    expect(store.values.keys, [SpaceSync.credentialsStorageKey('hub-2')]);
+    expect(store.values.keys, [
+      SpaceSync.credentialsStorageKey('hub-1', 'd2'),
+      SpaceSync.credentialsStorageKey('hub-2', 'd1'),
+    ]);
   });
 
   test(
@@ -234,7 +240,10 @@ void main() {
 
       // A removes B: B's next round fails and its session is gone, and B
       // lets go of what only a member can use.
-      final credentialsKey = SpaceSync.credentialsStorageKey(syncB.hubSpace);
+      final credentialsKey = SpaceSync.credentialsStorageKey(
+        syncB.hubSpace,
+        syncB.device,
+      );
       await b.bindings.write(credentialsKey, '{"space":"x"}');
       var letGo = 0;
       syncB.onRemoved = () => letGo++;
