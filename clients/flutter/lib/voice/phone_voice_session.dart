@@ -1424,6 +1424,7 @@ class PhoneVoiceSession extends ChangeNotifier with WidgetsBindingObserver {
         // the user's own words go along when they fit.
         const goalLimit = 4000;
         final said = '\n\n（用户原话：$userRequest）';
+        final conversation = conversationId!;
         final handed = known == null
             ? null
             : request.length > goalLimit
@@ -1441,8 +1442,15 @@ class PhoneVoiceSession extends ChangeNotifier with WidgetsBindingObserver {
                     ? '${String.fromCharCodes(request.runes.take(40))}…'
                     : request,
                 device: device,
-                conversation: conversationId!,
+                conversation: conversation,
               );
+        // The call may have ended, and another begun, while the hand-over
+        // was pending: the task then stays with the conversation it was
+        // handed from, and its result reaches that conversation as usual.
+        if (event.epoch != _epoch || conversationId != conversation) {
+          gate('stale_after_handover');
+          return;
+        }
         final task = handed?['task'];
         if (handed?['status'] == 'completed' && task is String) {
           _remote[task] = _RemoteTask();

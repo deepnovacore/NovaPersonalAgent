@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nova_mobile/agent_core/agent_core_host.dart';
@@ -24,6 +26,9 @@ class FakeRemote extends ChangeNotifier implements VoiceRemoteTasks {
   final asked = <(String, String)>[];
   List<TaskCard> list = [];
 
+  /// Holds the hand-over's reply until completed, when set.
+  Completer<void>? hold;
+
   /// Another device besides the computer, when set.
   String? other;
 
@@ -48,6 +53,7 @@ class FakeRemote extends ChangeNotifier implements VoiceRemoteTasks {
       conversation: conversation,
       title: title,
     ));
+    await hold?.future;
     return {'status': 'completed', 'task': 't1', 'device': device};
   }
 
@@ -421,6 +427,32 @@ void main() {
       hasLength(2),
     );
   });
+
+  test(
+    'a hand-over that returns after the call ended stays with its call',
+    () async {
+      await start();
+      remote.hold = Completer<void>();
+      await call('让电脑把 lint 修了', 'delegate_task', {
+        'request': '修掉仓库的 lint 报错',
+        'device': '电脑',
+      });
+      expect(remote.handed, hasLength(1));
+      await session.stop();
+      final other = await store.create();
+      await session.start(provider: provider, conversation: other);
+      remote.hold!.complete();
+      await settle();
+      remote.set('t1', conversation, TaskCardState.running);
+      await settle();
+      await call('停掉', 'cancel_delegate', {'id': 't1'}, id: 'r2');
+      expect(remote.cancelled, isEmpty);
+      expect(
+        provider.injectedText.last,
+        'Rejected invalid or unavailable tool.',
+      );
+    },
+  );
 
   test(
     'cancel and progress right after the hand-over wait for its card',
