@@ -53,8 +53,9 @@ class _MemoryBindings implements BindingStore {
 Future<HttpServer> _chainHub(
   List<String> records, {
   void Function()? beforeAppend,
+  HttpServer? server,
 }) async {
-  final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+  server ??= await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
   server.listen((request) async {
     final response = request.response..headers.contentType = ContentType.json;
     if (request.method == 'GET') {
@@ -318,6 +319,104 @@ void main() {
         recoverOn(server, chain.space, 'not a code'),
         _fails('wrong_recovery_code'),
       );
+    });
+  });
+
+  group('leave a deleted Space', () {
+    late Directory dir;
+    setUp(() => dir = Directory.systemTemp.createTempSync('nova-leave-'));
+    tearDown(() => dir.deleteSync(recursive: true));
+
+    /// B's binding of the Space in [records], on the hub at [port].
+    _MemoryBindings bindingOfB(List<String> records, int port) =>
+        _MemoryBindings()
+          ..values['nova.sync.binding.local'] = jsonEncode({
+            'v': 1,
+            'hub': 'http://127.0.0.1:$port',
+            'space': MemberChain.replay(records).space,
+            'device': 'B',
+            'keys': {
+              'signing': b.keys.signing,
+              'encryption': b.keys.encryption,
+            },
+            'content_keys': {'1': b64u(randomBytes(32))},
+            'chain': records,
+          });
+
+    test('a device signs its own remove, and the others accept it', () {
+      chain.apply(
+        chain.remove(
+          signer: 'B',
+          signerKeys: b.keys,
+          device: 'B',
+          newKey: randomBytes(32),
+        ),
+      );
+      // Another member replaying the chain sees B gone, and the new key
+      // reaches only who stays.
+      final seen = MemberChain.replay(chain.records);
+      expect(seen.members.keys, ['A']);
+      expect(seen.removedBy['B'], 'B');
+      expect(seen.keysFor('A', a.keys.encryption).keys, contains(2));
+      expect(seen.keysFor('B', b.keys.encryption).keys, isNot(contains(2)));
+    });
+
+    test('takes this device off the chain, then forgets the binding', () async {
+      final records = [...chain.records];
+      final server = await _chainHub(records);
+      addTearDown(() => server.close(force: true));
+      final store = bindingOfB(records, server.port);
+      final left = await SpaceSync.leave('local', store: store, directory: dir);
+      expect(left, isTrue);
+      expect(MemberChain.replay(records).members.keys, ['A']);
+      expect(store.values.containsKey('nova.sync.binding.local'), isFalse);
+    });
+
+    test('offline: keeps the binding, and the next try sends it', () async {
+      final records = [...chain.records];
+      final server = await _chainHub(records);
+      final port = server.port;
+      await server.close(force: true);
+      final store = bindingOfB(records, port);
+      expect(
+        await SpaceSync.leave('local', store: store, directory: dir),
+        isFalse,
+      );
+      expect(store.values.containsKey('nova.sync.binding.local'), isTrue);
+      expect(records, hasLength(2));
+
+      // Back online on the same address.
+      final again = await HttpServer.bind(InternetAddress.loopbackIPv4, port);
+      final hub = await _chainHub(records, server: again);
+      addTearDown(() => hub.close(force: true));
+      expect(
+        await SpaceSync.leave('local', store: store, directory: dir),
+        isTrue,
+      );
+      expect(MemberChain.replay(records).members.keys, ['A']);
+      expect(store.values.containsKey('nova.sync.binding.local'), isFalse);
+    });
+
+    test('the sole member just forgets the binding', () async {
+      final records = [genesis];
+      final server = await _chainHub(records);
+      addTearDown(() => server.close(force: true));
+      final store = _MemoryBindings()
+        ..values['nova.sync.binding.local'] = jsonEncode({
+          'v': 1,
+          'hub': 'http://127.0.0.1:${server.port}',
+          'space': chain.space,
+          'device': 'A',
+          'keys': {'signing': a.keys.signing, 'encryption': a.keys.encryption},
+          'content_keys': {'1': b64u(randomBytes(32))},
+          'chain': records,
+        });
+      expect(
+        await SpaceSync.leave('local', store: store, directory: dir),
+        isTrue,
+      );
+      expect(records, hasLength(1));
+      expect(store.values, isEmpty);
     });
   });
 

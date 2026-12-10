@@ -61,6 +61,19 @@ void main() {
     await catalog.open();
     await catalog.add(space);
     await catalog.select(null);
+    // Shared with another device; the hub cannot be reached at first.
+    final previousCount = spaceDeviceCount, previousLeave = leaveDeletedSpace;
+    addTearDown(() {
+      spaceDeviceCount = previousCount;
+      leaveDeletedSpace = previousLeave;
+    });
+    spaceDeviceCount = (_) async => 2;
+    final leaves = <String>[];
+    var online = false;
+    leaveDeletedSpace = (space) async {
+      leaves.add(space.id);
+      return online;
+    };
     await tester.pumpWidget(
       MaterialApp(
         home: SpaceRoot(
@@ -81,15 +94,21 @@ void main() {
     // Gone at once; undo inside the window brings it back untouched.
     await delete();
     expect(find.text(space.name), findsNothing);
+    expect(find.textContaining('这部手机已离开'), findsOneWidget);
     await tester.tap(find.byKey(NovaFloatingNotice.actionKey));
     await tester.pumpAndSettle();
     expect(find.text(space.name), findsOneWidget);
+    // Undone inside the window: nobody was told anything.
+    expect(leaves, isEmpty);
 
     await delete();
     await tester.pump(const Duration(seconds: 7));
     await tester.pumpAndSettle();
     expect(find.text(space.name), findsNothing);
     expect(find.text('新建空间'), findsOneWidget);
+    // Past the window this phone leaves the member chain; offline, it stays
+    // queued.
+    expect(leaves, [space.id]);
     await tester.pumpWidget(const SizedBox());
     catalog.dispose();
 
@@ -97,6 +116,20 @@ void main() {
     await reopened.open();
     expect(reopened.spaces, isEmpty);
     expect(reopened.retired.single.id, space.id);
+
+    // The next start sends it again.
+    online = true;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: SpaceRoot(
+          catalog: reopened,
+          standalonePageBuilder: (_, _) => const SizedBox(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(leaves, [space.id, space.id]);
+    await tester.pumpWidget(const SizedBox());
     reopened.dispose();
   });
 

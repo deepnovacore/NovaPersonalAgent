@@ -520,6 +520,41 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
     ),
   );
 
+  /// A deleted Space: this device signs its own `remove`, so the other
+  /// members drop it from their device lists, then the binding goes. Until
+  /// the record is on the hub the binding stays, and is the queue: false
+  /// when the hub could not be reached, to be tried again later (only that
+  /// is retried; a refusal would be refused again). The sole member has no
+  /// one to tell. Joining again later is a new join.
+  static Future<bool> leave(
+    String localSpace, {
+    required BindingStore store,
+    required Directory directory,
+    HttpClient? http,
+  }) async {
+    final link = await load(
+      localSpace,
+      store: store,
+      directory: directory,
+      http: http,
+    );
+    if (link == null) return true;
+    try {
+      await link.refreshChain(persist: false);
+      if (!link.removed && link.chain.members.length > 1) {
+        await link.remove(link.device);
+      }
+    } on HubFailure catch (failure) {
+      if (failure.unreachable || failure.status >= 500) return false;
+    } on ChainFailure {
+      // A chain this device cannot follow any more: nothing to tell it.
+    } finally {
+      link.dispose();
+    }
+    await unbind(localSpace, store, directory: directory);
+    return true;
+  }
+
   /// Reads the chain again and retries once when another write got there
   /// first (12 §1.2 chain_conflict).
   Future<void> _chainWrite(String Function() build) async {

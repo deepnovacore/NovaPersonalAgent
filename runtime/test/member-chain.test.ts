@@ -52,6 +52,20 @@ test('the signer is bound to the kind and epochs only step by one', () => {
   assert.equal(chain.epoch, 2)
 })
 
+test('a device may sign its own remove (a phone deleting the Space): the others drop it', () => {
+  const {a, b, chain} = space()
+  chain.apply(chain.add({signer: 'dev-a', signerKeys: a, device: member('dev-b', b), keys: new Map([[1, randomKey()]])}))
+  chain.apply(chain.remove({signer: 'dev-b', signerKeys: b, device: 'dev-b', newKey: randomKey()}))
+  // The desktop replaying the chain from the hub sees only itself, and the new key reaches only who stays.
+  const seen = MemberChain.replay(chain.records)
+  assert.deepEqual([...seen.members.keys()], ['dev-a'])
+  assert.equal(seen.epoch, 2)
+  assert.equal(seen.keysFor('dev-a', a.encryption).has(2), true)
+  assert.equal(seen.keysFor('dev-b', b.encryption).has(2), false)
+  // Once out, it signs nothing more.
+  assert.throws(() => seen.apply(forge(seen, b.seed, {kind: 'rekey', signer: 'dev-b', epoch: 3})), {message: 'invalid_signature'})
+})
+
 test('a key delivery counts only for its Space and the epoch its record set', () => {
   const {a, b, chain} = space()
   chain.apply(chain.add({signer: 'dev-a', signerKeys: a, device: member('dev-b', b), keys: new Map([[1, randomKey()]])}))
