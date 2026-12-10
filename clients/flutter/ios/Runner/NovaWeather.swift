@@ -111,16 +111,50 @@ import WeatherKit
     return value
   }
 
-  /// A recent fix when there is one, else one new request.
-  private func position() async throws -> CLLocation {
-    if let last = manager.location, -last.timestamp.timeIntervalSinceNow < 30 * 60,
-       last.horizontalAccuracy >= 0, last.horizontalAccuracy <= 5_000 {
+  /// The Location connector's location.now: where the phone is, to about a
+  /// hundred metres, and the place iOS names for it. Throws when location is
+  /// not allowed or no fix comes; the place is left out when it cannot be
+  /// named (no network, say).
+  func here() async throws -> [String: Any] {
+    guard status == "granted" else { throw LocalAgentError("location_not_authorized") }
+    let fix = try await position(within: 1_000, maxAge: 5 * 60)
+    // Rounded to about a hundred metres.
+    func round(_ value: CLLocationDegrees) -> Double { (value * 1_000).rounded() / 1_000 }
+    var value: [String: Any] = [
+      "latitude": round(fix.coordinate.latitude),
+      "longitude": round(fix.coordinate.longitude),
+      "datum": "WGS-84",
+      "accuracy_m": Int(max(fix.horizontalAccuracy, 100).rounded()),
+      "as_of": ISO8601DateFormatter().string(from: fix.timestamp),
+    ]
+    if let place = try? await CLGeocoder().reverseGeocodeLocation(fix).first {
+      let named: [String: String?] = [
+        "country": place.country,
+        "province": place.administrativeArea,
+        "city": place.locality ?? place.administrativeArea,
+        "district": place.subLocality,
+        "street": place.thoroughfare,
+        "name": place.name,
+      ]
+      value["place"] = named.compactMapValues { $0 }
+    }
+    return value
+  }
+
+  /// A recent fix within [within] metres when there is one, else one new
+  /// request. Weather wants a town; location.now wants a street.
+  private func position(within: CLLocationAccuracy = 5_000, maxAge: TimeInterval = 30 * 60) async throws -> CLLocation {
+    if let last = manager.location, -last.timestamp.timeIntervalSinceNow < maxAge,
+       last.horizontalAccuracy >= 0, last.horizontalAccuracy <= within {
       return last
     }
     return try await withCheckedThrowingContinuation { (fix: CheckedContinuation<CLLocation, Error>) in
       fixes.append(fix)
       // One request answers every caller waiting for it.
-      if fixes.count == 1 { manager.requestLocation() }
+      if fixes.count == 1 {
+        manager.desiredAccuracy = within < 5_000 ? kCLLocationAccuracyHundredMeters : kCLLocationAccuracyKilometer
+        manager.requestLocation()
+      }
     }
   }
 

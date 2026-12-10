@@ -356,8 +356,11 @@ void main() {
     expect(card, findsOneWidget);
     double height() => tester.getSize(find.byType(ProactiveFold).last).height;
     final folded = height();
-    // Eight lines of text: no fewer, no more.
-    expect(tester.getSize(_cut).height, closeTo(16 * 1.6 * 8, 0.5));
+    // proactiveFoldLines lines of text: no fewer, no more.
+    expect(
+      tester.getSize(_cut).height,
+      closeTo(16 * 1.6 * proactiveFoldLines, 0.5),
+    );
     await tester.tap(find.byKey(_fold));
     await tester.pumpAndSettle();
     // The whole message, on a page of its own with a close key top right.
@@ -381,7 +384,9 @@ void main() {
     expect(height(), folded);
   });
 
-  testWidgets('eight lines are eight lines of the scaled text', (tester) async {
+  testWidgets('the fold is proactiveFoldLines lines of the scaled text', (
+    tester,
+  ) async {
     const scaler = _Nonlinear();
     await _pump(
       tester,
@@ -409,7 +414,7 @@ void main() {
       {
         'id': 'thin',
         'role': 'assistant',
-        'content': List.filled(10, '字').join('\n\n'),
+        'content': List.filled(20, '字').join('\n\n'),
         'proactive': _envelope(),
       },
     ], height: 2400);

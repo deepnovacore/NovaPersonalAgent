@@ -690,12 +690,12 @@ class AppIconTile extends StatelessWidget {
     child: const CustomPaint(painter: _GlyphPainter(_Glyph.search)),
   );
 
-  /// Amap: its brand blue with a white location pin.
-  factory AppIconTile.amap({Key? key, double size = 30}) => AppIconTile(
+  /// Location: a white arrow pointing up and right on blue.
+  factory AppIconTile.location({Key? key, double size = 30}) => AppIconTile(
     key: key,
-    color: const Color(0xff1f6fff),
+    color: const Color(0xff2f62de),
     size: size,
-    child: const CustomPaint(painter: _GlyphPainter(_Glyph.pin)),
+    child: const CustomPaint(painter: _GlyphPainter(_Glyph.locate)),
   );
 
   /// A custom MCP server, or adding one: a plug on grey.
@@ -780,7 +780,7 @@ class AppIconTile extends StatelessWidget {
   );
 }
 
-enum _Glyph { bell, search, pin, plug }
+enum _Glyph { bell, search, locate, plug }
 
 /// White line marks drawn on a 24-unit grid.
 class _GlyphPainter extends CustomPainter {
@@ -827,16 +827,14 @@ class _GlyphPainter extends CustomPainter {
             const Offset(16.5, 16.5),
             stroke(2.4),
           );
-      case _Glyph.pin:
-        final pin = Path()
-          ..fillType = PathFillType.evenOdd
-          ..moveTo(20, 10)
-          ..cubicTo(20, 16, 12, 22, 12, 22)
-          ..cubicTo(12, 22, 4, 16, 4, 10)
-          ..arcToPoint(const Offset(20, 10), radius: const Radius.circular(8))
-          ..close()
-          ..addOval(Rect.fromCircle(center: const Offset(12, 10), radius: 3));
-        canvas.drawPath(pin, fill);
+      case _Glyph.locate:
+        final arrow = Path()
+          ..moveTo(20.5, 3.5)
+          ..lineTo(13, 21)
+          ..lineTo(11, 13)
+          ..lineTo(3, 11)
+          ..close();
+        canvas.drawPath(arrow, fill);
       case _Glyph.plug:
         final line = stroke(2.2);
         canvas
@@ -1230,9 +1228,13 @@ class SheetHeader extends StatelessWidget {
     required this.done,
     this.onDone,
     this.busy = false,
+    this.doneKey,
   });
   final String title, cancel, done;
   final VoidCallback? onDone;
+
+  /// Finds the done action (in tests).
+  final Key? doneKey;
 
   /// While true the done action spins and cancel waits.
   final bool busy;
@@ -1275,6 +1277,7 @@ class SheetHeader extends StatelessWidget {
               ),
             ),
             CupertinoButton(
+              key: doneKey,
               padding: const EdgeInsets.symmetric(horizontal: 16),
               onPressed: busy ? null : onDone,
               child: busy

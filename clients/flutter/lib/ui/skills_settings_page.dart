@@ -13,15 +13,184 @@ import 'components.dart';
 import 'nova_notice.dart';
 import 'theme.dart';
 
-/// Built-in skills the user manages here. Connector skills (GitHub, Notion,
-/// MCP) follow their connectors and are not listed.
+/// Built-in skills listed when nothing is known about this phone's tools
+/// (no chat registry yet): the two that need no connector.
 const settingsBuiltInSkills = ['workspace', 'browser'];
 
-/// 「技能 · N 个已启用」: built-in and custom skills that are on.
-int enabledSkillCount(SkillStore store) => [
-  ...settingsBuiltInSkills,
-  for (final s in store.custom) s.id,
-].where(store.isEnabled).length;
+/// What Settings › Skills reads about this phone, on every build.
+class SkillSources {
+  const SkillSources({
+    required this.skills,
+    this.mcpServer,
+    this.connect,
+    this.changes,
+  });
+
+  /// Every skill on this phone with its access (the chat registry's
+  /// [ToolRegistry.phoneSkills]); null while there is no registry.
+  final List<({Skill skill, SkillAccess access})>? Function() skills;
+
+  /// An MCP server's name, and whether it ships with the app.
+  final ({String name, bool builtin})? Function(String server)? mcpServer;
+
+  /// Connects a skill's connector in place; true once connected.
+  final Future<bool> Function(String connector)? connect;
+
+  /// Notifies when a connector or the skills change.
+  final Listenable? changes;
+}
+
+enum SkillState { on, off, alwaysOn, needsConnection }
+
+/// One built-in or MCP skill as Settings shows it.
+class SkillEntry {
+  const SkillEntry({
+    required this.id,
+    required this.name,
+    required this.sub,
+    required this.icon,
+    required this.state,
+    this.connector,
+    this.userServer = false,
+  });
+  final String id, name, sub;
+  final IconData icon;
+  final SkillState state;
+
+  /// The connector to connect, when [SkillState.needsConnection].
+  final String? connector;
+
+  /// A skill from an MCP server the user added.
+  final bool userServer;
+
+  bool get counts => state == SkillState.on || state == SkillState.alwaysOn;
+}
+
+({String name, String sub, IconData icon})? _builtInText(String id, bool zh) =>
+    switch (id) {
+      'workspace' => (
+        name: zh ? '工作区' : 'Workspace',
+        sub: zh ? '文件、命令、生成文档和网页' : 'Files, commands, docs and web pages',
+        icon: LucideIcons.folderCode,
+      ),
+      'browser' => (
+        name: zh ? '浏览器' : 'Browser',
+        sub: zh ? '打开网页，替你点击和填写' : 'Opens pages, clicks and fills in for you',
+        icon: LucideIcons.compass,
+      ),
+      'github' => (
+        name: 'GitHub',
+        sub: zh ? '搜索、阅读、开 issue 和评论' : 'Search, read, open issues, comment',
+        icon: LucideIcons.gitBranch,
+      ),
+      'notion' => (
+        name: 'Notion',
+        sub: zh ? '搜索、阅读、写入你的 Notion' : 'Search, read and write your Notion',
+        icon: LucideIcons.notebookText,
+      ),
+      'map' => (
+        name: zh ? '地图' : 'Map',
+        sub: zh ? '地点、路线和导航' : 'Places, routes and navigation',
+        icon: LucideIcons.map,
+      ),
+      'music' => (
+        name: zh ? '音乐' : 'Music',
+        sub: zh ? '播放和控制 Apple Music' : 'Plays and controls Apple Music',
+        icon: LucideIcons.music,
+      ),
+      'alarms' => (
+        name: zh ? '闹钟' : 'Alarms',
+        sub: zh ? '定闹钟，静音也会响' : 'Alarms that ring even on silent',
+        icon: LucideIcons.alarmClock,
+      ),
+      'photos' => (
+        name: zh ? '照片' : 'Photos',
+        sub: zh ? '最近去了哪、拍了什么' : 'Where you went and what you shot',
+        icon: LucideIcons.image,
+      ),
+      'device' => (
+        name: zh ? '操作手机' : 'Phone apps',
+        sub: zh ? '打开 App，替你搜索、点击和阅读' : 'Opens apps, searches, taps and reads',
+        icon: LucideIcons.smartphone,
+      ),
+      'phone' => (
+        name: zh ? '打电话' : 'Calls',
+        sub: zh ? '替你打电话订位、问营业时间' : 'Calls to book a table or ask hours',
+        icon: LucideIcons.phone,
+      ),
+      _ => null,
+    };
+
+/// A connector's name, for 「要先连接…」.
+String connectorName(String id, bool zh) => switch (id) {
+  'maps' => zh ? '地图' : 'Maps',
+  'music' => zh ? '音乐' : 'Music',
+  'alarms' => zh ? '闹钟' : 'Alarms',
+  'github' => 'GitHub',
+  'notion' => 'Notion',
+  'location' => zh ? '定位' : 'Location',
+  _ => id,
+};
+
+/// The built-in and MCP skills of this phone, in order: those that work now
+/// first, those waiting for a connector last.
+List<SkillEntry> skillEntries(
+  SkillStore store,
+  SkillSources? sources,
+  String language,
+) {
+  final zh = language == 'zh';
+  final phone = sources?.skills();
+  if (phone == null) {
+    return [
+      for (final id in settingsBuiltInSkills)
+        () {
+          final text = _builtInText(id, zh)!;
+          return SkillEntry(
+            id: id,
+            name: text.name,
+            sub: text.sub,
+            icon: text.icon,
+            state: store.isEnabled(id) ? SkillState.on : SkillState.off,
+          );
+        }(),
+    ];
+  }
+  final entries = <SkillEntry>[];
+  for (final (:skill, :access) in phone) {
+    if (skill.custom) continue;
+    final mcp = skill.id.startsWith('mcp-');
+    final server = mcp ? sources?.mcpServer?.call(skill.id.substring(4)) : null;
+    final text = _builtInText(skill.id, zh);
+    entries.add(
+      SkillEntry(
+        id: skill.id,
+        name: server?.name ?? text?.name ?? skill.name,
+        sub: text?.sub ?? (zh ? '来自 MCP 服务的工具' : 'Tools from an MCP server'),
+        icon: text?.icon ?? LucideIcons.plug,
+        userServer: mcp && server?.builtin != true,
+        connector: access.ready ? null : access.connector,
+        state: skill.alwaysOn
+            ? SkillState.alwaysOn
+            : !access.ready
+            ? SkillState.needsConnection
+            : store.isEnabled(skill.id)
+            ? SkillState.on
+            : SkillState.off,
+      ),
+    );
+  }
+  return [
+    ...entries.where((e) => e.state != SkillState.needsConnection),
+    ...entries.where((e) => e.state == SkillState.needsConnection),
+  ];
+}
+
+/// 「技能 · N 个已启用」: skills Nova can use now (on, or always on) and the
+/// user's own that are on. One waiting for its connector does not count.
+int enabledSkillCount(SkillStore store, [SkillSources? sources]) =>
+    skillEntries(store, sources, 'en').where((e) => e.counts).length +
+    store.custom.where((s) => store.isEnabled(s.id)).length;
 
 /// Which file the import reads: its bytes and name. Replaced in tests.
 @visibleForTesting
@@ -38,34 +207,20 @@ Future<(List<int>, String)?> Function() pickSkillFile = () async {
   return (await handle.readAsBytes(), file!.name);
 };
 
-({String name, String sub, String off, IconData icon}) _builtIn(
-  String id,
-  bool zh,
-) => switch (id) {
-  'workspace' => (
-    name: zh ? '工作区' : 'Workspace',
-    sub: zh ? '文件、命令、生成文档和网页' : 'Files, commands, docs and web pages',
-    off: zh ? '关闭后 Nova 不会再用工作区' : 'Off: Nova won’t use the workspace',
-    icon: LucideIcons.folderCode,
-  ),
-  _ => (
-    name: zh ? '浏览器' : 'Browser',
-    sub: zh ? '打开网页，替你点击和填写' : 'Opens pages, clicks and fills in for you',
-    off: zh ? '关闭后 Nova 不会再用浏览器' : 'Off: Nova won’t use the browser',
-    icon: LucideIcons.compass,
-  ),
-};
-
-/// Settings › Skills: built-in skills, then the user's own, each with its
-/// switch. A switch acts at once; deleting a custom skill offers undo.
+/// Settings › Skills: the skills this phone has, MCP servers' and the
+/// user's own. A switch acts at once; a skill whose connector is not
+/// connected is greyed with Connect; one that is always on has no switch;
+/// deleting a custom skill offers undo.
 class SkillsSettingsPage extends StatelessWidget {
   const SkillsSettingsPage({
     super.key,
     required this.store,
     required this.language,
+    this.sources,
   });
   final SkillStore store;
   final String language;
+  final SkillSources? sources;
 
   bool get _zh => language == 'zh';
   String _t(String zh, String en) => _zh ? zh : en;
@@ -148,8 +303,12 @@ class SkillsSettingsPage extends StatelessWidget {
   Future<void> _openDetail(BuildContext context, String id) async {
     final deleted = await Navigator.of(context).push<(Skill, int, bool)?>(
       CupertinoPageRoute(
-        builder: (_) =>
-            SkillDetailPage(store: store, language: language, id: id),
+        builder: (_) => SkillDetailPage(
+          store: store,
+          language: language,
+          id: id,
+          sources: sources,
+        ),
       ),
     );
     if (deleted == null || !context.mounted) return;
@@ -189,37 +348,50 @@ class SkillsSettingsPage extends StatelessWidget {
     }
   }
 
+  Widget _row(BuildContext context, SkillEntry e) => NovaTile(
+    key: ValueKey('skill.${e.id}'),
+    surface: Nova.sheetCell,
+    leading: NovaIconTile(e.icon),
+    title: e.name,
+    titleTag: e.userServer ? 'MCP' : null,
+    muted: !e.counts,
+    subtitle: Text(skillSubtitle(e, language)),
+    trailing: switch (e.state) {
+      SkillState.alwaysOn => _AlwaysOn(_t('常开', 'Always on')),
+      SkillState.needsConnection => _ConnectButton(
+        id: e.id,
+        label: _t('去连接', 'Connect'),
+        onPressed: _connectOf(sources, e),
+      ),
+      _ => _Switch(
+        value: e.state == SkillState.on,
+        label: e.name,
+        onChanged: (v) => unawaited(store.setEnabled(e.id, v)),
+      ),
+    },
+    onTap: () => _openDetail(context, e.id),
+  );
+
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: store,
+    listenable: Listenable.merge([store, ?sources?.changes]),
     builder: (context, _) {
+      final entries = skillEntries(store, sources, language);
+      final builtIn = [
+        for (final e in entries)
+          if (!e.userServer) _row(context, e),
+      ];
+      final servers = [
+        for (final e in entries)
+          if (e.userServer) _row(context, e),
+      ];
       final rows = <Widget>[
-        for (final id in settingsBuiltInSkills)
-          () {
-            final b = _builtIn(id, _zh);
-            final on = store.isEnabled(id);
-            return NovaTile(
-              key: ValueKey('skill.$id'),
-              surface: Nova.sheetCell,
-              leading: NovaIconTile(b.icon),
-              title: b.name,
-              muted: !on,
-              subtitle: Text(on ? b.sub : b.off),
-              trailing: _Switch(
-                value: on,
-                label: b.name,
-                onChanged: (v) => unawaited(store.setEnabled(id, v)),
-              ),
-              onTap: () => _openDetail(context, id),
-            );
-          }(),
         for (final skill in store.custom)
           NovaTile(
             key: ValueKey('skill.${skill.id}'),
             surface: Nova.sheetCell,
             leading: const NovaIconTile(LucideIcons.fileText),
             title: skill.name,
-            titleTag: _t('自定义', 'Custom'),
             muted: !store.isEnabled(skill.id),
             subtitle: Text(
               store.isEnabled(skill.id)
@@ -245,7 +417,23 @@ class SkillsSettingsPage extends StatelessWidget {
             28 + MediaQuery.paddingOf(context).bottom,
           ),
           children: [
-            NovaSection(surface: Nova.sheetCell, children: rows),
+            NovaSection(
+              header: _t('内置', 'Built in'),
+              surface: Nova.sheetCell,
+              children: builtIn,
+            ),
+            if (servers.isNotEmpty)
+              NovaSection(
+                header: _t('MCP 服务', 'MCP servers'),
+                surface: Nova.sheetCell,
+                children: servers,
+              ),
+            if (rows.isNotEmpty)
+              NovaSection(
+                header: _t('自定义', 'Custom'),
+                surface: Nova.sheetCell,
+                children: rows,
+              ),
             if (store.custom.isEmpty)
               _Note(
                 _t(
@@ -277,6 +465,59 @@ class SkillsSettingsPage extends StatelessWidget {
         ),
       );
     },
+  );
+}
+
+/// A skill row's second line: what it does, or why it is greyed.
+String skillSubtitle(SkillEntry e, String language) {
+  final zh = language == 'zh';
+  final connector = connectorName(e.connector ?? '', zh);
+  return switch (e.state) {
+    SkillState.off =>
+      zh ? '关闭后 Nova 不会再用${e.name}' : 'Off: Nova won’t use ${e.name}',
+    SkillState.needsConnection =>
+      zh ? '要先连接「$connector」' : 'Connect $connector first',
+    _ => e.sub,
+  };
+}
+
+VoidCallback? _connectOf(SkillSources? sources, SkillEntry e) {
+  final connect = sources?.connect, connector = e.connector;
+  if (connect == null || connector == null) return null;
+  return () => unawaited(connect(connector));
+}
+
+class _AlwaysOn extends StatelessWidget {
+  const _AlwaysOn(this.label);
+  final String label;
+  @override
+  Widget build(BuildContext context) =>
+      Text(label, style: TextStyle(color: Nova.tertiary, fontSize: 15));
+}
+
+/// Connect, as on the Connectors page: the accent word, no frame.
+class _ConnectButton extends StatelessWidget {
+  const _ConnectButton({
+    required this.id,
+    required this.label,
+    required this.onPressed,
+  });
+  final String id, label;
+  final VoidCallback? onPressed;
+  @override
+  Widget build(BuildContext context) => CupertinoButton(
+    key: ValueKey('skill.connect.$id'),
+    padding: const EdgeInsets.symmetric(horizontal: 4),
+    minimumSize: const Size(44, 44),
+    onPressed: onPressed,
+    child: Text(
+      label,
+      style: TextStyle(
+        color: onPressed == null ? Nova.tertiary : Nova.accent,
+        fontSize: 15,
+        fontWeight: FontWeight.w600,
+      ),
+    ),
   );
 }
 
@@ -322,10 +563,12 @@ class SkillDetailPage extends StatefulWidget {
     required this.store,
     required this.language,
     required this.id,
+    this.sources,
   });
   final SkillStore store;
   final String language;
   final String id;
+  final SkillSources? sources;
 
   @override
   State<SkillDetailPage> createState() => _SkillDetailPageState();
@@ -341,17 +584,25 @@ class _SkillDetailPageState extends State<SkillDetailPage> {
   Widget build(BuildContext context) {
     final zh = language == 'zh';
     String t(String a, String b) => zh ? a : b;
+    final sources = widget.sources;
     return ListenableBuilder(
-      listenable: store,
+      listenable: Listenable.merge([store, ?sources?.changes]),
       builder: (context, _) {
         final custom = store.custom.where((s) => s.id == id).firstOrNull;
-        // Just deleted: the page is on its way out.
-        if (custom == null && !settingsBuiltInSkills.contains(id)) {
+        final builtIn = custom == null
+            ? skillEntries(
+                store,
+                sources,
+                language,
+              ).where((e) => e.id == id).firstOrNull
+            : null;
+        // Just deleted (or gone from this phone): the page is on its way out.
+        if (custom == null && builtIn == null) {
           return Scaffold(backgroundColor: Nova.sheet);
         }
-        final builtIn = custom == null ? _builtIn(id, zh) : null;
         final name = custom?.name ?? builtIn!.name;
         final on = store.isEnabled(id);
+        final state = builtIn?.state;
         return NovaPage(
           title: '',
           actions: [
@@ -396,16 +647,48 @@ class _SkillDetailPageState extends State<SkillDetailPage> {
                       builtIn?.icon ?? LucideIcons.fileText,
                     ),
                     title: name,
-                    titleTag: custom == null ? null : t('自定义', 'Custom'),
+                    muted: state == SkillState.needsConnection,
+                    titleTag: custom != null
+                        ? t('自定义', 'Custom')
+                        : builtIn!.userServer
+                        ? 'MCP'
+                        : null,
                     subtitle: Text(custom?.description ?? builtIn!.sub),
                   ),
-                  NovaSwitchRow(
-                    key: const ValueKey('skill.enabled'),
-                    surface: Nova.sheetCell,
-                    title: t('启用', 'On'),
-                    value: on,
-                    onChanged: (v) => unawaited(store.setEnabled(id, v)),
-                  ),
+                  if (state == SkillState.alwaysOn)
+                    NovaTile(
+                      key: const ValueKey('skill.alwaysOn'),
+                      surface: Nova.sheetCell,
+                      title: t('常开', 'Always on'),
+                      subtitle: Text(
+                        t(
+                          '没有开关：Nova 用到时才翻开它',
+                          'No switch: Nova opens it only when needed',
+                        ),
+                      ),
+                    )
+                  else if (state == SkillState.needsConnection)
+                    NovaTile(
+                      key: const ValueKey('skill.needsConnection'),
+                      surface: Nova.sheetCell,
+                      title: skillSubtitle(builtIn!, language),
+                      subtitle: Text(
+                        t('连上后这里会出现开关', 'Its switch appears once connected'),
+                      ),
+                      trailing: _ConnectButton(
+                        id: id,
+                        label: t('去连接', 'Connect'),
+                        onPressed: _connectOf(sources, builtIn),
+                      ),
+                    )
+                  else
+                    NovaSwitchRow(
+                      key: const ValueKey('skill.enabled'),
+                      surface: Nova.sheetCell,
+                      title: t('启用', 'On'),
+                      value: on,
+                      onChanged: (v) => unawaited(store.setEnabled(id, v)),
+                    ),
                 ],
               ),
               if (custom != null) ...[

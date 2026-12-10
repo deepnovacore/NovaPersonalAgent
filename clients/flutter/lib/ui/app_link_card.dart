@@ -275,7 +275,10 @@ class _AppLinkCardState extends State<AppLinkCard> {
                       'assets/connectors/didi.png',
                       size: 40,
                     ),
-                    AppLinkKind.amap => AppIconTile.amap(size: 40),
+                    AppLinkKind.amap => AppIconTile.appIcon(
+                      'assets/connectors/amap.png',
+                      size: 40,
+                    ),
                   },
                   const SizedBox(width: 12),
                   Expanded(

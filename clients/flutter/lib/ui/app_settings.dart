@@ -120,8 +120,8 @@ extension _SettingsRoutes on _WorkbenchShellState {
         capabilities,
         details: {
           'skills': _t(
-            '${enabledSkillCount(SkillStore.shared)} 个已启用',
-            '${enabledSkillCount(SkillStore.shared)} on',
+            '${enabledSkillCount(SkillStore.shared, _skillSources)} 个已启用',
+            '${enabledSkillCount(SkillStore.shared, _skillSources)} on',
           ),
         },
         subtitles: {
@@ -232,6 +232,7 @@ extension _SettingsRoutes on _WorkbenchShellState {
             builder: (_) => SkillsSettingsPage(
               store: SkillStore.shared,
               language: language,
+              sources: _skillSources,
             ),
           ),
         );

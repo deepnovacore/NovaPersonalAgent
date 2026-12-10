@@ -112,6 +112,7 @@ flutter:
     - assets/connectors/notion.png
     - assets/connectors/qqdocs.png
     - assets/connectors/didi.png
+    - assets/connectors/amap.png
     # Model and speech providers' own marks, pending owner publication review;
     # see docs/ASSET_PUBLICATION.md.
     - assets/providers/anthropic.png
