@@ -19,6 +19,25 @@ String? amapKeyFailure(String text) {
   return null;
 }
 
+/// A JSON-RPC error some servers use for a refused key or spent quota
+/// (DiDi answers a bad key with `auth failed`); anything else is `mcp_error`.
+String rpcErrorFailure(Object? error) {
+  final message = error is Map ? '${error['message'] ?? ''}' : '';
+  if (RegExp(
+    r'auth|unauthori[sz]ed|invalid (api )?key',
+    caseSensitive: false,
+  ).hasMatch(message)) {
+    return 'mcp_unauthorized';
+  }
+  if (RegExp(
+    r'rate.?limit|too many requests|quota',
+    caseSensitive: false,
+  ).hasMatch(message)) {
+    return 'mcp_rate_limited';
+  }
+  return 'mcp_error';
+}
+
 final class McpFailure implements Exception {
   const McpFailure(this.code);
 
@@ -200,7 +219,8 @@ final class McpClient {
       'params': params,
     }, id: id);
     if (message == null) throw const McpFailure('mcp_invalid_response');
-    if (message['error'] != null) throw const McpFailure('mcp_error');
+    final error = message['error'];
+    if (error != null) throw McpFailure(rpcErrorFailure(error));
     final result = message['result'];
     if (result is! Map) throw const McpFailure('mcp_invalid_response');
     return Map<String, dynamic>.from(result);

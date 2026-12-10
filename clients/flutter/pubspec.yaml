@@ -107,6 +107,8 @@ flutter:
     - assets/connectors/feishu.png
     - assets/connectors/github.png
     - assets/connectors/notion.png
+    - assets/connectors/qqdocs.png
+    - assets/connectors/didi.png
     # Model and speech providers' own marks, pending owner publication review;
     # see docs/ASSET_PUBLICATION.md.
     - assets/providers/anthropic.png
