@@ -47,6 +47,57 @@ void main() {
     home: Scaffold(body: Center(child: child)),
   );
 
+  // 12-09: on iOS, Flutter content painted after a native view goes into an
+  // overlay bounded by everything it overlaps (flow/view_slicer.cc), and is
+  // cut out of the base layer for every later layer. A page sliding over
+  // another page's glass then lost all its content behind its own glass
+  // back key. Only the topmost page may keep native glass.
+  testWidgets('a page with a route above it keeps no native glass', (
+    tester,
+  ) async {
+    debugNovaGlass = true;
+    final navigator = GlobalKey<NavigatorState>();
+    Widget glass(String key) => NovaGlass(
+      key: ValueKey(key),
+      fallback: const BoxDecoration(),
+      child: const SizedBox.square(dimension: 44),
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: novaTheme(),
+        navigatorKey: navigator,
+        home: Scaffold(body: Center(child: glass('below'))),
+      ),
+    );
+    bool native(String key) => tester.any(
+      find.descendant(
+        of: find.byKey(ValueKey(key)),
+        matching: find.byType(UiKitView),
+      ),
+    );
+    expect(native('below'), isTrue);
+
+    navigator.currentState!.push(
+      MaterialPageRoute<void>(
+        builder: (_) => Scaffold(body: Center(child: glass('above'))),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    // Mid-transition both pages paint; only the incoming one is native.
+    expect(native('below'), isFalse);
+    expect(native('above'), isTrue);
+    await tester.pumpAndSettle();
+
+    navigator.currentState!.pop();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(native('above'), isFalse);
+    expect(native('below'), isTrue);
+    await tester.pumpAndSettle();
+    expect(native('below'), isTrue);
+  });
+
   testWidgets('header keys and segments sit on glass and still answer', (
     tester,
   ) async {

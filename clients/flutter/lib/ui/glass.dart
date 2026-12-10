@@ -64,6 +64,30 @@ class NovaGlass extends StatelessWidget {
         : RoundedSuperellipseBorder(
             borderRadius: BorderRadius.circular(radius!),
           );
+    // Only the topmost page keeps native glass. On iOS, Flutter content
+    // painted after a native view goes into an overlay bounded by all it
+    // overlaps, and that area is cut out of the base layer for every later
+    // layer (flow/view_slicer.cc). With one page's glass under another page
+    // that has glass of its own, the upper page lost everything painted after
+    // its own glass to a blank sheet for the whole transition. A page with a
+    // route above it (sliding away under a push, or popping off) shows an
+    // opaque stand-in of the same shape instead.
+    return _TopmostRoute(
+      builder: (context, topmost) => topmost
+          ? _native(context, shape)
+          : DecoratedBox(
+              decoration: ShapeDecoration(
+                color: tint ?? Nova.cell,
+                shape: shape.copyWith(
+                  side: BorderSide(color: Nova.separator, width: .6),
+                ),
+              ),
+              child: child,
+            ),
+    );
+  }
+
+  Widget _native(BuildContext context, OutlinedBorder shape) {
     return DecoratedBox(
       position: DecorationPosition.foreground,
       decoration: ShapeDecoration(
@@ -87,6 +111,47 @@ class NovaGlass extends StatelessWidget {
         ],
       ),
     );
+  }
+}
+
+/// Whether the enclosing route is the topmost one and not on its way out:
+/// a covered route reports it through [ModalRoute.isCurrent], a popping one
+/// only through its animation running in reverse.
+class _TopmostRoute extends StatefulWidget {
+  const _TopmostRoute({required this.builder});
+  final Widget Function(BuildContext context, bool topmost) builder;
+
+  @override
+  State<_TopmostRoute> createState() => _TopmostRouteState();
+}
+
+class _TopmostRouteState extends State<_TopmostRoute> {
+  Animation<double>? _animation;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final animation = ModalRoute.of(context)?.animation;
+    if (animation == _animation) return;
+    _animation?.removeStatusListener(_changed);
+    _animation = animation?..addStatusListener(_changed);
+  }
+
+  void _changed(AnimationStatus _) => setState(() {});
+
+  @override
+  void dispose() {
+    _animation?.removeStatusListener(_changed);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final route = ModalRoute.of(context);
+    final topmost =
+        route == null ||
+        (route.isCurrent && _animation?.status != AnimationStatus.reverse);
+    return widget.builder(context, topmost);
   }
 }
 
