@@ -213,14 +213,27 @@ void main() {
     expect(tester.getSize(find.byKey(_why)).height, lessThan(13 * 1.4 * 1.5));
   });
 
-  testWidgets('a plain reply gets none of it, even a long one', (tester) async {
+  testWidgets('a plain long reply folds too, without source or reason', (
+    tester,
+  ) async {
     await _pump(tester, [
       {'id': 'u', 'role': 'user', 'content': 'hi'},
       {'id': 'a', 'role': 'assistant', 'content': _long},
     ]);
-    for (final key in [_source, _why, _fold]) {
+    for (final key in [_source, _why]) {
       expect(find.byKey(key), findsNothing);
     }
+    expect(find.byKey(_fold), findsOneWidget);
+    await tester.tap(find.byKey(_fold));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('message.reader')), findsOneWidget);
+  });
+
+  testWidgets('a long user message does not fold', (tester) async {
+    await _pump(tester, [
+      {'id': 'u', 'role': 'user', 'content': _long},
+    ], height: 2400);
+    expect(find.byKey(_fold), findsNothing);
   });
 
   testWidgets('a source this phone schedules opens it, also by screen '
@@ -334,7 +347,7 @@ void main() {
     expect(reads, 1);
   });
 
-  testWidgets('a long proactive message folds, opens and folds again', (
+  testWidgets('a long proactive message folds and opens full screen', (
     tester,
   ) async {
     await _pump(tester, [
@@ -351,20 +364,37 @@ void main() {
         'proactive': _envelope(),
       },
     ], height: 2400);
-    // Only the long one has the fold.
+    // Only the long one has the fold, and its key is inside the card.
     expect(find.byKey(_fold), findsOneWidget);
     expect(find.text('查看更多'), findsOneWidget);
+    final card = find.ancestor(
+      of: find.byKey(_fold),
+      matching: find.byKey(const ValueKey('reply.bubble')),
+    );
+    expect(card, findsOneWidget);
     double height() => tester.getSize(find.byType(ProactiveFold).last).height;
     final folded = height();
     // Eight lines of text: no fewer, no more.
     expect(tester.getSize(_cut).height, closeTo(16 * 1.45 * 8, 0.5));
     await tester.tap(find.byKey(_fold));
     await tester.pumpAndSettle();
-    expect(find.text('收起'), findsOneWidget);
-    expect(find.text('查看更多'), findsNothing);
-    expect(height(), greaterThan(folded * 2));
-    await tester.tap(find.byKey(_fold));
+    // The whole message, on a page of its own with a close key top right.
+    final reader = find.byKey(const ValueKey('message.reader'));
+    expect(reader, findsOneWidget);
+    final close = find.byKey(const ValueKey('message.reader.close'));
+    expect(
+      tester.getCenter(close).dx,
+      greaterThan(tester.getSize(reader).width / 2),
+    );
+    expect(
+      find.descendant(of: reader, matching: find.textContaining('line 29')),
+      findsWidgets,
+    );
+    expect(find.text('收起'), findsNothing);
+    await tester.tap(close);
     await tester.pumpAndSettle();
+    expect(reader, findsNothing);
+    // The card is still folded.
     expect(find.text('查看更多'), findsOneWidget);
     expect(height(), folded);
   });
@@ -434,11 +464,10 @@ void main() {
       MaterialApp(
         home: Scaffold(
           body: ProactiveFold(
-            open: false,
-            onToggle: () {},
+            onOpen: () {},
             style: const TextStyle(fontSize: 16, height: 1.45),
             language: 'zh',
-            card: (text) => text,
+            card: (text, _) => text,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [for (var i = 0; i < 30; i++) Text('line $i')],
@@ -452,35 +481,6 @@ void main() {
     expect(find.semantics.byLabel('line 0'), findsOne);
     expect(find.semantics.byLabel('line 29'), findsNothing);
     handle.dispose();
-  });
-
-  testWidgets('what was opened in one conversation is folded on return', (
-    tester,
-  ) async {
-    final conversation = ValueNotifier(ConversationStore.mainId);
-    late String other;
-    await _pump(
-      tester,
-      [
-        {
-          'id': 'long',
-          'role': 'assistant',
-          'content': _long,
-          'proactive': _envelope(),
-        },
-      ],
-      height: 2400,
-      conversation: conversation,
-      prepare: (store) async => other = await store.create(),
-    );
-    await tester.tap(find.byKey(_fold));
-    await tester.pumpAndSettle();
-    expect(find.text('收起'), findsOneWidget);
-    conversation.value = other;
-    await tester.pumpAndSettle();
-    conversation.value = ConversationStore.mainId;
-    await tester.pumpAndSettle();
-    expect(find.text('查看更多'), findsOneWidget);
   });
 
   testWidgets('renders in dark mode', (tester) async {
