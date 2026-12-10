@@ -928,7 +928,6 @@ class ConversationStore extends ChangeNotifier {
   Future<void> append(
     String id,
     Map<String, dynamic> message, {
-    String? experienceReplyTo,
     bool external = false,
   }) => _write((data) {
     _validateMessage(message);
@@ -959,15 +958,6 @@ class ConversationStore extends ChangeNotifier {
         'draft': '',
         'time': DateTime.now().toUtc().toIso8601String(),
       };
-    }
-    if (experienceReplyTo != null && message['role'] == 'assistant') {
-      final sent = messages.lastWhere(
-        (row) =>
-            row['role'] == 'user' &&
-            row['experience_pending'] == experienceReplyTo,
-      );
-      sent.remove('experience_pending');
-      sent['experience_text'] = true;
     }
     final saved = {
       ...Map<String, dynamic>.from(jsonDecode(jsonEncode(message)) as Map),

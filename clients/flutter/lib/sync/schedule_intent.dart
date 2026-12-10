@@ -14,30 +14,35 @@ const _prompt =
     '{"schedule": true} or {"schedule": false}.';
 
 /// Whether [text], the first words of a new task, asks for a schedule
-/// rather than one piece of work now. Only a clear yes counts: a failed,
-/// slow or unclear answer is no, and the task goes where it would have.
-Future<bool> isScheduleRequest(String text, ScheduleIntentModel model) async {
+/// rather than one piece of work now. A failed or unreadable answer is
+/// asked once more; null when it still cannot tell, and the caller keeps
+/// the task where a schedule could still be made.
+Future<bool?> isScheduleRequest(String text, ScheduleIntentModel model) async {
   if (text.trim().isEmpty) return false;
-  try {
-    return scheduleIntentFrom(
-      await model([
-        {'role': 'system', 'content': _prompt},
-        {'role': 'user', 'content': text.trim()},
-      ]),
-    );
-  } catch (_) {
-    return false;
+  for (var attempt = 0; attempt < 2; attempt++) {
+    try {
+      final answer = scheduleIntentFrom(
+        await model([
+          {'role': 'system', 'content': _prompt},
+          {'role': 'user', 'content': text.trim()},
+        ]),
+      );
+      if (answer != null) return answer;
+    } catch (_) {}
   }
+  return null;
 }
 
-/// The model's reply read as yes only for `{"schedule": true}`.
-bool scheduleIntentFrom(String reply) {
+/// The model's reply: `{"schedule": true}` or `false`; null for anything
+/// else.
+bool? scheduleIntentFrom(String reply) {
   final start = reply.indexOf('{'), end = reply.lastIndexOf('}');
-  if (start < 0 || end <= start) return false;
+  if (start < 0 || end <= start) return null;
   try {
     final data = jsonDecode(reply.substring(start, end + 1));
-    return data is Map && data['schedule'] == true;
+    final value = data is Map ? data['schedule'] : null;
+    return value is bool ? value : null;
   } on FormatException {
-    return false;
+    return null;
   }
 }

@@ -144,7 +144,6 @@ void main() {
         store: store,
         settings: _MissingSettings(),
         experienceModel: () async => (await _Settings().read())!,
-        experiencePersona: true,
         additionalContext: (_) async => 'Fixture persona context',
         backgroundExecution: BackgroundExecution(),
         clientFactory: () => _Summary(rounds, text: 'Finished'),
@@ -153,7 +152,6 @@ void main() {
       final bridge = await VoiceDelegateBridge.open(primary);
       addTearDown(bridge.dispose);
       expect(bridge.worker.experienceModel, same(primary.experienceModel));
-      expect(bridge.worker.experiencePersona, true);
       expect(bridge.worker.additionalContext, same(primary.additionalContext));
       expect(
         bridge.worker.backgroundExecution,

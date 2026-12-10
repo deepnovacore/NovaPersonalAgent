@@ -17,7 +17,7 @@ export interface SpaceBuildHost {
 /** The confirmed task as the Build's first message: no re-planning (Q17, 05). */
 export function buildPrompt(spec: TaskSpec): string {
   const acceptance = spec.acceptance.length ? `\n\n验收标准：\n${spec.acceptance.map(a => `- ${a}`).join('\n')}` : ''
-  return `${spec.goal}${acceptance}\n\n这是用户在另一台设备上交给这台电脑的任务，已经确认过，不要重新规划，也不要等用户回复。做完并验证后调用 finish_build，摘要里写清结果。`
+  return `${spec.goal}${acceptance}\n\n这是用户在另一台设备上交给这台电脑的任务，已经确认过，不要重新规划，也不要等用户回复。做完并验证后调用 finish_build。摘要会原样发给用户：直接交付用户要的成果本身（答案、内容、文件或改动），不写过程、核对步骤或执行日志；做不到时只用一两句说明原因和用户能怎么办。`
 }
 
 export class BuildTaskExecutor implements TaskExecutor {

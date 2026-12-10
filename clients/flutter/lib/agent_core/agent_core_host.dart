@@ -8,7 +8,7 @@ import '../protocol/request_id.dart';
 import 'tool_registry.dart';
 import 'tool_owner.dart';
 import 'system_prompt.dart';
-import 'skills.dart' show loadedSkills, skillNeedsConnection;
+import 'skills.dart' show Skill, loadedSkills, skillNeedsConnection;
 import 'package:flutter/foundation.dart';
 import '../space/space_storage.dart';
 import '../conversation/local_conversation_store.dart';
@@ -76,51 +76,87 @@ final turnTimeNote = RegExp(
 /// goes on the copy of the newest user message, which is sent but never
 /// stored. Without a plain-text user message it falls back to a system
 /// message after the language instruction.
-void _noteTurnTime(List<Map<String, dynamic>> messages, String time) {
-  final note = 'Current device local date and time: $time.';
+void _noteTurnTime(
+  List<Map<String, dynamic>> messages,
+  String time, [
+  List<String> unconnected = const [],
+]) {
+  final notes = [
+    if (unconnected.isNotEmpty)
+      'Skills whose connector is not connected right now: ${unconnected.join(', ')}. skill_read loads nothing for them until the user connects it.',
+    'Current device local date and time: $time.',
+  ];
   final i = messages.lastIndexWhere((m) => m['role'] == 'user');
   final content = i >= 0 ? messages[i]['content'] : null;
   if (content is String) {
-    messages[i] = {...messages[i], 'content': '$content\n\n[$note]'};
+    messages[i] = {
+      ...messages[i],
+      'content': [content, for (final n in notes) '[$n]'].join('\n\n'),
+    };
   } else {
     messages.insert(messages.length < 2 ? messages.length : 2, {
       'role': 'system',
-      'content': note,
+      'content': notes.join(' '),
     });
   }
 }
 
-List<Map<String, dynamic>> _authorHistory(Iterable<dynamic> messages) {
-  final recent = <Map<String, dynamic>>[];
-  var bytes = 0;
-  var finalReplyShown = false;
-  // Leave room for system messages and the request envelope under 128 KiB.
-  for (final message in messages.toList().reversed) {
-    final role = message['role'];
-    final text = message['content'];
-    if ((role != 'user' && role != 'assistant') || text is! String) continue;
-    // Match the conversation view with process details hidden.
-    if (role == 'user') {
-      finalReplyShown = false;
-    } else {
-      final calls = message['tool_calls'];
-      if (finalReplyShown ||
-          (calls is List && calls.isNotEmpty) ||
-          text.trim().isEmpty) {
-        continue;
-      }
-      finalReplyShown = true;
+/// What one experience gateway request may carry: at most 128 messages and
+/// 128 KiB of JSON (deploy/novacore-beta/text.mjs), kept with some room for
+/// the request envelope.
+const _experienceRequestBytes = 120 * 1024, _experienceMessages = 128;
+
+/// A single new message larger than this cannot fit beside the prompt.
+const _experienceHistoryBytes = 96 * 1024;
+
+/// [messages] cut to the experience gateway's request limits. The oldest
+/// turns go first, whole: the cut is always at a user message, so a tool
+/// result never loses its call. It moves in steps of 32 KiB or 32 messages,
+/// so the request keeps the same prefix (and its prompt cache) for many
+/// turns instead of sliding by one turn every time.
+@visibleForTesting
+List<Map<String, dynamic>> experienceWindow(
+  List<Map<String, dynamic>> messages,
+  List<Map<String, dynamic>> tools,
+) {
+  int size(Object? value) => utf8.encode(jsonEncode(value)).length + 1;
+  final fixed = [
+    for (final m in messages)
+      if (m['role'] == 'system') m,
+  ];
+  final history = [
+    for (final m in messages)
+      if (m['role'] != 'system') m,
+  ];
+  final total =
+      size(tools) +
+      fixed.fold<int>(0, (a, m) => a + size(m)) +
+      history.fold<int>(0, (a, m) => a + size(m));
+  final overBytes = total - _experienceRequestBytes;
+  final overCount = messages.length - _experienceMessages;
+  if (overBytes <= 0 && overCount <= 0) return messages;
+  int step(int over, int unit) =>
+      over <= 0 ? 0 : (over + unit - 1) ~/ unit * unit;
+  final dropBytes = step(overBytes, 32 * 1024);
+  final dropCount = step(overCount, 32);
+  var cut = history.lastIndexWhere((m) => m['role'] == 'user');
+  var dropped = 0;
+  for (var i = 0; i < history.length; i++) {
+    if (i > 0 &&
+        history[i]['role'] == 'user' &&
+        dropped >= dropBytes &&
+        i >= dropCount) {
+      cut = i;
+      break;
     }
-    final content = role == 'user'
-        ? text.split(localAttachmentHeader).first.trimRight()
-        : text;
-    if (content.isEmpty) continue;
-    final entry = <String, dynamic>{'role': role, 'content': content};
-    bytes += utf8.encode(jsonEncode(entry)).length + 1;
-    if (recent.length >= 126 || bytes > 96 * 1024) break;
-    recent.add(entry);
+    dropped += size(history[i]);
   }
-  return recent.reversed.toList();
+  if (cut <= 0) return messages;
+  final kept = history.sublist(cut).toSet();
+  return [
+    for (final m in messages)
+      if (m['role'] == 'system' || kept.contains(m)) m,
+  ];
 }
 
 /// Earlier device task results do not describe the new request; keep each
@@ -239,7 +275,6 @@ class AgentCoreHost extends ChangeNotifier {
     this.beforeModel,
     this.additionalContext,
     this.experienceModel,
-    this.experiencePersona = false,
     this.experienceForUnattended = false,
     this.profileAccessChanged,
     ModelClient Function()? clientFactory,
@@ -263,7 +298,6 @@ class AgentCoreHost extends ChangeNotifier {
   final Future<void> Function(ModelConfiguration)? beforeModel;
   final Future<String> Function(ModelConfiguration)? additionalContext;
   final Future<ModelConfiguration> Function()? experienceModel;
-  final bool experiencePersona;
 
   /// An unattended run (a scheduled task) may fall back to [experienceModel]
   /// too, with its tools: the text-only limit is for the main chat.
@@ -323,7 +357,6 @@ class AgentCoreHost extends ChangeNotifier {
   static Future<AgentCoreHost> open({
     ModelSettings? settings,
     Future<ModelConfiguration> Function()? experienceModel,
-    bool experiencePersona = false,
     Future<String> Function(ModelConfiguration)? additionalContext,
     ToolRegistry? registry,
     BackgroundExecution? backgroundExecution,
@@ -357,7 +390,6 @@ class AgentCoreHost extends ChangeNotifier {
       backgroundExecution: backgroundExecution,
       additionalContext: additionalContext,
       experienceModel: experienceModel,
-      experiencePersona: experiencePersona,
       clientFactory: clientFactory,
       profileAccessChanged: profileAccessChanged,
     );
@@ -553,9 +585,8 @@ class AgentCoreHost extends ChangeNotifier {
       throw const AgentFailure('computer_backend_selected');
     }
     Future<ModelConfiguration> Function()? experience;
-    var textOnly = false;
-    // No tools, tool instructions or device context: the experience model and
-    // the on-device model (which replaces every system message anyway).
+    // No tools, tool instructions or device context: the on-device model,
+    // which replaces every system message anyway.
     var noTools = false;
     BackgroundExecution? background;
     final memoryStore = allowLocalMemory || memoryReadOnly
@@ -637,19 +668,16 @@ class AgentCoreHost extends ChangeNotifier {
       experience = selected == null && (userAuthored || experienceForUnattended)
           ? experienceModel
           : null;
-      textOnly = experience != null && userAuthored && !experiencePersona;
-      if (textOnly &&
-          (text.contains(localAttachmentHeader) || images.isNotEmpty)) {
+      // The experience gateway takes text content only.
+      if (experience != null && images.isNotEmpty) {
         throw const AgentFailure('experience_attachments_unsupported');
       }
       final config = selected ?? await experience?.call();
       if (config == null) throw const AgentFailure('model_settings_required');
       turnConfig = config;
-      noTools = textOnly || config.isLocal;
-      if (textOnly &&
-          _authorHistory([
-            {'role': 'user', 'content': text.trim()},
-          ]).isEmpty) {
+      noTools = config.isLocal;
+      if (experience != null &&
+          utf8.encode(text.trim()).length > _experienceHistoryBytes) {
         throw const AgentFailure('experience_request_too_large');
       }
       if (_cancelRequested || _disposed) throw const AgentFailure('cancelled');
@@ -657,7 +685,7 @@ class AgentCoreHost extends ChangeNotifier {
       // read on the side.
       turnModel = config;
       _changed();
-      if (!textOnly) background = backgroundExecution;
+      background = backgroundExecution;
       if (!noTools) {
         memoryStore?.addForgetListener(fenceMemory);
         memoryListening = memoryStore != null;
@@ -668,7 +696,7 @@ class AgentCoreHost extends ChangeNotifier {
       await store.recoverInterruptedCalls(conversationId: conversationId);
       // Checked before the message is written, so the draft and its photos
       // stay in the composer instead of a turn that cannot be sent.
-      if (images.isNotEmpty && !textOnly) await _checkImageBudget(images);
+      if (images.isNotEmpty) await _checkImageBudget(images);
       final turnId = requestId();
       await prepare?.call();
       await store.append(conversationId, {
@@ -679,7 +707,6 @@ class AgentCoreHost extends ChangeNotifier {
             for (final image in images)
               {'path': image['path'], 'media_type': image['media_type']},
           ],
-        if (textOnly) 'experience_pending': turnId,
       });
       userWritten = true;
       pendingUserText = '';
@@ -744,24 +771,27 @@ class AgentCoreHost extends ChangeNotifier {
       // tool withdrawn later in the turn keeps its guidance; it is simply no
       // longer offered, and a skill loaded mid-turn brings its guidance in
       // the skill_read result instead.
+      // The catalog names every skill the same way whether or not its
+      // connector is connected; which ones are not goes on the newest user
+      // message instead, so connecting one leaves the prompt as it was.
+      final catalog =
+          offerable.isEmpty ||
+              !advertised.any((e) => e['function']['name'] == 'skill_read')
+          ? const <Skill>[]
+          : tools!.registry.availableSkills;
       final systemPrompt = buildSystemPrompt(
         PromptFeatures.fromTools(advertised),
         skillCatalog: offerable.isEmpty
             ? ''
             : skillCatalogBlock([
-                if (advertised.any(
-                  (e) => e['function']['name'] == 'skill_read',
-                ))
-                  for (final s in tools!.registry.availableSkills)
-                    (
-                      id: s.id,
-                      description: tools!.registry.skillAccessOf(s.id).ready
-                          ? s.description
-                          : '${s.description} (not connected)',
-                      custom: s.custom,
-                    ),
+                for (final s in catalog)
+                  (id: s.id, description: s.description, custom: s.custom),
               ], off: tools!.registry.switchedOffSkills),
       );
+      final unconnected = [
+        for (final s in catalog)
+          if (!tools!.registry.skillAccessOf(s.id).ready) s.id,
+      ];
       final turnTime = _localMinute(DateTime.now());
       // Personal reads that are new to a lane remove web_search and web_fetch
       // for the rest of the turn: a query or an address chosen after the
@@ -809,7 +839,7 @@ class AgentCoreHost extends ChangeNotifier {
               !unconfirmedVoiceTurns.contains(e['voice_turn']),
         );
         // An on-device model gets no tools, but it does get the pictures.
-        final inlined = textOnly
+        final inlined = experience != null
             ? const <Object, _InlinedImages>{}
             : await _inlineImages(visibleMessages, imageCache);
         sentImages = inlined.values.any((v) => v.parts.isNotEmpty);
@@ -857,32 +887,22 @@ class AgentCoreHost extends ChangeNotifier {
               'content':
                   'The last tool call did not complete. Explain in plain language what happened and what the user can check or do next, based only on the tool results. If a result says executed is false, say that nothing was done on the phone and give only the cause it states; do not attribute it to permissions, accessibility or a system refusal unless a result says so. Suggest only checks a result names; when the request itself was malformed, say the user can simply ask again. Never say the task or app succeeded unless a tool result in this turn has status completed. Do not call tools and do not retry.',
             },
-          if (textOnly)
-            ..._authorHistory(
-              visibleMessages.where(
-                (message) =>
-                    message['experience_text'] == true ||
-                    message['experience_pending'] == turnId,
-              ),
-            )
-          else
-            ...visibleMessages.map(
-              (e) => <String, dynamic>{
-                'role': e['role'],
-                'content': inlined.containsKey(e)
-                    ? _withImageNote(e['content'], inlined[e]!.omitted)
-                    : e['content'],
-                if (inlined[e]?.parts case final parts? when parts.isNotEmpty)
-                  '_nova_images': parts,
-                if (e['_nova_response_items'] != null)
-                  '_nova_response_items': e['_nova_response_items'],
-                if (e['tool_calls'] != null) 'tool_calls': e['tool_calls'],
-                if (e['tool_call_id'] != null)
-                  'tool_call_id': e['tool_call_id'],
-                if (e['reasoning_content'] is String)
-                  'reasoning_content': e['reasoning_content'],
-              },
-            ),
+          ...visibleMessages.map(
+            (e) => <String, dynamic>{
+              'role': e['role'],
+              'content': inlined.containsKey(e)
+                  ? _withImageNote(e['content'], inlined[e]!.omitted)
+                  : e['content'],
+              if (inlined[e]?.parts case final parts? when parts.isNotEmpty)
+                '_nova_images': parts,
+              if (e['_nova_response_items'] != null)
+                '_nova_response_items': e['_nova_response_items'],
+              if (e['tool_calls'] != null) 'tool_calls': e['tool_calls'],
+              if (e['tool_call_id'] != null) 'tool_call_id': e['tool_call_id'],
+              if (e['reasoning_content'] is String)
+                'reasoning_content': e['reasoning_content'],
+            },
+          ),
         ];
         final memory = noTools || !allowLocalMemory ? null : memoryStore;
         if (!noTools && !allowLocalMemory && memoryStore != null) {
@@ -906,7 +926,7 @@ class AgentCoreHost extends ChangeNotifier {
         if (personalContext != null && personalContext.isNotEmpty) {
           messages.insert(2, {'role': 'system', 'content': personalContext});
         }
-        if (!noTools) _noteTurnTime(messages, turnTime);
+        if (!noTools) _noteTurnTime(messages, turnTime, unconnected);
         final calls = <int, Map<String, dynamic>>{};
         List? responseItems;
         String? servedBy;
@@ -933,7 +953,9 @@ class AgentCoreHost extends ChangeNotifier {
             : advertised;
         await for (final delta in client.stream(
           requestConfig,
-          messages,
+          experience == null
+              ? messages
+              : experienceWindow(messages, requestTools),
           tools: requestTools,
         )) {
           if (_cancelRequested || _disposed) {
@@ -1066,7 +1088,6 @@ class AgentCoreHost extends ChangeNotifier {
           'role': 'assistant',
           // Safety net: stage directions never reach the transcript.
           'content': _withoutStageDirections(draft),
-          if (textOnly) 'experience_text': true,
           'served_by': ?servedBy,
           if (calls.isNotEmpty) 'tool_calls': calls.values.toList(),
           if (reasoning.isNotEmpty) 'reasoning_content': reasoning,
@@ -1087,7 +1108,6 @@ class AgentCoreHost extends ChangeNotifier {
                   ..remove('reasoning_content')
                   ..remove('_nova_response_items'))
               : assistantMessage,
-          experienceReplyTo: textOnly ? turnId : null,
         );
         draft = '';
         reasoning = '';

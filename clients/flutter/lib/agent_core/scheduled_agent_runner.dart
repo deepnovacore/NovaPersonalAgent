@@ -604,7 +604,7 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
       await host.send(
         taskId,
         language: language,
-        'Scheduled task authorized by the user. Goal: ${definition['goal']}\nAcceptance: ${definition['acceptance']}\nReport what was actually observed or done. A denied action or unknown outcome is not success. Do not broaden the selected context or execution scope.',
+        'Scheduled task authorized by the user. Goal: ${definition['goal']}\nAcceptance: ${definition['acceptance']}\nDeliver the result itself as the reply the user reads now (a lesson when the goal is a lesson, the summary when it is a summary), not a log of steps, checks or how the task was run. A denied action or unknown outcome is not success: say so plainly. Do not broaden the selected context or execution scope.',
         userAuthored: false,
         approve: (offer) async {
           if (!foreground && !granted) {

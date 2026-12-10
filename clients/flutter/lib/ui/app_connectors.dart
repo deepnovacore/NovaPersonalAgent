@@ -197,6 +197,7 @@ extension _ConnectorRoutes on _WorkbenchShellState {
       if (entry.value.supported) entry.key.name: entry.value.connected,
     for (final account in _accounts)
       account.id: account.state == AccountState.on,
+    ..._mcp.connectorStates,
   };
 
   /// Connect under a reply whose skill needed it. True once the connector
@@ -217,7 +218,10 @@ extension _ConnectorRoutes on _WorkbenchShellState {
 
   /// Which connectors a reply can offer a Connect button for: one on this
   /// phone that is not connected yet.
-  bool _canConnectForSkill(String id) => _connectorStates()[id] == false;
+  /// A keyed service (Tencent Docs, DiDi) is connected with a key under
+  /// Connectors, not from a reply.
+  bool _canConnectForSkill(String id) =>
+      _connectorStates()[id] == false && !_mcp.connectorStates.containsKey(id);
 
   /// Connect on a Maps, Music or Alarms row, or under a reply that needed
   /// it. [AppleConnector.connect] asks iOS right away (Music: MusicKit), so

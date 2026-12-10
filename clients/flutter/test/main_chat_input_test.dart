@@ -194,7 +194,6 @@ void main() {
         // A standalone Space can borrow the experience code's voice.
         expect(panel.widget.voiceSettings!.experience, isNotNull);
         expect(panel.widget.host.experienceModel, isNotNull);
-        expect(panel.widget.host.experiencePersona, mode == 'persona');
         await tester.tap(find.byKey(const ValueKey('home.settings')));
         await tester.pumpAndSettle();
         expect(find.text('Experience code'), findsOneWidget);

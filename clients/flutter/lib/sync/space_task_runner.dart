@@ -123,7 +123,7 @@ class SpaceDelegateSource implements ExternalToolSource {
           'additionalProperties': false,
         },
         description:
-            'Hand a task to another of the user\'s devices; that device\'s own assistant runs it and the result comes back to this conversation later (do not wait for it). Use it for anything that needs the computer: coding, running commands, files and projects there, long jobs. If the device is offline the task waits until it comes online (24 hours at most). Devices: $list.',
+            'Hand a task to another of the user\'s devices; that device\'s own assistant runs it and the result comes back to this conversation later (do not wait for it). Use it for anything that needs the computer: coding, running commands, files and projects there, long jobs. Never for something to happen at a set time or again and again (every day at 7:30, each Friday): create that here as a scheduled task instead. If the device is offline the task waits until it comes online (24 hours at most). Devices: $list.',
       ),
       const ToolDefinition(
         progressName,

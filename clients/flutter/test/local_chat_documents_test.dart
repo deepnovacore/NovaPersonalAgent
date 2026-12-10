@@ -36,7 +36,7 @@ class DocumentHost extends AgentCoreHost {
 
 void main() {
   testWidgets(
-    'author text rejects attached draft and forwards only foreground text',
+    'the experience model takes attached files like any cloud model',
     (tester) async {
       final store = ConversationStore(MemoryPersistence());
       await store.open();
@@ -77,26 +77,16 @@ void main() {
       key.currentState!.prefill('Hello');
       await tester.pump();
       await tester.tap(find.byTooltip('Send'));
-      await tester.pump();
-      expect(store.conversation(id)['messages'], isEmpty);
-      expect(
-        find.text(
-          'Experience chat is text only. Remove attachments or set up your own model.',
-        ),
-        findsOneWidget,
-      );
-      // It stays in the chat, attachments and all; the composer is free.
-      expect(key.currentState!.input.text, isEmpty);
-      expect(find.widgetWithText(FailedSend, 'Hello'), findsOneWidget);
-      key.currentState!.prefill('Hello');
-      await tester.pump();
-      await tester.tap(find.byTooltip('Send'));
+      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
       await tester.pump();
       expect(model.model, 'author');
       expect(
-        (store.conversation(id)['messages'] as List).first['content'],
-        'Hello',
+        model.advertised.map((t) => t['function']['name']),
+        contains('file_read'),
       );
+      final sent = (store.conversation(id)['messages'] as List).first;
+      expect(sent['content'], startsWith('Hello'));
+      expect(sent['content'], contains('private.txt'));
       await tester.pumpWidget(const SizedBox.shrink());
       host.dispose();
     },
