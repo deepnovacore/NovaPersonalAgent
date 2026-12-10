@@ -23,6 +23,7 @@ abstract interface class VoiceRemoteTasks {
     required String goal,
     required String device,
     required String conversation,
+    String? title,
   });
 
   /// Asks the executor to stop [task]; false when this phone cannot.
@@ -37,6 +38,17 @@ abstract interface class VoiceRemoteTasks {
 
   /// What the user calls the device [id].
   String deviceName(String id);
+
+  /// The device the task in [conversation] runs on, by name; null when it
+  /// runs on this phone.
+  String? deviceFor(String conversation);
+
+  /// The names of the user's other devices, whether or not a task can go to
+  /// them right now.
+  List<String> members();
+
+  /// The goal [task] was handed over with.
+  String? goalOf(String task);
 }
 
 /// [VoiceRemoteTasks] over the app's `space.delegate` source and the Space's
@@ -46,10 +58,12 @@ class SpaceVoiceRemoteTasks implements VoiceRemoteTasks {
     required this.source,
     required this.tasks,
     required this.spaceDevices,
+    required this.taskDevice,
   });
   final SpaceDelegateSource source;
   final SpaceTasks tasks;
   final List<SpaceDevice> Function() spaceDevices;
+  final String? Function(String conversation) taskDevice;
 
   @override
   List<VoiceRemoteDevice> devices() {
@@ -68,9 +82,11 @@ class SpaceVoiceRemoteTasks implements VoiceRemoteTasks {
     required String goal,
     required String device,
     required String conversation,
+    String? title,
   }) => source.execute(SpaceDelegateSource.name, {
     'goal': goal,
     'device': device,
+    'title': ?title,
   }, conversationOverride: conversation);
 
   @override
@@ -91,4 +107,13 @@ class SpaceVoiceRemoteTasks implements VoiceRemoteTasks {
   @override
   String deviceName(String id) =>
       source.targets().where((t) => t.device == id).firstOrNull?.name ?? id;
+
+  @override
+  String? deviceFor(String conversation) => taskDevice(conversation);
+
+  @override
+  List<String> members() => [for (final t in source.targets()) t.name];
+
+  @override
+  String? goalOf(String task) => tasks.specOf(task)?.goal;
 }

@@ -1595,6 +1595,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
           source: _delegateTool,
           tasks: _tasks,
           spaceDevices: _spaceDevices,
+          taskDevice: _taskDeviceName,
         ),
       )..addListener(_phoneVoiceChanged);
       setState(() {
@@ -5060,8 +5061,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     ),
     actions: [
       // The call key, then the speaker key, as on the chat (board
-      // task-call-entry-1209). Its own builder: whether the task runs here
-      // follows the Space's tasks, and the key follows the call.
+      // task-call-entry-1209). Its own builder: the key follows the call.
       ListenableBuilder(
         listenable: Listenable.merge([
           ?phoneVoice,
@@ -5105,23 +5105,41 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     ),
   );
 
-  /// Whether the open task [conversation] runs on another device: a new
-  /// task bound there, or one already handed over. A call in it would hand
-  /// new work to this phone, so the task bar offers none (board
-  /// task-call-entry-1209, question 1).
-  bool _taskRunsElsewhere(String conversation) {
-    final choice = _taskTarget(conversation);
-    if (choice != null) return _resolveTarget(choice) != null;
-    return _conversationDevice(conversation) != null;
+  /// The other device the task in [conversation] runs on, by the name the
+  /// call and `space.delegate` use; null when it runs here. A call in such a
+  /// task hands what the user adds to that device (board task-call-entry-1209,
+  /// option B).
+  String? _taskDeviceName(String conversation) {
+    if (conversation == ConversationStore.mainId) return null;
+    // A new task's pick counts even when no other device is left to offer.
+    final row = agentCore?.store.conversations
+        .where((c) => c['id'] == conversation)
+        .firstOrNull;
+    final fresh = (row?['messages'] as List?)?.isEmpty ?? false;
+    final picked = _taskTargets[conversation];
+    final choice =
+        _taskTarget(conversation) ??
+        (fresh && picked != null && picked.isNotEmpty && picked != 'auto'
+            ? picked
+            : null);
+    final id = choice == null
+        ? _conversationDevice(conversation)
+        : _resolveTarget(choice)?.device ??
+              // A device picked for it that has left the Space since: still
+              // not this phone, so the call asks instead of running it here.
+              (choice == 'auto' || choice.isEmpty ? null : choice);
+    if (id == null) return null;
+    // By id when the device is no longer in the Space.
+    return _delegateTargets().where((t) => t.device == id).firstOrNull?.name ??
+        id;
   }
 
   /// The task bar's call key: the chat's key, for this task. Null without a
-  /// call service, or while the task runs on another device and no call is on.
+  /// call service.
   Widget? _taskCallKey() {
     final id = taskChatId;
     if (phoneVoice == null || id == null) return null;
     final live = _voiceLive;
-    if (!live && _taskRunsElsewhere(id)) return null;
     return HeaderKey(
       key: const ValueKey('task.call'),
       icon: live ? LucideIcons.audioLines : LucideIcons.phone,
