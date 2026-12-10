@@ -179,8 +179,9 @@ void main() {
     // No feedback keys under a message.
     expect(find.text('有用'), findsNothing);
     expect(find.text('没用'), findsNothing);
-    expect(find.text('定时任务：晨报'), findsOneWidget);
-    expect(find.text('日历：晨报'), findsOneWidget);
+    // Both say only 「主动提醒」; where each came from is read out, not shown.
+    expect(find.text('主动提醒'), findsNWidgets(2));
+    expect(find.text('日历：晨报'), findsNothing);
     // One line of source only: the message says why now itself.
     expect(find.byKey(_why), findsNothing);
     expect(find.text('30 分钟后开始'), findsNothing);
@@ -189,7 +190,7 @@ void main() {
     // Read aloud as sent on its own.
     expect(
       find.byWidgetPredicate(
-        (w) => w is Semantics && w.properties.label == '主动推送，定时任务：晨报',
+        (w) => w is Semantics && w.properties.label == '主动提醒，定时任务：晨报',
       ),
       findsOneWidget,
     );
@@ -245,7 +246,7 @@ void main() {
     await tester.tap(find.byKey(_open));
     expect(opened, ['s1']);
     // The source is one button a screen reader can activate.
-    final node = find.semantics.byLabel('主动推送，定时任务：晨报');
+    final node = find.semantics.byLabel('主动提醒，定时任务：晨报');
     expect(node, findsOne);
     final data = node.evaluate().single.getSemanticsData();
     expect(data.hasAction(SemanticsAction.tap), isTrue);
