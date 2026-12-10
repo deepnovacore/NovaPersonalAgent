@@ -93,9 +93,17 @@ class _SpaceRootState extends State<SpaceRoot> {
     catalog.addListener(_changed);
     _booked = catalog.selectedId;
     unawaited(
-      catalog.open().catchError((Object e) {
-        if (mounted) setState(() => error = '$e');
-      }),
+      catalog
+          .open()
+          .then((_) => unawaited(leaveDeletedSpaces(catalog)))
+          .catchError((Object e) {
+            if (mounted) setState(() => error = '$e');
+          }),
+    );
+    _resume = AppLifecycleListener(
+      onResume: () {
+        if (catalog.ready) unawaited(leaveDeletedSpaces(catalog));
+      },
     );
     unawaited(
       ExperiencePersona.loadManifest()
@@ -216,8 +224,11 @@ class _SpaceRootState extends State<SpaceRoot> {
           ),
         );
 
+  late final AppLifecycleListener _resume;
+
   @override
   void dispose() {
+    _resume.dispose();
     catalog.removeListener(_changed);
     if (widget.catalog == null) catalog.dispose();
     super.dispose();
@@ -569,6 +580,39 @@ class _SpaceUpgradeGuideState extends State<SpaceUpgradeGuide> {
 Future<int?> Function(String spaceId) spaceDeviceCount = (id) =>
     SpaceSync.memberCount(id, const KeychainBindingStore());
 
+/// Takes this phone off a deleted Space's member chain (see
+/// [SpaceSync.leave]); false when the hub could not be reached. Tests
+/// replace it to avoid the keychain.
+@visibleForTesting
+Future<bool> Function(SpaceRecord space) leaveDeletedSpace = (space) async {
+  const store = KeychainBindingStore();
+  // A local-only Space has nothing to tell anyone.
+  if (await SpaceSync.memberCount(space.id, store) == null) return true;
+  return SpaceSync.leave(
+    space.id,
+    store: store,
+    directory: await SpaceStorage.directory(space: space),
+  );
+};
+
+final _leaving = <String>{};
+
+/// Sends the leave of every deleted Space that has not reached the hub yet:
+/// right after a delete, and again on each start and return to the app.
+/// Never fails and never waits on the hub for the caller.
+Future<void> leaveDeletedSpaces(SpaceCatalog catalog) async {
+  for (final space in catalog.retired.toList()) {
+    if (!_leaving.add(space.id)) continue;
+    try {
+      await leaveDeletedSpace(space);
+    } catch (_) {
+      // Tried again on the next start or return to the app.
+    } finally {
+      _leaving.remove(space.id);
+    }
+  }
+}
+
 class _SpaceChooser extends StatefulWidget {
   const _SpaceChooser({
     required this.catalog,
@@ -632,11 +676,19 @@ class _SpaceChooserState extends State<_SpaceChooser> {
       key: space.id,
       commit: () async {
         await catalog.removeSpace(space.id);
-        // Its data stays for recovery, but its notices stop: the gateway
-        // handle and notification key go (a recovered Space registers anew).
+        // Its data stays on the phone, but its notices stop at once: the
+        // gateway handle and notification key go.
         unawaited(SpacePush.forget(space.id, const KeychainBindingStore()));
+        // The other devices see this phone leave; offline, once back.
+        unawaited(leaveDeletedSpaces(catalog));
       },
       title: t('已删除空间「$name」', 'Deleted “$name”'),
+      detail: (_devices[space.id] ?? 1) > 1
+          ? t(
+              '其他设备上会显示这部手机已离开；之后要用，需重新扫码加入',
+              'Other devices will see this phone has left; to use it again, scan to join',
+            )
+          : null,
       language: language,
     );
   }

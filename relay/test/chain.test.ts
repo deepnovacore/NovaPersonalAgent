@@ -150,6 +150,20 @@ test('a new epoch drops invitations and join requests made before it; the chain 
   }
 });
 
+test('a device removes itself (a phone deleting the Space): the hub takes it and keeps it out', async () => {
+  const f = await fixture();
+  try {
+    f.append(await f.w.add(f.a, f.b));
+    f.append(await f.w.remove(f.b, f.b.device));
+    const state = replayChain(f.store.readChain(f.w.space).records)!;
+    assert.deepEqual([...state.members.keys()], [f.a.device]);
+    assert.equal(state.epoch, 2);
+    await assert.rejects(f.login(f.b));
+  } finally {
+    f.close();
+  }
+});
+
 test('logins are single-use, and one device repeating challenges keeps only its newest two', async () => {
   const f = await fixture();
   try {

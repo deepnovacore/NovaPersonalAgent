@@ -342,4 +342,46 @@ void main() {
     skip: hub == null ? 'set NOVA_TEST_HUB' : false,
     timeout: const Timeout(Duration(minutes: 2)),
   );
+
+  test(
+    'a phone deleting the Space leaves the chain: the other member drops it',
+    () async {
+      final mac = _Device('mac'), phone = _Device('phone');
+      await mac.open();
+      final (syncMac, _) = await SpaceSync.create(
+        localSpace: 'mac',
+        hubUrl: hub!,
+        store: mac.bindings,
+        directory: mac.dir,
+      );
+      final invitation = await syncMac.invite();
+      final pending = await SpaceSync.requestJoin(invitation);
+      await syncMac.admit((await syncMac.joinRequests()).single);
+      final syncPhone = (await pending.poll(
+        localSpace: 'phone',
+        store: phone.bindings,
+        directory: phone.dir,
+      ))!;
+      expect(syncMac.chain.members, hasLength(2));
+      final phoneDevice = syncPhone.device;
+      syncPhone.dispose();
+
+      expect(
+        await SpaceSync.leave(
+          'phone',
+          store: phone.bindings,
+          directory: phone.dir,
+        ),
+        isTrue,
+      );
+      expect(phone.bindings.values, isEmpty);
+      await syncMac.refreshChain();
+      expect(syncMac.chain.members.keys, [syncMac.device]);
+      expect(syncMac.chain.removedBy[phoneDevice], phoneDevice);
+      // Printed for the runtime's replay of the same records.
+      // ignore: avoid_print
+      print('LEAVE_SPACE ${syncMac.hubSpace}');
+    },
+    skip: hub == null ? 'set NOVA_TEST_HUB' : false,
+  );
 }
