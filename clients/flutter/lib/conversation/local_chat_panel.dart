@@ -52,6 +52,7 @@ import 'phone_dictation.dart';
 import 'package:nova_audio/nova_audio.dart';
 import '../voice/voice_settings.dart';
 import '../voice/voice_settings_sheet.dart';
+import '../ui/app_link_card.dart';
 import '../ui/assistant_text.dart';
 import '../ui/reply_bubble.dart';
 import '../ui/chat_time.dart';
@@ -2811,21 +2812,34 @@ class LocalChatPanelState extends State<LocalChatPanel>
         children: [
           Icon(LucideIcons.sparkles, size: 13, color: Nova.tertiary),
           const SizedBox(width: 6),
-          Flexible(
-            child: Text(
-              t('想要更好的效果，可以把「思考」调高', 'For better results, turn thinking up'),
-              style: TextStyle(color: Nova.secondary, fontSize: 12.5),
+          // Text and Adjust share the rest of the line; the text gives way
+          // (one line, ellipsis) before Adjust or the close button would.
+          Expanded(
+            child: Row(
+              children: [
+                Flexible(
+                  child: Text(
+                    t(
+                      '想要更好的效果，可以把「思考」调高',
+                      'For better results, turn thinking up',
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(color: Nova.secondary, fontSize: 12.5),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                LinkAction(
+                  t('去调整', 'Adjust'),
+                  key: const ValueKey('chat.thinkingHint.adjust'),
+                  onPressed: () {
+                    unawaited(store.markThinkingHintSeen(model));
+                    widget.onTuneThinking?.call();
+                  },
+                ),
+              ],
             ),
           ),
-          LinkAction(
-            t('去调整', 'Adjust'),
-            key: const ValueKey('chat.thinkingHint.adjust'),
-            onPressed: () {
-              unawaited(store.markThinkingHintSeen(model));
-              widget.onTuneThinking?.call();
-            },
-          ),
-          const Spacer(),
           CupertinoButton(
             key: const ValueKey('chat.thinkingHint.dismiss'),
             padding: const EdgeInsets.all(8),
@@ -3603,9 +3617,17 @@ class LocalChatPanelState extends State<LocalChatPanel>
               text,
               onArtifactLink: _openArtifact,
               showFileLinks: false,
+              showAppLinks: false,
             ),
           );
     final extras = <Widget>[
+      // Links that open another app, as cards under the reply.
+      if (!user)
+        for (final link in appLinks(text))
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: AppLinkCard(link),
+          ),
       if (quote.isNotEmpty)
         Padding(
           padding: EdgeInsets.only(top: text.isEmpty ? 0 : 10),

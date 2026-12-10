@@ -5,6 +5,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nova_mobile/agent_core/tool_registry.dart';
 import 'package:nova_mobile/agent_core/web_search.dart';
+import 'package:nova_mobile/mcp/didi_trips.dart';
 import 'package:nova_mobile/mcp/mcp_client.dart';
 import 'package:nova_mobile/mcp/mcp_hub.dart';
 import 'package:nova_mobile/mcp/mcp_tool_source.dart';
@@ -954,5 +955,58 @@ void main() {
     await hub.clearServiceKey(KeyedService.qqDocs);
     expect(hub.hasKey(KeyedService.qqDocs), isFalse);
     expect(hub.sources, isEmpty);
+  });
+
+  test('DiDi ride links gain the place names and car seen before', () {
+    final trips = DidiTrips();
+    trips.decorate(
+      'maps_textsearch',
+      {},
+      '[{"display_name":"西二旗-地铁站","location":{"lng":116.306205,"lat":40.053061}}]',
+    );
+    trips.decorate(
+      'taxi_estimate',
+      {
+        'from_lat': '40.053061',
+        'from_lng': '116.306205',
+        'from_name': '西二旗地铁站',
+        'to_lat': '39.98399',
+        'to_lng': '116.31647',
+        'to_name': '中关村地铁站',
+      },
+      '可用车型：\n1. 惊喜特价 (product_category: 191)\n3. 快车 (product_category: 1)\n',
+    );
+    final text = trips.decorate(
+      'taxi_generate_ride_app_link',
+      {
+        'from_lat': '40.053061',
+        'from_lng': '116.306205',
+        'to_lat': '39.98399',
+        'to_lng': '116.31647',
+        'product_category': '1',
+      },
+      '【App】\nhttps://v.didi.cn/XvYQEWe?dlat=39.98399&slat=40.053061\n\n【小程序】\nhttps://v.didi.cn/p/Oqv8e3r?x=1',
+    );
+    final app = Uri.parse(text.split('\n')[1]);
+    expect(Uri.splitQueryString(app.fragment), {
+      'from': '西二旗地铁站',
+      'to': '中关村地铁站',
+      'car': '快车',
+    });
+    expect(app.queryParameters['slat'], '40.053061');
+    expect(text, contains('https://v.didi.cn/p/Oqv8e3r?x=1'));
+    expect(text, isNot(contains('p/Oqv8e3r?x=1#')));
+
+    // A card can name a trip whose link lost its notes: what was seen in
+    // this run is looked up by coordinate and product code.
+    expect(DidiTrips.nameAt('39.98399', '116.31647'), '中关村地铁站');
+    expect(DidiTrips.carFor('1'), '快车');
+
+    // Nothing known: the answer is left as it came.
+    const plain = 'https://v.didi.cn/abc?dlat=1';
+    expect(
+      DidiTrips().decorate('taxi_generate_ride_app_link', {}, plain),
+      plain,
+    );
   });
 }

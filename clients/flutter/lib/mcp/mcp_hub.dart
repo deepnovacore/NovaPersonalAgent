@@ -8,6 +8,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import '../agent_core/tool_registry.dart';
 import '../agent_core/web_search.dart';
+import 'didi_trips.dart';
 import 'mcp_client.dart';
 import 'mcp_tool_source.dart';
 
@@ -492,8 +493,9 @@ enum KeyedService {
       endpoint: Uri.https('mcp.didichuxing.com', '/mcp-servers', {'key': key}),
       builtin: true,
       allowedTools: _didiTools,
+      decorate: DidiTrips().decorate,
       hint:
-          'Nova cannot order or cancel a ride. Take coordinates only from maps_textsearch. After taxi_estimate shows the fares, call taxi_generate_ride_app_link and give the user its App link: they confirm, order and pay in DiDi. Never say a ride was ordered.',
+          'Nova cannot order or cancel a ride. Take coordinates only from maps_textsearch. After taxi_estimate shows the fares, call taxi_generate_ride_app_link and give the user its App link: they confirm, order and pay in DiDi. Never say a ride was ordered. Every ride link must come from a taxi_generate_ride_app_link call made for this trip: never write, reuse or edit a DiDi link yourself. Put the App link on its own line, copied exactly as returned (including everything after #); the chat shows it as a card, so add no label such as "App:", do not repeat it, and leave out the mini program link.',
     ),
   };
 }

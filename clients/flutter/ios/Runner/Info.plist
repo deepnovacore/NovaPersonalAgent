@@ -98,5 +98,9 @@
 	<string>When you ask in a conversation, NearSide searches your music library and Apple Music and plays what you choose. It asks you before playing.</string>
 	<key>NSAlarmKitUsageDescription</key>
 	<string>When you ask NearSide to set an alarm, it asks you first, then schedules a one-time alarm that rings even when the phone is silent.</string>
+	<key>LSApplicationQueriesSchemes</key>
+	<array>
+		<string>onetravel</string>
+	</array>
 </dict>
 </plist>

@@ -16,6 +16,7 @@ final class McpServer {
     this.allowedTools,
     this.keyFailure,
     this.hint = '',
+    this.decorate,
   });
   final String id, name;
   final Uri endpoint;
@@ -32,6 +33,11 @@ final class McpServer {
 
   /// Appended to every tool's description: how Nova wants this service used.
   final String hint;
+
+  /// Rewrites a successful call's text before anyone reads it (DiDi's ride
+  /// link gains the place names; see DidiTrips).
+  final String Function(String tool, Map<String, dynamic> args, String text)?
+  decorate;
 
   static final idPattern = RegExp(r'^[a-z0-9]{1,12}$');
 }
@@ -312,7 +318,10 @@ final class McpToolSource implements ExternalToolSource {
           : null;
       if (keyFailure != null) throw McpFailure(keyFailure);
       if (status == McpStatus.rateLimited) status = McpStatus.ready;
-      return result;
+      final decorate = server.decorate;
+      return decorate == null || result.failed
+          ? result
+          : (text: decorate(tool, arguments, result.text), failed: false);
     } on McpFailure catch (failure) {
       if (failure.code == 'mcp_unauthorized') status = McpStatus.unauthorized;
       if (failure.code == 'mcp_rate_limited') status = McpStatus.rateLimited;
