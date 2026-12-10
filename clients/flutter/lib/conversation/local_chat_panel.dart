@@ -54,6 +54,7 @@ import '../voice/voice_settings.dart';
 import '../voice/voice_settings_sheet.dart';
 import '../ui/assistant_text.dart';
 import '../ui/reply_bubble.dart';
+import '../ui/chat_time.dart';
 import '../ui/open_artifact.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/cupertino.dart' show CupertinoButton;
@@ -1082,6 +1083,22 @@ class LocalChatPanelState extends State<LocalChatPanel>
     }
   }
 
+  /// The list lays out lazily, so its end is an estimate until the rows near
+  /// it are built (rows differ in height: a time line is a fraction of a
+  /// reply). Jump, and again on the next frames while the end still moves.
+  void _jumpToEnd(int tries) {
+    scroll.jumpTo(scroll.position.maxScrollExtent);
+    if (tries <= 1) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted &&
+          atBottom &&
+          scroll.hasClients &&
+          scroll.position.extentAfter > 0.5) {
+        _jumpToEnd(tries - 1);
+      }
+    });
+  }
+
   void _changed() {
     // Several notices can land in one frame; one jump follows them all.
     if (mounted && atBottom && !_followQueued) {
@@ -1090,7 +1107,7 @@ class LocalChatPanelState extends State<LocalChatPanel>
         _followQueued = false;
         // A finger may have taken the list since this was queued.
         if (mounted && atBottom && scroll.hasClients) {
-          scroll.jumpTo(scroll.position.maxScrollExtent);
+          _jumpToEnd(3);
         }
       });
     }
@@ -3936,6 +3953,29 @@ class LocalChatPanelState extends State<LocalChatPanel>
       var belowAt = -1;
       _groupedWithNext.clear();
       int? revealAt;
+      // The time of the oldest message drawn so far, and whether a time line
+      // already sits above it. Lines go between turns, never inside a group
+      // or between a reply and the steps that led to it.
+      DateTime? newerAt;
+      var newerLined = false;
+      Widget timeLine(DateTime at) => Padding(
+        key: ValueKey('time:${at.toIso8601String()}'),
+        padding: const EdgeInsets.only(top: 14, bottom: 8),
+        child: Center(
+          child: Text(
+            chatTimeLabel(at, DateTime.now(), widget.language),
+            style: TextStyle(fontSize: 12, color: Nova.tertiary),
+          ),
+        ),
+      );
+      void drawn(Map message) {
+        final at = DateTime.tryParse('${message['time']}');
+        if (at != null) {
+          newerAt = at;
+          newerLined = false;
+        }
+      }
+
       void flushTools() {
         if (toolSteps.isEmpty) return;
         final ordered = toolSteps.reversed.toList();
@@ -4098,6 +4138,24 @@ class LocalChatPanelState extends State<LocalChatPanel>
             (message['content'] as String).trim().isEmpty) {
           message = {...message, 'content': ''};
         }
+        final at = DateTime.tryParse('${message['time']}');
+        final spoken =
+            message['role'] == 'user' ||
+            (message['role'] == 'assistant' &&
+                '${message['content'] ?? ''}'.trim().isNotEmpty);
+        if (spoken &&
+            at != null &&
+            newerAt != null &&
+            !newerLined &&
+            toolSteps.isEmpty &&
+            turnFiles.isEmpty &&
+            !(below != null &&
+                belowAt == messageWidgets.length - 1 &&
+                _sameGroup(message, below)) &&
+            needsChatTime(at, newerAt!)) {
+          messageWidgets.add(timeLine(newerAt!));
+          newerLined = true;
+        }
         if (newTurn) {
           turnEnd = messageWidgets.length;
           newTurn = false;
@@ -4116,6 +4174,7 @@ class LocalChatPanelState extends State<LocalChatPanel>
           if (_revealId != null && message['id'] == _revealId) {
             revealAt = messageWidgets.length;
           }
+          drawn(message);
           messageWidgets.add(
             Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -4284,6 +4343,7 @@ class LocalChatPanelState extends State<LocalChatPanel>
             _groupedWithNext.add(message);
           }
           messageWidgets.add(_message(message));
+          drawn(message);
           below = message;
           belowAt = messageWidgets.length - 1;
           final content = (message['content'] as String? ?? '').trim();
@@ -4299,6 +4359,9 @@ class LocalChatPanelState extends State<LocalChatPanel>
       }
       flushTools();
       flushFiles();
+      if (newerAt != null && !newerLined) {
+        messageWidgets.add(timeLine(newerAt!));
+      }
       // Rows are shown newest last. Approximate: file cards put in later can
       // shift it by a row.
       _revealRows = messageWidgets.length;
