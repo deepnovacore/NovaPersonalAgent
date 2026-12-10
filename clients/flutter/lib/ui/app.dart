@@ -1558,7 +1558,9 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                             input,
                           )
                         : null,
-                    runChatTask: iosTasks?.run,
+                    // No native chat task here: the iPhone writes Calendar
+                    // and Reminders through calendar_save / reminders_save,
+                    // and Nova items through the life tools.
                     cancelChatTask: nativeTasks.cancel,
                     deviceReadiness: _phoneReadiness,
                     listDeviceApps: listDeviceApps,

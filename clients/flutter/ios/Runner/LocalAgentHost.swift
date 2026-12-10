@@ -258,9 +258,13 @@ enum NovaPermissionLog {
         return ["scope": scope, "available": false, "error": (error as? LocalAgentError)?.code ?? "native_query_failed"]
       }
     case "save":
-      // The calendar_save tool: one confirmed write straight to EventKit, no
-      // sub-agent model. Same payload as Android: {scope, action}.
-      return try tools.save(input["action"] as? [String: Any] ?? [:], scope: input["scope"] as? String ?? "calendar")
+      // The calendar_save and reminders_save tools: one confirmed write
+      // straight to EventKit, no sub-agent model. Same payload as Android:
+      // {scope, action}. The user just confirmed on screen, so an undecided
+      // Reminders permission is asked here.
+      let scope = input["scope"] as? String ?? "calendar"
+      if scope == "reminders" { try await tools.permission(scope) }
+      return try tools.save(input["action"] as? [String: Any] ?? [:], scope: scope)
     case "weatherNow":
       // The weather_now tool: never prompts; Dart checks the connector first.
       return try await NovaWeather.shared.now()

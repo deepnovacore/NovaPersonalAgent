@@ -1,7 +1,5 @@
 import 'dart:convert';
 
-import 'package:flutter/foundation.dart';
-
 import 'system_prompt.dart'
     show
         workspaceSkillBody,
@@ -138,10 +136,10 @@ const _browserBody =
 /// Skills shipped with the app. A connector skill is listed whenever its
 /// connector exists on this phone, connected or not; its tools only exist
 /// while it is connected, and only after `skill_read`. A skill without a
-/// connector is listed only where its tools exist (Phone on Android, Photos
-/// on the iPhone). A getter: the Device skill reads the platform.
-List<Skill> get builtInSkills => [
-  const Skill(
+/// connector is listed only where its tools exist (Device and Phone on
+/// Android, Photos on the iPhone).
+const builtInSkills = [
+  Skill(
     id: 'workspace',
     name: 'Workspace',
     description:
@@ -155,7 +153,7 @@ List<Skill> get builtInSkills => [
       'shell_jobs',
     ],
   ),
-  const Skill(
+  Skill(
     id: 'browser',
     name: 'Browser',
     description:
@@ -163,7 +161,7 @@ List<Skill> get builtInSkills => [
     body: _browserBody,
     tools: ['browser_'],
   ),
-  const Skill(
+  Skill(
     id: 'github',
     name: 'GitHub',
     description:
@@ -173,7 +171,7 @@ List<Skill> get builtInSkills => [
     tools: ['github_'],
     connector: 'github',
   ),
-  const Skill(
+  Skill(
     id: 'notion',
     name: 'Notion',
     description: 'search, read and write pages in the user\'s Notion',
@@ -182,7 +180,7 @@ List<Skill> get builtInSkills => [
     tools: ['notion_'],
     connector: 'notion',
   ),
-  const Skill(
+  Skill(
     id: 'map',
     name: 'Map',
     description:
@@ -194,7 +192,7 @@ List<Skill> get builtInSkills => [
     connectorLabel: 'Apple Maps',
     otherLabel: 'Amap',
   ),
-  const Skill(
+  Skill(
     id: 'music',
     name: 'Music',
     description:
@@ -203,7 +201,7 @@ List<Skill> get builtInSkills => [
     tools: ['music_'],
     connector: 'music',
   ),
-  const Skill(
+  Skill(
     id: 'alarms',
     name: 'Alarms',
     description:
@@ -212,7 +210,7 @@ List<Skill> get builtInSkills => [
     tools: ['alarms_'],
     connector: 'alarms',
   ),
-  const Skill(
+  Skill(
     id: 'photos',
     alwaysOn: true,
     name: 'Photos',
@@ -221,8 +219,16 @@ List<Skill> get builtInSkills => [
     body: photosSkillBody,
     tools: ['photos_summary'],
   ),
-  _deviceSkill(apps: defaultTargetPlatform == TargetPlatform.android),
-  const Skill(
+  Skill(
+    id: 'device',
+    alwaysOn: true,
+    name: 'Device',
+    description:
+        'operate apps on this phone: open, search, tap and read in 小红书, B站 or any installed app',
+    body: deviceSkillBody,
+    tools: ['device_'],
+  ),
+  Skill(
     id: 'phone',
     alwaysOn: true,
     name: 'Phone',
@@ -232,17 +238,6 @@ List<Skill> get builtInSkills => [
     tools: ['phone_call', 'phone_find_number'],
   ),
 ];
-
-Skill _deviceSkill({required bool apps}) => Skill(
-  id: 'device',
-  alwaysOn: true,
-  name: 'Device',
-  description: apps
-      ? 'operate apps on this phone: open, search, tap and read in 小红书, B站 or any installed app'
-      : 'add or change items in the iPhone Reminders app',
-  body: deviceSkillBody(apps: apps),
-  tools: ['device_'],
-);
 
 /// The built-in Amap server belongs to the Map skill, not to a skill of its
 /// own. Its id is fixed; custom servers get a random one.

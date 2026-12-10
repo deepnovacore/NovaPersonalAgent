@@ -168,6 +168,31 @@ ConnectorApproval? connectorApproval(
       s('op') == 'update' ? t('修改', 'Change') : t('添加', 'Add'),
       t('日历', 'Calendar'),
     ),
+    'reminders.save' => card(
+      s('op') == 'update'
+          ? t('修改提醒事项里的这一项？', 'Change this reminder?')
+          : t('添加到提醒事项：「${s('title')}」？', 'Add “${s('title')}” to Reminders?'),
+      [
+        if (s('op') == 'update')
+          t('提醒编号：${s('id')}', 'Reminder ID: ${s('id')}'),
+        if (s('op') == 'update' && args.containsKey('title'))
+          t('标题改为：${s('title')}', 'New title: ${s('title')}'),
+        if (s('calendar_id').isNotEmpty)
+          t('列表编号：${s('calendar_id')}', 'List ID: ${s('calendar_id')}'),
+        if (args.containsKey('due'))
+          t(
+            '时间：${connectorWhen(args['due'], null, language) ?? s('due')}',
+            'Due: ${connectorWhen(args['due'], null, language) ?? s('due')}',
+          ),
+        if (args['completed'] == true) t('标记为已完成', 'Mark as done'),
+        if (args['completed'] == false) t('标记为未完成', 'Mark as not done'),
+        if (args.containsKey('note') && s('note').isEmpty)
+          t('清除备注', 'Remove the note'),
+      ],
+      s('note'),
+      s('op') == 'update' ? t('修改', 'Change') : t('添加', 'Add'),
+      t('提醒事项', 'Reminders'),
+    ),
     // Apple connectors: the time and the source come from the arguments that
     // will run.
     'alarms.create' => card(

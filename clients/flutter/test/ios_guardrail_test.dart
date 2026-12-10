@@ -46,7 +46,7 @@ class _Backend implements PermissionBackend {
 }
 
 /// The registry the standalone chat builds on iOS (`app.dart`): the native
-/// lookups and the native chat task, no Android phone control.
+/// lookups and the direct Calendar and Reminders writes, no phone control.
 ToolRegistry iosChatRegistry({bool contextOnly = false}) => ToolRegistry(
   snapshot: () => {},
   mutate: (input, {required operationId}) async => {},
@@ -58,7 +58,7 @@ ToolRegistry iosChatRegistry({bool contextOnly = false}) => ToolRegistry(
   readPhotos: (args) async => {},
   readWeather: () async => {},
   queryNative: (input) async => {},
-  runChatTask: (input, id) async => {},
+  writeNative: (input) async => {},
   cancelChatTask: ({owner}) async {},
   automaticExecution: true,
   contextOnly: contextOnly,
@@ -89,13 +89,14 @@ void main() {
         'weather.now',
         'calendar.list',
         'reminders.list',
+        'calendar.save',
+        'reminders.save',
         'life.list',
         'life.get',
         'life.create',
         'life.update',
         'web.search',
         'web.fetch',
-        'device.run_task',
       ],
     );
     expect([

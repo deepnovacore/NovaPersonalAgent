@@ -546,10 +546,7 @@ void main() {
         contains('Operates an installed app'),
       );
       // The rest of the app-control guidance comes with the Device skill.
-      expect(
-        deviceSkillBody(apps: true),
-        contains('operate an installed Android app'),
-      );
+      expect(deviceSkillBody, contains('operate an installed Android app'));
       expect(model.instructions, contains('nova-file:///workspace/'));
       expect(
         model.instructions,

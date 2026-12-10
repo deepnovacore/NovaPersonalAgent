@@ -26,6 +26,10 @@ const _refusedBeforeWrite = {
   'invalid_location',
   'invalid_event_dates',
   'calendar_required',
+  'calendar_not_writable',
+  'invalid_native_scope',
+  'invalid_due',
+  'invalid_completed',
   'version_required',
   'version_conflict',
   'item_not_found',
@@ -38,19 +42,22 @@ const _refusedBeforeWrite = {
   'save_timed_out',
 };
 
-/// The Android `calendar.save` tool: one confirmed write through
-/// `nova/local_agent/v1` `save`. Returns the written event in the iOS
-/// event shape; a refusal before the write says nothing changed, anything
-/// else stays an unknown outcome.
+/// The `calendar.save` and (iPhone) `reminders.save` tools: one confirmed
+/// write through `nova/local_agent/v1` `save`. Returns the written event or
+/// reminder in the iOS shape; a refusal before the write says nothing
+/// changed, anything else stays an unknown outcome.
 Future<Map<String, dynamic>> saveNativeCalendar(
   LocalAgent agent,
   Map<String, dynamic> input,
 ) async {
   try {
-    final event = Map<String, dynamic>.from(
+    final item = Map<String, dynamic>.from(
       await agent.call('save', input) as Map,
     );
-    return {'status': 'completed', 'event': event};
+    return {
+      'status': 'completed',
+      input['scope'] == 'reminders' ? 'reminder' : 'event': item,
+    };
   } on PlatformException catch (error) {
     if (!_refusedBeforeWrite.contains(error.code)) rethrow;
     return {'status': 'failed', 'reason': error.code, 'effects': 'none'};

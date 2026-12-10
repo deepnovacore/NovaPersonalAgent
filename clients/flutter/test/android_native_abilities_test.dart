@@ -11,7 +11,6 @@ import 'package:nova_mobile/weather/weather_connector.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'agent_core_test.dart' show MemoryPersistence;
-import 'ios_guardrail_test.dart' show iosChatRegistry;
 
 class _Agent implements LocalAgent {
   _Agent(this.reply);
@@ -145,15 +144,23 @@ void main() {
 
   test('iOS registers calendar.save only with a direct writer', () {
     debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
-    final ios = iosChatRegistry().definitions;
+    final ios = ToolRegistry(
+      snapshot: () => {},
+      mutate: (input, {required operationId}) async => {},
+      hasConflict: () => false,
+      fetch: (_) async => {},
+      queryNative: (input) async => {},
+      automaticExecution: true,
+    ).definitions;
     expect(ios.map((t) => t.name), isNot(contains('calendar.save')));
+    expect(ios.map((t) => t.name), isNot(contains('reminders.save')));
     final list = ios.firstWhere((t) => t.name == 'calendar.list');
     expect((list.wire['function'] as Map)['description'], contains('iPhone'));
     final withWriter = _androidRegistry().definitions;
     final save = withWriter.firstWhere((t) => t.name == 'calendar.save');
     expect(save.alwaysConfirm, isTrue);
     final description = (save.wire['function'] as Map)['description'] as String;
-    expect(description, contains('never device_run_task'));
+    expect(description, contains('use reminders_save'));
     expect(description, isNot(contains('Android')));
   });
 

@@ -827,7 +827,7 @@ class AgentCoreHost extends ChangeNotifier {
               'role': 'system',
               'content': defaultTargetPlatform == TargetPlatform.android
                   ? 'On this phone, system calendar events are written only with calendar_save, never with device_run_task. A plain reminder is a Nova todo with remind_at.'
-                  : 'On this phone, system calendar events are written only with calendar_save, never with device_run_task. A plain reminder is a Nova todo with remind_at; Reminders app items go through device_run_task with scope reminders (call skill_read with name device first if it is not offered) only when the user names that app.',
+                  : 'On this phone, system calendar events are written only with calendar_save. A plain reminder is a Nova todo with remind_at; items in the Reminders app are written with reminders_save, only when the user names that app.',
             },
           if (_openingShown(roundMessages) case final opening?)
             {

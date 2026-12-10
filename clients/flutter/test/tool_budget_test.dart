@@ -11,7 +11,7 @@ import 'package:nova_mobile/agent_core/tool_registry.dart';
 
 /// The main chat as `app.dart` builds it, without the workspace (a skill
 /// anyway) and the standalone memory store. [android] swaps the iPhone's
-/// photos and scoped chat task for phone calls and app control.
+/// photos and Reminders write for phone calls and app control.
 ToolRegistry _mainChat({required bool android}) => ToolRegistry(
   snapshot: () => {},
   mutate: (input, {required operationId}) async => {},
@@ -24,8 +24,6 @@ ToolRegistry _mainChat({required bool android}) => ToolRegistry(
   readWeather: () async => {},
   queryNative: (input) async => {},
   writeNative: (input) async => {},
-  runChatTask: android ? null : (input, id) async => {},
-  cancelChatTask: android ? null : ({owner}) async {},
   requestDeviceTask: android ? (input, id) async => {} : null,
   listDeviceApps: android ? () async => {} : null,
   placeCall: android ? (input) async => {} : null,
@@ -69,6 +67,14 @@ const _everyday = [
   'skill_read',
 ];
 
+/// The iPhone also writes its Reminders app, next to calendar_save.
+final _iphoneEveryday = [
+  for (final name in _everyday) ...[
+    name,
+    if (name == 'calendar_save') 'reminders_save',
+  ],
+];
+
 void main() {
   tearDown(() => debugDefaultTargetPlatformOverride = null);
 
@@ -76,17 +82,17 @@ void main() {
     debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
     final registry = _mainChat(android: false);
     final wire = _firstRequest(registry);
-    expect(_names(wire), _everyday);
-    // 14.7 KB (19 tools) before photos and the chat task became skills.
+    expect(_names(wire), _iphoneEveryday);
+    // 14.7 KB (19 tools) before photos became a skill and the native chat
+    // task gave way to reminders_save.
     final bytes = utf8.encode(jsonEncode(wire)).length;
     debugPrint('first request: ${wire.length} tools, $bytes bytes');
     expect(bytes, lessThan(13 * 1024));
     expect(
       [for (final s in registry.availableSkills) s.id],
-      ['browser', 'photos', 'device'],
+      ['browser', 'photos'],
     );
-    // Without the tool offered, the prompt leaves the phone-task sentences
-    // to the Device skill's body.
+    // The iPhone has no phone-task tool, so no phone-task sentences.
     expect(
       buildSystemPrompt(PromptFeatures.fromTools(wire)),
       isNot(contains('device_run_task')),
@@ -118,14 +124,8 @@ void main() {
     );
   });
 
-  test('the Device skill body follows the platform', () {
-    debugDefaultTargetPlatformOverride = TargetPlatform.android;
-    final android = builtInSkills.firstWhere((s) => s.id == 'device');
-    expect(android.body, contains('installed Android app'));
-    expect(android.body, contains('device_list_apps'));
-    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
-    final ios = builtInSkills.firstWhere((s) => s.id == 'device');
-    expect(ios.body, contains('calendar/reminder changes'));
-    expect(ios.body, isNot(contains('device_list_apps')));
+  test('the Device skill carries the app-control guidance', () {
+    expect(deviceSkillBody, contains('installed Android app'));
+    expect(deviceSkillBody, contains('device_list_apps'));
   });
 }
