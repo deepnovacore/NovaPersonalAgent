@@ -5620,6 +5620,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                                             chatId == ConversationStore.mainId,
                                         timelineTasks: () =>
                                             _timelineTasks(chatId),
+                                        timelineChanges: _tasks,
                                         taskTimeline: (task) => TaskTimeline(
                                           tasks: _tasks,
                                           task: task,

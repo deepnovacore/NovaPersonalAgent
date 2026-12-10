@@ -294,6 +294,7 @@ class LocalChatPanel extends StatefulWidget {
     this.proactiveSource = true,
     this.timelineTasks,
     this.taskTimeline,
+    this.timelineChanges,
   });
 
   /// Whether finished replies are read aloud here when [AutoRead] is on. A
@@ -311,6 +312,10 @@ class LocalChatPanel extends StatefulWidget {
 
   /// One task's timeline, for [timelineTasks].
   final Widget Function(String task)? taskTimeline;
+
+  /// Notifies when [timelineTasks] may have changed (a task handed over again
+  /// without a message of its own).
+  final Listenable? timelineChanges;
 
   /// The command Nova keeps running (iOS), shown above the composer.
   final ShellJobs? shellJobs;
@@ -616,6 +621,7 @@ class LocalChatPanelState extends State<LocalChatPanel>
     widget.host.addListener(_changed);
     widget.host.store.addListener(_changed);
     widget.host.addListener(_autoRead);
+    widget.timelineChanges?.addListener(_timelinesChanged);
     AutoRead.enabled.addListener(_autoReadSwitched);
     AutoRead.muted.addListener(_autoReadSwitched);
     _syncRunning();
@@ -1002,6 +1008,11 @@ class LocalChatPanelState extends State<LocalChatPanel>
   static Object? _identity(Object? message) =>
       message is Map ? message['time'] ?? message : message;
 
+  /// The set of task timelines may have changed: draw again.
+  void _timelinesChanged() {
+    if (mounted) setState(() {});
+  }
+
   /// Turning the switch off, or muting from the speaker key, silences what
   /// is being read at once.
   void _autoReadSwitched() {
@@ -1152,6 +1163,10 @@ class LocalChatPanelState extends State<LocalChatPanel>
     if (widget.active && !oldWidget.active) _checkDictation();
     // A call takes the audio: a reply being read aloud stops for good.
     if (widget.voiceBusy && !oldWidget.voiceBusy) _stopAutoRead();
+    if (!identical(widget.timelineChanges, oldWidget.timelineChanges)) {
+      oldWidget.timelineChanges?.removeListener(_timelinesChanged);
+      widget.timelineChanges?.addListener(_timelinesChanged);
+    }
     if (widget.language != oldWidget.language ||
         widget.active && !oldWidget.active) {
       _loadIdeas();
@@ -1209,6 +1224,7 @@ class LocalChatPanelState extends State<LocalChatPanel>
     widget.host.removeListener(_changed);
     widget.host.store.removeListener(_changed);
     widget.host.removeListener(_autoRead);
+    widget.timelineChanges?.removeListener(_timelinesChanged);
     AutoRead.enabled.removeListener(_autoReadSwitched);
     AutoRead.muted.removeListener(_autoReadSwitched);
     _stopAutoRead();

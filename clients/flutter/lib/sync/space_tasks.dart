@@ -418,8 +418,9 @@ class SpaceTasks extends ChangeNotifier {
   void poke() => _drive();
 
   /// "查看进展" asked of this device (12 §7.1 `task.progress`): the latest
-  /// steps of a task it runs or ran that has not finished with a result;
-  /// null for any other task.
+  /// steps of a task it runs or ran; one that ended with a result answers
+  /// while its steps are remembered (the creator folds them, feedback
+  /// 12-10). Null for any other task.
   List<TaskStep>? progressOf(String task) {
     final model = _model, item = model?.item(taskKey(task));
     if (model == null ||
@@ -429,7 +430,7 @@ class SpaceTasks extends ChangeNotifier {
     }
     final state = item['state'];
     if (state == 'finished'
-        ? item['status'] != 'unknown'
+        ? item['status'] != 'unknown' && !_steps.containsKey(task)
         : state != 'running') {
       return null;
     }
@@ -470,7 +471,10 @@ class SpaceTasks extends ChangeNotifier {
       // there but will never say more, so the card must not keep calling it
       // unreachable; it shows what the old rule still put on the log.
       if (e.code != 'unknown_method') return null;
-      return TaskProgress(_loggedSteps(card.task), unsupported: true);
+      return _saw(
+        card.task,
+        TaskProgress(_loggedSteps(card.task), unsupported: true),
+      );
     } catch (_) {
       return null;
     }
@@ -1033,8 +1037,8 @@ class SpaceTasks extends ChangeNotifier {
     String? reason,
   ]) {
     _parked.remove(task);
-    // A result ends "查看进展"; a run that broke off keeps its steps.
-    if (status != 'unknown') _steps.remove(task);
+    // The steps stay (the latest few tasks' worth): the creator reads them
+    // once more when the task ends.
     final body = text.length > _resultTextMax
         ? text.substring(0, _resultTextMax)
         : text;

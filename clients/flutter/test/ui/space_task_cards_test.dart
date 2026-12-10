@@ -241,6 +241,29 @@ void main() {
       expect(phoneStepFailed({'status': 'completed', 'data': 1}), isFalse);
       expect(phoneStepFailed({'status': 'running', 'job_id': 'j'}), isFalse);
       expect(phoneStepFailed({'status': 'completed', 'exit_code': 2}), isTrue);
+      // As the runner returns them: the tool's output wrapped in `data`.
+      expect(
+        phoneStepFailed({
+          'untrusted': true,
+          'status': 'completed',
+          'data': {'status': 'completed', 'exit_code': 2},
+        }),
+        isTrue,
+      );
+      expect(
+        phoneStepFailed({
+          'status': 'completed',
+          'data': {'status': 'failed', 'reason': 'web_search_empty_query'},
+        }),
+        isTrue,
+      );
+      expect(
+        phoneStepFailed({
+          'status': 'completed',
+          'data': {'status': 'completed', 'exit_code': 0, 'stdout': 'ok'},
+        }),
+        isFalse,
+      );
       expect(phoneStepFailed({'status': 'denied'}), isTrue);
       expect(phoneStepFailed(null), isTrue, reason: 'it threw');
       // Phone file tools stay in /workspace; a write is never critical, a
@@ -311,7 +334,7 @@ void main() {
       ({'type': 'task.claim', 'task': 't1'}, 'mac'),
     ]);
     var asked = 0;
-    List<TaskStep>? answer = const [
+    const answer0 = [
       TaskStep(
         '读取文件：/w/nova-site/package.json',
         at: '2026-12-04T03:01:00.000Z',
@@ -329,6 +352,7 @@ void main() {
         detail: 'cd nova-site && npm install',
       ),
     ];
+    List<TaskStep>? answer = answer0;
     tasks.askProgress = (executor, task) async {
       asked++;
       return answer;
@@ -352,7 +376,19 @@ void main() {
     expect(find.text('执行命令 · npm'), findsOneWidget);
     expect(find.textContaining('暂时连不上，下面是上次看到的进展'), findsOneWidget);
 
-    // It finishes: the steps fold into one line and nothing is asked.
+    // Asked once more as it ends: how the last command really ended.
+    answer = [
+      answer0[0],
+      const TaskStep(
+        '运行命令：cd nova-site && npm install',
+        tool: 'shell_execute',
+        status: 'failed',
+        index: 1,
+        detail: 'cd nova-site && npm install',
+      ),
+    ];
+    final ending = asked;
+    // It finishes: the steps fold into one line.
     await model.apply([
       (
         op: {
@@ -368,12 +404,41 @@ void main() {
       ),
     ]);
     await tester.pump();
-    expect(find.text('2 次工具调用'), findsOneWidget);
+    await tester.pump();
+    expect(asked, ending + 1);
+    expect(find.text('2 次工具调用 · 有 1 步没完成或需要你确认'), findsOneWidget);
     expect(find.text('执行命令 · npm'), findsNothing);
     expect(find.textContaining('暂时连不上'), findsNothing);
     final before = asked;
     await tester.pump(progressRefresh * 2);
-    expect(asked, before, reason: 'an ended task is not asked');
+    expect(asked, before, reason: 'an ended task is not asked again');
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('a hidden chat (a full-screen call) asks only once', (
+    tester,
+  ) async {
+    final (_, tasks) = await _phone([
+      (_create('t1'), 'phone'),
+      ({'type': 'task.claim', 'task': 't1'}, 'mac'),
+    ]);
+    var asked = 0;
+    tasks.askProgress = (_, _) async {
+      asked++;
+      return const [TaskStep('读取文件：a')];
+    };
+    await tester.pumpWidget(
+      MaterialApp(
+        home: TickerMode(
+          enabled: false,
+          child: TaskTimeline(tasks: tasks, task: 't1', names: () => const {}),
+        ),
+      ),
+    );
+    await tester.pump();
+    final first = asked;
+    await tester.pump(progressRefresh * 3);
+    expect(asked, first);
     await tester.pumpWidget(const SizedBox());
   });
 

@@ -425,6 +425,11 @@ export async function createWorkbenchRuntime(options:{contextConsumer?:string|nu
          const command=(validation.data as {command?:string}).command
          const sandboxReadOnly=confinable&&host.spaceBuildReadOnly(conversation.id)&&!spaceCritical('shell_execute',command,validation.data)
          const sandbox=delegatedShell&&!escalated?spaceShellSandbox({project:conversation.build!.project,readOnly:host.spaceBuildReadOnly(conversation.id),dataRoot:dirname(host.options.path)}):undefined
+         // A write let through as a scratch file (not "outside") is checked again just before it runs: a link swapped
+         // in meanwhile must not carry it out of the scratch folder under an ordinary approval.
+         const filePath=(validation.data as {path?:string}).path
+         const scratchWrite=delegated&&['file_write','file_edit'].includes(call.name)&&typeof filePath==='string'&&
+          await localPathEscapesProject(conversation.build!.project,filePath).catch(()=>true)&&!await fileOutsideProject(conversation.build!.project,call.name,filePath)
          const needsApproval=!sandboxReadOnly&&approvalMode()==='ask'&&(call.name!=='file_read'||await localPathEscapesProject(conversation.build!.project,(validation.data as {path:string}).path).catch(()=>true))
          const klasses=needsApproval?approvalClasses(call,conversation.build!.project):[]
           if(needsApproval&&classDenied(klasses,deniedClasses)){call.result=recordDenial(call,klasses,true);call.state='completed';await save();return}
@@ -433,6 +438,10 @@ export async function createWorkbenchRuntime(options:{contextConsumer?:string|nu
            call.result=recordDenial(call,klasses,false);call.state='completed';await save();return
          }
          signal.throwIfAborted();if(!host.localBuildAuthorized(conversation.id))throw Error('local_build_not_authorized')
+         if(scratchWrite&&await fileOutsideProject(conversation.build!.project,call.name,filePath!)){
+          call.result={status:'failed',code:'target_changed',message:'The target no longer resolves inside a temporary folder; nothing was written. Write to a fresh path inside the temporary folder or the project.'}
+          call.state='completed';call.finished_at=new Date().toISOString();await save();return
+         }
          state.status='running';call.state='running';call.started_at=new Date().toISOString();await save() // intent must reach disk first
          if(signal.aborted||!host.localBuildAuthorized(conversation.id)){
           call.result={status:'cancelled_before_execution'};call.state='completed';call.finished_at=new Date().toISOString();

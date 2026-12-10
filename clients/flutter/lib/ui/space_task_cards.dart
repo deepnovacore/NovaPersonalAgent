@@ -421,20 +421,30 @@ class _TaskTimelineState extends State<TaskTimeline> {
     super.dispose();
   }
 
-  /// Asks while the task runs; once when it broke off (the executor keeps
-  /// those steps); never once it ended with a result.
+  /// Asks while the task runs, and once more when it ends (the executor
+  /// keeps the last steps a while), so the folded line shows how each step
+  /// really ended. Not while the chat is hidden (a full-screen call).
   void _changed() => _sync(rebuild: true);
 
   void _sync({required bool rebuild}) {
     final state = card?.state;
     final live = state == TaskCardState.running;
     if (live && timer == null) {
-      timer = Timer.periodic(widget.refresh, (_) => _ask());
+      timer = Timer.periodic(widget.refresh, (_) {
+        if (mounted && TickerMode.valuesOf(context).enabled) unawaited(_ask());
+      });
     } else if (!live) {
       timer?.cancel();
       timer = null;
     }
-    if (state != asked && (live || state == TaskCardState.unknown)) {
+    const started = {
+      TaskCardState.running,
+      TaskCardState.unknown,
+      TaskCardState.done,
+      TaskCardState.failed,
+      TaskCardState.cancelled,
+    };
+    if (state != asked && started.contains(state)) {
       asked = state;
       unawaited(_ask());
     } else if (rebuild && mounted) {

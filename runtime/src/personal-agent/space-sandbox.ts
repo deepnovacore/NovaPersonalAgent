@@ -35,8 +35,9 @@ function real(path:string):string{try{return realpathSync(path)}catch{return pat
  * through links (/tmp is /private/tmp on macOS). The sandbox keeps them writable; a file tool writing inside one is
  * not "outside the project" either (feedback 12-10: a scratch file needs no approval card).
  */
-export function scratchDirs(temporary:string=tmpdir()):string[]{
- return [...new Set([temporary,'/tmp','/private/tmp','/var/tmp','/private/var/tmp'].map(real))]
+export function scratchDirs(temporary:string=tmpdir(),platform:NodeJS.Platform=process.platform):string[]{
+ // Windows has no system scratch folders of that name: `/var/tmp` would resolve to a folder on the current drive.
+ return [...new Set((platform==='win32'?[temporary]:[temporary,'/tmp','/private/tmp','/var/tmp','/private/var/tmp']).map(real))]
 }
 /** Whether `resolved` (a path already resolved through links) lies strictly inside one of the scratch folders. */
 export function inScratch(resolved:string,temporary?:string):boolean{

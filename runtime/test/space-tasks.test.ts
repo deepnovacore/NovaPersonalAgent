@@ -612,7 +612,7 @@ test('a long run keeps its latest forty steps', async () => {
   assert.equal(steps[0]!.index, 10)
 })
 
-test('a result ends the steps: a finished task answers no progress', async () => {
+test('a finished task still answers its last steps once, for the creator to fold them; an unknown one forgets nothing', async () => {
   const hub = new FakeHub('space-1'), keys = new Keyring()
   const phone = device(hub, keys, 'phone'), mac = device(hub, keys, 'mac', {executor: true})
   const task = phone.tasks.create({...spec, executor: 'mac'})
@@ -620,11 +620,14 @@ test('a result ends the steps: a finished task answers no progress', async () =>
   await mac.round()
   await mac.round()
   const run = mac.executor!.runs[0]!
-  run.input.progress('读取文件')
+  run.input.progress({text: '读取文件', tool: 'file_read', status: 'running', index: 0})
+  run.input.progress({text: '读取文件', tool: 'file_read', status: 'done', index: 0})
   run.finish({status: 'done', text: '好了'})
   await keepAlive(new Promise(r => setTimeout(r, 10)))
   await mac.round()
-  assert.equal(mac.tasks.progressOf(task), null)
+  assert.deepEqual(mac.tasks.progressOf(task)?.steps.map(s => s.status), ['done'])
+  // A finished task this device never kept steps for is not found.
+  assert.equal(mac.tasks.progressOf('nope'), null)
 })
 
 test('an answer given while the executor was away still reruns a parked task after its restart', async () => {

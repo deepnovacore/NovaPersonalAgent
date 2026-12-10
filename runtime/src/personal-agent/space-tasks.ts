@@ -254,7 +254,9 @@ export class SpaceTasks {
   progressOf(task: string): TaskProgress | null {
     const model = this.#model, item = model?.item(taskKey(task))
     if (!model || item?.kind !== 'task' || item.executor !== model.device) return null
-    if (item.state === 'finished' ? item.status !== 'unknown' : item.state !== 'running') return null
+    // A task that ended with a result still answers with its last steps while this device remembers them (the
+    // creator's timeline reads them once more to fold them, feedback 12-10).
+    if (item.state === 'finished' ? item.status !== 'unknown' && !this.#steps.has(task) : item.state !== 'running') return null
     return {steps: this.#steps.get(task)}
   }
 
@@ -627,8 +629,7 @@ export class SpaceTasks {
 
   #finish(model: WorkModel, task: string, result: TaskRunResult | {status: 'unknown', text: string}, reason?: string): void {
     this.#parked.delete(task)
-    // A result ends "查看进展" (the result message says it); a run that broke off keeps its steps to show later.
-    if (result.status !== 'unknown') this.#steps.delete(task)
+    // The steps stay (the latest TASK_STEPS_TASKS tasks' worth): the creator reads them once more when it ends.
     const body = result.text.slice(0, RESULT_TEXT_MAX)
     this.#once(model, task, 'result', {type: 'task.result', task, status: result.status, result: {...(body ? {text: body} : {}), ...(reason ? {reason} : {})}})
   }
@@ -692,6 +693,7 @@ class TaskSteps {
     } catch { /* none yet */ }
   }
   get(task: string): TaskStep[] { return [...(this.#map.get(task) ?? [])] }
+  has(task: string): boolean { return this.#map.has(task) }
   add(task: string, step: TaskStep): void {
     const steps = this.#map.get(task) ?? []
     // A later report of the same step (its status) replaces it in place and keeps when it started.

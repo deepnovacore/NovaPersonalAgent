@@ -693,7 +693,11 @@ void main() {
     run.done.complete((status: 'done', text: '好了'));
     await Future<void>.delayed(Duration.zero);
     await mac.round();
-    expect(mac.tasks.progressOf(task), isNull);
+    expect(
+      mac.tasks.progressOf(task),
+      hasLength(6),
+      reason: 'kept for the creator to fold its timeline',
+    );
   });
 
   test('readTaskSteps keeps the latest well-formed steps, structured or '

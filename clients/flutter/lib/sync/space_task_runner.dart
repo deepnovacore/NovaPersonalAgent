@@ -470,12 +470,19 @@ TaskStep phoneStep(
 /// a command that exited non-zero.
 bool phoneStepFailed(Map<String, dynamic>? result) {
   if (result == null) return true;
-  final status = result['status'];
-  if (status is String && status != 'completed' && status != 'running') {
-    return true;
+  // The runner wraps a tool's own output in `data`: a command that exited
+  // non-zero or a tool that reported failure there failed too.
+  bool failed(Map r) {
+    final status = r['status'];
+    if (status is String && status != 'completed' && status != 'running') {
+      return true;
+    }
+    final exit = r['exit_code'];
+    return exit is num && exit != 0 || r['error'] != null;
   }
-  final exit = result['exit_code'];
-  return exit is num && exit != 0 || result['error'] != null;
+
+  final data = result['data'];
+  return failed(result) || data is Map && failed(data);
 }
 
 /// Puts a finished task's result into the conversation it came from, once.
