@@ -300,6 +300,69 @@ test('17: credentials ride the rounds once the binding is ready, and their engin
   }
 })
 
+test('17: a restart keeps this device\'s baselines; a rejoin under a new device id never reads them as removals', async () => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'nova-space-logs-')))
+  const hubs = {conversations: new FakeHub('space-1'), settings: new FakeHub('space-1'), work: new FakeHub('space-1'), credentials: new FakeHub('space-1')}
+  const keys = new Keyring(), sealing = randomBytes(32)
+  const desktop = async (directory: string, device: () => string) => {
+    const host = new PersonalAgentHost({path: join(directory, 'personal.json'), userScope: 'test', memory: () => undefined, pool: new SuggestionPool(), evidence: () => null})
+    await host.open()
+    let local: Record<string, {kind: string, value: Record<string, unknown>}> = {}
+    const bridge: DesktopCredentialBridge = new DesktopCredentialBridge(sealing, message => {
+      const m = message as {id: string, values: Record<string, {kind: string, value: Record<string, unknown>} | null>}
+      const current = Object.fromEntries(Object.entries(local).filter(([id]) => !(id in m.values)))
+      for (const [id, v] of Object.entries(m.values)) if (v !== null) current[id] = v
+      local = current
+      queueMicrotask(() => bridge.receive({values: local, ack: m.id}))
+    })
+    const link = (): SpaceLogsLink => ({hubSpace: 'space-1', device: device(), identity: new FakeIdentity(device(), keys), isOwner: device() === 'a',
+      members: new Set(['a', 'b-old', 'b-new']), log: log => hubs[log as keyof typeof hubs].as(device())})
+    const logs = new SpaceLogs({directory, host, link, credentials: bridge})
+    return {host, logs, set: (values: typeof local) => { local = values; bridge.receive({values}) }, local: () => local}
+  }
+  const a = await desktop(join(root, 'a'), () => 'a')
+  let bDevice = 'b-old'
+  const bDir = join(root, 'b')
+  let b = await desktop(bDir, () => bDevice)
+  try {
+    const id = apiKeyId('https://api.deepseek.com'), value = {endpoint: 'https://api.deepseek.com', key: 'sk-secret-1'}
+    a.set({[id]: {kind: 'api_key', value}})
+    await a.logs.round()
+    // The first join adopts the key: its baseline lands in the engine file.
+    b.set({})
+    await b.logs.round()
+    assert.deepEqual(b.local()[id]?.value, value)
+    b.logs.stop()
+    await b.host.close()
+    // The same device again: its file is its own, so a key changed while it was stopped goes out.
+    const changed = {endpoint: 'https://api.deepseek.com', key: 'sk-secret-2'}
+    b = await desktop(bDir, () => bDevice)
+    b.set({[id]: {kind: 'api_key', value: changed}})
+    await b.logs.round()
+    assert.equal(b.logs.lastError, null)
+    assert.deepEqual(b.local()[id]?.value, changed, 'its own change is kept')
+    await a.logs.round()
+    assert.deepEqual(a.local()[id]?.value, changed)
+    b.logs.stop()
+    await b.host.close()
+    // Joined again under a new device id, with the earlier file still on disk and no key here yet.
+    bDevice = 'b-new'
+    b = await desktop(bDir, () => bDevice)
+    b.set({})
+    await b.logs.round()
+    assert.equal(b.logs.lastError, null)
+    assert.deepEqual(b.local()[id]?.value, changed, 'the Space\'s value is adopted, not removed')
+    await a.logs.round()
+    assert.deepEqual(a.local()[id]?.value, changed, 'the other device keeps its key')
+  } finally {
+    a.logs.stop()
+    b.logs.stop()
+    await a.host.close()
+    await b.host.close()
+    await rm(root, {recursive: true, force: true})
+  }
+})
+
 test('after a recover gives this desktop a new device id, its device entry is written under the new id', async () => {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'nova-space-logs-')))
   const hubs = {conversations: new FakeHub('space-1'), settings: new FakeHub('space-1'), work: new FakeHub('space-1')}

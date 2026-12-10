@@ -409,11 +409,14 @@ export class SpaceLogs {
         const text = readFileSync(path, 'utf8')
         saved = JSON.parse(key ? openCredentialsFile(key, text) : text) as OpLogFile
         if (saved.space !== link.hubSpace || saved.log !== name) saved = null
+        // Credentials: baselines belong to the device that reconciled them. A file left by an earlier join of this
+        // Space (another device id) would read every value this device has not adopted yet as removed.
+        else if (key && (saved as OpLogFile & {device?: unknown}).device !== link.device) saved = null
       } catch {
         saved = null
       }
       const options: OpLogOptions = {identity: link.identity, owner: link.isOwner, ownerNow: link.ownerNow,
-        save: (value: OpLogFile) => writeFileAtomic(path, key ? sealCredentialsFile(key, JSON.stringify(value)) : JSON.stringify(value), 0o600)}
+        save: (value: OpLogFile) => writeFileAtomic(path, key ? sealCredentialsFile(key, JSON.stringify({...value, device: link.device})) : JSON.stringify(value), 0o600)}
       return OpLog.open({name, space: link.hubSpace, model: model(saved?.model ?? null), options, file: saved})
     }
     this.#logs = {

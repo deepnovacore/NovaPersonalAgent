@@ -172,8 +172,14 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
 
   static String _key(String localSpace) => 'nova.sync.binding.$localSpace';
 
-  /// The keychain entry holding a Space's credentials engine file (17 §5).
-  static String credentialsStorageKey(String hubSpace) =>
+  /// The keychain entry holding a Space's credentials engine file (17 §5):
+  /// one per device, since joining a Space again on this phone makes a second
+  /// local Space with its own device id, and each keeps its own baselines.
+  static String credentialsStorageKey(String hubSpace, String device) =>
+      'nova.space-credentials.v1.$hubSpace.$device';
+
+  /// Before files were kept per device; cleared on unbind.
+  static String legacyCredentialsStorageKey(String hubSpace) =>
       'nova.space-credentials.v1.$hubSpace';
 
   // ---- persistence ----
@@ -262,14 +268,21 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
   }) async {
     // The credentials engine file (17 §5) is in the keychain under the Space
     // id: read it from the binding before the binding goes.
-    String? hubSpace;
+    String? hubSpace, device;
     try {
       final raw = await store.read(_key(localSpace));
-      if (raw != null) hubSpace = (jsonDecode(raw) as Map)['space'] as String?;
+      if (raw != null) {
+        final binding = jsonDecode(raw) as Map;
+        hubSpace = binding['space'] as String?;
+        device = binding['device'] as String?;
+      }
     } catch (_) {}
     await store.write(_key(localSpace), null);
     if (hubSpace != null) {
-      await store.write(credentialsStorageKey(hubSpace), null);
+      if (device != null) {
+        await store.write(credentialsStorageKey(hubSpace, device), null);
+      }
+      await store.write(legacyCredentialsStorageKey(hubSpace), null);
     }
     await SpacePush.forget(localSpace, store);
     if (directory == null) return;
@@ -569,7 +582,7 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
     onRemoved = null;
     try {
       await SpacePush.forget(localSpace, store);
-      await store.write(credentialsStorageKey(hubSpace), null);
+      await store.write(credentialsStorageKey(hubSpace, device), null);
     } catch (_) {
       _retiring = null;
     }
