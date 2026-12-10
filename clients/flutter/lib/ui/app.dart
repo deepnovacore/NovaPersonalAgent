@@ -5045,17 +5045,38 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       },
     ),
     actions: [
-      // Task replies are read aloud too, so the task bar mutes them as well.
-      ?_speakerKey(),
-      ValueListenableBuilder<bool>(
-        valueListenable: _chatOnDevice,
-        builder: (context, onDevice, _) => onDevice
-            ? Padding(
-                padding: const EdgeInsets.only(right: 12),
-                child: OnDeviceDot(language: language),
-              )
-            // Balances the back key; beside the speaker key, only the edge.
-            : SizedBox(width: _speakerShown ? 12 : 56),
+      // The call key, then the speaker key, as on the chat (board
+      // task-call-entry-1209). Its own builder: whether the task runs here
+      // follows the Space's tasks, and the key follows the call.
+      ListenableBuilder(
+        listenable: Listenable.merge([
+          ?phoneVoice,
+          ?agentCore?.store,
+          _tasks,
+          _scheduleSpaceChanges,
+        ]),
+        builder: (context, _) {
+          final call = _taskCallKey();
+          return Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ?call,
+              // Task replies are read aloud too, so the task bar mutes them
+              // as well.
+              ?_speakerKey(),
+              ValueListenableBuilder<bool>(
+                valueListenable: _chatOnDevice,
+                builder: (context, onDevice, _) => onDevice
+                    ? Padding(
+                        padding: const EdgeInsets.only(right: 12),
+                        child: OnDeviceDot(language: language),
+                      )
+                    // Balances the back key; beside a key, only the edge.
+                    : SizedBox(width: _speakerShown || call != null ? 12 : 56),
+              ),
+            ],
+          );
+        },
       ),
     ],
     leading: IconButton(
@@ -5070,8 +5091,57 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     ),
   );
 
+  /// Whether the open task [conversation] runs on another device: a new
+  /// task bound there, or one already handed over. A call in it would hand
+  /// new work to this phone, so the task bar offers none (board
+  /// task-call-entry-1209, question 1).
+  bool _taskRunsElsewhere(String conversation) {
+    final choice = _taskTarget(conversation);
+    if (choice != null) return _resolveTarget(choice) != null;
+    return _conversationDevice(conversation) != null;
+  }
+
+  /// The task bar's call key: the chat's key, for this task. Null without a
+  /// call service, or while the task runs on another device and no call is on.
+  Widget? _taskCallKey() {
+    final id = taskChatId;
+    if (phoneVoice == null || id == null) return null;
+    final live = _voiceLive;
+    if (!live && _taskRunsElsewhere(id)) return null;
+    return HeaderKey(
+      key: const ValueKey('task.call'),
+      icon: live ? LucideIcons.audioLines : LucideIcons.phone,
+      tooltip: live
+          ? _t('回到通话', 'Back to the call')
+          : _t(
+              named('给 Nova 打电话聊这个任务', _assistantName),
+              'Call $_assistantName about this task',
+            ),
+      color: Nova.voice,
+      // The handset faces the other way; audio lines stay.
+      mirror: !live,
+      filled: live,
+      onPressed: _openVoice,
+    );
+  }
+
+  /// The task the call is about, for its panel and bar; null for a call in
+  /// the main chat. Between calls the session still holds the last call's
+  /// conversation: the panel then speaks for the one on screen, where the
+  /// next call starts.
+  String? get _callTopic {
+    final id = _voiceLive ? phoneVoice?.conversationId : chatId;
+    if (id == null || id == ConversationStore.mainId) return null;
+    final row = agentCore?.store.conversations
+        .where((c) => c['id'] == id)
+        .firstOrNull;
+    return row == null ? null : taskTitle(row, language);
+  }
+
   Widget _compactCallPanel() => PhoneVoicePanel(
     petAvatar: petAvatarStore,
+    topic: () => _callTopic,
+    topicChanges: agentCore?.store,
     onDevice: _callOnDevice,
     experience: _callExperience,
     session: phoneVoice!,
@@ -5625,6 +5695,8 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                           : null,
                     )
                   : PhoneVoicePanel(
+                      topic: () => _callTopic,
+                      topicChanges: agentCore?.store,
                       petAvatar: petAvatarStore,
                       callClips: _callClips,
                       onDevice: _callOnDevice,

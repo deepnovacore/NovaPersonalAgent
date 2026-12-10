@@ -109,6 +109,7 @@ Widget panelHost(
   PetAvatarStore? petAvatar,
   CallClips? clips,
   bool onDevice = false,
+  String? topic,
 }) => MaterialApp(
   theme: theme ?? novaTheme(),
   home: RepaintBoundary(
@@ -132,6 +133,7 @@ Widget panelHost(
           onEnd: onEnd,
           callClips: clips == null ? null : () async => clips,
           onDevice: onDevice,
+          topic: topic == null ? null : () => topic,
         ),
       ),
     ),
@@ -444,6 +446,27 @@ void main() {
       },
     );
   }
+
+  testWidgets(
+    'a call started in a task names that task, a chat call does not',
+    (tester) async {
+      final session = PanelSession();
+      addTearDown(session.dispose);
+      await tester.pumpWidget(panelHost(session, topic: '整理这周的发票'));
+      expect(find.byKey(const ValueKey('call-topic')), findsOneWidget);
+      expect(find.text('整理这周的发票'), findsOneWidget);
+      await tester.pumpWidget(
+        panelHost(session, compact: true, topic: '整理这周的发票'),
+      );
+      expect(find.textContaining('整理这周的发票 ·'), findsOneWidget);
+      expect(find.textContaining('Nova ·'), findsNothing);
+      await tester.pumpWidget(panelHost(session));
+      expect(find.byKey(const ValueKey('call-topic')), findsNothing);
+      await tester.pumpWidget(panelHost(session, compact: true));
+      expect(find.textContaining('Nova ·'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets(
     'compact bar hides captions and tasks and expands without stopping',
