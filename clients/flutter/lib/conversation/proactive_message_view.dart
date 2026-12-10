@@ -21,8 +21,8 @@ const proactiveFoldLines = 16;
 
 String _t(String language, String zh, String en) => language == 'zh' ? zh : en;
 
-/// The bell, where it came from and, when [onOpen] is set, a chevron that
-/// opens it.
+/// A spark and 「主动提醒」 (where it came from is read out only), and, when
+/// [onOpen] is set, a chevron that opens it.
 class ProactiveSource extends StatelessWidget {
   const ProactiveSource({
     super.key,
@@ -36,14 +36,15 @@ class ProactiveSource extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final label = proactiveSourceLabel(envelope, language);
+    final source = proactiveSourceLabel(envelope, language);
+    final label = _t(language, '主动提醒', 'Proactive');
     final color = Nova.tertiary;
     final row = ConstrainedBox(
       constraints: const BoxConstraints(minHeight: 28),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(LucideIcons.bell, size: 12, color: color),
+          Icon(LucideIcons.sparkles, size: 12, color: color),
           const SizedBox(width: 4),
           Flexible(
             child: Text(
@@ -65,7 +66,7 @@ class ProactiveSource extends StatelessWidget {
       // Its own node: not read, or tapped, as part of the message below.
       container: true,
       button: onOpen != null,
-      label: _t(language, '主动推送，$label', 'Sent on its own, $label'),
+      label: _t(language, '$label，$source', '$label, $source'),
       // The tap below is excluded with the row's text: offer it here.
       onTap: onOpen,
       excludeSemantics: true,

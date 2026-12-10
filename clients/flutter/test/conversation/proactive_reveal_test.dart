@@ -111,7 +111,7 @@ void main() {
       expect(find.text('broken envelope'), findsOneWidget);
       final source = find.byKey(const ValueKey('message.proactive.source'));
       expect(source, findsOneWidget);
-      expect(find.text('定时任务：晨报'), findsOneWidget);
+      expect(find.text('主动提醒'), findsOneWidget);
       expect(
         tester.getTopLeft(source).dy,
         lessThan(tester.getTopLeft(find.text('morning brief')).dy),
