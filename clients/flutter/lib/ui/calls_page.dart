@@ -17,6 +17,7 @@ import '../persona/user_name.dart';
 import 'nova_notice.dart';
 import 'pending_delete.dart';
 import 'motion.dart';
+import 'date_words.dart';
 
 /// Opens AI phone calls: answering, placing, and the call log.
 Future<void> showCallsPage(
@@ -318,6 +319,7 @@ class _CallsPageState extends State<CallsPage> {
   List<Widget> _answering() => [
     NovaSection(
       surface: Nova.sheetCell,
+      infoLabel: _t('说明', 'Explain'),
       footer: _t(
         '开启后会有一条常驻通知，Nova 在后台待命。重启手机后需要重新配对手机助手。',
         'Shows a persistent notification while Nova stands by. After a restart, pair the phone helper again.',
@@ -558,6 +560,7 @@ class _CallsPageState extends State<CallsPage> {
   List<Widget> _placing() => [
     NovaSection(
       surface: Nova.sheetCell,
+      infoLabel: _t('说明', 'Explain'),
       footer: _t(
         '每通电话拨出前都会让你确认号码和要办的事。Nova 会先说明自己是 AI 助手。',
         'Before every call you confirm the number and the purpose. Nova says it is an AI assistant first.',
@@ -606,7 +609,7 @@ class _CallsPageState extends State<CallsPage> {
     final diff = today.difference(day).inDays;
     if (diff == 0) return _t('今天', 'Today');
     if (diff == 1) return _t('昨天', 'Yesterday');
-    return _t('${t.month}月${t.day}日', '${t.month}/${t.day}');
+    return _t(dayLabel(t, 'zh'), dayLabel(t, 'en'));
   }
 
   List<Widget> _log() {
@@ -1337,6 +1340,7 @@ class _ReadinessPageState extends State<_ReadinessPage> {
           if (_error != null) NovaNotice(_error!),
           NovaSection(
             surface: Nova.sheetCell,
+            infoLabel: _t('说明', 'Explain'),
             footer: _t(
               '通话声音经由手机助手转给 Nova，配对一次即可；手机重启后需要重新配对。',
               'Call audio reaches Nova through the phone helper. Pair once; pair again after a restart.',

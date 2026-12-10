@@ -84,8 +84,15 @@ void main() {
   test('source label names the type and the optional title', () {
     Map env(Map source) => {'source': source};
     final withTitle = env({'type': 'schedule', 'id': 's', 'title': '晨报'});
-    expect(proactiveSourceLabel(withTitle, 'zh'), '定时任务 · 晨报');
-    expect(proactiveSourceLabel(withTitle, 'en'), 'Schedule · 晨报');
+    expect(proactiveSourceLabel(withTitle, 'zh'), '定时任务：晨报');
+    expect(proactiveSourceLabel(withTitle, 'en'), 'Schedule: 晨报');
+    // A bracketed aside is left to the message.
+    expect(
+      shortSourceTitle('每天 7:30 的英语小课（3 个地道表达 + 1 道一句话小测）'),
+      '每天 7:30 的英语小课',
+    );
+    expect(shortSourceTitle('Daily brief (news + weather)'), 'Daily brief');
+    expect(shortSourceTitle('（草稿）'), '（草稿）');
     final bare = env({'type': 'space_task', 'id': 't'});
     expect(proactiveSourceLabel(bare, 'zh'), '空间任务');
     expect(proactiveSourceLabel(bare, 'en'), 'Space task');

@@ -9,6 +9,7 @@ import 'timeline_palette.dart';
 import '../context/evidence_source.dart';
 import '../context/timeline_time.dart';
 import '../persona/user_name.dart' show activeUserName, addressUser;
+import 'date_words.dart';
 
 String timelineSourceTime(String value, String language) {
   final date = DateTime.tryParse(value)?.toLocal();
@@ -224,6 +225,7 @@ class _TimelineBriefsState extends State<TimelineBriefs> {
     }
     return _addressed!;
   }
+
   String get language => widget.language;
   List get availableEvidenceIds => widget.availableEvidenceIds;
   void Function(Map entry)? get onOpenSources => widget.onOpenSources;
@@ -362,37 +364,17 @@ class _TimelineBriefsState extends State<TimelineBriefs> {
     );
   }
 
-  static const _weekdaysZh = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
-  static const _weekdaysEn = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-  static const _monthsEn = [
-    'Jan',
-    'Feb',
-    'Mar',
-    'Apr',
-    'May',
-    'Jun',
-    'Jul',
-    'Aug',
-    'Sep',
-    'Oct',
-    'Nov',
-    'Dec',
-  ];
-
   String _dayDate(DateTime day) {
     final year = day.year == _today.year;
     return t(
       '${year ? '' : '${day.year}年'}${day.month}月${day.day}日',
-      '${_monthsEn[day.month - 1]} ${day.day}${year ? '' : ', ${day.year}'}',
+      '${monthsEn[day.month - 1]} ${day.day}${year ? '' : ', ${day.year}'}',
     );
   }
 
   /// Weekday, then how far the day is from today.
   String _dayDetail(DateTime day) {
-    final weekday = t(
-      _weekdaysZh[day.weekday - 1],
-      _weekdaysEn[day.weekday - 1],
-    );
+    final weekday = t(weekdaysZh[day.weekday - 1], weekdaysEn[day.weekday - 1]);
     final days = timelineDaysBetween(_today, day);
     final distance = switch (days) {
       0 => null,
@@ -560,6 +542,7 @@ class _TimelineBriefsState extends State<TimelineBriefs> {
     final labels = <String>[];
     DateTime? parse(Object? day) =>
         day is String && _isoDay.hasMatch(day) ? DateTime.tryParse(day) : null;
+    // Cards sit under their day's heading, which carries the weekday.
     String dateLabel(DateTime date, String raw) =>
         t('${date.month}月${date.day}日', raw);
 
@@ -741,6 +724,7 @@ class _TimelineBriefsState extends State<TimelineBriefs> {
     final observed = calendar || observedDate == null
         ? ''
         : t(
+            // Under its day's heading, which carries the weekday.
             '${observedDate.month}月${observedDate.day}日',
             '${observedDate.month.toString().padLeft(2, '0')}-${observedDate.day.toString().padLeft(2, '0')}',
           );

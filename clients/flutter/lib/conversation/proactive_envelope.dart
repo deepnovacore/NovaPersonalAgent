@@ -100,11 +100,23 @@ bool validProactiveEnvelope(Object? value) {
   return true;
 }
 
-/// One line naming where a proactive message came from, e.g. 「定时任务 · 晨报」.
+/// One short line naming where a proactive message came from, e.g.
+/// 「定时任务：晨报」. A trailing aside in brackets is left to the message.
 String proactiveSourceLabel(Map envelope, String language) {
   final source = envelope['source'] as Map;
   final names = _sourceNames[source['type']]!;
-  final name = language == 'zh' ? names.$1 : names.$2;
-  final title = source['title'];
-  return title is String && title.isNotEmpty ? '$name · $title' : name;
+  final zh = language == 'zh';
+  final name = zh ? names.$1 : names.$2;
+  final title = source['title'] is String
+      ? shortSourceTitle(source['title'] as String)
+      : '';
+  return title.isEmpty ? name : (zh ? '$name：$title' : '$name: $title');
+}
+
+/// [title] without a trailing bracketed aside: 「每天 7:30 的英语小课（3 个地道
+/// 表达）」 → 「每天 7:30 的英语小课」. A title that is all aside stays whole.
+String shortSourceTitle(String title) {
+  final trimmed = title.trim();
+  final cut = trimmed.replaceFirst(RegExp(r'\s*[（(][^（）()]*[）)]?\s*$'), '');
+  return cut.isEmpty ? trimmed : cut;
 }

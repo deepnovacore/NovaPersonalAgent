@@ -79,7 +79,8 @@ void main() {
   });
 
   test('bold and headings are measured as rendered', () {
-    expect(width('## 标题'), 2 * 16 + 2);
+    // A heading is set a point larger.
+    expect(width('## 标题'), 2 * 17 + 2);
     expect(width('**重点**内容'), isNotNull);
   });
 

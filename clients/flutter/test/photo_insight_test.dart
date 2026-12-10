@@ -739,7 +739,7 @@ void profileSection() {
     await tester.tap(find.bySemanticsLabel('湖，28 张'));
     await tester.pumpAndSettle();
     expect(find.text('近 90 天 28 张，在 2 天里'), findsOneWidget);
-    expect(find.text('11月20日'), findsOneWidget);
+    expect(find.text('11月20日 周五'), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('profile-photos-open')));
     await tester.pumpAndSettle();
     expect(opened, 1);

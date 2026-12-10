@@ -197,8 +197,8 @@ void main() {
     await tab(tester, 'Goals');
     expect(find.text('No goals yet'), findsOneWidget);
     expect(find.text('Write one myself'), findsOneWidget);
-    // No ideas yet, so no pill.
-    expect(find.byKey(const ValueKey('goals.ideas')), findsNothing);
+    // No ideas yet: the pill is there, uncounted.
+    expect(find.byKey(const ValueKey('goals.ideas')), findsOneWidget);
     await tester.tap(find.text('Health'));
     await tester.pumpAndSettle();
     // Prefilled in the Nova chat, not sent.

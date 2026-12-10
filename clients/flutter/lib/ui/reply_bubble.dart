@@ -27,7 +27,7 @@ class ReplyBubble extends StatelessWidget {
   /// [measure] is shown as written (a plain [Text]), not as markdown.
   final bool literal;
 
-  static const _padding = EdgeInsets.symmetric(horizontal: 14, vertical: 10);
+  static const _padding = EdgeInsets.symmetric(horizontal: 16, vertical: 12);
 
   @override
   Widget build(BuildContext context) {

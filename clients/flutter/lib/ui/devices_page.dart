@@ -717,6 +717,7 @@ class _DevicesPageState extends State<DevicesPage> {
                 (hasOtherDevices(devices) || _choosesRemoved(link, devices)))
               NovaSection(
                 header: t('后台工作交给', 'BACKGROUND WORK'),
+                infoLabel: t('说明', 'Explain'),
                 footer: t(
                   '选的设备离线后，其他在线设备会接手：记忆整理 30 分钟后，其余 2 天后。',
                   'If the chosen device goes offline, another takes over: '

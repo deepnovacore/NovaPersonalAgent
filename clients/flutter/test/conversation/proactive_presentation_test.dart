@@ -179,38 +179,20 @@ void main() {
     // No feedback keys under a message.
     expect(find.text('有用'), findsNothing);
     expect(find.text('没用'), findsNothing);
-    expect(find.text('定时任务 · 晨报'), findsOneWidget);
-    expect(find.text('日历 · 晨报'), findsOneWidget);
-    expect(find.byKey(_why), findsOneWidget);
-    expect(find.text('30 分钟后开始'), findsOneWidget);
-    // The reason sits between its source line and the message.
-    final why = tester.getTopLeft(find.byKey(_why)).dy;
-    expect(why, greaterThan(tester.getTopLeft(find.text('日历 · 晨报')).dy));
-    expect(why, lessThan(tester.getTopLeft(find.text('with reason')).dy));
+    expect(find.text('定时任务：晨报'), findsOneWidget);
+    expect(find.text('日历：晨报'), findsOneWidget);
+    // One line of source only: the message says why now itself.
+    expect(find.byKey(_why), findsNothing);
+    expect(find.text('30 分钟后开始'), findsNothing);
     // Not openable without a schedule this phone has.
     expect(find.byKey(_open), findsNothing);
     // Read aloud as sent on its own.
     expect(
       find.byWidgetPredicate(
-        (w) => w is Semantics && w.properties.label == '主动推送，定时任务 · 晨报',
+        (w) => w is Semantics && w.properties.label == '主动推送，定时任务：晨报',
       ),
       findsOneWidget,
     );
-  });
-
-  testWidgets('why now is one line', (tester) async {
-    await _pump(tester, [
-      {
-        'id': 'p',
-        'role': 'assistant',
-        'content': 'brief',
-        'proactive': _envelope(
-          why: List.filled(6, '今天下午有雨，你 17:00 要出门').join(),
-        ),
-      },
-    ]);
-    expect(tester.widget<Text>(find.byKey(_why)).maxLines, 1);
-    expect(tester.getSize(find.byKey(_why)).height, lessThan(13 * 1.4 * 1.5));
   });
 
   testWidgets('a plain long reply folds too, without source or reason', (
@@ -263,7 +245,7 @@ void main() {
     await tester.tap(find.byKey(_open));
     expect(opened, ['s1']);
     // The source is one button a screen reader can activate.
-    final node = find.semantics.byLabel('主动推送，定时任务 · 晨报');
+    final node = find.semantics.byLabel('主动推送，定时任务：晨报');
     expect(node, findsOne);
     final data = node.evaluate().single.getSemanticsData();
     expect(data.hasAction(SemanticsAction.tap), isTrue);
@@ -375,7 +357,7 @@ void main() {
     double height() => tester.getSize(find.byType(ProactiveFold).last).height;
     final folded = height();
     // Eight lines of text: no fewer, no more.
-    expect(tester.getSize(_cut).height, closeTo(16 * 1.45 * 8, 0.5));
+    expect(tester.getSize(_cut).height, closeTo(16 * 1.6 * 8, 0.5));
     await tester.tap(find.byKey(_fold));
     await tester.pumpAndSettle();
     // The whole message, on a page of its own with a close key top right.
@@ -416,7 +398,7 @@ void main() {
     );
     expect(
       tester.getSize(_cut).height,
-      closeTo(scaler.scale(16) * 1.45 * proactiveFoldLines, 0.5),
+      closeTo(scaler.scale(16) * 1.6 * proactiveFoldLines, 0.5),
     );
   });
 
@@ -496,7 +478,6 @@ void main() {
     ], theme: novaTheme(Brightness.dark));
     expect(tester.takeException(), isNull);
     expect(find.byKey(_fold), findsOneWidget);
-    expect(find.byKey(_why), findsOneWidget);
   });
 
   testWidgets('holding a proactive message says whether it helped: chosen, '
@@ -651,7 +632,7 @@ void main() {
   });
 
   testWidgets('messages of one group sit closer; each keeps its own source '
-      'line and reason', (tester) async {
+      'line', (tester) async {
     await _pump(tester, [
       {
         'id': 'a',
@@ -691,7 +672,6 @@ void main() {
       },
     ]);
     expect(find.byKey(_source), findsNWidgets(6));
-    expect(find.byKey(_why), findsNWidgets(6));
     // The space under each row decides how close the next one sits.
     expect(_rowGap(tester, 'morning 1'), 8);
     expect(_rowGap(tester, 'morning 2'), 8);
@@ -700,13 +680,13 @@ void main() {
     expect(_rowGap(tester, 'evening 1'), 16);
     expect(_rowGap(tester, 'loose 1'), 16);
     // As drawn: one-line messages of the same shape, 8 closer in a group.
-    double top(String why) =>
-        tester.getTopLeft(find.text(why, findRichText: true)).dy;
-    final grouped = top('b') - top('a');
-    expect(top('c') - top('b'), grouped);
-    expect(top('d') - top('c'), grouped + 8);
-    expect(top('e') - top('d'), grouped + 8);
-    expect(top('f') - top('e'), grouped + 8);
+    double top(String text) =>
+        tester.getTopLeft(find.text(text, findRichText: true)).dy;
+    final grouped = top('morning 2') - top('morning 1');
+    expect(top('morning 3') - top('morning 2'), grouped);
+    expect(top('evening 1') - top('morning 3'), grouped + 8);
+    expect(top('loose 1') - top('evening 1'), grouped + 8);
+    expect(top('loose 2') - top('loose 1'), grouped + 8);
   });
 
   testWidgets('a group split by a user message is not drawn together', (

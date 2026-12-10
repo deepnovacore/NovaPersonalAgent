@@ -103,12 +103,18 @@ class AssistantText extends StatelessWidget {
       );
     }
 
-    Widget markdown(String data) => MarkdownBody(
+    Widget markdown(String data, {bool heading = false}) => MarkdownBody(
       data: data,
       // Code stands out from the reply card around it.
       styleSheet: MarkdownStyleSheet(
-        p: words,
-        listBullet: words,
+        p: heading ? replyHeadingStyle(words) : words,
+        listBullet: words.copyWith(
+          color: Nova.secondary,
+          fontFeatures: const [FontFeature.tabularFigures()],
+        ),
+        // A bullet column of 18 and 8 to the words (board ui-polish-1209).
+        listIndent: 18,
+        listBulletPadding: const EdgeInsets.only(right: 8),
         code: TextStyle(
           backgroundColor: Nova.inset,
           color: Nova.text,
@@ -133,6 +139,16 @@ class AssistantText extends StatelessWidget {
       ),
       // Code wraps inside the card: no sideways scroll bar in a bubble.
       builders: {'pre': _WrappedCode()},
+      bulletBuilder: (bullet) => bullet.style == BulletStyle.unorderedList
+          ? _Dot(words)
+          : Text(
+              '${bullet.index + 1}.',
+              textAlign: TextAlign.right,
+              style: words.copyWith(
+                color: Nova.secondary,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
       // Holding the message copies it whole (see MessageHold); word
       // selection would take that gesture.
       selectable: false,
@@ -161,17 +177,16 @@ class AssistantText extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        for (final block in blocks)
-          if (block == null)
-            // A blank line is a paragraph break.
-            const SizedBox(height: 6)
-          else if (block.fenced)
+        for (final (block, gap) in replyRhythm(blocks)) ...[
+          if (gap > 0) SizedBox(height: gap),
+          if (block.fenced)
             markdown(block.text)
           else
             Padding(
-              padding: EdgeInsetsDirectional.only(start: 18.0 * block.level),
-              child: sized(markdown(block.text)),
+              padding: EdgeInsetsDirectional.only(start: 20.0 * block.level),
+              child: sized(markdown(block.text, heading: block.heading)),
             ),
+        ],
         for (final uri in mapLinks)
           Padding(
             padding: const EdgeInsets.only(top: 8),
@@ -224,8 +239,73 @@ Future<void> _openMap(BuildContext context, Uri uri) async {
 }
 
 /// One piece of a reply as [AssistantText] renders it. [fenced] pieces (a
-/// fenced code block, a table) render whole and are not measured.
-typedef ReplyBlock = ({String text, int level, bool fenced});
+/// fenced code block, a table) render whole and are not measured; a
+/// [heading] piece is set larger, with room around it.
+typedef ReplyBlock = ({String text, int level, bool fenced, bool heading});
+
+final _listItem = RegExp(r'^([-*+]|\d+[.)])\s');
+
+/// The reply's pieces, blank lines dropped, each with the space above it
+/// (board ui-polish-1209): none above the first; 14 above a heading and 4
+/// under it; 12 for a blank line; 6 between list items; 4 between lines the
+/// reply only broke.
+List<(ReplyBlock, double)> replyRhythm(List<ReplyBlock?> blocks) {
+  final out = <(ReplyBlock, double)>[];
+  ReplyBlock? previous;
+  var blank = false;
+  for (final block in blocks) {
+    if (block == null) {
+      blank = true;
+      continue;
+    }
+    final double gap;
+    if (previous == null) {
+      gap = 0;
+    } else if (block.heading) {
+      gap = 14;
+    } else if (previous.heading) {
+      gap = 4;
+    } else if (blank) {
+      gap = 12;
+    } else if (_listItem.hasMatch(block.text) &&
+        _listItem.hasMatch(previous.text)) {
+      gap = 6;
+    } else {
+      gap = 4;
+    }
+    out.add((block, gap));
+    previous = block;
+    blank = false;
+  }
+  return out;
+}
+
+/// An unordered list's bullet: a 6 pt dot centred on the first line.
+class _Dot extends StatelessWidget {
+  const _Dot(this.words);
+  final TextStyle words;
+
+  @override
+  Widget build(BuildContext context) => Text.rich(
+    TextSpan(
+      children: [
+        WidgetSpan(
+          alignment: PlaceholderAlignment.middle,
+          child: Container(
+            width: 6,
+            height: 6,
+            decoration: BoxDecoration(
+              color: (words.color ?? Nova.text).withValues(alpha: .72),
+              shape: BoxShape.circle,
+            ),
+          ),
+        ),
+      ],
+    ),
+    textAlign: TextAlign.center,
+    style: words,
+  );
+}
 
 /// The reply's lines as rendered pieces: null for a blank line, a whole
 /// fenced code block or table as one piece, and every other line on its own with its
@@ -256,6 +336,7 @@ List<ReplyBlock?> replyBlocks(String text) {
         text: lines.sublist(i, last + 1).join('\n'),
         level: 0,
         fenced: true,
+        heading: false,
       ));
       i = last;
       continue;
@@ -276,6 +357,7 @@ List<ReplyBlock?> replyBlocks(String text) {
         text: lines.sublist(i, end).join('\n'),
         level: 0,
         fenced: true,
+        heading: false,
       ));
       indents.clear();
       i = end - 1;
@@ -298,10 +380,12 @@ List<ReplyBlock?> replyBlocks(String text) {
     } else if (indent == 0) {
       indents.clear();
     }
+    final heading = RegExp(r'^#{1,6} +').hasMatch(body);
     blocks.add((
       text: body.replaceFirst(RegExp(r'^#{1,6} +'), ''),
       level: indent == 0 || indents.isEmpty ? 0 : indents.length - 1,
       fenced: false,
+      heading: heading,
     ));
   }
   return blocks;

@@ -259,6 +259,9 @@ class CalendarEvidenceSource implements EvidenceSource {
       'start': _wholeSecond(from),
       'end': _wholeSecond(to),
       'limit': 200,
+      // Public holidays and solar terms (元旦, 小寒) say nothing about the
+      // user; the chat's calendar tool still sees them.
+      'skip_holidays': true,
     });
     final reminders = await _rows('reminders', {'limit': 200});
     final seen = <String>{};

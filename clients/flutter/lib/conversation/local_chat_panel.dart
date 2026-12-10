@@ -3528,7 +3528,7 @@ class LocalChatPanelState extends State<LocalChatPanel>
     final source = envelope['source'] as Map;
     final id = source['id'] as String;
     final open = widget.onOpenSchedule;
-    final why = envelope['why_now'];
+    // One line of source only: the message itself says why now.
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -3550,7 +3550,6 @@ class LocalChatPanelState extends State<LocalChatPanel>
                 }
               : null,
         ),
-        if (why is String && why.trim().isNotEmpty) ProactiveWhy(why.trim()),
         body,
       ],
     );
@@ -3559,7 +3558,7 @@ class LocalChatPanelState extends State<LocalChatPanel>
   /// Both sides of the conversation read at the same size and rhythm.
   static const _chatWords = TextStyle(
     fontSize: 16,
-    height: 1.45,
+    height: 1.6,
     letterSpacing: 0,
   );
 
