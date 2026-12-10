@@ -1,6 +1,7 @@
 import '../context/owner_gate.dart';
 import 'owner_gate_notice.dart';
 import '../persona/persona.dart';
+import '../voice/voice_remote_tasks.dart';
 import '../voice/voice_self_test.dart';
 import '../persona/user_name.dart';
 import '../persona/user_name_editor.dart';
@@ -1592,6 +1593,12 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         companion: _companion,
         requestMicrophone: requestMicrophone,
         store: host.store,
+        remote: SpaceVoiceRemoteTasks(
+          source: _delegateTool,
+          tasks: _tasks,
+          spaceDevices: _spaceDevices,
+          taskDevice: _taskDeviceName,
+        ),
       )..addListener(_phoneVoiceChanged);
       setState(() {
         agentCore = host..addListener(_agentChanged);
@@ -2137,8 +2144,16 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   late final _delegateTool = SpaceDelegateSource(
     tasks: _tasks,
     targets: _delegateTargets,
-    conversation: () =>
-        agentCore?.activeConversationId ?? ConversationStore.mainId,
+    // The conversation of the lane making the call: the voice task lane's
+    // when it hands work on, so the result comes back to that task and not
+    // to the chat. The lane travels with the call ([ToolOwner]).
+    conversation: () {
+      final worker = voiceDelegates?.worker;
+      final host = worker != null && ToolOwner.current == worker.owner
+          ? worker
+          : agentCore;
+      return host?.activeConversationId ?? ConversationStore.mainId;
+    },
   );
   bool? _agentBusy;
 
@@ -5050,17 +5065,37 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       },
     ),
     actions: [
-      // Task replies are read aloud too, so the task bar mutes them as well.
-      ?_speakerKey(),
-      ValueListenableBuilder<bool>(
-        valueListenable: _chatOnDevice,
-        builder: (context, onDevice, _) => onDevice
-            ? Padding(
-                padding: const EdgeInsets.only(right: 12),
-                child: OnDeviceDot(language: language),
-              )
-            // Balances the back key; beside the speaker key, only the edge.
-            : SizedBox(width: _speakerShown ? 12 : 56),
+      // The call key, then the speaker key, as on the chat (board
+      // task-call-entry-1209). Its own builder: the key follows the call.
+      ListenableBuilder(
+        listenable: Listenable.merge([
+          ?phoneVoice,
+          ?agentCore?.store,
+          _tasks,
+          _scheduleSpaceChanges,
+        ]),
+        builder: (context, _) {
+          final call = _taskCallKey();
+          return Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ?call,
+              // Task replies are read aloud too, so the task bar mutes them
+              // as well.
+              ?_speakerKey(),
+              ValueListenableBuilder<bool>(
+                valueListenable: _chatOnDevice,
+                builder: (context, onDevice, _) => onDevice
+                    ? Padding(
+                        padding: const EdgeInsets.only(right: 12),
+                        child: OnDeviceDot(language: language),
+                      )
+                    // Balances the back key; beside a key, only the edge.
+                    : SizedBox(width: _speakerShown || call != null ? 12 : 56),
+              ),
+            ],
+          );
+        },
       ),
     ],
     leading: IconButton(
@@ -5075,8 +5110,75 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     ),
   );
 
+  /// The other device the task in [conversation] runs on, by the name the
+  /// call and `space.delegate` use; null when it runs here. A call in such a
+  /// task hands what the user adds to that device (board task-call-entry-1209,
+  /// option B).
+  String? _taskDeviceName(String conversation) {
+    if (conversation == ConversationStore.mainId) return null;
+    // A new task's pick counts even when no other device is left to offer.
+    final row = agentCore?.store.conversations
+        .where((c) => c['id'] == conversation)
+        .firstOrNull;
+    final fresh = (row?['messages'] as List?)?.isEmpty ?? false;
+    final picked = _taskTargets[conversation];
+    final choice =
+        _taskTarget(conversation) ??
+        (fresh && picked != null && picked.isNotEmpty && picked != 'auto'
+            ? picked
+            : null);
+    final id = choice == null
+        ? _conversationDevice(conversation)
+        : _resolveTarget(choice)?.device ??
+              // A device picked for it that has left the Space since: still
+              // not this phone, so the call asks instead of running it here.
+              (choice == 'auto' || choice.isEmpty ? null : choice);
+    if (id == null) return null;
+    // By id when the device is no longer in the Space.
+    return _delegateTargets().where((t) => t.device == id).firstOrNull?.name ??
+        id;
+  }
+
+  /// The task bar's call key: the chat's key, for this task. Null without a
+  /// call service.
+  Widget? _taskCallKey() {
+    final id = taskChatId;
+    if (phoneVoice == null || id == null) return null;
+    final live = _voiceLive;
+    return HeaderKey(
+      key: const ValueKey('task.call'),
+      icon: live ? LucideIcons.audioLines : LucideIcons.phone,
+      tooltip: live
+          ? _t('回到通话', 'Back to the call')
+          : _t(
+              named('给 Nova 打电话聊这个任务', _assistantName),
+              'Call $_assistantName about this task',
+            ),
+      color: Nova.voice,
+      // The handset faces the other way; audio lines stay.
+      mirror: !live,
+      filled: live,
+      onPressed: _openVoice,
+    );
+  }
+
+  /// The task the call is about, for its panel and bar; null for a call in
+  /// the main chat. Between calls the session still holds the last call's
+  /// conversation: the panel then speaks for the one on screen, where the
+  /// next call starts.
+  String? get _callTopic {
+    final id = _voiceLive ? phoneVoice?.conversationId : chatId;
+    if (id == null || id == ConversationStore.mainId) return null;
+    final row = agentCore?.store.conversations
+        .where((c) => c['id'] == id)
+        .firstOrNull;
+    return row == null ? null : taskTitle(row, language);
+  }
+
   Widget _compactCallPanel() => PhoneVoicePanel(
     petAvatar: petAvatarStore,
+    topic: () => _callTopic,
+    topicChanges: agentCore?.store,
     onDevice: _callOnDevice,
     experience: _callExperience,
     session: phoneVoice!,
@@ -5630,6 +5732,8 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                           : null,
                     )
                   : PhoneVoicePanel(
+                      topic: () => _callTopic,
+                      topicChanges: agentCore?.store,
                       petAvatar: petAvatarStore,
                       callClips: _callClips,
                       onDevice: _callOnDevice,

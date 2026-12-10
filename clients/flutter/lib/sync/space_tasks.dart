@@ -516,6 +516,10 @@ class SpaceTasks extends ChangeNotifier {
   }
 
   /// Every task the log still holds, oldest hand-over first.
+  /// The confirmed spec of [task], as handed over; null when unknown.
+  TaskSpec? specOf(String task) =>
+      readSpec(_model?.item(taskKey(task))?['spec']);
+
   List<TaskCard> cards() {
     final model = _model;
     if (model == null) return const [];

@@ -38,6 +38,8 @@ class PhoneVoicePanel extends StatefulWidget {
     this.experience = false,
     this.onLook,
     this.lookDot = false,
+    this.topic,
+    this.topicChanges,
   });
 
   /// Opens the call look sheet; null hides the button (no avatar on offer).
@@ -45,6 +47,13 @@ class PhoneVoicePanel extends StatefulWidget {
 
   /// The one-time dot on the look button.
   final bool lookDot;
+
+  /// The task this call is about, when it was started in a task: the full
+  /// panel shows it at the top and the compact bar names it instead of Nova.
+  /// Read again whenever [topicChanges] fires, since a new task takes its
+  /// name from the first thing said in the call.
+  final String? Function()? topic;
+  final Listenable? topicChanges;
 
   /// Resolves the character's call loops; asked again when the portrait
   /// changes. Null plays the portrait alone.
@@ -368,11 +377,13 @@ class _PhoneVoicePanelState extends State<PhoneVoicePanel>
             Expanded(
               child: Padding(
                 padding: const EdgeInsets.symmetric(vertical: 12),
-                child: Text(
-                  _actionError ?? 'Nova · $_status',
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(color: Nova.text, fontSize: 13),
+                child: _withTopic(
+                  (topic) => Text(
+                    _actionError ?? '${topic ?? 'Nova'} · $_status',
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(color: Nova.text, fontSize: 13),
+                  ),
                 ),
               ),
             ),
@@ -484,321 +495,375 @@ class _PhoneVoicePanelState extends State<PhoneVoicePanel>
     );
   }
 
+  /// [build] with the current topic, rebuilt only when it may have changed.
+  Widget _withTopic(Widget Function(String? topic) build) {
+    final changes = widget.topicChanges;
+    if (changes == null) return build(widget.topic?.call());
+    return ListenableBuilder(
+      listenable: changes,
+      builder: (context, _) => build(widget.topic?.call()),
+    );
+  }
+
+  /// The task this call is about, one line; it does nothing when tapped.
+  Widget _topicChip(String topic) => Container(
+    key: const ValueKey('call-topic'),
+    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+    decoration: BoxDecoration(
+      color: Nova.page.withValues(alpha: .72),
+      borderRadius: BorderRadius.circular(14),
+    ),
+    child: Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(LucideIcons.listTodo, size: 14, color: Nova.secondary),
+        const SizedBox(width: 6),
+        Flexible(
+          child: Text(
+            topic,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              color: Nova.secondary,
+              fontSize: 13.5,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ),
+      ],
+    ),
+  );
+
   Widget _fullContent() => Column(
     children: [
       Padding(
         padding: const EdgeInsets.fromLTRB(12, 4, 12, 0),
-        child: Row(
+        child: Stack(
+          alignment: Alignment.center,
           children: [
-            _round(
-              tooltip: t('收起通话', 'Minimize call'),
-              icon: LucideIcons.chevronDown,
-              onPressed: widget.onMinimize,
-            ),
-            if ((defaultTargetPlatform == TargetPlatform.android ||
-                    session.floatingSupported) &&
-                session.active) ...[
-              const SizedBox(width: 8),
-              _round(
-                tooltip: t('悬浮通话', 'Float call'),
-                icon: LucideIcons.pictureInPicture2,
-                onPressed: () => _action(() async {
-                  final shown = await session.minimizeToFloating();
-                  if (!shown && mounted) {
-                    setState(
-                      () => _actionError = t(
-                        defaultTargetPlatform == TargetPlatform.iOS
-                            ? '画中画暂不可用，通话仍在继续。请稍后重试。'
-                            : '请允许 Nova 显示在其他应用上层，然后返回点击悬浮通话。',
-                        defaultTargetPlatform == TargetPlatform.iOS
-                            ? 'Picture in Picture is unavailable. Your call continues; try again shortly.'
-                            : 'Allow Nova to display over other apps, then return and tap Float call.',
-                      ),
-                    );
-                  }
-                }),
-              ),
-            ],
-            const Expanded(child: SizedBox(height: 44)),
-            if (widget.onLook != null) ...[
-              Stack(
-                clipBehavior: Clip.none,
-                children: [
-                  _round(
-                    key: const ValueKey('call-look-button'),
-                    tooltip: t('形象', 'Look'),
-                    icon: LucideIcons.squareUser,
-                    onPressed: widget.onLook,
-                  ),
-                  if (widget.lookDot)
-                    Positioned(
-                      key: const ValueKey('call-look-dot'),
-                      top: 2,
-                      right: 2,
-                      child: IgnorePointer(
-                        child: Container(
-                          width: 9,
-                          height: 9,
-                          decoration: BoxDecoration(
-                            color: _callHangUp,
-                            shape: BoxShape.circle,
-                            border: Border.all(color: _palette.mid, width: 1.5),
-                          ),
-                        ),
-                      ),
+            _topRow(),
+            // Centred on the screen, clear of two keys on either side
+            // whichever side holds them.
+            _withTopic(
+              (topic) => topic == null
+                  ? const SizedBox.shrink()
+                  : Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 100),
+                      child: _topicChip(topic),
                     ),
-                ],
-              ),
-              if (!session.active && !session.connecting)
-                const SizedBox(width: 8),
-            ],
-            // Voice settings cannot change a running call, so they only show
-            // between calls.
-            if (!session.active && !session.connecting)
-              _round(
-                tooltip: t('语音设置', 'Voice settings'),
-                icon: LucideIcons.slidersHorizontal,
-                onPressed: widget.onSettings,
-              )
-            else if (widget.onLook == null)
-              const SizedBox(width: 44),
+            ),
           ],
         ),
       ),
-      Expanded(
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            final short = constraints.maxHeight < 360;
-            final wide = constraints.maxWidth >= 560;
-            Widget stage(PhoneRun? screen) {
-              final tight = short || (screen != null && !wide);
-              return Column(
-                children: [
-                  SizedBox(
-                    height: short
-                        ? 112
-                        : screen != null && !wide
-                        ? 88
-                        // Tall enough that the 208pt portrait and its aura
-                        // paint at full size on a 6.1-inch phone.
-                        : (constraints.maxHeight * .52).clamp(190.0, 300.0),
-                    width: double.infinity,
-                    child: Stack(
-                      alignment: Alignment.center,
-                      children: [
-                        // iOS needs a visible source view to float the call
-                        // from; a small one hides under the portrait.
-                        if (_nativePip) _pipSource(24, 24),
-                        ValueListenableBuilder<double>(
-                          valueListenable: session.audioLevel,
-                          builder: (context, level, _) => VoicePetVisual(
-                            petAvatar: widget.petAvatar,
-                            status:
-                                widget.startupError != null ||
-                                    session.error != null
-                                ? 'error'
-                                : session.muted
-                                ? 'muted'
-                                : session.status,
-                            inputLevel: session.muted ? 0 : level,
-                            isUserSpeaking: session.isUserSpeaking,
-                            isPlaying: session.isPlaying,
-                            clips: _clips,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  SizedBox(height: tight ? 4 : 14),
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      // Balances the dot, so the name stays centred.
-                      if (widget.onDevice) const SizedBox(width: 14),
-                      Text(
-                        assistantNameIn(activeAssistantName, widget.language),
-                        style: TextStyle(
-                          color: _palette.ink,
-                          fontSize: tight ? 20 : 26,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      if (widget.onDevice) ...[
-                        const SizedBox(width: 4),
-                        OnDeviceDot(language: widget.language),
-                      ],
-                    ],
-                  ),
-                  const SizedBox(height: 4),
-                  DefaultTextStyle.merge(
-                    style: TextStyle(
-                      color: _palette.soft(_palette.dark ? .72 : .74),
-                      fontSize: 15,
-                      fontFeatures: const [FontFeature.tabularFigures()],
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        // Only the status is announced; the clock is read
-                        // when the user moves to it, not every second.
-                        if (_since != null)
-                          Text(
-                            '$_clock · ',
-                            key: const ValueKey('voice-clock'),
-                          ),
-                        Flexible(
-                          child: Semantics(
-                            liveRegion: true,
-                            child: Text(
-                              _status,
-                              key: const ValueKey('voice-status'),
-                              textAlign: TextAlign.center,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  if (session.active && _micMode != null && !widget.compact)
-                    _micChip(_micMode!),
-                ],
-              );
-            }
+      ..._fullRest(),
+    ],
+  );
 
-            Widget visual(PhoneRun? run) {
-              final tracker = widget.phoneRun;
-              if (tracker == null || run == null) return stage(null);
-              final screen = VirtualScreenView(
-                key: const ValueKey('voice-virtual-screen'),
-                tracker: tracker,
-                run: run,
-                language: widget.language,
-                maxWidth: wide ? 180 : 110,
-                maxHeight: wide ? 300 : 120,
-              );
-              return wide
-                  ? Row(
-                      key: const ValueKey('voice-pet-and-screen-row'),
-                      crossAxisAlignment: CrossAxisAlignment.center,
-                      children: [
-                        Expanded(child: stage(run)),
-                        const SizedBox(width: 24),
-                        screen,
-                      ],
-                    )
-                  : Column(
-                      key: const ValueKey('voice-pet-and-screen-column'),
-                      children: [stage(run), const SizedBox(height: 8), screen],
-                    );
-            }
-
-            Widget content(PhoneRun? run) {
-              final line = lastSentence(session.captionText);
-              if (line.isNotEmpty &&
-                  (_captionLine.isEmpty || !line.startsWith(_captionLine))) {
-                _captionTurn++;
-              }
-              _captionLine = line;
-              return SingleChildScrollView(
-                key: const ValueKey('voice-call-content'),
-                padding: const EdgeInsets.symmetric(horizontal: 32),
-                child: Column(
-                  children: [
-                    SizedBox(
-                      height: short || (run != null && !wide)
-                          ? 0
-                          : constraints.maxHeight * .06,
-                    ),
-                    visual(run),
-                    SizedBox(height: short || run != null ? 12 : 28),
-                    // Only the latest sentence, no label: who is speaking is
-                    // already shown by the rings or the glow.
-                    SizedBox(
-                      key: const ValueKey('voice-captions'),
-                      height: short
-                          ? 80
-                          : (run != null && !wide)
-                          ? 72
-                          : 112,
-                      width: double.infinity,
-                      child: AnimatedSwitcher(
-                        duration: _reduced ? Duration.zero : NovaMotion.base,
-                        transitionBuilder: (child, animation) => FadeTransition(
-                          opacity: animation,
-                          child: SlideTransition(
-                            position: Tween(
-                              begin: const Offset(0, .08),
-                              end: Offset.zero,
-                            ).animate(animation),
-                            child: child,
-                          ),
-                        ),
-                        layoutBuilder: (current, previous) => Stack(
-                          alignment: Alignment.topCenter,
-                          children: [...previous, ?current],
-                        ),
-                        child: line.isEmpty
-                            ? const SizedBox.shrink()
-                            : Text(
-                                line,
-                                key: ValueKey(_captionTurn),
-                                textAlign: TextAlign.center,
-                                maxLines: 3,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 18,
-                                  height: 1.5,
-                                  color: _palette.soft(.92),
-                                ),
-                              ),
-                      ),
-                    ),
-                    if (session.error != null ||
-                        _actionError != null ||
-                        widget.startupError != null)
-                      _notice(
-                        _actionError ?? widget.startupError ?? _errorText,
-                      ),
-                    if (session.active &&
-                        !session.muted &&
-                        session.microphoneSilent)
-                      _notice(
-                        t(
-                          '未采集到麦克风声音。请检查屏幕共享、镜像或其他设备占用，关闭后重试。',
-                          'No microphone sound detected. Check screen sharing, mirroring, or other device use, then retry.',
-                        ),
-                      ),
-                    if (session.active && !session.supportsVoiceDelegation)
-                      _notice(
-                        t(
-                          '本次通话无法发起任务，可在对话中继续。',
-                          'Tasks are unavailable in this call. Continue in chat.',
-                        ),
-                      ),
-                    if (session.delegates != null)
-                      ListenableBuilder(
-                        listenable: session.delegates!,
-                        builder: (context, _) => _task(),
-                      ),
-                    const SizedBox(height: 12),
-                  ],
+  Widget _topRow() => Row(
+    children: [
+      _round(
+        tooltip: t('收起通话', 'Minimize call'),
+        icon: LucideIcons.chevronDown,
+        onPressed: widget.onMinimize,
+      ),
+      if ((defaultTargetPlatform == TargetPlatform.android ||
+              session.floatingSupported) &&
+          session.active) ...[
+        const SizedBox(width: 8),
+        _round(
+          tooltip: t('悬浮通话', 'Float call'),
+          icon: LucideIcons.pictureInPicture2,
+          onPressed: () => _action(() async {
+            final shown = await session.minimizeToFloating();
+            if (!shown && mounted) {
+              setState(
+                () => _actionError = t(
+                  defaultTargetPlatform == TargetPlatform.iOS
+                      ? '画中画暂不可用，通话仍在继续。请稍后重试。'
+                      : '请允许 Nova 显示在其他应用上层，然后返回点击悬浮通话。',
+                  defaultTargetPlatform == TargetPlatform.iOS
+                      ? 'Picture in Picture is unavailable. Your call continues; try again shortly.'
+                      : 'Allow Nova to display over other apps, then return and tap Float call.',
                 ),
               );
             }
-
-            final tracker = widget.phoneRun;
-            return tracker == null
-                ? content(null)
-                : ListenableBuilder(
-                    listenable: tracker,
-                    builder: (context, _) => content(tracker.activeVirtual),
-                  );
-          },
+          }),
         ),
-      ),
-      _controls(),
+      ],
+      const Expanded(child: SizedBox(height: 44)),
+      if (widget.onLook != null) ...[
+        Stack(
+          clipBehavior: Clip.none,
+          children: [
+            _round(
+              key: const ValueKey('call-look-button'),
+              tooltip: t('形象', 'Look'),
+              icon: LucideIcons.squareUser,
+              onPressed: widget.onLook,
+            ),
+            if (widget.lookDot)
+              Positioned(
+                key: const ValueKey('call-look-dot'),
+                top: 2,
+                right: 2,
+                child: IgnorePointer(
+                  child: Container(
+                    width: 9,
+                    height: 9,
+                    decoration: BoxDecoration(
+                      color: _callHangUp,
+                      shape: BoxShape.circle,
+                      border: Border.all(color: _palette.mid, width: 1.5),
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+        if (!session.active && !session.connecting) const SizedBox(width: 8),
+      ],
+      // Voice settings cannot change a running call, so they only show
+      // between calls.
+      if (!session.active && !session.connecting)
+        _round(
+          tooltip: t('语音设置', 'Voice settings'),
+          icon: LucideIcons.slidersHorizontal,
+          onPressed: widget.onSettings,
+        )
+      else if (widget.onLook == null)
+        const SizedBox(width: 44),
     ],
   );
+
+  List<Widget> _fullRest() => [
+    Expanded(
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final short = constraints.maxHeight < 360;
+          final wide = constraints.maxWidth >= 560;
+          Widget stage(PhoneRun? screen) {
+            final tight = short || (screen != null && !wide);
+            return Column(
+              children: [
+                SizedBox(
+                  height: short
+                      ? 112
+                      : screen != null && !wide
+                      ? 88
+                      // Tall enough that the 208pt portrait and its aura
+                      // paint at full size on a 6.1-inch phone.
+                      : (constraints.maxHeight * .52).clamp(190.0, 300.0),
+                  width: double.infinity,
+                  child: Stack(
+                    alignment: Alignment.center,
+                    children: [
+                      // iOS needs a visible source view to float the call
+                      // from; a small one hides under the portrait.
+                      if (_nativePip) _pipSource(24, 24),
+                      ValueListenableBuilder<double>(
+                        valueListenable: session.audioLevel,
+                        builder: (context, level, _) => VoicePetVisual(
+                          petAvatar: widget.petAvatar,
+                          status:
+                              widget.startupError != null ||
+                                  session.error != null
+                              ? 'error'
+                              : session.muted
+                              ? 'muted'
+                              : session.status,
+                          inputLevel: session.muted ? 0 : level,
+                          isUserSpeaking: session.isUserSpeaking,
+                          isPlaying: session.isPlaying,
+                          clips: _clips,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                SizedBox(height: tight ? 4 : 14),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    // Balances the dot, so the name stays centred.
+                    if (widget.onDevice) const SizedBox(width: 14),
+                    Text(
+                      assistantNameIn(activeAssistantName, widget.language),
+                      style: TextStyle(
+                        color: _palette.ink,
+                        fontSize: tight ? 20 : 26,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    if (widget.onDevice) ...[
+                      const SizedBox(width: 4),
+                      OnDeviceDot(language: widget.language),
+                    ],
+                  ],
+                ),
+                const SizedBox(height: 4),
+                DefaultTextStyle.merge(
+                  style: TextStyle(
+                    color: _palette.soft(_palette.dark ? .72 : .74),
+                    fontSize: 15,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      // Only the status is announced; the clock is read
+                      // when the user moves to it, not every second.
+                      if (_since != null)
+                        Text('$_clock · ', key: const ValueKey('voice-clock')),
+                      Flexible(
+                        child: Semantics(
+                          liveRegion: true,
+                          child: Text(
+                            _status,
+                            key: const ValueKey('voice-status'),
+                            textAlign: TextAlign.center,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                if (session.active && _micMode != null && !widget.compact)
+                  _micChip(_micMode!),
+              ],
+            );
+          }
+
+          Widget visual(PhoneRun? run) {
+            final tracker = widget.phoneRun;
+            if (tracker == null || run == null) return stage(null);
+            final screen = VirtualScreenView(
+              key: const ValueKey('voice-virtual-screen'),
+              tracker: tracker,
+              run: run,
+              language: widget.language,
+              maxWidth: wide ? 180 : 110,
+              maxHeight: wide ? 300 : 120,
+            );
+            return wide
+                ? Row(
+                    key: const ValueKey('voice-pet-and-screen-row'),
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      Expanded(child: stage(run)),
+                      const SizedBox(width: 24),
+                      screen,
+                    ],
+                  )
+                : Column(
+                    key: const ValueKey('voice-pet-and-screen-column'),
+                    children: [stage(run), const SizedBox(height: 8), screen],
+                  );
+          }
+
+          Widget content(PhoneRun? run) {
+            final line = lastSentence(session.captionText);
+            if (line.isNotEmpty &&
+                (_captionLine.isEmpty || !line.startsWith(_captionLine))) {
+              _captionTurn++;
+            }
+            _captionLine = line;
+            return SingleChildScrollView(
+              key: const ValueKey('voice-call-content'),
+              padding: const EdgeInsets.symmetric(horizontal: 32),
+              child: Column(
+                children: [
+                  SizedBox(
+                    height: short || (run != null && !wide)
+                        ? 0
+                        : constraints.maxHeight * .06,
+                  ),
+                  visual(run),
+                  SizedBox(height: short || run != null ? 12 : 28),
+                  // Only the latest sentence, no label: who is speaking is
+                  // already shown by the rings or the glow.
+                  SizedBox(
+                    key: const ValueKey('voice-captions'),
+                    height: short
+                        ? 80
+                        : (run != null && !wide)
+                        ? 72
+                        : 112,
+                    width: double.infinity,
+                    child: AnimatedSwitcher(
+                      duration: _reduced ? Duration.zero : NovaMotion.base,
+                      transitionBuilder: (child, animation) => FadeTransition(
+                        opacity: animation,
+                        child: SlideTransition(
+                          position: Tween(
+                            begin: const Offset(0, .08),
+                            end: Offset.zero,
+                          ).animate(animation),
+                          child: child,
+                        ),
+                      ),
+                      layoutBuilder: (current, previous) => Stack(
+                        alignment: Alignment.topCenter,
+                        children: [...previous, ?current],
+                      ),
+                      child: line.isEmpty
+                          ? const SizedBox.shrink()
+                          : Text(
+                              line,
+                              key: ValueKey(_captionTurn),
+                              textAlign: TextAlign.center,
+                              maxLines: 3,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 18,
+                                height: 1.5,
+                                color: _palette.soft(.92),
+                              ),
+                            ),
+                    ),
+                  ),
+                  if (session.error != null ||
+                      _actionError != null ||
+                      widget.startupError != null)
+                    _notice(_actionError ?? widget.startupError ?? _errorText),
+                  if (session.active &&
+                      !session.muted &&
+                      session.microphoneSilent)
+                    _notice(
+                      t(
+                        '未采集到麦克风声音。请检查屏幕共享、镜像或其他设备占用，关闭后重试。',
+                        'No microphone sound detected. Check screen sharing, mirroring, or other device use, then retry.',
+                      ),
+                    ),
+                  if (session.active && !session.supportsVoiceDelegation)
+                    _notice(
+                      t(
+                        '本次通话无法发起任务，可在对话中继续。',
+                        'Tasks are unavailable in this call. Continue in chat.',
+                      ),
+                    ),
+                  if (session.delegates != null)
+                    ListenableBuilder(
+                      listenable: session.delegates!,
+                      builder: (context, _) => _task(),
+                    ),
+                  const SizedBox(height: 12),
+                ],
+              ),
+            );
+          }
+
+          final tracker = widget.phoneRun;
+          return tracker == null
+              ? content(null)
+              : ListenableBuilder(
+                  listenable: tracker,
+                  builder: (context, _) => content(tracker.activeVirtual),
+                );
+        },
+      ),
+    ),
+    _controls(),
+  ];
 
   String get _errorText => switch (session.error) {
     'provider_experience_quota_exhausted' => t(

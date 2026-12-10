@@ -167,6 +167,42 @@ void main() {
     },
   );
 
+  testWidgets('a task\'s own call key starts a call about that task', (
+    tester,
+  ) async {
+    await openChat(tester);
+    await tester.enterText(find.byType(TextField), '');
+    await tester.tap(find.text('Tasks'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('New task'));
+    await tester.pumpAndSettle();
+    final task = tester
+        .widget<LocalChatPanel>(find.byType(LocalChatPanel))
+        .conversationId;
+    expect(task, isNot(ConversationStore.mainId));
+    final key = find.byKey(const ValueKey('task.call'));
+    expect(key, findsOneWidget);
+    expect(find.byTooltip('Call Nova about this task'), findsOneWidget);
+    await tester.tap(key);
+    await tester.pumpAndSettle();
+    final panel = tester.widget<PhoneVoicePanel>(find.byType(PhoneVoicePanel));
+    expect(panel.session.conversationId, task);
+    expect(panel.topic?.call(), isNotNull);
+    expect(find.byKey(const ValueKey('call-topic')), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('a call from the chat names no task', (tester) async {
+    await openChat(tester);
+    await tester.enterText(find.byType(TextField), '');
+    await tester.tap(find.byKey(const ValueKey('home.call')));
+    await tester.pumpAndSettle();
+    final panel = tester.widget<PhoneVoicePanel>(find.byType(PhoneVoicePanel));
+    expect(panel.topic?.call(), isNull);
+    expect(find.byKey(const ValueKey('call-topic')), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('voice controls do not rebuild the chat shell', (tester) async {
     await openChat(tester);
     await tester.tap(find.byKey(const ValueKey('home.call')));
