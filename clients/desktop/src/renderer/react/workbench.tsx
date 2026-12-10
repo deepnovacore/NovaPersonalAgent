@@ -141,8 +141,8 @@ export function Workbench({runtime}:{runtime:WorkbenchRuntime}){
  },[revision])
  const unread=c.connected&&c.snapshot?((c.snapshot.conversations?.unread_count??0)+(c.snapshot.notifications?.local===false?0:pending.reduce((sum,item)=>sum+1+(item.queued??0),0))):null
  useEffect(()=>{if(Number.isSafeInteger(unread)&&unread!>=0)void api.personal?.setUnread?.(unread)},[unread,api])
- // The menu-bar hover card: the three most recent conversations with something unread, as their titles and last lines.
- const unreadPreview=c.connected&&c.snapshot?JSON.stringify((c.snapshot.conversations?.items??[]).filter((item:any)=>(item.unread_count??0)>0).sort((a:any,b:any)=>String(b.updated_at??'').localeCompare(String(a.updated_at??''))).slice(0,3).map((item:any)=>({title:item.id==='chat:main'?assistantName:item.title||t('对话'),text:item.last_message??'',at:item.updated_at??null}))):'[]'
+ // The menu-bar hover card: up to eight recent conversations with something unread, as count, title and last line.
+ const unreadPreview=c.connected&&c.snapshot?JSON.stringify((c.snapshot.conversations?.items??[]).filter((item:any)=>(item.unread_count??0)>0).sort((a:any,b:any)=>String(b.updated_at??'').localeCompare(String(a.updated_at??''))).slice(0,8).map((item:any)=>({title:item.id==='chat:main'?assistantName:item.title||t('对话'),text:item.last_message??'',count:item.unread_count}))):'[]'
  useEffect(()=>{void Promise.resolve(api.personal?.setUnreadPreview?.(JSON.parse(unreadPreview))).catch(()=>{})},[unreadPreview,api])
  // Main waits for running tasks before applying settings that need a fresh backend.
  // Only the ordinary Space's own backend counts: an experience Space's snapshot says nothing about tasks on this computer.

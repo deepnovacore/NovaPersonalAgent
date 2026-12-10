@@ -1,6 +1,6 @@
 import {DESKTOP_PRODUCT_NAME} from './desktop-identity.mjs'
 
-export const TRAY_PREVIEW_LIMIT = 3
+export const TRAY_PREVIEW_LIMIT = 8
 
 /**
  * The tray reflects unread items three ways: on macOS the count beside the icon and the icon itself (a template
@@ -32,13 +32,14 @@ export function trayIconFile(platform, unread) {
   return platform === 'win32' ? 'tray-32.png' : 'tray-22.png'
 }
 
-/** What the renderer may say about unread conversations: at most three, plain strings, bounded. Anything else is refused. */
+/** What the renderer may say about unread conversations: at most eight, plain strings and a count, bounded. Anything else is refused. */
 export function normalizeTrayPreviews(value) {
   if (!Array.isArray(value) || value.length > TRAY_PREVIEW_LIMIT) throw new Error('tray preview rejected')
   return value.map(item => {
     if (!item || typeof item !== 'object' || typeof item.title !== 'string' || typeof item.text !== 'string') throw new Error('tray preview rejected')
-    const at = item.at === undefined || item.at === null ? null : Date.parse(item.at)
-    return {title: oneLine(item.title, 80), text: oneLine(item.text, 160), at: Number.isFinite(at) ? at : null}
+    const count = item.count ?? 1
+    if (!Number.isSafeInteger(count) || count < 1 || count > 1000000) throw new Error('tray preview rejected')
+    return {title: oneLine(item.title, 80), text: oneLine(item.text, 160), count}
   })
 }
 
