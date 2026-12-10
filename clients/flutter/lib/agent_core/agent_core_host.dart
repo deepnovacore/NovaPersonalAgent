@@ -240,6 +240,7 @@ class AgentCoreHost extends ChangeNotifier {
     this.additionalContext,
     this.experienceModel,
     this.experiencePersona = false,
+    this.experienceForUnattended = false,
     this.profileAccessChanged,
     ModelClient Function()? clientFactory,
   }) : clientFactory = clientFactory ?? ModelClient.new;
@@ -263,6 +264,10 @@ class AgentCoreHost extends ChangeNotifier {
   final Future<String> Function(ModelConfiguration)? additionalContext;
   final Future<ModelConfiguration> Function()? experienceModel;
   final bool experiencePersona;
+
+  /// An unattended run (a scheduled task) may fall back to [experienceModel]
+  /// too, with its tools: the text-only limit is for the main chat.
+  final bool experienceForUnattended;
 
   /// Fires when profile processing consent or the source identity changes. A
   /// turn holding a profile_read result is fenced like a memory forget.
@@ -629,8 +634,10 @@ class AgentCoreHost extends ChangeNotifier {
       final selected = userAuthored
           ? read
           : read?.withThinking(ThinkingLevel.auto);
-      experience = selected == null && userAuthored ? experienceModel : null;
-      textOnly = experience != null && !experiencePersona;
+      experience = selected == null && (userAuthored || experienceForUnattended)
+          ? experienceModel
+          : null;
+      textOnly = experience != null && userAuthored && !experiencePersona;
       if (textOnly &&
           (text.contains(localAttachmentHeader) || images.isNotEmpty)) {
         throw const AgentFailure('experience_attachments_unsupported');
@@ -655,7 +662,9 @@ class AgentCoreHost extends ChangeNotifier {
         memoryStore?.addForgetListener(fenceMemory);
         memoryListening = memoryStore != null;
       }
-      if (experience == null) await beforeModel?.call(config);
+      if (experience == null || !userAuthored) {
+        await beforeModel?.call(config);
+      }
       await store.recoverInterruptedCalls(conversationId: conversationId);
       // Checked before the message is written, so the draft and its photos
       // stay in the composer instead of a turn that cannot be sent.
@@ -910,7 +919,9 @@ class AgentCoreHost extends ChangeNotifier {
         if (_cancelRequested || _disposed) {
           throw const AgentFailure('cancelled');
         }
-        if (experience == null) await beforeModel?.call(config);
+        if (experience == null || !userAuthored) {
+          await beforeModel?.call(config);
+        }
         final requestConfig = experience == null ? config : await experience();
         if (_cancelRequested || _disposed) {
           throw const AgentFailure('cancelled');

@@ -109,6 +109,7 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
     this.clientFactory,
     this.workspace,
     this.headless = false,
+    this.experienceModel,
     ScheduleWake? nativeWake,
     // ignore: prefer_initializing_formals
   }) : _nativeWake = nativeWake;
@@ -117,6 +118,23 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
   final ModelSettings models;
   final ModelClient Function()? clientFactory;
   final AgentWorkspace? workspace;
+
+  /// The experience-code model, for a person with no model of their own;
+  /// null when no code is redeemed or its credential cannot be read.
+  final Future<ModelConfiguration?> Function()? experienceModel;
+
+  /// The model a schedule is created with and runs on: the person's own, or
+  /// else the experience-code model.
+  Future<ModelConfiguration?> resolveModel() async {
+    final own = await models.read();
+    if (own != null) return own;
+    try {
+      return await experienceModel?.call();
+    } catch (_) {
+      // An unreadable credential or an unreachable gateway reads as no model.
+      return null;
+    }
+  }
 
   /// Set while a synced Space's logs are attached; without it a synced Space
   /// runs nothing new (the headless engine has no hub link).
@@ -185,6 +203,7 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
     ModelSettings models, {
     bool headless = false,
     AgentWorkspace? workspace,
+    Future<ModelConfiguration?> Function()? experienceModel,
   }) async {
     final nativeWake = ScheduleWake();
     await nativeWake.acquire(headless: headless);
@@ -208,6 +227,7 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
         models,
         workspace: sharedWorkspace,
         headless: headless,
+        experienceModel: experienceModel,
         nativeWake: nativeWake,
       );
       runner.start();
@@ -419,6 +439,17 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
+  /// Runs [scheduleId] once now on this phone, outside its rule and the
+  /// Space's choice of device (developer tests). Returns the run id; the
+  /// outcome lands in the run like any other.
+  Future<String> runNow(String scheduleId) async {
+    if (_disposed) throw StateError('schedule_disposed');
+    await (_wakeInFlight ?? Future<void>.value());
+    final run = await repository.claimManual(scheduleId);
+    await _execute(run);
+    return run['run_id'] as String;
+  }
+
   @visibleForTesting
   Future<void> executeForTest(Map<String, dynamic> run) => _execute(run);
 
@@ -473,7 +504,7 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
       // Admission: a schedule bound to the on-device model, or one whose selected model is now
       // on-device, never creates, binds or starts a task; that model only chats in the foreground.
       final provider = definition['provider'];
-      final config = await models.read();
+      final config = await resolveModel();
       // The system's time ran out while this was admitted or read: still
       // claimed, it starts on the next wake.
       if (_expired) return;
@@ -551,6 +582,12 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
         // before its first request; an OS wake bounds it through expire().
         backgroundExecution: _systemBounded ? null : BackgroundExecution(),
         clientFactory: clientFactory,
+        experienceModel: experienceModel == null
+            ? null
+            : () async =>
+                  await experienceModel!() ??
+                  (throw const AgentFailure('model_settings_required')),
+        experienceForUnattended: true,
         beforeModel: (config) async {
           if ('${config.endpoint}|${config.model}' != bound ||
               repository.run(id)['control_revision'] != revision) {

@@ -262,6 +262,7 @@ extension _SettingsRoutes on _WorkbenchShellState {
               language: language,
               seeds: DemoSeedScope.read(context),
               proactive: _devProactiveOwner(),
+              schedules: localSchedules,
               onRun: (prompt) {
                 Navigator.of(context).popUntil((route) => route.isFirst);
                 unawaited(_newChat(send: prompt));

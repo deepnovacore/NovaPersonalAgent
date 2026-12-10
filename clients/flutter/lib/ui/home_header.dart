@@ -393,40 +393,49 @@ class IdeasPill extends StatelessWidget {
             splashFactory: novaGlassAvailable ? NoSplash.splashFactory : null,
             highlightColor: novaGlassAvailable ? Colors.transparent : null,
             child: ExcludeSemantics(
+              // No ideas: the bulb alone, a 36 pt circle like the other keys.
               child: Padding(
-                padding: const EdgeInsets.fromLTRB(10, 0, 13, 0),
+                padding: count == 0
+                    ? EdgeInsets.zero
+                    : const EdgeInsets.fromLTRB(10, 0, 13, 0),
                 child: SizedBox(
                   height: 36,
+                  width: count == 0 ? 36 : null,
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
+                    mainAxisAlignment: MainAxisAlignment.center,
                     children: [
                       Icon(LucideIcons.lightbulb, size: 17, color: Nova.amber),
-                      const SizedBox(width: 5),
-                      AnimatedSwitcher(
-                        duration: MediaQuery.disableAnimationsOf(context)
-                            ? Duration.zero
-                            : NovaMotion.quick,
-                        transitionBuilder: (child, animation) => FadeTransition(
-                          opacity: animation,
-                          child: SlideTransition(
-                            position: Tween(
-                              begin: const Offset(0, .4),
-                              end: Offset.zero,
-                            ).animate(animation),
-                            child: child,
+                      if (count > 0) const SizedBox(width: 5),
+                      if (count > 0)
+                        AnimatedSwitcher(
+                          duration: MediaQuery.disableAnimationsOf(context)
+                              ? Duration.zero
+                              : NovaMotion.quick,
+                          transitionBuilder: (child, animation) =>
+                              FadeTransition(
+                                opacity: animation,
+                                child: SlideTransition(
+                                  position: Tween(
+                                    begin: const Offset(0, .4),
+                                    end: Offset.zero,
+                                  ).animate(animation),
+                                  child: child,
+                                ),
+                              ),
+                          child: Text(
+                            '$count',
+                            key: ValueKey(count),
+                            style: TextStyle(
+                              color: Nova.amber,
+                              fontSize: 15,
+                              fontWeight: FontWeight.w600,
+                              fontFeatures: const [
+                                FontFeature.tabularFigures(),
+                              ],
+                            ),
                           ),
                         ),
-                        child: Text(
-                          count == 0 ? label : '$count',
-                          key: ValueKey(count),
-                          style: TextStyle(
-                            color: Nova.amber,
-                            fontSize: 15,
-                            fontWeight: FontWeight.w600,
-                            fontFeatures: const [FontFeature.tabularFigures()],
-                          ),
-                        ),
-                      ),
                     ],
                   ),
                 ),

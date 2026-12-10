@@ -9,12 +9,14 @@ import 'package:flutter/services.dart' show AssetManifest, rootBundle;
 import 'package:flutter/material.dart' show ScaffoldMessenger, SnackBar;
 
 import '../dev/demo_seed.dart';
+import '../agent_core/scheduled_agent_runner.dart';
 import '../dev/dev_proactive.dart';
 import '../experience/get_started.dart';
 import 'nova_notice.dart';
 import 'components.dart';
 import 'theme.dart';
 import 'motion.dart';
+import '../sync/schedule_view.dart' show scheduleNext;
 
 /// Development builds only (`--dart-define=NOVA_DEV_TOOLS=true`, written by
 /// `tool/dev_keys.mjs`): a Settings section of one-tap capability checks.
@@ -241,9 +243,13 @@ class DevTestCasesPage extends StatelessWidget {
     required this.onRun,
     this.seeds,
     this.proactive,
+    this.schedules,
     this.language = 'zh',
   });
   final void Function(String prompt) onRun;
+
+  /// This phone's scheduled tasks, each runnable now; null before they open.
+  final ScheduledAgentRunner? schedules;
 
   /// The device asked to write proactive messages now; null when none is
   /// (the section then says why). Absent in tests and unsynced Spaces.
@@ -303,6 +309,8 @@ class DevTestCasesPage extends StatelessWidget {
             ],
           ),
           DevProactiveSection(owner: proactive, t: t),
+          if (schedules case final runner?)
+            _ScheduleRunNow(runner: runner, language: language),
           for (final MapEntry(key: category, value: label)
               in devCaseCategories.entries)
             if (cases.any((c) => c.category == category))
@@ -528,5 +536,87 @@ Future<void> previewGetStarted(BuildContext context, String language) async {
         onFinish: () => leave(page),
       ),
     ),
+  );
+}
+
+/// Every scheduled task on this phone, each run once now on tap. The run is
+/// recorded under the task's 「每次结果」 like a scheduled one.
+class _ScheduleRunNow extends StatefulWidget {
+  const _ScheduleRunNow({required this.runner, required this.language});
+  final ScheduledAgentRunner runner;
+  final String language;
+
+  @override
+  State<_ScheduleRunNow> createState() => _ScheduleRunNowState();
+}
+
+class _ScheduleRunNowState extends State<_ScheduleRunNow> {
+  String t(String zh, String en) => widget.language == 'zh' ? zh : en;
+  final _running = <String>{};
+
+  Future<void> _run(Map<String, dynamic> item) async {
+    final id = item['id'] as String, title = '${item['title'] ?? item['goal']}';
+    setState(() => _running.add(id));
+    final overlay = Overlay.of(context, rootOverlay: true);
+    NovaFloatingNotice.showIn(
+      overlay,
+      title: t('开始运行：$title', 'Running: $title'),
+    );
+    try {
+      final runId = await widget.runner.runNow(id);
+      final run = widget.runner.repository.run(runId);
+      final status = '${run['status']}';
+      final answer = await widget.runner.storedResult(runId);
+      NovaFloatingNotice.showIn(
+        overlay,
+        title: '$title · $status',
+        detail: answer ?? (run['reason'] as String?),
+        tone: status == 'completed'
+            ? NovaNoticeTone.success
+            : NovaNoticeTone.warning,
+        duration: const Duration(seconds: 8),
+      );
+    } catch (e) {
+      NovaFloatingNotice.showIn(
+        overlay,
+        title: t('没有运行：$title', 'Did not run: $title'),
+        detail: e is StateError ? e.message : '$e',
+        tone: NovaNoticeTone.error,
+      );
+    } finally {
+      if (mounted) setState(() => _running.remove(id));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: widget.runner.repository,
+    builder: (context, _) {
+      final items = widget.runner.repository.items;
+      return NovaSection(
+        header: t('定时任务 · 立即运行', 'Scheduled tasks · run now'),
+        children: [
+          if (items.isEmpty)
+            NovaTile(title: t('还没有定时任务', 'No scheduled tasks yet')),
+          for (final item in items)
+            NovaTile(
+              key: ValueKey('dev-schedule-run:${item['id']}'),
+              title: '${item['title'] ?? item['goal']}',
+              subtitle: Text(
+                _running.contains(item['id'])
+                    ? t('运行中…', 'Running…')
+                    : t(
+                        '下次 ${scheduleNext(item, DateTime.now(), widget.language)} · 点一下立即在这台手机上运行',
+                        'Next ${scheduleNext(item, DateTime.now(), widget.language)} · tap to run on this phone now',
+                      ),
+                style: TextStyle(color: Nova.tertiary, fontSize: 12),
+              ),
+              onTap: _running.contains(item['id'])
+                  ? null
+                  : () => unawaited(_run(item)),
+            ),
+        ],
+      );
+    },
   );
 }

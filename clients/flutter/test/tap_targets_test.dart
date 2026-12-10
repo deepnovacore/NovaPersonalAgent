@@ -24,6 +24,19 @@ void main() {
     expect(taps, 1);
   });
 
+  testWidgets('with no ideas the pill is the bulb alone', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Center(child: IdeasPill(count: 0, onPressed: () {})),
+        ),
+      ),
+    );
+    expect(find.text('想法'), findsNothing);
+    expect(find.bySemanticsLabel('想法'), findsOneWidget);
+    expect(tester.getSize(find.byType(Material).last), const Size(36, 36));
+  });
+
   testWidgets('Make it a goal', (tester) async {
     final store = PersonalStore(send: (_) => true);
     addTearDown(store.dispose);

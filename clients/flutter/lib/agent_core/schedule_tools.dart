@@ -170,7 +170,7 @@ Future<Map<String, dynamic>> runScheduleTool(
           ],
         };
       case 'schedule.create':
-        final model = await runner.models.read();
+        final model = await runner.resolveModel();
         // The on-device model answers in the foreground only; a schedule
         // runs unattended, so it binds the cloud model in use now.
         if (model == null || model.isLocal) {
