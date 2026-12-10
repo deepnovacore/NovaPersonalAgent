@@ -660,7 +660,6 @@ void main() {
           store: store,
           settings: ModelSettings(headless: true),
           experienceModel: session.model,
-          experiencePersona: true,
           clientFactory: () => model,
           tools: ToolRunner(
             journal: journal,

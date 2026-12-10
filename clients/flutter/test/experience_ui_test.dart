@@ -118,7 +118,6 @@ void main() {
           settings: ModelSettings(headless: true),
           experienceModel: () async =>
               throw const AgentFailure('experience_enrollment_required'),
-          experiencePersona: persona,
         );
         var picked = 0, redeemed = 0;
         final key = GlobalKey<LocalChatPanelState>();

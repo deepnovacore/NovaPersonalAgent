@@ -146,40 +146,27 @@ void main() {
     await done(tester, host);
   });
 
-  testWidgets('the trial model: faint key, notice with a way to switch', (
-    tester,
-  ) async {
-    var chose = 0;
-    final host = await pump(
-      tester,
-      model: null,
-      trial: true,
-      onChooseModel: () => chose++,
-    );
-    expect(find.byKey(const ValueKey('attach-trial')), findsOneWidget);
-    await tester.pumpAndSettle();
-    expect(opacityOf(tester), 0.38);
-    await tester.tap(find.byIcon(LucideIcons.plus));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 400));
-    expect(find.text('体验模型暂时不能发图片和文件'), findsOneWidget);
-    expect(find.text('换成你自己的模型就能发。'), findsOneWidget);
-    await tester.tap(find.text('去换模型'));
-    await tester.pump(const Duration(seconds: 1));
-    expect(chose, 1);
-    // No menu opened.
-    expect(find.text('文件'), findsNothing);
-    await done(tester, host);
-  });
-
-  testWidgets('the trial notice has no button when nothing can switch', (
+  testWidgets('the experience model: files go, photos greyed with why', (
     tester,
   ) async {
     final host = await pump(tester, model: null, trial: true);
-    await tester.tap(find.byIcon(LucideIcons.plus));
-    await tester.pump(const Duration(milliseconds: 400));
-    expect(find.text('体验模型暂时不能发图片和文件'), findsOneWidget);
-    expect(find.text('去换模型'), findsNothing);
+    await tester.pumpAndSettle();
+    expect(opacityOf(tester), 1);
+    await tester.tap(find.byKey(const ValueKey('attach-menu')));
+    await tester.pumpAndSettle();
+    for (final key in ['attach-camera', 'attach-photos']) {
+      expect(
+        tester.widget<ListTile>(find.byKey(ValueKey(key))).enabled,
+        isFalse,
+        reason: key,
+      );
+    }
+    expect(
+      tester
+          .widget<ListTile>(find.byKey(const ValueKey('attach-file')))
+          .enabled,
+      isTrue,
+    );
     await done(tester, host);
   });
 

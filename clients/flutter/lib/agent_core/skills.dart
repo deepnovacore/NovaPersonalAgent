@@ -180,6 +180,27 @@ const builtInSkills = [
     tools: ['notion_'],
     connector: 'notion',
   ),
+  // Services connected with the user's own key (McpHub's KeyedService).
+  // Their ids are the ones these skills had as plain MCP servers, so a
+  // switch the user set stays.
+  Skill(
+    id: 'mcp-qqdocs',
+    name: 'Tencent Docs',
+    description:
+        'find, read and create documents, sheets and mind maps in the user\'s Tencent Docs',
+    body: mcpSkillBody,
+    tools: ['mcp_qqdocs_'],
+    connector: 'qqdocs',
+  ),
+  Skill(
+    id: 'mcp-didi',
+    name: 'DiDi',
+    description:
+        'DiDi rides: places, fares and a link that opens DiDi with the trip filled in',
+    body: mcpSkillBody,
+    tools: ['mcp_didi_'],
+    connector: 'didi',
+  ),
   Skill(
     id: 'map',
     name: 'Map',
@@ -321,7 +342,9 @@ class SkillCatalog {
         if (names.any(skill.covers) || connectors.contains(skill.connector))
           skill,
       for (final entry in servers.entries)
-        if (entry.key != amapServerId) mcpSkill(entry.key, entry.value),
+        if (entry.key != amapServerId &&
+            !builtInSkills.any((s) => s.id == 'mcp-${entry.key}'))
+          mcpSkill(entry.key, entry.value),
       ..._custom(),
     ];
   }

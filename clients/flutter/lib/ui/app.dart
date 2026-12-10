@@ -1419,7 +1419,6 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
             experienceModel: _canUseExperience
                 ? _experienceSession.model
                 : null,
-            experiencePersona: _experience,
             profileAccessChanged: _profileAccessChanged,
             additionalContext: (model) async {
               if (_experience) return _personaContext;
@@ -2339,9 +2338,9 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     _handingOff.add(conversation);
     try {
       // A schedule is set up here, as in the main chat, and runs on the
-      // device the schedule itself picks. A device the task bar names was
-      // chosen on purpose: the task goes there without asking.
-      if (choice == 'auto' && await _asksForSchedule(text)) return false;
+      // device the schedule itself picks, wherever the task bar points: the
+      // other device's assistant cannot make one. Unsure stays here too.
+      if (await _asksForSchedule(text) != false) return false;
       // Gone while it was asked: nothing is handed over or answered here.
       if (!mounted) return true;
       await _handToDevice(text.trim(), target, conversation: conversation);
@@ -2352,13 +2351,22 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   }
 
   /// Whether [text] asks for a schedule, by one short call to the support
-  /// model; no cloud model, a failure or 5 seconds without an answer is no.
-  Future<bool> _asksForSchedule(String text) async {
+  /// model (the experience model without one of the user's own); null when
+  /// it cannot tell. Each try gives up after 5 seconds. With no cloud model
+  /// here at all, nothing could answer the task here either: it goes on.
+  Future<bool?> _asksForSchedule(String text) async {
     final settings = agentCore?.settings;
     if (settings == null || localSchedules == null) return false;
+    ModelConfiguration? model;
+    try {
+      model =
+          await settings.readForPurpose(ModelPurpose.support) ??
+          await agentCore?.experienceModel?.call();
+    } catch (_) {}
+    if (model == null || model.isLocal) return false;
+    final support = model;
     return isScheduleRequest(text, (messages) async {
-      final model = await settings.readForPurpose(ModelPurpose.support);
-      if (model == null || model.isLocal) throw StateError('no_model');
+      final model = support;
       final client = ModelClient(
         disableThinking: true,
         jsonObject: model.supportsJsonObject,

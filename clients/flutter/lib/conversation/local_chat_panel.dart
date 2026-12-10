@@ -1425,7 +1425,11 @@ class LocalChatPanelState extends State<LocalChatPanel>
       try {
         config = await widget.host.settings.read();
       } catch (_) {}
-      unreadable = await visionSupportFor(config) == VisionSupport.unsupported;
+      // The experience service takes text only; files still go through the
+      // workspace tools.
+      unreadable =
+          _experienceDefault ||
+          await visionSupportFor(config) == VisionSupport.unsupported;
       if (!mounted) return;
     }
     final imageNote = unreadable
@@ -2263,8 +2267,8 @@ class LocalChatPanelState extends State<LocalChatPanel>
       'Experience access has expired. Redeem a code or set up your own model.',
     ),
     'experience_attachments_unsupported' => t(
-      '体验服务仅支持文字。请移除附件，或配置自己的模型。',
-      'Experience chat is text only. Remove attachments or set up your own model.',
+      '体验模型看不了图片。请移除图片，或配置自己的模型。',
+      'The experience model can’t read images. Remove them or set up your own model.',
     ),
     'model_vision_unsupported' => t(
       '这个模型看不了图片。换一个支持「看图」的模型再发。',
@@ -3030,11 +3034,9 @@ class LocalChatPanelState extends State<LocalChatPanel>
   /// says why and, where there is one, offers the way out.
   Widget _attachKey() {
     final host = widget.host;
-    final blocked = _experienceDefault && !host.experiencePersona
-        ? _AttachBlock.trial
-        // Only where this platform keeps no workspace (desktop, web): there
-        // is nothing to turn on, so the notice carries no button.
-        : host.tools?.registry.workspace == null
+    // Only where this platform keeps no workspace (desktop, web): there
+    // is nothing to turn on, so the notice carries no button.
+    final blocked = host.tools?.registry.workspace == null
         ? _AttachBlock.noWorkspace
         // Text typed during a call goes to the call, which carries no files.
         : widget.onVoiceText != null
@@ -3069,7 +3071,6 @@ class LocalChatPanelState extends State<LocalChatPanel>
           curve: NovaMotion.standard,
           child: IconButton(
             key: ValueKey(switch (blocked) {
-              _AttachBlock.trial => 'attach-trial',
               _AttachBlock.noWorkspace => 'attach-no-workspace',
               _AttachBlock.inCall => 'attach-in-call',
               null => 'attach-menu',
@@ -3084,20 +3085,7 @@ class LocalChatPanelState extends State<LocalChatPanel>
   }
 
   void _explainAttach(_AttachBlock why) {
-    final choose = widget.onChooseModel ?? widget.onModelSettings;
     switch (why) {
-      case _AttachBlock.trial:
-        NovaFloatingNotice.show(
-          context,
-          title: t(
-            '体验模型暂时不能发图片和文件',
-            "The trial model can't send images or files",
-          ),
-          detail: t('换成你自己的模型就能发。', 'Use your own model to send them.'),
-          tone: NovaNoticeTone.info,
-          actionLabel: choose == null ? null : t('去换模型', 'Switch model'),
-          onAction: choose,
-        );
       case _AttachBlock.noWorkspace:
         NovaFloatingNotice.show(
           context,
@@ -5044,7 +5032,7 @@ class _DraftImage extends StatelessWidget {
 }
 
 /// Why the attach key cannot be used right now.
-enum _AttachBlock { trial, noWorkspace, inCall }
+enum _AttachBlock { noWorkspace, inCall }
 
 /// The glass composer growing with its text on the release spring. Off
 /// glass, and under Reduce Motion, it simply changes size, as on dev (no

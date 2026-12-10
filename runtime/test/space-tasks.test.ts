@@ -328,6 +328,7 @@ test('the desktop runs a delegated task as a Build: its reply is the result; app
   const host = new FakeBuildHost(), executor = new BuildTaskExecutor(host)
   const full = {...spec, created: new Date().toISOString()}
   assert.match(buildPrompt(full), /验收标准：\n- 测试通过[\s\S]*不要重新规划/u)
+  assert.match(buildPrompt(full), /直接交付用户要的成果本身[\s\S]*不写过程、核对步骤或执行日志/u)
   const asked: unknown[] = [], steps: string[] = []
   const done = executor.run({task: 't1', spec: full, signal: new AbortController().signal, progress: step => steps.push(step), approve: async (ask, critical) => { asked.push([ask, critical]); return true }})
   await tick()

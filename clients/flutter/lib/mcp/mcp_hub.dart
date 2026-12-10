@@ -124,6 +124,12 @@ final class McpHub extends ChangeNotifier implements ExternalToolSource {
   /// Whether the user saved their own key for [service].
   bool hasKey(KeyedService service) => _serviceKeys.contains(service);
 
+  /// The keyed services as connectors of the chat's skills, by id, and
+  /// whether each has a key.
+  Map<String, bool> get connectorStates => {
+    for (final service in KeyedService.values) service.id: hasKey(service),
+  };
+
   /// Saves the user's key for [service] after one successful read of its
   /// tools and one small call. Throws [McpFailure] when it is malformed or
   /// refused.
@@ -149,6 +155,12 @@ final class McpHub extends ChangeNotifier implements ExternalToolSource {
     if (_disposed) return;
     await storage.write(key: service.storageKey, value: trimmed);
     await _dropCache(service.id);
+    // Pinned before this returns, so the chat's next request already has
+    // the tools instead of waiting for the background refresh.
+    final source = _sources.where((s) => s.server.id == service.id).firstOrNull;
+    if (source == null || source.definitions.isNotEmpty) return;
+    await source.refresh();
+    if (!_disposed) notifyListeners();
   }
 
   Future<void> clearServiceKey(KeyedService service) async {

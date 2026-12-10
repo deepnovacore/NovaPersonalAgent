@@ -946,8 +946,26 @@ void main() {
 
     fake.callFails = false;
     fake.callText = '{"nick":"n"}';
+    fake.tools.add({
+      'name': 'manage.search_file',
+      'description': 'find files',
+      'inputSchema': {'type': 'object', 'properties': {}},
+    });
+    expect(hub.connectorStates, {'qqdocs': false, 'didi': false});
     await hub.setServiceKey(KeyedService.qqDocs, ' $token ');
-    expect((fake.requests.last.body['params'] as Map)['name'], 'get_user_info');
+    // Pinned before it returns: the next chat request has the tools.
+    expect(
+      hub.definitions.map((t) => t.name),
+      contains('mcp.qqdocs.manage.search_file'),
+    );
+    expect(hub.connectorStates['qqdocs'], isTrue);
+    expect(
+      (fake.requests
+              .lastWhere((r) => r.body['method'] == 'tools/call')
+              .body['params']
+          as Map)['name'],
+      'get_user_info',
+    );
     expect(probed.last.headers, {'Authorization': token});
     expect(hub.hasKey(KeyedService.qqDocs), isTrue);
     expect(hub.sources.map((s) => s.server.id), ['qqdocs']);

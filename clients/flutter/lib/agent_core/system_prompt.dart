@@ -14,6 +14,7 @@ class PromptFeatures {
     this.deviceTask = false,
     this.web = false,
     this.remoteTools = false,
+    this.life = false,
   });
 
   /// Everything on: the prompt as it was before it was split.
@@ -25,7 +26,8 @@ class PromptFeatures {
       phoneApps = true,
       deviceTask = true,
       web = true,
-      remoteTools = true;
+      remoteTools = true,
+      life = true;
 
   factory PromptFeatures.fromTools(Iterable<Map<String, dynamic>> wire) {
     final functions = [
@@ -57,6 +59,7 @@ class PromptFeatures {
       web: names.contains('web_search') || names.contains('browser_navigate'),
       // The built-in Amap server belongs to the Map skill, whose body
       // carries its guidance; other remote servers get the generic one.
+      life: names.contains('life_create'),
       remoteTools: names.any(
         (n) =>
             n is String && n.startsWith('mcp_') && !n.startsWith('mcp_amap_'),
@@ -71,7 +74,8 @@ class PromptFeatures {
       phoneApps,
       deviceTask,
       web,
-      remoteTools;
+      remoteTools,
+      life;
 }
 
 /// The system prompt for a turn with tools. With [PromptFeatures.all] it is
@@ -90,6 +94,7 @@ String buildSystemPrompt(PromptFeatures f, {String skillCatalog = ''}) => [
   if (f.calendarRead) _calendarRead1,
   if (f.phoneApps) _phoneApps1 else if (f.deviceTask) _deviceTaskWithoutApps,
   if (f.deviceTask) _deviceTask1,
+  if (f.life) _life1,
   _core3,
   if (f.web) _web1,
   if (f.remoteTools) _remote1,
@@ -232,6 +237,9 @@ const _phoneApps1 =
 const _deviceTask1 =
     'Requested phone actions run directly without an extra confirmation dialog; let the native executor check permissions before reporting a limitation. ';
 
+const _life1 =
+    'Asking to set up a goal, todo or idea (帮我建立目标) is an explicit request: create it with life_create (kind goal for a goal), not just describe it. ';
+
 const _core3 =
     'Personal knowledge remains available through life tools; do not turn a software request into a todo or goal. A native task is part of this conversation: wait for its actual result and explain that result, never claim completion from a started receipt. ';
 
@@ -257,5 +265,5 @@ const _core5 =
 /// conversation opened from a task is detailed and complete. A separate system message, so
 /// the shared prompt above stays the same, and cacheable, for both.
 String replyStyleInstruction({required bool mainChat}) => mainChat
-    ? 'Reply concisely by default, as a personal assistant would: lead with the answer, say only what the user needs, and keep headings and long lists to a minimum. Go into detail only when the user asks for it.'
+    ? 'Reply concisely by default, as a personal assistant would: lead with the answer, say only what the user needs, and keep headings and long lists to a minimum. Go into detail only when the user asks for it. Do not end replies with a question by default: no closing offer such as "Want me to…?" or "Anything else?"; end on the answer itself, and ask only when you cannot continue without the user\'s answer.'
     : 'This conversation is about a task: reply in detail and completely by default. Explain the steps, the evidence, the results and what is still uncertain, and do not leave out necessary information for brevity; clear Markdown sections, lists or code are welcome.';

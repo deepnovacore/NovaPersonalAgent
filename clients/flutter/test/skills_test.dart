@@ -215,6 +215,33 @@ void main() {
       expect(registry.skillAccessOf('music').ready, isTrue);
     });
 
+    test('a keyed service is one connector skill, listed connected or not', () {
+      final catalog = SkillCatalog();
+      final off = catalog.all(const [], connectors: const {'qqdocs', 'didi'});
+      expect(off.map((s) => s.id), containsAll(['mcp-qqdocs', 'mcp-didi']));
+      final on = catalog.all(
+        const ['mcp.qqdocs.manage.search_file', 'mcp.custom1.lookup'],
+        connectors: const {'qqdocs', 'didi'},
+      );
+      expect(on.where((s) => s.id == 'mcp-qqdocs'), hasLength(1));
+      expect(on.map((s) => s.id), contains('mcp-custom1'));
+      final qqdocs = on.firstWhere((s) => s.id == 'mcp-qqdocs');
+      expect(qqdocs.connector, 'qqdocs');
+      expect(skillAccess(qqdocs, const []).ready, isFalse);
+      expect(
+        skillAccess(qqdocs, const ['mcp.qqdocs.manage.search_file']).ready,
+        isTrue,
+      );
+      // The catalog keeps its order whether a connector is connected.
+      expect(
+        [for (final s in off) s.id],
+        [
+          for (final s in on)
+            if (s.id != 'mcp-custom1') s.id,
+        ],
+      );
+    });
+
     test('connectors follow the choice made after the registry is built', () {
       var maps = false;
       final registry = _connectorRegistry(() => {'maps': maps});
@@ -252,12 +279,14 @@ void main() {
       );
       await host.send(id, 'Find a cafe', approve: (_) async => true);
       expect(model.systems[0], contains('- map: '));
-      expect(model.systems[0], contains('(not connected)'));
-      // A connected skill carries no marker.
-      final music = model.systems[0]
-          .split('\n')
-          .firstWhere((l) => l.startsWith('- music: '));
-      expect(music, isNot(contains('(not connected)')));
+      // The catalog is the same connected or not; which skills are not
+      // connected goes on the newest user message, after the prefix.
+      expect(model.systems[0], isNot(contains('not connected')));
+      final note = model.requests[0].lastWhere((m) => m['role'] == 'user');
+      expect(
+        note['content'],
+        contains('connector is not connected right now: map.'),
+      );
       final read = _result(store, id, 'call-1');
       expect(read['status'], 'completed');
       expect(read['data']['reason'], 'needs_connection');
@@ -292,7 +321,10 @@ void main() {
       final turns = model.offered.length;
       await host.send(id, 'And again', approve: (_) async => true);
       expect(model.offered[turns], contains('music_play'));
-      expect(model.systems[turns], isNot(contains('(not connected)')));
+      expect(
+        model.requests[turns].lastWhere((m) => m['role'] == 'user')['content'],
+        isNot(contains('not connected')),
+      );
     });
 
     test('a receipt that needs a connection is not a loaded skill', () {
