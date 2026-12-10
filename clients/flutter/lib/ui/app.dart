@@ -839,7 +839,8 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     // Waits for the persona too: its preset decides the default portrait, so a
     // cold start never pushes Nova first.
     if (pets.loaded && !pets.busy && (_ownPersona?.loaded ?? true)) {
-      final file = pets.customFileExists ? pets.customPath : null;
+      // A video portrait reaches the native widget as its poster.
+      final file = pets.stillPath;
       unawaited(
         _homeWidgets.setAvatar(
           // Both parts: a broken custom file falls back to the preset, and a

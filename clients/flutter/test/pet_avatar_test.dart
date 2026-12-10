@@ -115,6 +115,7 @@ void main() {
       expect(jsonDecode(preferences.getString(petAvatarPreferenceKey)!), {
         'mode': 'custom',
         'path': path,
+        'kind': 'image',
       });
     },
   );
@@ -501,7 +502,10 @@ void main() {
       expect(store.customPath, isNotNull);
       expect(store.customPath, isNot(copy.path));
       final preferences = await SharedPreferences.getInstance();
-      expect(preferences.getString(petAvatarPreferenceKey), contains(store.customPath!));
+      expect(
+        preferences.getString(petAvatarPreferenceKey),
+        contains(store.customPath!),
+      );
       expect(store.loaded, isTrue);
     },
   );
