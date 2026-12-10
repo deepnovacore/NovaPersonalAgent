@@ -166,11 +166,11 @@ void main() {
       final cards = find.byType(TimelineCardFace);
       expect(cards, findsNWidgets(3));
       expect(find.text('来自事项'), findsNWidgets(3));
-      expect(find.text('已逾期 · 1月1日'), findsNWidgets(2));
-      expect(find.text('已逾期 · 1月2日'), findsOneWidget);
+      expect(find.text('已逾期 · 1月1日 周三'), findsNWidgets(2));
+      expect(find.text('已逾期 · 1月2日 周四'), findsOneWidget);
       expect(
-        tester.getTopLeft(find.text('已逾期 · 1月1日').last).dy,
-        lessThan(tester.getTopLeft(find.text('已逾期 · 1月2日')).dy),
+        tester.getTopLeft(find.text('已逾期 · 1月1日 周三').last).dy,
+        lessThan(tester.getTopLeft(find.text('已逾期 · 1月2日 周四')).dy),
       );
       expect(
         tester.getTopLeft(marker).dx,
@@ -350,7 +350,7 @@ void main() {
     // The page header and today's day heading.
     expect(find.text('Today'), findsNWidgets(2));
     expect(find.text('Oct 19 · Monday'), findsOneWidget);
-    expect(find.text('Past due · Jan 1'), findsOneWidget);
+    expect(find.text('Past due · Wed, Jan 1'), findsOneWidget);
     expect(find.text('2026年10月19日'), findsNothing);
     // The card carries the note summary, so the sheet makes it a second copy.
     expect(find.text('Recorded context'), findsOneWidget);

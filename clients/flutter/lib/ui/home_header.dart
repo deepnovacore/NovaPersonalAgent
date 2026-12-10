@@ -78,7 +78,8 @@ class NovaHomeHeader extends StatelessWidget implements PreferredSizeWidget {
   /// Top right, the page's own action (ignored while [onCall] shows).
   final Widget? trailing;
 
-  /// The read-aloud key, to the right of the call key; the main chat only.
+  /// The read-aloud key, to the right of the call key: the main chat (the
+  /// Tasks tab puts its task-mode key here).
   final Widget? speaker;
 
   /// A row under the pet, centred, e.g. the Tasks tab's sections.
@@ -360,8 +361,8 @@ class _WorksGlyph extends CustomPainter {
   bool shouldRepaint(_WorksGlyph old) => old.color != color;
 }
 
-/// The Goals tab's ideas: a small pill with a bulb and how many there are.
-/// It is not there at all while there are none.
+/// The Goals tab's ideas: a small pill with a bulb and how many there are,
+/// or 「想法」 while there are none.
 class IdeasPill extends StatelessWidget {
   const IdeasPill({
     super.key,
@@ -370,12 +371,15 @@ class IdeasPill extends StatelessWidget {
     this.language = 'zh',
   });
   final int count;
-  final VoidCallback onPressed;
+  final VoidCallback? onPressed;
   final String language;
 
   @override
   Widget build(BuildContext context) {
-    final label = language == 'zh' ? '$count 个想法' : '$count ideas';
+    final zh = language == 'zh';
+    final label = count == 0
+        ? (zh ? '想法' : 'Ideas')
+        : (zh ? '$count 个想法' : '$count ideas');
     return Semantics(
       button: true,
       label: label,
@@ -413,7 +417,7 @@ class IdeasPill extends StatelessWidget {
                           ),
                         ),
                         child: Text(
-                          '$count',
+                          count == 0 ? label : '$count',
                           key: ValueKey(count),
                           style: TextStyle(
                             color: Nova.amber,

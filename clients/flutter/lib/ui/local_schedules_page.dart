@@ -914,6 +914,7 @@ class _ScheduleFormState extends State<_ScheduleForm> {
         ),
         NovaSection(
           header: t('什么时候', 'When'),
+          infoLabel: t('说明', 'Explain'),
           footer: t(
             '在前台时到点就做；在后台由系统择机唤醒，晚了 2 小时以上记为错过。',
             'With the app open it runs on time; in the background the system wakes it when it can, and more than 2 hours late counts as missed.',
@@ -1008,10 +1009,7 @@ class _ScheduleFormState extends State<_ScheduleForm> {
             NovaSwitchRow(
               surface: Nova.sheetCell,
               title: t('工作区文件与命令', 'Workspace files and commands'),
-              subtitle: t(
-                '只看不改时仅能读文件；其余可改文件、装软件包、运行命令',
-                'Read only can just read files; otherwise it can change files, install packages and run commands',
-              ),
+              subtitle: t('读写文件、装软件包、运行命令', 'Files, packages and commands'),
               value: workspace,
               onChanged: (v) => setState(() => workspace = v),
             ),

@@ -1,6 +1,7 @@
 import 'package:flutter/cupertino.dart';
 
 import 'theme.dart';
+import 'date_words.dart';
 
 /// A todo's reminder time as people say it: `15:00` today, `明天 15:00`,
 /// else the date (`12月10日 15:00`, `Dec 10 15:00`).
@@ -17,13 +18,7 @@ String reminderLabel(DateTime time, String language, {DateTime? now}) {
   if (days == 0) return clock;
   if (days == 1) return '${zh ? '明天' : 'Tomorrow'} $clock';
   if (days == -1) return '${zh ? '昨天' : 'Yesterday'} $clock';
-  const months = [
-    'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', //
-    'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
-  ];
-  return zh
-      ? '${local.month}月${local.day}日 $clock'
-      : '${months[local.month - 1]} ${local.day} $clock';
+  return '${dayLabel(local, language)} $clock';
 }
 
 /// The default a new reminder starts from: 9:00 on [due] when the todo has

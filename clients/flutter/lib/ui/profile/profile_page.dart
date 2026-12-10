@@ -18,6 +18,7 @@ import 'profile_view.dart';
 import '../../photos/photo_index.dart' show PhotoCount;
 import '../../persona/user_name.dart' show aboutUserTitle;
 import '../motion.dart';
+import '../date_words.dart';
 
 /// 「关于你」: what Nova knows about the user, in one layout for both modes.
 ///
@@ -1124,14 +1125,7 @@ class _ProfilePageState extends State<ProfilePage> {
   String _photoDate(String day) {
     final date = DateTime.tryParse(day);
     if (date == null) return day;
-    const months = [
-      'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', //
-      'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
-    ];
-    return t(
-      '${date.month}月${date.day}日',
-      '${months[date.month - 1]} ${date.day}',
-    );
+    return t(dayLabel(date, 'zh'), dayLabel(date, 'en'));
   }
 
   Widget _heading(

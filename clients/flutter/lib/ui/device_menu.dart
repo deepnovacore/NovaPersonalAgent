@@ -3,6 +3,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../sync/device_targets.dart';
 import 'device_picker_sheet.dart' show deviceIcon, devicePresence;
+import 'components.dart' show InfoKey;
 import 'glass.dart';
 import 'motion.dart';
 import 'theme.dart';
@@ -53,7 +54,9 @@ DeviceMenuItem deviceMenuItem(SpaceDevice d, String language) => DeviceMenuItem(
 
 /// Opens the menu under the widget of [anchor]; the chosen value, or null
 /// when dismissed. [title] heads the rows and [footer] notes something
-/// under them, as in an iOS pull-down.
+/// under them, as in an iOS pull-down. With [infoLabel] the rows' details
+/// and the footer start hidden behind an ⓘ beside the title, labelled so
+/// (board ui-polish-1209).
 Future<String?> showDeviceMenu(
   BuildContext anchor, {
   required List<DeviceMenuItem> items,
@@ -62,6 +65,7 @@ Future<String?> showDeviceMenu(
   bool alignEnd = false,
   String? title,
   String? footer,
+  String? infoLabel,
   double width = 248,
 }) {
   final box = anchor.findRenderObject() as RenderBox?;
@@ -81,6 +85,7 @@ Future<String?> showDeviceMenu(
       alignEnd: alignEnd,
       title: title,
       footer: footer,
+      infoLabel: infoLabel,
       width: width,
       reduce: MediaQuery.disableAnimationsOf(anchor),
       barrierLabel: MaterialLocalizations.of(anchor).modalBarrierDismissLabel,
@@ -99,13 +104,14 @@ class _DeviceMenuRoute extends PopupRoute<String> {
     required this.barrierLabel,
     this.title,
     this.footer,
+    this.infoLabel,
     this.width = 248,
   });
   final Rect anchor;
   final List<DeviceMenuItem> items;
   final String current, keyPrefix;
   final bool alignEnd, reduce;
-  final String? title, footer;
+  final String? title, footer, infoLabel;
   final double width;
 
   @override
@@ -180,6 +186,7 @@ class _DeviceMenuRoute extends PopupRoute<String> {
                 maxHeight: maxHeight,
                 title: title,
                 footer: footer,
+                infoLabel: infoLabel,
               ),
             ),
           ),
@@ -189,7 +196,7 @@ class _DeviceMenuRoute extends PopupRoute<String> {
   }
 }
 
-class _DeviceMenuPanel extends StatelessWidget {
+class _DeviceMenuPanel extends StatefulWidget {
   const _DeviceMenuPanel({
     required this.items,
     required this.current,
@@ -197,14 +204,31 @@ class _DeviceMenuPanel extends StatelessWidget {
     required this.maxHeight,
     this.title,
     this.footer,
+    this.infoLabel,
   });
   final List<DeviceMenuItem> items;
   final String current, keyPrefix;
   final double maxHeight;
-  final String? title, footer;
+  final String? title, footer, infoLabel;
+
+  @override
+  State<_DeviceMenuPanel> createState() => _DeviceMenuPanelState();
+}
+
+class _DeviceMenuPanelState extends State<_DeviceMenuPanel> {
+  /// Whether the details show: always without an ⓘ, else once it is on.
+  late bool _explained = widget.infoLabel == null;
+
+  List<DeviceMenuItem> get items => widget.items;
+  String get current => widget.current;
+  String get keyPrefix => widget.keyPrefix;
+  double get maxHeight => widget.maxHeight;
+  String? get title => widget.title;
+  String? get footer => _explained ? widget.footer : null;
 
   @override
   Widget build(BuildContext context) {
+    final info = widget.infoLabel;
     return NovaGlass(
       radius: 18,
       fallback: BoxDecoration(
@@ -231,14 +255,33 @@ class _DeviceMenuPanel extends StatelessWidget {
               children: [
                 if (title case final title?)
                   Padding(
-                    padding: const EdgeInsets.fromLTRB(10, 6, 10, 4),
-                    child: Text(
-                      title,
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
-                        color: Nova.tertiary,
-                      ),
+                    padding: EdgeInsets.fromLTRB(
+                      10,
+                      info == null ? 6 : 0,
+                      info == null ? 10 : 0,
+                      info == null ? 4 : 0,
+                    ),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            title,
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                              color: Nova.tertiary,
+                            ),
+                          ),
+                        ),
+                        if (info != null)
+                          InfoKey(
+                            key: ValueKey('$keyPrefix.info'),
+                            on: _explained,
+                            label: info,
+                            onPressed: () =>
+                                setState(() => _explained = !_explained),
+                          ),
+                      ],
                     ),
                   ),
                 for (final item in items) ...[
@@ -339,7 +382,7 @@ class _DeviceMenuPanel extends StatelessWidget {
                         ],
                       ],
                     ),
-                    if (item.detail case final detail?)
+                    if (item.detail case final detail? when _explained)
                       Text(
                         detail,
                         maxLines: 2,

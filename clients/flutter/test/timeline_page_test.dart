@@ -196,7 +196,7 @@ void main() {
         ),
       );
       expect(find.text('My plans'), findsOneWidget);
-      expect(find.text('Past due · Oct 1'), findsOneWidget);
+      expect(find.text('Past due · Thu, Oct 1'), findsOneWidget);
       expect(find.text('Waiting'), findsOneWidget);
       expect(find.text('From your items'), findsNWidgets(2));
       expect(find.byTooltip('Work on this'), findsNWidgets(2));
@@ -356,7 +356,7 @@ void main() {
           ),
           findsNothing,
         );
-        expect(find.text('已逾期 · 10月10日'), findsOneWidget);
+        expect(find.text('已逾期 · 10月10日 周六'), findsOneWidget);
         expect(top('todo-card-late'), lessThan(top('todo-card-now')));
         expect(top('todo-card-now'), lessThan(top('todo-card-doneToday')));
         expect(top('todo-card-doneToday'), lessThan(top('todo-card-soon')));

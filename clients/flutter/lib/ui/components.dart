@@ -11,9 +11,10 @@ import 'strings.dart';
 import 'glass.dart';
 import 'theme.dart';
 import 'nova_notice.dart';
+import 'date_words.dart';
 
 /// iOS inset-grouped section in Nova colours.
-class NovaSection extends StatelessWidget {
+class NovaSection extends StatefulWidget {
   const NovaSection({
     super.key,
     required this.children,
@@ -24,8 +25,14 @@ class NovaSection extends StatelessWidget {
     this.surface,
     this.margin = const EdgeInsets.fromLTRB(16, 0, 16, 10),
     this.raised,
+    this.infoLabel,
   });
   final List<Widget> children;
+
+  /// With it, [footer] is an explanation that waits behind an ⓘ in the
+  /// header row, labelled so (board ui-polish-1209). Once opened it stays
+  /// open while the app runs.
+  final String? infoLabel;
 
   /// Lifts the rows off a non-white ground ([novaBackground]) as a
   /// [NovaLevel.resting] card, its header a step bolder. The list clips its
@@ -40,12 +47,49 @@ class NovaSection extends StatelessWidget {
   /// Row background, [Nova.cell] by default; use [Nova.sheetCell] when the
   /// section sits on [Nova.sheet].
   final Color? surface;
+
+  @override
+  State<NovaSection> createState() => _NovaSectionState();
+}
+
+class _NovaSectionState extends State<NovaSection> {
+  /// Explanations opened since launch, by their text.
+  static final _opened = <String>{};
+
+  List<Widget> get children => widget.children;
+  bool? get raisedSetting => widget.raised;
+  String? get header => widget.header;
+  Widget? get trailing => widget.trailing;
+  VoidCallback? get onHeaderTap => widget.onHeaderTap;
+  EdgeInsetsGeometry get margin => widget.margin;
+  Color? get surface => widget.surface;
+
+  bool get _explained =>
+      widget.infoLabel == null || _opened.contains(widget.footer);
+
+  String? get footer => _explained ? widget.footer : null;
+
+  void _toggle() => setState(() {
+    final text = widget.footer;
+    if (text == null) return;
+    if (!_opened.remove(text)) _opened.add(text);
+  });
+
   @override
   Widget build(BuildContext context) {
+    final info = widget.infoLabel != null && widget.footer != null
+        ? InfoKey(
+            key: const ValueKey('section.info'),
+            on: _explained,
+            label: widget.infoLabel!,
+            size: 15,
+            onPressed: _toggle,
+          )
+        : null;
     final ground = NovaGround.of(context) != null;
-    final raised = this.raised ?? ground;
+    final raised = raisedSetting ?? ground;
     final rows = surface ?? (ground ? Nova.sheetCell : Nova.cell);
-    final headerWidget = header == null
+    final headerWidget = header == null && info == null
         ? null
         : GestureDetector(
             behavior: HitTestBehavior.opaque,
@@ -54,7 +98,7 @@ class NovaSection extends StatelessWidget {
               children: [
                 Expanded(
                   child: Text(
-                    header!,
+                    header ?? '',
                     style: TextStyle(
                       color: Nova.secondary,
                       fontSize: 13,
@@ -63,6 +107,13 @@ class NovaSection extends StatelessWidget {
                   ),
                 ),
                 ?trailing,
+                // Tucked into the header's own height.
+                if (info != null)
+                  SizedBox(
+                    width: 36,
+                    height: 20,
+                    child: OverflowBox(maxHeight: 36, child: info),
+                  ),
               ],
             ),
           );
@@ -117,6 +168,56 @@ class NovaSection extends StatelessWidget {
       ),
     );
   }
+}
+
+/// An ⓘ that shows or hides the explanations next to it; tinted while
+/// they show. 36 pt to tap.
+class InfoKey extends StatelessWidget {
+  const InfoKey({
+    super.key,
+    required this.on,
+    required this.label,
+    required this.onPressed,
+    this.size = 16,
+  });
+  final bool on;
+  final String label;
+  final VoidCallback onPressed;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    button: true,
+    toggled: on,
+    label: label,
+    child: GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onPressed,
+      child: SizedBox.square(
+        dimension: 36,
+        child: Center(
+          child: AnimatedContainer(
+            duration: MediaQuery.disableAnimationsOf(context)
+                ? Duration.zero
+                : NovaMotion.quick,
+            width: size + 8,
+            height: size + 8,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: on ? Nova.accent.withValues(alpha: .12) : null,
+            ),
+            child: ExcludeSemantics(
+              child: Icon(
+                LucideIcons.info,
+                size: size,
+                color: on ? Nova.accent : Nova.tertiary,
+              ),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
 }
 
 class NovaTile extends StatelessWidget {
@@ -951,23 +1052,7 @@ String relativeTime(String? iso, String language, {DateTime? now}) {
   ).difference(DateUtils.dateOnly(time)).inDays;
   if (days == 1) return zh ? '昨天' : 'Yesterday';
   if (days < 7 && days > 1) return zh ? '$days 天前' : '${days}d ago';
-  final sameYear = time.year == current.year;
-  if (zh) return '${sameYear ? '' : '${time.year}年'}${time.month}月${time.day}日';
-  const months = [
-    'Jan',
-    'Feb',
-    'Mar',
-    'Apr',
-    'May',
-    'Jun',
-    'Jul',
-    'Aug',
-    'Sep',
-    'Oct',
-    'Nov',
-    'Dec',
-  ];
-  return '${months[time.month - 1]} ${time.day}${sameYear ? '' : ', ${time.year}'}';
+  return dayLabel(time, language, year: time.year != current.year);
 }
 
 /// Due date label and whether it is today or overdue.
@@ -983,13 +1068,13 @@ String relativeTime(String? iso, String language, {DateTime? now}) {
   final zh = language == 'zh';
   final text = diff < 0
       ? (zh
-            ? '已逾期 · ${day.month}月${day.day}日'
-            : 'Overdue · ${day.month}/${day.day}')
+            ? '已逾期 · ${dayLabel(day, language)}'
+            : 'Overdue · ${dayLabel(day, language)}')
       : diff == 0
       ? (zh ? '今天' : 'Today')
       : diff == 1
       ? (zh ? '明天' : 'Tomorrow')
-      : (zh ? '${day.month}月${day.day}日' : '${day.month}/${day.day}');
+      : dayLabel(day, language);
   return (text: text, urgent: diff <= 0);
 }
 

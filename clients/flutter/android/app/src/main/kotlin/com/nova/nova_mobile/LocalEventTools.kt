@@ -155,6 +155,24 @@ class LocalEventTools(context: Context) {
         return rows
     }
 
+    /**
+     * Public-holiday and solar-term calendars, left out of the timeline
+     * (skip_holidays): they say nothing about the user. Same pattern as iOS's
+     * LocalEventTools.holidayCalendar.
+     */
+    private fun holidayCalendars(): Set<Long> {
+        val ids = mutableSetOf<Long>()
+        val pattern = Regex("节假日|节气|假期|農曆|农历|holiday|solar term", RegexOption.IGNORE_CASE)
+        resolver.query(CalendarContract.Calendars.CONTENT_URI,
+            arrayOf(CalendarContract.Calendars._ID, CalendarContract.Calendars.CALENDAR_DISPLAY_NAME, CalendarContract.Calendars.OWNER_ACCOUNT),
+            null, null, null)?.use { c ->
+            while (c.moveToNext()) {
+                if (pattern.containsMatchIn(c.getString(1) ?: "") || pattern.containsMatchIn(c.getString(2) ?: "")) ids.add(c.getLong(0))
+            }
+        }
+        return ids
+    }
+
     private fun editableCalendars(): Set<Long> {
         val ids = mutableSetOf<Long>()
         val all = calendars()
@@ -240,8 +258,12 @@ class LocalEventTools(context: Context) {
                 CalendarContract.Instances.RDATE, CalendarContract.Instances.ORIGINAL_ID, CalendarContract.Instances.BEGIN, CalendarContract.Instances.END)
             val cursor = resolver.query(builder.build(), columns, "${CalendarContract.Instances.VISIBLE}=1", null, "${CalendarContract.Instances.BEGIN} ASC")
                 ?: throw LocalEventException("native_query_failed")
+            val skipped = if (input.optBoolean("skip_holidays", false)) holidayCalendars() else emptySet()
             cursor.use { c ->
-                while (c.moveToNext() && rows.length() < limit) rows.put(eventRow(c, editable, c.getLong(11), c.getLong(12)))
+                while (c.moveToNext() && rows.length() < limit) {
+                    if (c.getLong(5) in skipped) continue
+                    rows.put(eventRow(c, editable, c.getLong(11), c.getLong(12)))
+                }
             }
         } else {
             val now = System.currentTimeMillis()

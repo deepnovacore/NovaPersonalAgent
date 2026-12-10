@@ -402,4 +402,17 @@ void main() {
       expect(scroll.scrollDirection, Axis.horizontal);
     });
   });
+
+  test('reply rhythm: headings get room, blank lines 12, list items 6', () {
+    final rhythm = replyRhythm(
+      replyBlocks('开头\n## 小标题\n\n正文一\n正文二\n\n- 甲\n- 乙\n### 再一个'),
+    );
+    expect(
+      [for (final (b, _) in rhythm) b.heading],
+      [
+        false, true, false, false, false, false, true, //
+      ],
+    );
+    expect([for (final (_, gap) in rhythm) gap], [0, 14, 4, 4, 12, 6, 14]);
+  });
 }

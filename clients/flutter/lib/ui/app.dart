@@ -4770,12 +4770,12 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     speaker: _speakerKey(),
   );
 
-  /// Every other root tab: the pet held still, that page's action and the
-  /// read-aloud mute, since a reply can still be read while it shows.
+  /// Every other root tab: the pet held still and that page's action. The
+  /// read-aloud mute stays on the chat, where replies are read.
   PreferredSizeWidget _pageBar() {
-    final host = agentCore, speaker = _speakerKey();
+    final host = agentCore;
     return switch (_tab) {
-      HomeTab.me => _homeBar(settings: true, speaker: speaker),
+      HomeTab.me => _homeBar(settings: true),
       HomeTab.tasks when host != null => _homeBar(
         // Board task-permission-1209: the task-mode shield where the speaker
         // is on other tabs; this tab reads nothing aloud. Only in a Space,
@@ -4820,31 +4820,27 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         ),
       ),
       HomeTab.goals => _homeBar(
-        speaker: speaker,
+        // Always there, so ideas have a place to look even before the first.
         trailing: ListenableBuilder(
           listenable: lifeHost,
           builder: (context, _) {
             final store = lifeHost.store;
-            final count = store == null ? 0 : openIdeas(store).length;
-            return NovaSwitcher(
-              style: NovaSwitch.fade,
-              child: count == 0
-                  ? const SizedBox.shrink()
-                  : IdeasPill(
-                      key: const ValueKey('ideas'),
-                      count: count,
+            return IdeasPill(
+              key: const ValueKey('ideas'),
+              count: store == null ? 0 : openIdeas(store).length,
+              language: language,
+              onPressed: store == null
+                  ? null
+                  : () => showIdeasSheet(
+                      context,
+                      store: store,
                       language: language,
-                      onPressed: () => showIdeasSheet(
-                        context,
-                        store: store!,
-                        language: language,
-                      ),
                     ),
             );
           },
         ),
       ),
-      _ => _homeBar(speaker: speaker),
+      _ => _homeBar(),
     };
   }
 

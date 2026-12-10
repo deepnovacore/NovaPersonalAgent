@@ -9,6 +9,7 @@ import 'theme.dart';
 import 'timeline_briefs.dart';
 import 'timeline_palette.dart';
 import 'motion.dart';
+import 'date_words.dart';
 
 /// Optional summary surface for the Days header.
 ///
@@ -361,10 +362,7 @@ class TimelinePage extends StatelessWidget {
         row['status'] == 'waiting' ? t('等待中', 'Waiting') : t('待办', 'To-do'),
       );
     }
-    final date = t(
-      '${due.month}月${due.day}日',
-      '${_monthsEn[due.month - 1]} ${due.day}',
-    );
+    final date = t(dayLabel(due, 'zh'), dayLabel(due, 'en'));
     // Calendar days, not hours: a daylight-saving day is still one day.
     final away = timelineDaysBetween(now, due);
     if (away < 0) {

@@ -252,27 +252,26 @@ class _TabPainter extends CustomPainter {
           fill,
         );
       case HomeTab.me:
-        _shape(
-          canvas,
-          Path()..addOval(
-            Rect.fromCircle(center: const Offset(12, 7.8), radius: 3.9),
-          ),
-          color,
-          fill,
-        );
+        // A round head over an open arc of shoulders (board ui-polish-1209);
+        // selected, the arc fills down to its base.
         _shape(
           canvas,
           Path()
-            ..moveTo(4.4, 19)
-            ..cubicTo(4.8, 16, 8, 14.6, 12, 14.6)
-            ..cubicTo(16, 14.6, 19.2, 16, 19.6, 19)
-            ..quadraticBezierTo(19.7, 20.4, 18.2, 20.4)
-            ..lineTo(5.8, 20.4)
-            ..quadraticBezierTo(4.3, 20.4, 4.4, 19)
-            ..close(),
+            ..addOval(Rect.fromCircle(center: const Offset(12, 8), radius: 4)),
           color,
           fill,
         );
+        final shoulders = Path()
+          ..moveTo(4.5, 20.5)
+          ..cubicTo(5.1, 16.8, 8.2, 14.5, 12, 14.5)
+          ..cubicTo(15.8, 14.5, 18.9, 16.8, 19.5, 20.5);
+        if (fill > 0) {
+          canvas.drawPath(
+            Path.from(shoulders)..close(),
+            Paint()..color = color.withValues(alpha: color.a * fill),
+          );
+        }
+        canvas.drawPath(shoulders, _pen(color));
       case HomeTab.chat:
         // A speech bubble with Nova's star inside it. The layer keeps the
         // knockout below from cutting through whatever is under the bar.
