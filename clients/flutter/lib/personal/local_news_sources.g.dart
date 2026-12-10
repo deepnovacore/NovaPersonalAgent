@@ -82,4 +82,18 @@ const publicNewsSources = [
   NewsSource('rfi-zh', 'RFI 中文', 'https://www.rfi.fr/cn/rss', 'zh-CN'),
   NewsSource('ithome', 'IT之家', 'https://www.ithome.com/rss/', 'zh-CN'),
   NewsSource('sspai', '少数派', 'https://sspai.com/feed', 'zh-CN'),
+  NewsSource('hn-best', 'Hacker News · Best', 'https://hnrss.org/best', 'en'),
+  NewsSource('techmeme', 'Techmeme', 'https://www.techmeme.com/feed.xml', 'en'),
+  NewsSource(
+    'huggingface-blog',
+    'Hugging Face Blog',
+    'https://huggingface.co/blog/feed.xml',
+    'en',
+  ),
+  NewsSource(
+    'simonwillison',
+    'Simon Willison',
+    'https://simonwillison.net/atom/everything/',
+    'en',
+  ),
 ];

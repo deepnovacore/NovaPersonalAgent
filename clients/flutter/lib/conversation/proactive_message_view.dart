@@ -1,11 +1,14 @@
 import 'dart:math' as math;
 
+import 'package:flutter/cupertino.dart' show CupertinoButton;
+import 'package:flutter/material.dart' show Scaffold, SelectionArea;
 import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
-import '../ui/components.dart' show LinkAction;
+import '../ui/home_header.dart' show HeaderKey, NovaTopFade;
+import '../ui/motion.dart' show novaRoute;
 import '../ui/theme.dart';
 import 'proactive_envelope.dart';
 
@@ -97,28 +100,27 @@ class ProactiveWhy extends StatelessWidget {
 }
 
 /// A proactive message's text, cut at [proactiveFoldLines] lines with a
-/// fade, put in its [card], and 「查看更多」 under the card; open, 「收起」
-/// folds it again. The key sits outside the card, which hugs the text's
-/// longest line and may be narrower than the key.
+/// fade and put in its [card], with 「查看更多」 inside the card under the
+/// cut. The key opens the whole message full screen ([onOpen]); the card
+/// itself stays folded. [card] is told the key's label while it shows, so a
+/// card that hugs its text can make room for it.
 class ProactiveFold extends StatefulWidget {
   const ProactiveFold({
     super.key,
-    required this.open,
-    required this.onToggle,
+    required this.onOpen,
     required this.style,
     required this.language,
     required this.card,
     required this.child,
   });
-  final bool open;
-  final VoidCallback onToggle;
+  final VoidCallback onOpen;
 
   /// The style [child] is set in: its size and line height measure a line.
   final TextStyle style;
   final String language;
 
-  /// Frames the (cut) text.
-  final Widget Function(Widget text) card;
+  /// Frames the (cut) text; [more] is the key's label while it shows.
+  final Widget Function(Widget text, String? more) card;
   final Widget child;
 
   @override
@@ -137,48 +139,118 @@ class _ProactiveFoldState extends State<ProactiveFold> {
         MediaQuery.textScalerOf(context).scale(size) *
         (widget.style.height ?? 1) *
         proactiveFoldLines;
-    final folded = !widget.open && _tall;
     Widget text = _Clamp(
       limit: limit,
-      folded: !widget.open,
+      folded: true,
       onTall: (tall) {
         if (mounted && tall != _tall) setState(() => _tall = tall);
       },
       child: widget.child,
     );
-    if (folded) {
-      text = ShaderMask(
-        blendMode: BlendMode.dstIn,
-        shaderCallback: (rect) {
-          final from = rect.height <= _fade ? 0.0 : 1 - _fade / rect.height;
-          return LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: const [Color(0xFF000000), Color(0x00000000)],
-            stops: [from, 1],
-          ).createShader(rect);
-        },
-        child: text,
-      );
-    }
-    final card = widget.card(text);
-    if (!_tall) return card;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        card,
-        LinkAction(
-          widget.open
-              ? _t(widget.language, '收起', 'Show less')
-              : _t(widget.language, '查看更多', 'Show more'),
-          key: const ValueKey('message.proactive.fold'),
-          onPressed: widget.onToggle,
-        ),
-      ],
+    if (!_tall) return widget.card(text, null);
+    text = ShaderMask(
+      blendMode: BlendMode.dstIn,
+      shaderCallback: (rect) {
+        final from = rect.height <= _fade ? 0.0 : 1 - _fade / rect.height;
+        return LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: const [Color(0xFF000000), Color(0x00000000)],
+          stops: [from, 1],
+        ).createShader(rect);
+      },
+      child: text,
+    );
+    final more = _t(widget.language, '查看更多', 'Show more');
+    return widget.card(
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          text,
+          CupertinoButton(
+            key: const ValueKey('message.proactive.fold'),
+            padding: const EdgeInsets.only(top: 6, bottom: 2),
+            minimumSize: const Size(0, 32),
+            onPressed: widget.onOpen,
+            child: Text(
+              more,
+              maxLines: 1,
+              softWrap: false,
+              style: TextStyle(
+                fontSize: 15,
+                fontWeight: FontWeight.w500,
+                color: Nova.accent,
+              ),
+            ),
+          ),
+        ],
+      ),
+      more,
     );
   }
 }
+
+/// A long message on a page of its own: the whole text on the page's
+/// ground, scrolling under a glass × at the top right that closes it.
+class MessageReaderPage extends StatelessWidget {
+  const MessageReaderPage({
+    super.key,
+    required this.language,
+    required this.child,
+  });
+  final String language;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final top = MediaQuery.paddingOf(context).top;
+    return Scaffold(
+      key: const ValueKey('message.reader'),
+      backgroundColor: Nova.page,
+      body: Stack(
+        children: [
+          Positioned.fill(
+            child: NovaTopFade(
+              height: top + 8,
+              child: SingleChildScrollView(
+                padding: EdgeInsets.fromLTRB(
+                  22,
+                  top + 64,
+                  22,
+                  MediaQuery.paddingOf(context).bottom + 32,
+                ),
+                child: SelectionArea(child: child),
+              ),
+            ),
+          ),
+          Positioned(
+            top: top + 8,
+            right: 16,
+            child: HeaderKey(
+              key: const ValueKey('message.reader.close'),
+              icon: LucideIcons.x,
+              tooltip: _t(language, '关闭', 'Close'),
+              onPressed: () => Navigator.of(context).maybePop(),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Opens [child] full screen in a [MessageReaderPage], over the tab bar.
+Future<void> showMessageReader(
+  BuildContext context, {
+  required String language,
+  required Widget child,
+}) => Navigator.of(context, rootNavigator: true).push(
+  novaRoute(
+    (_) => MessageReaderPage(language: language, child: child),
+    fullscreenDialog: true,
+  ),
+);
 
 /// Lays its child out at full height and, while [folded], shows no more
 /// than [limit] of it. Tells [onTall] whether the child is taller.

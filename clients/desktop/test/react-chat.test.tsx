@@ -110,6 +110,17 @@ test('feed messages of one proactive group read as one turn; ungrouped feeds kee
   assert.equal(document.querySelectorAll('.message-feed .feed-card').length,6,'each message keeps its own card')
  }finally{await h.close()}
 })
+test('a time line sits above the first message, after a 10-minute gap and on a new day, in the configured timezone',async()=>{
+ const h=await mount();try{
+  h.c.snapshot.settings={timezone:'Asia/Shanghai'}
+  const row=(id:string,at:string,role='user')=>({id,conversation_id:'chat:main',role,text:id,generation_status:'completed',created_at:at})
+  h.c.snapshot.conversations.messages=[row('a','2025-03-04T08:00:00Z'),row('b','2025-03-04T08:05:00Z','assistant'),row('c','2025-03-04T08:20:00Z'),row('d','2025-03-04T16:01:00Z','assistant')]
+  await h.render()
+  const lines=[...document.querySelectorAll('.message-date')].map(node=>node.textContent)
+  // 16:01Z is already the next day in Shanghai.
+  assert.deepEqual(lines,['2025年3月4日 16:00','2025年3月4日 16:20','2025年3月5日 00:01'])
+ }finally{await h.close()}
+})
 test('Markdown renders nested structure while refusing executable links and remote images',async()=>{
  const h=await mount();try{const opened:string[]=[];await h.replace(<Markdown text={'## Title\n\n- [x] **Done**\n  - Nested\n\n| A | B |\n| :- | -: |\n| x | y |\n\n[Safe](https://example.com) [bad](javascript:alert) ![remote](https://image.test/a.png)\n\n```js\n<script>unsafe</script>\n```'} openLink={url=>opened.push(url)}/>);assert.equal(document.querySelector('h2')!.textContent,'Title');assert.equal(document.querySelectorAll('ul ul').length,1);assert.equal(document.querySelector('li')!.dataset.task,'done');assert.equal(document.querySelectorAll('table td').length,2);assert.equal(document.querySelector('img'),null);assert.equal(document.querySelector('script'),null);assert.equal(document.querySelectorAll('.md-link').length,1);await h.click(document.querySelector('.md-link'));assert.deepEqual(opened,['https://example.com/']);assert.ok(document.body.textContent!.includes('[bad](javascript:alert)'))}finally{await h.close()}
 })

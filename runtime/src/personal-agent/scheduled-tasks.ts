@@ -123,6 +123,25 @@ export class ScheduleService{
    return structuredClone(item)
   })
  }
+ /**
+  * The device timezone changed: rules that were written in the old one keep their wall-clock time in the new one
+  * ("every day 07:30" stays 07:30 where the user lives). Rules in any other timezone were chosen on purpose and stay.
+  * A one-off whose new time has already passed keeps its old timezone rather than vanishing. Returns how many moved.
+  */
+ retimezone(from:string,to:string):Promise<number>{
+  if(from===to)return Promise.resolve(0)
+  return this.#mutate(next=>{
+   let moved=0
+   for(const item of next.items){
+    if(item.archived||item.rule.timezone!==from)continue
+    const rule={...item.rule,timezone:to},cursor=new Date(Math.max(this.now().getTime(),Date.parse(item.cursor)))
+    const next_slot=item.enabled?nextOccurrence(rule,cursor):null
+    if(item.enabled&&!next_slot)continue
+    Object.assign(item,{rule,next_slot,cursor:cursor.toISOString()});item.revision++;moved++
+   }
+   return moved
+  })
+ }
  /** A definition removed from the Space: kept as deleted here too. */
  archiveShared(scheduleId:string):Promise<void>{
   return this.#mutate(next=>{const item=next.items.find(item=>item.id===id.parse(scheduleId));if(!item||item.archived)return;item.archived=true;item.enabled=false;item.next_slot=null;item.revision++})

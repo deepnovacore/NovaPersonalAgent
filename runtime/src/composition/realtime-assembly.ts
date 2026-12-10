@@ -1,3 +1,4 @@
+import {effectiveTimezone} from '../personal-agent/daily-brief.js'
 import {OwnerGateCache} from '../personal-agent/owner-gate.js'
 import {readTaskMode, SpaceLogs, thisDesktop} from '../personal-agent/space-logs.js'
 import {distinctNames} from '../personal-agent/device-mention.js'
@@ -1316,7 +1317,7 @@ export function buildRealtimeAssembly(options: RealtimeAssemblyOptions): Realtim
       const recovery = provider.responseAdaptationMode === 'session_setup' ? undefined : sessionHolder.current?.deliveryRecoveryContext()
       const identity = readIdentity()
       const context = {
-        content: withIdentityContext(identity, [preferences?.content, recovery?.content,conversationContext,options.scheduleHost?canonicalJson({schedule_calendar:{timezone:options.sharedPersonal?.host.snapshot().settings.timezone??'UTC',now:new Date(wallClockNow()*1000).toISOString()}}):null].filter(Boolean).join('\n')) || null,
+        content: withIdentityContext(identity, [preferences?.content, recovery?.content,conversationContext,options.scheduleHost?canonicalJson({schedule_calendar:{timezone:effectiveTimezone(options.sharedPersonal?.host.snapshot().settings??{}),now:new Date(wallClockNow()*1000).toISOString()}}):null].filter(Boolean).join('\n')) || null,
         ...(identity === null ? {} : {identity}),
         ...(recovery?.content ? {delivery_version: recovery.version} : {}),
         ...(sources.length === 0 ? {} : {user_sources: sources}),
