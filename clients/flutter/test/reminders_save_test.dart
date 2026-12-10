@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nova_mobile/agent/local_agent.dart';
+import 'package:nova_mobile/agent_core/native_item_titles.dart';
 import 'package:nova_mobile/agent_core/tool_registry.dart';
 import 'package:nova_mobile/ui/connector_approval.dart';
 import 'package:nova_mobile/ui/native_abilities.dart';
@@ -33,7 +34,10 @@ ToolRegistry _registry(_Agent agent) => ToolRegistry(
 );
 
 void main() {
-  tearDown(() => debugDefaultTargetPlatformOverride = null);
+  tearDown(() {
+    debugDefaultTargetPlatformOverride = null;
+    NativeItemTitles.clear();
+  });
 
   test('only the iPhone has it, and it always asks first', () {
     debugDefaultTargetPlatformOverride = TargetPlatform.android;
@@ -117,5 +121,89 @@ void main() {
     expect(done.title, '修改提醒事项里的这一项？');
     expect(done.preview, contains('提醒编号：r1'));
     expect(done.preview, contains('标记为已完成'));
+  });
+
+  test('an update card names the item the phone last listed', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    final registry = ToolRegistry(
+      snapshot: () => {},
+      mutate: (_, {required operationId}) async => {},
+      hasConflict: () => false,
+      fetch: (_) async => {},
+      automaticExecution: true,
+      queryNative: (input) async => input['scope'] == 'reminders'
+          ? {
+              'items': [
+                {
+                  'id': 'r1',
+                  'title': 'Buy milk',
+                  'calendar_id': 'L1',
+                  'version': 'v1',
+                },
+              ],
+              'calendars': [
+                {'id': 'L1', 'title': 'Groceries'},
+              ],
+            }
+          : {
+              'items': [
+                {
+                  'id': 'e1',
+                  'title': 'Dentist',
+                  'calendar_id': 'C1',
+                  'version': 'v1',
+                },
+              ],
+              'calendars': [
+                {'id': 'C1', 'title': 'Home'},
+              ],
+            },
+      writeNative: (input) async => {},
+    );
+    for (final name in ['reminders_list', 'calendar_list']) {
+      await registry.execute(registry.resolve(name, {}), {}, 'op-$name');
+    }
+    ConnectorApproval card(
+      String tool,
+      String id,
+      String language, {
+      String version = 'v1',
+    }) => connectorApproval(
+      tool,
+      {
+        'op': 'update',
+        'id': id,
+        'expected_version': version,
+        'title': 'Model says this',
+      },
+      language,
+      nativeItem: NativeItemTitles.lookup(
+        tool == 'reminders.save' ? 'reminders' : 'calendar',
+        id,
+        version,
+      ),
+    )!;
+    final reminder = card('reminders.save', 'r1', 'zh');
+    expect(reminder.preview, contains('提醒：「Buy milk」（列表：Groceries，编号：r1）'));
+    expect(reminder.preview, isNot(contains('提醒编号')));
+    // The new title the model asked for is the change, not the target.
+    expect(reminder.preview, contains('标题改为：Model says this'));
+    expect(
+      card('reminders.save', 'r1', 'en').preview,
+      contains('Reminder: “Buy milk” (list: Groceries, ID: r1)'),
+    );
+    expect(
+      card('calendar.save', 'e1', 'zh').preview,
+      contains('日程：「Dentist」（日历：Home，编号：e1）'),
+    );
+    // Not listed in this run: the id, as before.
+    expect(card('reminders.save', 'r9', 'zh').preview, contains('提醒编号：r9'));
+    // Changed since the list (a later version): the id, not the old title.
+    expect(
+      card('reminders.save', 'r1', 'zh', version: 'v2').preview,
+      contains('提醒编号：r1'),
+    );
+    // Ids are kept per app: a reminder id does not name an event.
+    expect(card('calendar.save', 'r1', 'zh').preview, contains('日程编号：r1'));
   });
 }

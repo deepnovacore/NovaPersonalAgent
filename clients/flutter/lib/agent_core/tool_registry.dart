@@ -19,6 +19,7 @@ import 'apple_tools.dart';
 import 'skills.dart';
 import 'schedule_tools.dart'
     show scheduleToolDefinitions, scheduleToolDescriptions;
+import 'native_item_titles.dart';
 import 'tool_owner.dart';
 import 'web_fetch.dart' show WebFetchRedirectRefused;
 import 'web_search.dart';
@@ -1409,11 +1410,13 @@ class ToolRegistry {
       // Only these explicit asks may show the first-use dialog; set after the
       // model's arguments so they cannot change it.
       case 'calendar.list':
-        return queryNative!({
+        final events = await queryNative!({
           ...args,
           'scope': 'calendar',
           'request_permission': true,
         });
+        NativeItemTitles.record('calendar', events);
+        return events;
       case 'calendar.save':
         return writeNative!({
           'scope': 'calendar',
@@ -1425,11 +1428,13 @@ class ToolRegistry {
           'action': {'tool': 'reminders', 'input': args},
         });
       case 'reminders.list':
-        return queryNative!({
+        final reminders = await queryNative!({
           ...args,
           'scope': 'reminders',
           'request_permission': true,
         });
+        NativeItemTitles.record('reminders', reminders);
+        return reminders;
       case 'shell.jobs':
         final jobs = shell!.jobs;
         if (args['action'] == 'stop') {
