@@ -325,9 +325,59 @@ class SkillStore extends ChangeNotifier {
     final hidden = <String>[];
     if (await root.exists()) {
       var invalid = 0;
-      for (final folder in await root.list().toList()) {
+      final entries = await root.list().toList();
+      String nameOf(FileSystemEntity e) =>
+          e.uri.pathSegments.where((s) => s.isNotEmpty).last;
+      // An id the state still names is not free either: a skill that takes
+      // it would inherit that place and switch.
+      final taken = {for (final e in entries) nameOf(e), ...order, ...disabled};
+      for (var folder in entries) {
         if (folder is! Directory) continue;
-        final id = folder.uri.pathSegments.where((s) => s.isNotEmpty).last;
+        var id = nameOf(folder);
+        // A custom skill saved before a built-in took its id moves to a free
+        // one, keeping its place and switch. Only a skill the order knows
+        // takes the switch with it: the order never names a built-in, so a
+        // switched-off built-in stays off.
+        if (_idsTakenByBuiltIns.contains(id)) {
+          final moved = await _freeIdOffBuiltIn(folder, id, taken);
+          if (moved == null) {
+            invalid++;
+            continue;
+          }
+          final at = order.indexOf(id);
+          final newOrder = [...order];
+          final newDisabled = {...disabled};
+          if (at >= 0) {
+            newOrder[at] = moved;
+            if (newDisabled.remove(id)) newDisabled.add(moved);
+          }
+          // The state first, then the folder: an interruption between them
+          // leaves the old folder, which the next load moves to a fresh id
+          // as an unknown skill, switched off, never handing the built-in
+          // the custom skill's switch.
+          try {
+            if (at >= 0) {
+              await _atomicWrite(stateFile, _stateJson(newDisabled, newOrder));
+            }
+            try {
+              await folder.rename('${root.path}/$moved');
+            } catch (_) {
+              if (at >= 0) {
+                await _atomicWrite(stateFile, _stateJson(disabled, order));
+              }
+              rethrow;
+            }
+          } catch (_) {
+            invalid++;
+            continue;
+          }
+          debugPrint('[NovaSkills] moved a custom skill off a built-in id');
+          taken.add(moved);
+          order = newOrder;
+          disabled = newDisabled;
+          folder = Directory('${root.path}/$moved');
+          id = moved;
+        }
         if (id.startsWith('.deleted-')) {
           // A deletion whose undo window passed with the app.
           try {
@@ -389,6 +439,47 @@ class SkillStore extends ChangeNotifier {
     _quarantined = quarantined;
     _loaded = true;
     notifyListeners();
+  }
+
+  /// Built-in ids that custom skills could be saved under before: photos,
+  /// device and phone became built-in skills later. Others were always
+  /// reserved, so a folder under one was copied in by hand and is skipped.
+  static const _idsTakenByBuiltIns = {'photos', 'device', 'phone'};
+
+  static String _stateJson(Set<String> disabled, List<String> order) =>
+      jsonEncode({'disabled': disabled.toList()..sort(), 'order': order});
+
+  /// The first free `<id>-custom`, `<id>-custom-2`, … for [folder], whose
+  /// id [id] is now a built-in's, when it holds a skill that would be valid
+  /// there; null when it does not.
+  static Future<String?> _freeIdOffBuiltIn(
+    Directory folder,
+    String id,
+    Set<String> taken,
+  ) async {
+    try {
+      final parsed = parseSkillMarkdown(
+        await File('${folder.path}/SKILL.md').readAsString(),
+      );
+      if (parsed == null || parsed.body.isEmpty) return null;
+      final name = (parsed.meta['name'] ?? '').trim();
+      // Only the id changes between candidates, and none of them is empty
+      // or reserved, so one check decides for all.
+      final first = '$id-custom';
+      if (_problemWith(first, name.isEmpty ? first : name, parsed.body) !=
+          null) {
+        return null;
+      }
+      bool free(String c) =>
+          !taken.contains(c) && !taken.contains('.deleted-$c');
+      var candidate = first;
+      for (var n = 2; !free(candidate); n++) {
+        candidate = '$id-custom-$n';
+      }
+      return candidate;
+    } catch (_) {
+      return null;
+    }
   }
 
   static Skill _skill(String id, Map<String, String> meta, String body) {

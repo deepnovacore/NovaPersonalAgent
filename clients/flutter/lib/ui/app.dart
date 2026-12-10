@@ -1558,7 +1558,9 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                             input,
                           )
                         : null,
-                    runChatTask: iosTasks?.run,
+                    // No native chat task here: the iPhone writes Calendar
+                    // and Reminders through calendar_save / reminders_save,
+                    // and Nova items through the life tools.
                     cancelChatTask: nativeTasks.cancel,
                     deviceReadiness: _phoneReadiness,
                     listDeviceApps: listDeviceApps,
@@ -4634,7 +4636,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       final s = await channel.status().timeout(const Duration(seconds: 2));
       return 'Live phone task readiness, checked just now: accessibility ${s.accessibility ? 'on' : 'off'}; virtual screen ${s.helperRunning && s.tier == PhoneTier.virtual ? 'available' : 'unavailable (main screen only)'}. '
           'This supersedes earlier claims about current accessibility or screen availability, not prior action outcomes or user authorization. '
-          '${s.accessibility ? 'For a new explicit request to operate a phone app, call device_run_task rather than refusing or asking them to re-enable settings because earlier attempts failed. Its result explains any new problem. Do not retry a denied or unknown action based on readiness alone.' : 'If the user asks to operate a phone app, tell them to turn on NearSide in system accessibility settings.'}';
+          '${s.accessibility ? 'For a new explicit request to operate a phone app, call device_run_task (if it is not offered, call skill_read with name device first) rather than refusing or asking them to re-enable settings because earlier attempts failed. Its result explains any new problem. Do not retry a denied or unknown action based on readiness alone.' : 'If the user asks to operate a phone app, tell them to turn on NearSide in system accessibility settings.'}';
     } catch (_) {
       return null;
     }

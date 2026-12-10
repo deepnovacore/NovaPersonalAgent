@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nova_mobile/agent_core/agent_core_host.dart';
 import 'package:nova_mobile/agent_core/agent_workspace.dart';
@@ -525,6 +526,81 @@ void main() {
     expect(model.offered[2], isNot(contains('web_search')));
   });
 
+  group('skills that hold back former everyday tools', () {
+    tearDown(() => debugDefaultTargetPlatformOverride = null);
+
+    ToolRegistry android(SkillCatalog skills) => ToolRegistry(
+      snapshot: () => {},
+      mutate: (_, {required operationId}) async => {},
+      hasConflict: () => false,
+      fetch: (_) async => {},
+      automaticExecution: true,
+      readProfile: (_, _) async => {'entries': <dynamic>[]},
+      requestDeviceTask: (_, _) async => {'status': 'completed'},
+      listDeviceApps: () async => {'apps': <dynamic>[]},
+      placeCall: (_) async => {'status': 'completed'},
+      findNumber: (_, _) async => {'candidates': <dynamic>[]},
+      setUserName: (name) async => {'status': 'completed', 'name': name},
+      skills: skills,
+    );
+
+    test('a phone task loads Device and runs in the same turn', () async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      final model = _Model([
+        ('skill_read', {'name': 'device'}),
+        (
+          'device_run_task',
+          {'goal': 'Open 小红书', 'app_name': '小红书', 'acceptance': 'Feed shows'},
+        ),
+      ]);
+      final (host, store, id) = await _host(model, android(SkillCatalog()));
+      await host.send(id, '打开小红书', approve: (_) async => true);
+      expect(host.error, isNull);
+      expect(model.offered[0], isNot(contains('device_run_task')));
+      expect(model.offered[0], isNot(contains('phone_call')));
+      expect(model.offered[0], contains('profile_set_user_name'));
+      expect(model.systems[0], contains('- device: '));
+      expect(model.systems[0], contains('- phone: '));
+      expect(model.offered[1], contains('device_run_task'));
+      expect(
+        _result(store, id, 'call-1')['data']['instructions'],
+        contains('installed Android app'),
+      );
+      expect(_result(store, id, 'call-2')['status'], isNot('failed'));
+    });
+
+    test('a personal read keeps the number lookup fenced', () async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      final model = _Model([
+        ('profile_read', {'section': 'profile'}),
+        ('skill_read', {'name': 'phone'}),
+      ]);
+      final (host, _, id) = await _host(model, android(SkillCatalog()));
+      await host.send(id, 'Call my dentist', approve: (_) async => true);
+      expect(model.offered[2], contains('phone_call'));
+      expect(model.offered[2], isNot(contains('phone_find_number')));
+    });
+
+    test('they have no switch and need no skill state', () {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      // A switch left by a custom skill of the same id turns nothing off.
+      final left = android(SkillCatalog(disabled: () => {'device', 'phone'}));
+      expect([
+        for (final s in left.availableSkills) s.id,
+      ], containsAll(['device', 'phone']));
+      expect(left.switchedOffSkills, isEmpty);
+      // Before the store has read its disk they stay loadable.
+      final early = android(SkillCatalog(isReady: () => false));
+      expect(
+        [for (final s in early.availableSkills) s.id],
+        ['device', 'phone'],
+      );
+      expect([
+        for (final t in early.definitions) t.wireName,
+      ], containsAll(['device_run_task', 'phone_call', 'skill_read']));
+    });
+  });
+
   test('calling a tool before loading its skill names the skill', () async {
     final model = _Model([
       ('browser_navigate', {'url': 'https://example.com'}),
@@ -979,6 +1055,136 @@ void main() {
       await again.load();
       expect(again.custom.map((s) => s.id), ['a']);
       expect(again.isEnabled('a'), isFalse);
+    });
+
+    test(
+      'a custom skill on an id a built-in now takes moves aside, keeping its place and switch',
+      () async {
+        // Saved before `phone` was built in: the old SKILL.md layout, with
+        // the skill switched off and second in the order.
+        writeSkill('alpha', 'Alpha', 'first');
+        writeSkill('phone', 'phone', 'call my mum on sundays');
+        writeSkill('omega', 'Omega', 'last');
+        File('${dir.path}/state.json').writeAsStringSync(
+          jsonEncode({
+            'disabled': ['phone'],
+            'order': ['alpha', 'phone', 'omega'],
+          }),
+        );
+        final store = fresh();
+        await store.load();
+        expect(store.custom.map((s) => s.id), [
+          'alpha',
+          'phone-custom',
+          'omega',
+        ]);
+        expect(store.custom[1].body, 'call my mum on sundays');
+        expect(store.isEnabled('phone-custom'), isFalse);
+        // The old switch no longer turns the built-in off.
+        expect(store.isEnabled('phone'), isTrue);
+        expect(Directory('${dir.path}/phone').existsSync(), isFalse);
+        final state = jsonDecode(
+          File('${dir.path}/state.json').readAsStringSync(),
+        );
+        expect(state['order'], ['alpha', 'phone-custom', 'omega']);
+        expect(state['disabled'], ['phone-custom']);
+        // Editable under its new id, and it stays put on the next load.
+        await store.save(
+          name: 'phone',
+          description: '',
+          body: 'call my mum on saturdays',
+          replacing: 'phone-custom',
+        );
+        final again = fresh();
+        await again.load();
+        expect(again.custom.map((s) => s.id), [
+          'alpha',
+          'phone-custom',
+          'omega',
+        ]);
+        expect(again.custom[1].body, 'call my mum on saturdays');
+        expect(again.isEnabled('phone-custom'), isFalse);
+      },
+    );
+
+    test(
+      'a state that cannot be written leaves the old skill as it was',
+      () async {
+        writeSkill('phone', 'phone', 'call my mum');
+        final state = jsonEncode({
+          'disabled': ['phone'],
+          'order': ['phone'],
+        });
+        File('${dir.path}/state.json').writeAsStringSync(state);
+        // The temp file cannot be created, so the state write fails.
+        Directory('${dir.path}/state.json.tmp').createSync();
+        var store = fresh();
+        await store.load();
+        expect(store.custom, isEmpty);
+        expect(Directory('${dir.path}/phone').existsSync(), isTrue);
+        expect(File('${dir.path}/state.json').readAsStringSync(), state);
+        Directory('${dir.path}/state.json.tmp').deleteSync();
+        store = fresh();
+        await store.load();
+        expect(store.custom.map((s) => s.id), ['phone-custom']);
+        expect(store.isEnabled('phone-custom'), isFalse);
+        expect(store.isEnabled('phone'), isTrue);
+      },
+    );
+
+    test(
+      'an interruption after the state write never hands the switch to the built-in',
+      () async {
+        // The state already names phone-custom; the folder was not renamed.
+        writeSkill('phone', 'phone', 'call my mum');
+        File('${dir.path}/state.json').writeAsStringSync(
+          jsonEncode({
+            'disabled': ['phone-custom'],
+            'order': ['phone-custom'],
+          }),
+        );
+        final store = fresh();
+        await store.load();
+        // phone-custom is still named by the state, so it is not reused.
+        expect(store.custom.map((s) => s.id), ['phone-custom-2']);
+        expect(store.isEnabled('phone-custom-2'), isFalse);
+        expect(store.isEnabled('phone'), isTrue);
+      },
+    );
+
+    test('an id only the state still names is not reused', () async {
+      // phone-custom was removed by hand but is still on and in the order.
+      writeSkill('phone', 'phone', 'copied in');
+      File('${dir.path}/state.json').writeAsStringSync(
+        jsonEncode({
+          'disabled': <String>[],
+          'order': ['phone-custom'],
+        }),
+      );
+      final store = fresh();
+      await store.load();
+      expect(store.custom.map((s) => s.id), ['phone-custom-2']);
+      expect(store.isEnabled('phone-custom-2'), isFalse);
+    });
+
+    test('a taken <id>-custom moves it on to the next free number', () async {
+      writeSkill('photos', 'photos', 'only screenshots');
+      // Unreadable, but its folder name is still taken.
+      Directory('${dir.path}/photos-custom').createSync();
+      File('${dir.path}/state.json').writeAsStringSync(
+        jsonEncode({
+          'disabled': ['photos'],
+          'order': <String>[],
+        }),
+      );
+      final store = fresh();
+      await store.load();
+      expect(store.custom.map((s) => s.id), ['photos-custom-2']);
+      // Not in the order, so the switched-off `photos` is the built-in's:
+      // it stays off, and the unknown skill starts off as any would.
+      expect(store.isEnabled('photos-custom-2'), isFalse);
+      expect(store.isEnabled('photos'), isFalse);
+      expect(Directory('${dir.path}/photos-custom').existsSync(), isTrue);
     });
 
     test('a name in the order without a folder is dropped', () async {

@@ -20,6 +20,7 @@ import '../agent_core/image_attachments.dart';
 import 'package:image_picker/image_picker.dart';
 import '../agent_core/model_client.dart' show ModelConfiguration;
 import '../agent_core/vision_support.dart';
+import '../agent_core/native_item_titles.dart';
 import 'message_images.dart';
 import '../agent_core/skills.dart' show skillNeedsConnection;
 import '../ui/components.dart';
@@ -1263,6 +1264,22 @@ class LocalChatPanelState extends State<LocalChatPanel>
       args,
       widget.language,
       pageTitle: pageTitle,
+      // An update names its target the way the phone last listed it.
+      nativeItem: args['op'] == 'update' && args['id'] is String
+          ? switch (offer.tool) {
+              'calendar.save' => NativeItemTitles.lookup(
+                'calendar',
+                args['id'] as String,
+                args['expected_version'],
+              ),
+              'reminders.save' => NativeItemTitles.lookup(
+                'reminders',
+                args['id'] as String,
+                args['expected_version'],
+              ),
+              _ => null,
+            }
+          : null,
       priorUnknown: offer.priorUnknown,
       schedule: args['id'] is String && offer.tool.startsWith('schedule.')
           ? widget.scheduleRule?.call(args['id'] as String)

@@ -168,10 +168,16 @@ import CryptoKit
     }
     return nil
   }
-  // The calendar_save tool, after the user confirmed it in chat. Never
-  // prompts: Calendar must already be allowed. Add-only (iOS 17 write-only)
-  // access is enough to create; changing an event needs full access.
+  // The calendar_save and reminders_save tools, after the user confirmed
+  // them in chat. Never prompts: the host asks for Reminders first, and
+  // Calendar must already be allowed. Add-only (iOS 17 write-only) access is
+  // enough to create an event; changing one needs full access. Reminders has
+  // no add-only grant.
   func save(_ action: [String: Any], scope: String) throws -> [String: Any] {
+    if scope == "reminders" {
+      guard EKEventStore.authorizationStatus(for: .reminder) == .fullAccess else { throw LocalAgentError("permission_required_in_settings") }
+      return try execute(action, scope: scope)
+    }
     guard scope == "calendar" else { throw LocalAgentError("invalid_native_scope") }
     let status = EKEventStore.authorizationStatus(for: .event)
     guard status == .fullAccess || status == .writeOnly else { throw LocalAgentError("calendar_permission_required") }

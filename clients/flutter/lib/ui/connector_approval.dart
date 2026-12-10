@@ -32,6 +32,7 @@ ConnectorApproval? connectorApproval(
   Map<String, dynamic> args,
   String language, {
   String? pageTitle,
+  ({String title, String? list})? nativeItem,
   bool priorUnknown = false,
   Map<String, dynamic>? schedule,
 }) {
@@ -49,6 +50,22 @@ ConnectorApproval? connectorApproval(
           '「$pageTitle」(${notionPageId(raw) ?? raw})',
           '“$pageTitle” (${notionPageId(raw) ?? raw})',
         );
+
+  // The Calendar event or Reminders item an update changes, by the title
+  // and calendar or list the phone last listed it under, with its id; the
+  // id alone when it was not listed at the version the update expects.
+  String target(String zhKind, String enKind, String zhList, String enList) {
+    final item = nativeItem;
+    if (item == null || item.title.trim().isEmpty) {
+      return t('$zhKind编号：${s('id')}', '$enKind ID: ${s('id')}');
+    }
+    // The id too: two items in one list can share a title.
+    final list = item.list?.trim() ?? '';
+    return t(
+      '$zhKind：「${item.title.trim()}」（${list.isEmpty ? '' : '$zhList：$list，'}编号：${s('id')}）',
+      '$enKind: “${item.title.trim()}” (${list.isEmpty ? '' : '$enList: $list, '}ID: ${s('id')})',
+    );
+  }
 
   // [lead] lines, then the long text last; the card shows the first
   // [connectorPreviewLimit] characters of it and offers the rest.
@@ -131,7 +148,7 @@ ConnectorApproval? connectorApproval(
       [
         // An update names its target and shows each field it changes,
         // including the ones it clears.
-        if (s('op') == 'update') t('日程编号：${s('id')}', 'Event ID: ${s('id')}'),
+        if (s('op') == 'update') target('日程', 'Event', '日历', 'calendar'),
         if (s('op') == 'update' && args.containsKey('title'))
           t('标题改为：${s('title')}', 'New title: ${s('title')}'),
         if (s('calendar_id').isNotEmpty)
@@ -167,6 +184,30 @@ ConnectorApproval? connectorApproval(
       s('note'),
       s('op') == 'update' ? t('修改', 'Change') : t('添加', 'Add'),
       t('日历', 'Calendar'),
+    ),
+    'reminders.save' => card(
+      s('op') == 'update'
+          ? t('修改提醒事项里的这一项？', 'Change this reminder?')
+          : t('添加到提醒事项：「${s('title')}」？', 'Add “${s('title')}” to Reminders?'),
+      [
+        if (s('op') == 'update') target('提醒', 'Reminder', '列表', 'list'),
+        if (s('op') == 'update' && args.containsKey('title'))
+          t('标题改为：${s('title')}', 'New title: ${s('title')}'),
+        if (s('calendar_id').isNotEmpty)
+          t('列表编号：${s('calendar_id')}', 'List ID: ${s('calendar_id')}'),
+        if (args.containsKey('due'))
+          t(
+            '时间：${connectorWhen(args['due'], null, language) ?? s('due')}',
+            'Due: ${connectorWhen(args['due'], null, language) ?? s('due')}',
+          ),
+        if (args['completed'] == true) t('标记为已完成', 'Mark as done'),
+        if (args['completed'] == false) t('标记为未完成', 'Mark as not done'),
+        if (args.containsKey('note') && s('note').isEmpty)
+          t('清除备注', 'Remove the note'),
+      ],
+      s('note'),
+      s('op') == 'update' ? t('修改', 'Change') : t('添加', 'Add'),
+      t('提醒事项', 'Reminders'),
     ),
     // Apple connectors: the time and the source come from the arguments that
     // will run.

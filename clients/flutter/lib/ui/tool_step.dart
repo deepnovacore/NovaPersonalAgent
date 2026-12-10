@@ -257,6 +257,7 @@ String toolLabel(String raw, {String language = 'zh'}) {
     'calendar_list' => t('读取日历', 'Read calendar'),
     'calendar_save' => t('写入日历', 'Save to calendar'),
     'reminders_list' => t('读取提醒事项', 'Read reminders'),
+    'reminders_save' => t('写入提醒事项', 'Save to Reminders'),
     'weather_now' => t('看天气', 'Check the weather'),
     'schedule_list' => t('查看定时任务', 'Read scheduled tasks'),
     'schedule_create' => t('新建定时任务', 'Add a scheduled task'),
