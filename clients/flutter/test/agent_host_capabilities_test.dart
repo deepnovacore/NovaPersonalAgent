@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:nova_mobile/agent_core/agent_core_host.dart';
 import 'package:nova_mobile/agent_core/agent_workspace.dart';
 import 'package:nova_mobile/agent_core/workspace_shell.dart';
+import 'package:nova_mobile/agent_core/system_prompt.dart';
 import 'package:nova_mobile/agent_core/tool_registry.dart';
 import 'package:nova_mobile/agent_core/model_client.dart';
 import 'package:nova_mobile/agent_core/model_settings.dart';
@@ -542,6 +543,11 @@ void main() {
       ).definitions.singleWhere((t) => t.name == 'device.run_task');
       expect(
         nativeTool.wire['function']['description'],
+        contains('Operates an installed app'),
+      );
+      // The rest of the app-control guidance comes with the Device skill.
+      expect(
+        deviceSkillBody(apps: true),
         contains('operate an installed Android app'),
       );
       expect(model.instructions, contains('nova-file:///workspace/'));

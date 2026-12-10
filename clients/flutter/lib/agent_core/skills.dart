@@ -1,12 +1,17 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
+
 import 'system_prompt.dart'
     show
         workspaceSkillBody,
         mcpSkillBody,
         mapSkillBody,
         musicSkillBody,
-        alarmsSkillBody;
+        alarmsSkillBody,
+        deviceSkillBody,
+        photosSkillBody,
+        phoneSkillBody;
 
 /// A group of rarely used tools, or a set of instructions, that the main
 /// chat loads on demand: the prompt carries one catalog line and
@@ -24,9 +29,16 @@ class Skill {
     this.connectorTools,
     this.connectorLabel,
     this.otherLabel,
+    this.alwaysOn = false,
   });
 
   final String id, name, description, body;
+
+  /// A built-in skill with no switch in Settings: never off, and offered
+  /// even before the user's skill state has been read from disk, since it
+  /// holds back tools that used to be offered every turn. A switch left
+  /// behind by a custom skill of the same id does not turn it off.
+  final bool alwaysOn;
 
   /// The connector (by id) that provides this skill's tools, or null for a
   /// skill with no connector. A connector skill stays in the catalog while
@@ -125,9 +137,11 @@ const _browserBody =
 
 /// Skills shipped with the app. A connector skill is listed whenever its
 /// connector exists on this phone, connected or not; its tools only exist
-/// while it is connected, and only after `skill_read`.
-const builtInSkills = [
-  Skill(
+/// while it is connected, and only after `skill_read`. A skill without a
+/// connector is listed only where its tools exist (Phone on Android, Photos
+/// on the iPhone). A getter: the Device skill reads the platform.
+List<Skill> get builtInSkills => [
+  const Skill(
     id: 'workspace',
     name: 'Workspace',
     description:
@@ -141,7 +155,7 @@ const builtInSkills = [
       'shell_jobs',
     ],
   ),
-  Skill(
+  const Skill(
     id: 'browser',
     name: 'Browser',
     description:
@@ -149,7 +163,7 @@ const builtInSkills = [
     body: _browserBody,
     tools: ['browser_'],
   ),
-  Skill(
+  const Skill(
     id: 'github',
     name: 'GitHub',
     description:
@@ -159,7 +173,7 @@ const builtInSkills = [
     tools: ['github_'],
     connector: 'github',
   ),
-  Skill(
+  const Skill(
     id: 'notion',
     name: 'Notion',
     description: 'search, read and write pages in the user\'s Notion',
@@ -168,7 +182,7 @@ const builtInSkills = [
     tools: ['notion_'],
     connector: 'notion',
   ),
-  Skill(
+  const Skill(
     id: 'map',
     name: 'Map',
     description:
@@ -180,7 +194,7 @@ const builtInSkills = [
     connectorLabel: 'Apple Maps',
     otherLabel: 'Amap',
   ),
-  Skill(
+  const Skill(
     id: 'music',
     name: 'Music',
     description:
@@ -189,7 +203,7 @@ const builtInSkills = [
     tools: ['music_'],
     connector: 'music',
   ),
-  Skill(
+  const Skill(
     id: 'alarms',
     name: 'Alarms',
     description:
@@ -198,7 +212,37 @@ const builtInSkills = [
     tools: ['alarms_'],
     connector: 'alarms',
   ),
+  const Skill(
+    id: 'photos',
+    alwaysOn: true,
+    name: 'Photos',
+    description:
+        'what the user did, where they went and what they photographed recently, from their photo library',
+    body: photosSkillBody,
+    tools: ['photos_summary'],
+  ),
+  _deviceSkill(apps: defaultTargetPlatform == TargetPlatform.android),
+  const Skill(
+    id: 'phone',
+    alwaysOn: true,
+    name: 'Phone',
+    description:
+        'place a real phone call for the user (book a table, ask opening hours) and look up a business\'s number',
+    body: phoneSkillBody,
+    tools: ['phone_call', 'phone_find_number'],
+  ),
 ];
+
+Skill _deviceSkill({required bool apps}) => Skill(
+  id: 'device',
+  alwaysOn: true,
+  name: 'Device',
+  description: apps
+      ? 'operate apps on this phone: open, search, tap and read in 小红书, B站 or any installed app'
+      : 'add or change items in the iPhone Reminders app',
+  body: deviceSkillBody(apps: apps),
+  tools: ['device_'],
+);
 
 /// The built-in Amap server belongs to the Map skill, not to a skill of its
 /// own. Its id is fixed; custom servers get a random one.
@@ -292,11 +336,10 @@ class SkillCatalog {
     Iterable<String> toolNames, {
     Set<String> connectors = const {},
   }) {
-    if (!ready) return const [];
-    final off = _disabled();
+    final off = ready ? _disabled() : null;
     return [
       for (final skill in all(toolNames, connectors: connectors))
-        if (!off.contains(skill.id)) skill,
+        if (skill.alwaysOn || (off != null && !off.contains(skill.id))) skill,
     ];
   }
 
@@ -308,7 +351,9 @@ class SkillCatalog {
     return null;
   }
 
-  bool isDisabled(String id) => !ready || _disabled().contains(id);
+  bool isDisabled(String id) =>
+      !builtInSkills.any((s) => s.id == id && s.alwaysOn) &&
+      (!ready || _disabled().contains(id));
 }
 
 /// Skill ids loaded by completed `skill_read` calls in [messages] (stored

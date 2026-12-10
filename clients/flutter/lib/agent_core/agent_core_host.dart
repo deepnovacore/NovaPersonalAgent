@@ -827,7 +827,7 @@ class AgentCoreHost extends ChangeNotifier {
               'role': 'system',
               'content': defaultTargetPlatform == TargetPlatform.android
                   ? 'On this phone, system calendar events are written only with calendar_save, never with device_run_task. A plain reminder is a Nova todo with remind_at.'
-                  : 'On this phone, system calendar events are written only with calendar_save, never with device_run_task. A plain reminder is a Nova todo with remind_at; Reminders app items go through device_run_task with scope reminders only when the user names that app.',
+                  : 'On this phone, system calendar events are written only with calendar_save, never with device_run_task. A plain reminder is a Nova todo with remind_at; Reminders app items go through device_run_task with scope reminders (call skill_read with name device first if it is not offered) only when the user names that app.',
             },
           if (_openingShown(roundMessages) case final opening?)
             {
@@ -1435,6 +1435,8 @@ bool _fencedTool(String name) =>
     name == 'maps_geocode' ||
     name == 'maps_directions' ||
     name == 'music_catalog_search' ||
+    // Its business and area go into a search in another app.
+    name == 'phone_find_number' ||
     name.startsWith('browser_') ||
     name.startsWith('mcp_') ||
     name.startsWith('github_') ||

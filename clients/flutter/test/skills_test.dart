@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nova_mobile/agent_core/agent_core_host.dart';
 import 'package:nova_mobile/agent_core/agent_workspace.dart';
@@ -523,6 +524,81 @@ void main() {
     expect(model.offered[1], isNot(contains('web_search')));
     expect(model.offered[2].where((n) => n.startsWith('browser_')), isEmpty);
     expect(model.offered[2], isNot(contains('web_search')));
+  });
+
+  group('skills that hold back former everyday tools', () {
+    tearDown(() => debugDefaultTargetPlatformOverride = null);
+
+    ToolRegistry android(SkillCatalog skills) => ToolRegistry(
+      snapshot: () => {},
+      mutate: (_, {required operationId}) async => {},
+      hasConflict: () => false,
+      fetch: (_) async => {},
+      automaticExecution: true,
+      readProfile: (_, _) async => {'entries': <dynamic>[]},
+      requestDeviceTask: (_, _) async => {'status': 'completed'},
+      listDeviceApps: () async => {'apps': <dynamic>[]},
+      placeCall: (_) async => {'status': 'completed'},
+      findNumber: (_, _) async => {'candidates': <dynamic>[]},
+      setUserName: (name) async => {'status': 'completed', 'name': name},
+      skills: skills,
+    );
+
+    test('a phone task loads Device and runs in the same turn', () async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      final model = _Model([
+        ('skill_read', {'name': 'device'}),
+        (
+          'device_run_task',
+          {'goal': 'Open 小红书', 'app_name': '小红书', 'acceptance': 'Feed shows'},
+        ),
+      ]);
+      final (host, store, id) = await _host(model, android(SkillCatalog()));
+      await host.send(id, '打开小红书', approve: (_) async => true);
+      expect(host.error, isNull);
+      expect(model.offered[0], isNot(contains('device_run_task')));
+      expect(model.offered[0], isNot(contains('phone_call')));
+      expect(model.offered[0], contains('profile_set_user_name'));
+      expect(model.systems[0], contains('- device: '));
+      expect(model.systems[0], contains('- phone: '));
+      expect(model.offered[1], contains('device_run_task'));
+      expect(
+        _result(store, id, 'call-1')['data']['instructions'],
+        contains('installed Android app'),
+      );
+      expect(_result(store, id, 'call-2')['status'], isNot('failed'));
+    });
+
+    test('a personal read keeps the number lookup fenced', () async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      final model = _Model([
+        ('profile_read', {'section': 'profile'}),
+        ('skill_read', {'name': 'phone'}),
+      ]);
+      final (host, _, id) = await _host(model, android(SkillCatalog()));
+      await host.send(id, 'Call my dentist', approve: (_) async => true);
+      expect(model.offered[2], contains('phone_call'));
+      expect(model.offered[2], isNot(contains('phone_find_number')));
+    });
+
+    test('they have no switch and need no skill state', () {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      // A switch left by a custom skill of the same id turns nothing off.
+      final left = android(SkillCatalog(disabled: () => {'device', 'phone'}));
+      expect([
+        for (final s in left.availableSkills) s.id,
+      ], containsAll(['device', 'phone']));
+      expect(left.switchedOffSkills, isEmpty);
+      // Before the store has read its disk they stay loadable.
+      final early = android(SkillCatalog(isReady: () => false));
+      expect(
+        [for (final s in early.availableSkills) s.id],
+        ['device', 'phone'],
+      );
+      expect([
+        for (final t in early.definitions) t.wireName,
+      ], containsAll(['device_run_task', 'phone_call', 'skill_read']));
+    });
   });
 
   test('calling a tool before loading its skill names the skill', () async {
