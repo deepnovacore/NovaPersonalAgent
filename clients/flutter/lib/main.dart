@@ -15,6 +15,7 @@ import 'ui/appearance.dart';
 import 'ui/document_font_license.dart';
 import 'agent_core/scheduled_agent_runner.dart';
 import 'agent_core/model_settings.dart';
+import 'experience/experience_session.dart';
 import 'personal/life_host.dart';
 export 'ui/app.dart' show NovaApp;
 
@@ -115,6 +116,7 @@ Future<void> novaScheduleMain() async {
       LifeHost(backgroundReader: true),
       ModelSettings(headless: true),
       headless: true,
+      experienceModel: ExperienceSession().modelIfEnrolled,
     );
   });
 }

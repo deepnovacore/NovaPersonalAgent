@@ -1978,6 +1978,9 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         lifeHost,
         host.settings,
         workspace: host.tools?.registry.workspace,
+        experienceModel: _canUseExperience
+            ? _experienceSession.modelIfEnrolled
+            : null,
       );
       scheduler.search = (query, count) =>
           _webSearch.search(query, count: count);

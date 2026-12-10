@@ -499,6 +499,48 @@ class ScheduleRepository extends ChangeNotifier {
     }
     return claimed;
   });
+
+  /// A run of [scheduleId] now, outside its rule (developer tests). The rule's
+  /// own slots, cursor and missed counts are left as they were.
+  Future<Map<String, dynamic>> claimManual(String scheduleId) =>
+      _write((data) async {
+        final item = (data['items'] as List).firstWhere(
+          (e) => e['id'] == scheduleId,
+          orElse: () => throw StateError('schedule_not_found'),
+        );
+        if ((data['runs'] as List).any(
+          (r) =>
+              r['schedule_id'] == scheduleId && !_settled.contains(r['status']),
+        )) {
+          throw StateError('schedule_running');
+        }
+        final instant = now().toUtc().toIso8601String();
+        final slot = {
+          'scheduled_at': instant,
+          'local_date': instant.substring(0, 10),
+          'local_time': (item['rule'] as Map)['time'],
+          'slot_key': 'manual:$instant',
+        };
+        final run = {
+          'run_id': lifeFingerprint({
+            'owner': deviceId,
+            'schedule': scheduleId,
+            'slot': slot['slot_key'],
+          }),
+          'schedule_id': scheduleId,
+          'definition': copyJson(item),
+          'slot': slot,
+          'trigger': 'manual',
+          'status': 'claimed',
+          'control_revision': 0,
+          'task_id': null,
+          'claimed_at': instant,
+        };
+        (data['runs'] as List).add(run);
+        _evict(data, scheduleId);
+        return copyJson(run);
+      });
+
   Future<void> bindTask(String id, String taskId) => _write((data) async {
     final run = (data['runs'] as List).firstWhere((e) => e['run_id'] == id);
     if (run['status'] != 'claimed' || run['task_id'] != null) {

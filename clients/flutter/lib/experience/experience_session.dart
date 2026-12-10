@@ -309,6 +309,10 @@ final class ExperienceSession {
     );
   }
 
+  /// The experience model when a code is redeemed on this device, else null.
+  Future<ModelConfiguration?> modelIfEnrolled() async =>
+      await enrolled() ? await model() : null;
+
   Future<ModelConfiguration> model() async {
     try {
       return ModelConfiguration(

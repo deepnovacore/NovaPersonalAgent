@@ -20,6 +20,7 @@ import 'approval_card.dart';
 import 'connector_approval.dart';
 import 'schedule_detail_page.dart';
 import 'goal_card.dart';
+import 'nova_notice.dart';
 import 'theme.dart';
 import 'reason_copy.dart';
 
@@ -349,7 +350,7 @@ class _LocalSchedulesPageState extends State<LocalSchedulesPage> {
         : existing['rule']['timezone'] as String;
     // The on-device model is foreground chat only; a schedule runs
     // unattended. Known before the form opens, so nothing typed is lost.
-    final model = await widget.runner.models.read();
+    final model = await widget.runner.resolveModel();
     if (model == null || model.isLocal) throw StateError('model_required');
     if (!mounted) return;
     await Navigator.of(context).push<bool>(
@@ -361,19 +362,22 @@ class _LocalSchedulesPageState extends State<LocalSchedulesPage> {
           language: widget.language,
           // The form stays open until the write lands.
           save: (input) async {
-            final model = await widget.runner.models.read();
+            final model = await widget.runner.resolveModel();
             if (model == null || model.isLocal) {
               throw StateError('model_required');
             }
             // Saving is the authorization, so it binds the model in use now.
             input['provider'] = '${model.endpoint}|${model.model}';
-            existing == null
-                ? await widget.runner.repository.create(input)
-                : await widget.runner.repository.update(
-                    existing['id'],
-                    existing['revision'],
-                    input,
-                  );
+            if (existing == null) {
+              final created = await widget.runner.repository.create(input);
+              if (context.mounted) _announceCreated(context, created);
+              return;
+            }
+            await widget.runner.repository.update(
+              existing['id'],
+              existing['revision'],
+              input,
+            );
           },
         ),
       ),
@@ -435,7 +439,7 @@ class _LocalSchedulesPageState extends State<LocalSchedulesPage> {
 
   /// Confirms [preset] in a sheet; once created, opens it.
   Future<void> _addPreset(SchedulePreset preset) async {
-    final model = await widget.runner.models.read();
+    final model = await widget.runner.resolveModel();
     if (!mounted) return;
     final created = await showNovaSheet<Map<String, dynamic>>(
       context,
@@ -448,7 +452,7 @@ class _LocalSchedulesPageState extends State<LocalSchedulesPage> {
         shared: _space.shared,
         cloud: model != null && !model.isLocal,
         save: (time) async {
-          final model = await widget.runner.models.read();
+          final model = await widget.runner.resolveModel();
           if (model == null || model.isLocal) {
             throw StateError('model_required');
           }
@@ -464,7 +468,28 @@ class _LocalSchedulesPageState extends State<LocalSchedulesPage> {
         },
       ),
     );
-    if (created != null && mounted) await _open(created);
+    if (created != null && mounted) {
+      _announceCreated(context, created);
+      await _open(created);
+    }
+  }
+
+  /// A new schedule is confirmed in place, with when it first runs.
+  void _announceCreated(BuildContext context, Map<String, dynamic> item) {
+    final at = DateTime.tryParse(
+      '${(item['next_slot'] as Map?)?['scheduled_at']}',
+    );
+    NovaFloatingNotice.show(
+      context,
+      title: t('定时任务已创建', 'Scheduled task created'),
+      detail: at == null
+          ? null
+          : t(
+              '${scheduleWhen(at, DateTime.now(), widget.language)} 会自动运行',
+              'First run ${scheduleWhen(at, DateTime.now(), widget.language)}',
+            ),
+      tone: NovaNoticeTone.success,
+    );
   }
 
   Future<void> _open(Map<String, dynamic> item) =>

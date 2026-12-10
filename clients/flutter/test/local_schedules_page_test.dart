@@ -12,6 +12,7 @@ import 'package:nova_mobile/sync/schedule_view.dart';
 import 'package:nova_mobile/sync/work_log.dart';
 import 'package:nova_mobile/ui/goal_card.dart';
 import 'package:nova_mobile/ui/local_schedules_page.dart';
+import 'package:nova_mobile/ui/nova_notice.dart';
 import 'local_life_test.dart' show MemoryLifePersistence;
 import 'local_tasks_test.dart' show chineseOnScreen;
 
@@ -156,6 +157,7 @@ void main() {
     expect(item['permission'], 'read_only');
     expect(item['rule'], {'kind': 'daily', 'timezone': 'UTC', 'time': '07:30'});
     expect(item['provider'], 'https://model.invalid|fixture');
+    expect(find.text('定时任务已创建'), findsOneWidget);
     // Straight into its page, results first said to be coming.
     expect(find.byKey(const ValueKey('schedule.results')), findsOneWidget);
     expect(find.text('到点后结果会出现在这里，也会提醒你。'), findsOneWidget);
@@ -248,6 +250,9 @@ void main() {
     expect(item['rule'], {'kind': 'daily', 'timezone': 'UTC', 'time': '09:00'});
     // The list says only when; the rest is in the detail (board B ④).
     expect(find.textContaining('直接执行'), findsNothing);
+    expect(find.text('定时任务已创建'), findsOneWidget);
+    NovaFloatingNotice.dismiss();
+    await settle(tester);
     await tester.scrollUntilVisible(
       find.text('Nightly'),
       -300,
