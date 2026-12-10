@@ -177,3 +177,18 @@ test('reordered weekdays are the same calendar, and a retired rule answers a rep
  await assert.rejects(s.create('first',input,authority),/schedule_request_retired/)
  await assert.rejects(s.create('first',{...input,goal:'Other goal'},authority),/request_conflict/)
 }))
+test('a device timezone change moves rules written in the old zone and keeps their wall-clock time',()=>fixture(async(s,_t,set)=>{
+ set('2026-12-09T03:00:00Z')
+ const ny=await s.create('ny',{...input,rule:{kind:'daily',timezone:'America/New_York',time:'07:30'}},authority)
+ const tokyo=await s.create('tokyo',{...input,rule:{kind:'daily',timezone:'Asia/Tokyo',time:'07:30'}},authority)
+ const past=await s.create('past',{...input,rule:{kind:'once',timezone:'America/New_York',date:'2026-12-09',time:'07:00'}},authority)
+ assert.equal(await s.retimezone('America/New_York','Asia/Shanghai'),1)
+ const moved=s.get(ny.id)
+ assert.deepEqual(moved.rule,{kind:'daily',timezone:'Asia/Shanghai',time:'07:30'})
+ assert.equal(moved.next_slot?.scheduled_at,'2026-12-09T23:30:00.000Z')
+ assert.equal(moved.revision,2)
+ assert.equal(s.get(tokyo.id).rule.timezone,'Asia/Tokyo')
+ // 07:00 in Shanghai today has passed; the one-off keeps New York rather than silently never running.
+ assert.equal(s.get(past.id).rule.timezone,'America/New_York')
+ assert.equal(await s.retimezone('Asia/Shanghai','Asia/Shanghai'),0)
+}))

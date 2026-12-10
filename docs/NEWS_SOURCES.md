@@ -44,8 +44,16 @@ Feed URLs are in the linked catalog; the links below identify the source parties
 | `rfi-zh` / RFI 中文 | [RFI / France Médias Monde](https://www.rfi.fr/cn/) | 30 |
 | `ithome` / IT之家 | [软媒 / IT之家](https://www.ithome.com/) | 60 |
 | `sspai` / 少数派 | [少数派](https://sspai.com/) | 10 |
+| `hn-best` / Hacker News · Best | [hnrss.org](https://hnrss.org/) over [Hacker News](https://news.ycombinator.com/) | 30 |
+| `techmeme` / Techmeme | [Techmeme](https://www.techmeme.com/) | 15 |
+| `huggingface-blog` / Hugging Face Blog | [Hugging Face](https://huggingface.co/) | 931 |
+| `simonwillison` / Simon Willison | [simonwillison.net](https://simonwillison.net/) | 30 |
 
 Solidot, 36氪 and Guardian Technology were removed to keep technology a minority.
+2026-12-09: four curated AI/technology feeds (English) were added at the owner's request, for users whose interests include AI.
+Pushes still need a confirmed interest and a ranking of at least 0.85, so they do not reach users without such interests.
+They were checked with `FEED_HEADERS`, without redirects. The native RSS of 机器之心, 量子位 and 36氪 was not usable on that day
+(redirect, 403, or an HTML page), so no Chinese AI feed was added; public RSSHub instances refuse automated clients.
 No unavailable/expired candidates from the implementation request were added.
 The per-source cap is by feed id, not a claim of independent publisher ownership;
 BBC and China News each supply several feeds.
