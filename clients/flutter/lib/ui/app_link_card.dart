@@ -5,6 +5,7 @@ import '../mcp/didi_trips.dart';
 import 'components.dart';
 import 'doc_link_card.dart';
 import 'nova_notice.dart';
+import 'motion.dart';
 import 'theme.dart';
 
 enum AppLinkKind { amap, didi }
@@ -256,7 +257,8 @@ class _AppLinkCardState extends State<AppLinkCard> {
         onTapUp: (_) => setState(() => _pressed = false),
         onTap: _open,
         child: AnimatedContainer(
-          duration: const Duration(milliseconds: 90),
+          duration: NovaMotion.press,
+          curve: NovaMotion.standard,
           constraints: const BoxConstraints(minHeight: 60),
           padding: const EdgeInsets.all(10),
           decoration: BoxDecoration(

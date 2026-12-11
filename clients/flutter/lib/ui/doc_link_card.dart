@@ -5,6 +5,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../mcp/qq_docs_files.dart';
 import 'components.dart';
 import 'nova_notice.dart';
+import 'motion.dart';
 import 'theme.dart';
 
 /// One Tencent Docs file a reply links to (board doc-link-card).
@@ -372,7 +373,8 @@ class _PressableState extends State<_Pressable> {
       onTapUp: (_) => setState(() => _pressed = false),
       onTap: widget.onTap,
       child: AnimatedContainer(
-        duration: const Duration(milliseconds: 90),
+        duration: NovaMotion.press,
+        curve: NovaMotion.standard,
         color: _pressed
             ? Nova.text.withValues(alpha: .06)
             : const Color(0x00000000),

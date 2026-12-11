@@ -2,6 +2,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:nova_mobile/ui/motion.dart';
 import 'package:nova_mobile/ui/failed_send.dart';
 import 'package:nova_mobile/agent_core/agent_core_host.dart';
 import 'package:nova_mobile/agent_core/agent_workspace.dart';
@@ -135,6 +136,9 @@ void main() {
       await tester.pump();
       expect(key.currentState!.attachments, isEmpty);
       expect(find.widgetWithText(FailedSend, 'sales.xlsx'), findsOneWidget);
+      // The failure opens its row in under the bubble.
+      await tester.pump();
+      await tester.pump(NovaMotion.base);
       host.reject = false;
       await tester.tap(find.byKey(const ValueKey('failed.resend')));
       await tester.pump();

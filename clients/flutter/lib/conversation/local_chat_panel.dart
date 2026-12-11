@@ -641,6 +641,7 @@ class LocalChatPanelState extends State<LocalChatPanel>
           _following || !scroll.hasClients || scroll.position.extentAfter < 100;
       widget.headerCollapsed?.value =
           scroll.hasClients && scroll.position.pixels > 8;
+      _syncJump();
     });
     _watchModel();
     _readModel();
@@ -684,15 +685,117 @@ class LocalChatPanelState extends State<LocalChatPanel>
 
   bool _following = false;
 
+  /// The "back to the latest" key: hidden at the bottom; an arrow once the
+  /// reader is a screen or more up; "new messages" when something arrived
+  /// below while they were away.
+  final _jump = ValueNotifier<_Jump>(_Jump.hidden);
+  bool _unseen = false;
+
+  /// What of this conversation was last seen arriving: its message count
+  /// and the streaming draft's length (-1: not read yet).
+  int _seenCount = -1, _seenDraft = 0;
+
+  /// Something new arrived below while the reader was away (a message or
+  /// more of the draft), not merely the list growing (a rail opened, the
+  /// keyboard came).
+  void _noteArrivals() {
+    final host = widget.host;
+    final count =
+        (host.store.conversation(widget.conversationId)['messages'] as List?)
+            ?.length ??
+        0;
+    final draft = host.activeConversationId == widget.conversationId
+        ? host.draft.length
+        : 0;
+    if (_seenCount >= 0 &&
+        !atBottom &&
+        (count > _seenCount || count == _seenCount && draft > _seenDraft)) {
+      _unseen = true;
+    }
+    _seenCount = count;
+    _seenDraft = draft;
+    _syncJump();
+  }
+
+  void _syncJump() {
+    if (!scroll.hasClients) return;
+    final position = scroll.position;
+    if (atBottom) _unseen = false;
+    _jump.value = atBottom
+        ? _Jump.hidden
+        : _unseen
+        ? _Jump.fresh
+        : position.extentAfter > position.viewportDimension
+        ? _Jump.arrow
+        : _Jump.hidden;
+  }
+
+  bool _metricsChanged(ScrollMetricsNotification note) {
+    // Following, the list stays on its end as rows grow after the last
+    // notice (a step opening over several frames); never under a finger.
+    if (atBottom &&
+        !_following &&
+        scroll.hasClients &&
+        !scroll.position.isScrollingNotifier.value &&
+        scroll.position.extentAfter > 0.5) {
+      _changed();
+    }
+    _syncJump();
+    return false;
+  }
+
+  Widget _withJump(Widget list) {
+    final double bottom =
+        18 +
+        (_floatingHeader && novaGlassAvailable ? _bottomMelt : 0) +
+        (widget.bottomReserve?.value ?? 0);
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        NotificationListener<ScrollMetricsNotification>(
+          onNotification: _metricsChanged,
+          child: list,
+        ),
+        Positioned(
+          left: 0,
+          right: 0,
+          bottom: bottom,
+          child: Center(
+            child: ValueListenableBuilder<_Jump>(
+              valueListenable: _jump,
+              builder: (context, jump, _) => _JumpKey(
+                jump: jump,
+                language: widget.language,
+                onTap: () {
+                  _unseen = false;
+                  _glideToEnd();
+                  _jump.value = _Jump.hidden;
+                },
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
   /// Which follow is the latest: an older one finishing leaves it alone.
   int _followGen = 0;
 
-  void _followInput() {
+  void _followInput() => _glideToEnd();
+
+  /// Takes the list to its latest message the one way the chat scrolls on
+  /// its own ([NovaMotion.base] on [NovaMotion.standard], a jump under
+  /// Reduce Motion), still counting as following on the way, so a token or
+  /// the keyboard arriving mid-way keeps it going.
+  void _glideToEnd() {
     atBottom = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !scroll.hasClients) return;
-      if (MediaQuery.disableAnimationsOf(context)) {
-        scroll.jumpTo(scroll.position.maxScrollExtent);
+      if (NovaMotion.of(context).reduced) {
+        // From far up a lazy list the end is an estimate: correct it as
+        // the rows lay out.
+        _jumpToEnd(3);
         return;
       }
       final gen = ++_followGen;
@@ -701,8 +804,8 @@ class LocalChatPanelState extends State<LocalChatPanel>
       scroll
           .animateTo(
             target,
-            duration: const Duration(milliseconds: 220),
-            curve: Curves.easeOut,
+            duration: NovaMotion.base,
+            curve: NovaMotion.standard,
           )
           .whenComplete(() {
             if (gen != _followGen) return;
@@ -1148,6 +1251,7 @@ class LocalChatPanelState extends State<LocalChatPanel>
   }
 
   void _changed() {
+    if (mounted) _noteArrivals();
     // Several notices can land in one frame; one jump follows them all.
     if (mounted && atBottom && !_followQueued) {
       _followQueued = true;
@@ -1197,6 +1301,10 @@ class LocalChatPanelState extends State<LocalChatPanel>
       // between the main chat and a task should not cut it off.
       _enterFrom = null;
       _arrived.clear();
+      _liveGroups.clear();
+      _settled.clear();
+      _unseen = false;
+      _seenCount = -1;
       _syncRunning();
       unawaited(dictation?.cancel());
       _mode.reset();
@@ -1226,6 +1334,7 @@ class LocalChatPanelState extends State<LocalChatPanel>
 
   @override
   void dispose() {
+    _jump.dispose();
     _releaseWarm?.call();
     _saveDrafts();
     widget.bottomReserve?.removeListener(_reserveChanged);
@@ -1380,6 +1489,7 @@ class LocalChatPanelState extends State<LocalChatPanel>
         setState(() {
           if (identical(_asking, request)) _asking = null;
           _approvalRecords.add((
+            request: request,
             conversationId: request.conversationId,
             outcome: request.expired
                 ? ApprovalOutcome.expired
@@ -1390,7 +1500,7 @@ class LocalChatPanelState extends State<LocalChatPanel>
                 ? t('已过期 · ${ask.title}', 'Expired · ${ask.title}')
                 : allowed
                 ? t('已允许 · ${ask.title}', 'Allowed · ${ask.title}')
-                : t('没允许 · ${ask.title}', 'Not allowed · ${ask.title}'),
+                : t('没允许 · ${ask.title}', 'Denied · ${ask.title}'),
           ));
         });
       }
@@ -1408,42 +1518,66 @@ class LocalChatPanelState extends State<LocalChatPanel>
   /// This turn's answered approvals, one line each; a new message clears
   /// them.
   final _approvalRecords =
-      <({String conversationId, ApprovalOutcome outcome, String text})>[];
+      <
+        ({
+          Object request,
+          String conversationId,
+          ApprovalOutcome outcome,
+          String text,
+        })
+      >[];
 
-  void _toBottomSoon() => WidgetsBinding.instance.addPostFrameCallback((_) {
-    if (!mounted || !scroll.hasClients) return;
-    unawaited(
-      scroll.animateTo(
-        scroll.position.maxScrollExtent,
-        duration: NovaMotion.base,
-        curve: NovaMotion.standard,
-      ),
-    );
-  });
+  void _toBottomSoon() => _glideToEnd();
+
+  /// Each request keeps one slot, keyed by the request: the card while it
+  /// waits, then, in the same place, the line saying how it was answered.
+  /// The card crossfades into the line and the height closes with it, so
+  /// the answer is seen landing where the question was.
+  Widget _approvalSlot(Object request, Widget child) => KeyedSubtree(
+    key: ObjectKey(request),
+    child: NovaSwitcher(
+      sized: true,
+      style: NovaSwitch.fade,
+      alignment: Alignment.topLeft,
+      child: child,
+    ),
+  );
 
   List<Widget> _approvalRows() => [
     for (final record in _approvalRecords)
       if (record.conversationId == widget.conversationId)
-        Padding(
-          padding: const EdgeInsets.only(bottom: 8),
-          child: ApprovalRecord(outcome: record.outcome, text: record.text),
+        _approvalSlot(
+          record.request,
+          Padding(
+            key: const ValueKey('approval.record'),
+            padding: const EdgeInsets.only(bottom: 8),
+            child: ApprovalRecord(outcome: record.outcome, text: record.text),
+          ),
         ),
     if (_asking case final asking?
         when asking.conversationId == widget.conversationId)
-      Padding(
-        padding: const EdgeInsets.only(bottom: 16),
-        child: NovaEnter(
-          animate: true,
-          child: ApprovalCard(
-            key: ObjectKey(asking),
-            ask: asking.ask,
-            language: widget.language,
-            onAllow: () {
-              if (!asking.answer.isCompleted) asking.answer.complete(true);
-            },
-            onDeny: () {
-              if (!asking.answer.isCompleted) asking.answer.complete(false);
-            },
+      _approvalSlot(
+        asking,
+        Padding(
+          key: const ValueKey('approval.card'),
+          padding: const EdgeInsets.only(bottom: 16),
+          child: NovaEnter(
+            animate: true,
+            child: ApprovalCard(
+              key: ObjectKey(asking),
+              ask: asking.ask,
+              language: widget.language,
+              onAllow: () {
+                if (asking.answer.isCompleted) return;
+                NovaHaptics.snap();
+                asking.answer.complete(true);
+              },
+              onDeny: () {
+                if (asking.answer.isCompleted) return;
+                NovaHaptics.snap();
+                asking.answer.complete(false);
+              },
+            ),
           ),
         ),
       ),
@@ -1866,7 +2000,16 @@ class LocalChatPanelState extends State<LocalChatPanel>
     final candidates = _mentionDismissed == draft
         ? const <DelegateTarget>[]
         : mentionCandidates(draft, targets);
-    if (candidates.isEmpty) return const SizedBox.shrink();
+    return NovaPresence(
+      visible: candidates.isNotEmpty,
+      axisAlignment: 1,
+      child: candidates.isEmpty
+          ? const SizedBox.shrink()
+          : _mentionList(draft, candidates),
+    );
+  }
+
+  Widget _mentionList(String draft, List<DelegateTarget> candidates) {
     final scheme = Theme.of(context).colorScheme;
     return Padding(
       key: const ValueKey('device-mention-menu'),
@@ -2091,9 +2234,11 @@ class LocalChatPanelState extends State<LocalChatPanel>
         .any((m) => m is Map && m['role'] == 'user' && m['content'] == text);
     void failed() {
       if (!mounted) return;
+      NovaHaptics.error();
       setState(
         () => _failed.add(
-          _Unsent(conversationId: origin, draft: draft, files: files),
+          _Unsent(conversationId: origin, draft: draft, files: files)
+            ..arrive = true,
         ),
       );
     }
@@ -2222,6 +2367,8 @@ class LocalChatPanelState extends State<LocalChatPanel>
               ],
               language: widget.language,
               sending: unsent.sending,
+              // Read once: a row scrolled away and back has long arrived.
+              arrive: unsent.takeArrival,
               onResend: () => _resend(unsent),
               onCopy: () => unawaited(_copyUnsent(unsent)),
             ),
@@ -3282,6 +3429,14 @@ class LocalChatPanelState extends State<LocalChatPanel>
   // can. A row scrolled away and back asks again and is told no.
   final _arrived = <int>{};
 
+  /// The reply the streamed draft just became (process view): a long one
+  /// folds from its full height, once ([_settled], by message time).
+  Map? _settling;
+  final _settled = <String>{};
+
+  /// Step groups drawn running in the last build, by key.
+  final _liveGroups = <String>{};
+
   /// Each tool call's arguments by call id, from the assistant envelopes.
   static Map<String, Map> _toolCallArguments(List messages) {
     final out = <String, Map>{};
@@ -3494,8 +3649,10 @@ class LocalChatPanelState extends State<LocalChatPanel>
         await scroll.position.ensureVisible(
           target,
           alignment: 0.1,
-          duration: const Duration(milliseconds: 250),
-          curve: Curves.easeOutCubic,
+          duration: NovaMotion.of(context).reduced
+              ? Duration.zero
+              : NovaMotion.base,
+          curve: NovaMotion.standard,
         );
         return true;
       }
@@ -3927,6 +4084,11 @@ class LocalChatPanelState extends State<LocalChatPanel>
                     style: _chatWords,
                     language: widget.language,
                     card: card,
+                    settle:
+                        identical(message, _settling) &&
+                            message['time'] is String
+                        ? () => _settled.add(message['time'] as String)
+                        : null,
                     child: words,
                   )
                 : card(words),
@@ -4153,12 +4315,19 @@ class LocalChatPanelState extends State<LocalChatPanel>
       if (runningHere && !_wasRunning) _enterFrom = messages.length;
       _wasRunning = runningHere;
       _entering = null;
-      if (!widget.showProcess && _enterFrom != null) {
+      _settling = null;
+      if (_enterFrom != null) {
         for (var i = messages.length - 1; i >= _enterFrom!; i--) {
           final m = messages[i];
           if (m is Map && m['role'] == 'assistant') {
-            _entering = m;
-            _enteringAt = i;
+            // Without process view the reply rises in; with it, the draft
+            // was on screen whole, so a long reply folds from there.
+            if (widget.showProcess) {
+              _settling = m;
+            } else {
+              _entering = m;
+              _enteringAt = i;
+            }
             break;
           }
         }
@@ -4248,12 +4417,24 @@ class LocalChatPanelState extends State<LocalChatPanel>
         ];
         final onCard =
             replyMessage != null && replyAt == messageWidgets.length - 1;
+        final groupKey = 'tools:$firstToolIndex';
+        // While the run goes on, only its own plan messages follow it.
+        final groupRunning =
+            runningHere && messageWidgets.length == runInternalWidgets;
+        // A group seen running and now done moves into its reply's card and
+        // is built anew there: it opens as the rail and folds in place.
+        if (groupRunning) _liveGroups.add(groupKey);
+        // Taken by whichever timeline shows the end: the one rebuilt in the
+        // card when it mounts, or the one that ran, as it folds in place.
+        final fromLive = !groupRunning && _liveGroups.contains(groupKey)
+            ? () => _liveGroups.remove(groupKey)
+            : null;
         final group = ToolStepGroup(
-          key: ValueKey('tools:$firstToolIndex'),
+          key: ValueKey(groupKey),
           steps: steps,
           onCard: onCard,
-          // While the run goes on, only its own plan messages follow it.
-          running: runningHere && messageWidgets.length == runInternalWidgets,
+          running: groupRunning,
+          fromLive: fromLive,
           canConfirmChecked: (id) =>
               widget.host.tools?.journal.awaitsConfirmation(id) ?? false,
           onConfirmChecked: (id) async {
@@ -4704,268 +4885,313 @@ class LocalChatPanelState extends State<LocalChatPanel>
                               ),
                             ),
                           )
-                        : ListView(
-                            controller: scroll,
-                            keyboardDismissBehavior:
-                                ScrollViewKeyboardDismissBehavior.onDrag,
-                            padding: EdgeInsets.fromLTRB(
-                              24,
-                              20 +
-                                  (_floatingHeader
-                                      ? MediaQuery.paddingOf(context).top
-                                      : 0) +
-                                  // The strip moved below the cards sits
-                                  // where the list starts: start below it.
-                                  (_stripBelowCards ? _stripHeight : 0),
-                              24,
-                              10 +
-                                  (_floatingHeader && novaGlassAvailable
-                                      ? _bottomMelt
-                                      : 0) +
-                                  (widget.bottomReserve?.value ?? 0),
+                        : _withJump(
+                            ListView(
+                              controller: scroll,
+                              keyboardDismissBehavior:
+                                  ScrollViewKeyboardDismissBehavior.onDrag,
+                              padding: EdgeInsets.fromLTRB(
+                                24,
+                                20 +
+                                    (_floatingHeader
+                                        ? MediaQuery.paddingOf(context).top
+                                        : 0) +
+                                    // The strip moved below the cards sits
+                                    // where the list starts: start below it.
+                                    (_stripBelowCards ? _stripHeight : 0),
+                                24,
+                                10 +
+                                    (_floatingHeader && novaGlassAvailable
+                                        ? _bottomMelt
+                                        : 0) +
+                                    (widget.bottomReserve?.value ?? 0),
+                              ),
+                              children: [
+                                ...messageWidgets.reversed,
+                                ..._unsentRows(),
+                                if (host.pendingUserText.isNotEmpty &&
+                                    host.activeConversationId ==
+                                        widget.conversationId)
+                                  // Rises in as it is sent; the stored copy
+                                  // takes its place without replaying it.
+                                  NovaEnter(
+                                    animate: true,
+                                    child: _messageView({
+                                      'role': 'user',
+                                      'content': host.pendingUserText,
+                                    }),
+                                  ),
+                                if (widget.onUserName != null &&
+                                    (UserNameStore.shared.receiptConversation ==
+                                            null ||
+                                        UserNameStore
+                                                .shared
+                                                .receiptConversation ==
+                                            widget.conversationId))
+                                  if (UserNameStore.shared.receipt.value
+                                      case final name?)
+                                    _nameReceipt(name),
+                                if (widget.showProcess &&
+                                    host.draft.trim().isNotEmpty &&
+                                    host.activeConversationId ==
+                                        widget.conversationId)
+                                  NovaEnter(
+                                    animate: true,
+                                    child: _messageView({
+                                      'role': 'assistant',
+                                      'content': host.draft,
+                                    }),
+                                  ),
+                                // One slot for "on it": the dots or the activity line come in by
+                                // opening their height, and when the reply lands they fade and
+                                // close under it instead of vanishing in the frame it appears.
+                                NovaPresence(
+                                  key: ValueKey(
+                                    'chat-busy:${widget.conversationId}',
+                                  ),
+                                  visible:
+                                      host.busy &&
+                                      host.activeConversationId ==
+                                          widget.conversationId,
+                                  child:
+                                      (host.busy &&
+                                          host.activeConversationId ==
+                                              widget.conversationId &&
+                                          !widget.showProcess &&
+                                          !host.localModelWaking &&
+                                          host.localReadingImage == null)
+                                      ? TypingBubble(
+                                          key: const ValueKey('chat-typing'),
+                                          language: widget.language,
+                                          tool: host.activeTool == null
+                                              ? null
+                                              : _toolLabel(host),
+                                        )
+                                      : (host.busy &&
+                                            host.activeConversationId ==
+                                                widget.conversationId)
+                                      ? ChatActivity(
+                                          // Items before it come and go as the reply
+                                          // streams; the key keeps it open or folded.
+                                          key: const ValueKey('chat-activity'),
+                                          label: host.localModelWaking
+                                              ? t(
+                                                  '正在唤醒本地模型',
+                                                  'Waking the on-device model',
+                                                )
+                                              : host.localReadingImage != null
+                                              ? _readingImageLabel(
+                                                  host.localReadingImage!,
+                                                )
+                                              : !widget.showProcess
+                                              ? t('正在回复', 'Waiting for reply')
+                                              : _toolLabel(host),
+                                          summary:
+                                              widget.showProcess &&
+                                                  host.draft.trim().isEmpty
+                                              ? thinkingSummary(liveReasoning)
+                                              : null,
+                                          startedAt:
+                                              host.turnStartedAt ??
+                                              DateTime.now(),
+                                          language: widget.language,
+                                          details: !widget.showProcess
+                                              ? null
+                                              : Column(
+                                                  crossAxisAlignment:
+                                                      CrossAxisAlignment.start,
+                                                  children: [
+                                                    if (liveReasoning
+                                                        .isNotEmpty)
+                                                      Padding(
+                                                        padding:
+                                                            const EdgeInsets.only(
+                                                              bottom: 10,
+                                                            ),
+                                                        child: ConstrainedBox(
+                                                          constraints:
+                                                              const BoxConstraints(
+                                                                maxHeight: 200,
+                                                              ),
+                                                          child: SingleChildScrollView(
+                                                            child: SelectableText(
+                                                              liveReasoning,
+                                                              style: TextStyle(
+                                                                color: Nova
+                                                                    .secondary,
+                                                                fontSize: 13,
+                                                                height: 1.5,
+                                                              ),
+                                                            ),
+                                                          ),
+                                                        ),
+                                                      ),
+                                                    if (host.activeTool != null)
+                                                      Text(
+                                                        host.activeTool!,
+                                                        style: TextStyle(
+                                                          color: Nova.secondary,
+                                                          fontSize: 12,
+                                                        ),
+                                                      ),
+                                                    if (host
+                                                        .activeToolArguments
+                                                        .isNotEmpty)
+                                                      ConstrainedBox(
+                                                        constraints:
+                                                            const BoxConstraints(
+                                                              maxHeight: 160,
+                                                            ),
+                                                        child: SingleChildScrollView(
+                                                          child: SelectableText(
+                                                            host.activeToolArguments,
+                                                            style:
+                                                                const TextStyle(
+                                                                  fontFamily:
+                                                                      'Menlo',
+                                                                  fontSize: 12,
+                                                                  height: 1.4,
+                                                                ),
+                                                          ),
+                                                        ),
+                                                      )
+                                                    else if (liveReasoning
+                                                        .isEmpty)
+                                                      Text(
+                                                        host.localModelWaking
+                                                            ? t(
+                                                                '正在把模型读进内存，第一次要多等一会儿。',
+                                                                'Loading the model into memory; the first reply takes a little longer.',
+                                                              )
+                                                            : host.draft
+                                                                  .trim()
+                                                                  .isEmpty
+                                                            ? t(
+                                                                '正在等待模型输出；收到内容后会显示在这里。',
+                                                                'Waiting for model output; received content will appear here.',
+                                                              )
+                                                            : t(
+                                                                '正在接收回复…',
+                                                                'Receiving the reply…',
+                                                              ),
+                                                        style: TextStyle(
+                                                          color: Nova.secondary,
+                                                          fontSize: 13,
+                                                        ),
+                                                      ),
+                                                  ],
+                                                ),
+                                        )
+                                      : const SizedBox.shrink(),
+                                ),
+                                ..._approvalRows(),
+                              ],
                             ),
-                            children: [
-                              ...messageWidgets.reversed,
-                              ..._unsentRows(),
-                              if (host.pendingUserText.isNotEmpty &&
-                                  host.activeConversationId ==
-                                      widget.conversationId)
-                                // Rises in as it is sent; the stored copy
-                                // takes its place without replaying it.
-                                NovaEnter(
-                                  animate: true,
-                                  child: _messageView({
-                                    'role': 'user',
-                                    'content': host.pendingUserText,
-                                  }),
-                                ),
-                              if (widget.onUserName != null &&
-                                  (UserNameStore.shared.receiptConversation ==
-                                          null ||
-                                      UserNameStore
-                                              .shared
-                                              .receiptConversation ==
-                                          widget.conversationId))
-                                if (UserNameStore.shared.receipt.value
-                                    case final name?)
-                                  _nameReceipt(name),
-                              if (widget.showProcess &&
-                                  host.draft.trim().isNotEmpty &&
-                                  host.activeConversationId ==
-                                      widget.conversationId)
-                                NovaEnter(
-                                  animate: true,
-                                  child: _messageView({
-                                    'role': 'assistant',
-                                    'content': host.draft,
-                                  }),
-                                ),
-                              if (host.busy &&
-                                  host.activeConversationId ==
-                                      widget.conversationId &&
-                                  !widget.showProcess &&
-                                  !host.localModelWaking &&
-                                  host.localReadingImage == null)
-                                TypingBubble(
-                                  key: const ValueKey('chat-typing'),
-                                  language: widget.language,
-                                  tool: host.activeTool == null
-                                      ? null
-                                      : _toolLabel(host),
-                                )
-                              else if (host.busy &&
-                                  host.activeConversationId ==
-                                      widget.conversationId)
-                                ChatActivity(
-                                  // Items before it come and go as the reply
-                                  // streams; the key keeps it open or folded.
-                                  key: const ValueKey('chat-activity'),
-                                  label: host.localModelWaking
-                                      ? t(
-                                          '正在唤醒本地模型',
-                                          'Waking the on-device model',
-                                        )
-                                      : host.localReadingImage != null
-                                      ? _readingImageLabel(
-                                          host.localReadingImage!,
-                                        )
-                                      : !widget.showProcess
-                                      ? t('正在回复', 'Waiting for reply')
-                                      : _toolLabel(host),
-                                  summary:
-                                      widget.showProcess &&
-                                          host.draft.trim().isEmpty
-                                      ? thinkingSummary(liveReasoning)
-                                      : null,
-                                  startedAt:
-                                      host.turnStartedAt ?? DateTime.now(),
-                                  language: widget.language,
-                                  details: !widget.showProcess
-                                      ? null
-                                      : Column(
-                                          crossAxisAlignment:
-                                              CrossAxisAlignment.start,
-                                          children: [
-                                            if (liveReasoning.isNotEmpty)
-                                              Padding(
-                                                padding: const EdgeInsets.only(
-                                                  bottom: 10,
-                                                ),
-                                                child: ConstrainedBox(
-                                                  constraints:
-                                                      const BoxConstraints(
-                                                        maxHeight: 200,
-                                                      ),
-                                                  child: SingleChildScrollView(
-                                                    child: SelectableText(
-                                                      liveReasoning,
-                                                      style: TextStyle(
-                                                        color: Nova.secondary,
-                                                        fontSize: 13,
-                                                        height: 1.5,
-                                                      ),
-                                                    ),
-                                                  ),
-                                                ),
-                                              ),
-                                            if (host.activeTool != null)
-                                              Text(
-                                                host.activeTool!,
-                                                style: TextStyle(
-                                                  color: Nova.secondary,
-                                                  fontSize: 12,
-                                                ),
-                                              ),
-                                            if (host
-                                                .activeToolArguments
-                                                .isNotEmpty)
-                                              ConstrainedBox(
-                                                constraints:
-                                                    const BoxConstraints(
-                                                      maxHeight: 160,
-                                                    ),
-                                                child: SingleChildScrollView(
-                                                  child: SelectableText(
-                                                    host.activeToolArguments,
-                                                    style: const TextStyle(
-                                                      fontFamily: 'Menlo',
-                                                      fontSize: 12,
-                                                      height: 1.4,
-                                                    ),
-                                                  ),
-                                                ),
-                                              )
-                                            else if (liveReasoning.isEmpty)
-                                              Text(
-                                                host.localModelWaking
-                                                    ? t(
-                                                        '正在把模型读进内存，第一次要多等一会儿。',
-                                                        'Loading the model into memory; the first reply takes a little longer.',
-                                                      )
-                                                    : host.draft.trim().isEmpty
-                                                    ? t(
-                                                        '正在等待模型输出；收到内容后会显示在这里。',
-                                                        'Waiting for model output; received content will appear here.',
-                                                      )
-                                                    : t(
-                                                        '正在接收回复…',
-                                                        'Receiving the reply…',
-                                                      ),
-                                                style: TextStyle(
-                                                  color: Nova.secondary,
-                                                  fontSize: 13,
-                                                ),
-                                              ),
-                                          ],
-                                        ),
-                                ),
-                              ..._approvalRows(),
-                            ],
                           ),
                   ),
                 ),
-                if (host.error != null &&
-                    (widget.onTaskText == null ||
-                        (host.errorConversationId == widget.conversationId &&
-                            (_modelSetupError(host.error!) ||
-                                host.error!.startsWith('experience_') ||
-                                !host.errorInTranscript))))
-                  Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 24,
-                      vertical: 8,
-                    ),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          key: const ValueKey('chat.error.text'),
-                          _error(
-                            host.error == 'tool_rejected' &&
-                                    host.errorDetail == 'invalid_tool_arguments'
-                                ? host.errorDetail!
-                                : host.error!,
+                // The error opens above the composer and closes when it is
+                // dealt with, the list giving way over one movement.
+                NovaPresence(
+                  visible:
+                      (host.error != null &&
+                      (widget.onTaskText == null ||
+                          (host.errorConversationId == widget.conversationId &&
+                              (_modelSetupError(host.error!) ||
+                                  host.error!.startsWith('experience_') ||
+                                  !host.errorInTranscript)))),
+                  axisAlignment: 1,
+                  child: host.error == null
+                      ? const SizedBox.shrink()
+                      : Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 24,
+                            vertical: 8,
                           ),
-                          textAlign: TextAlign.center,
-                          style: TextStyle(color: Nova.red, fontSize: 13),
-                        ),
-                        // The ways out sit together on the line below.
-                        TextButtonTheme(
-                          data: TextButtonThemeData(
-                            style: TextButton.styleFrom(
-                              visualDensity: VisualDensity.compact,
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 10,
-                              ),
-                            ),
-                          ),
-                          child: Wrap(
-                            alignment: WrapAlignment.center,
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
                             children: [
-                              if (_experienceCodeError(host.error!) &&
-                                  widget.onExperienceCode != null)
-                                TextButton(
-                                  onPressed: widget.onExperienceCode,
-                                  child: Text(
-                                    t('兑换体验码', 'Redeem experience code'),
+                              Text(
+                                key: const ValueKey('chat.error.text'),
+                                _error(
+                                  host.error == 'tool_rejected' &&
+                                          host.errorDetail ==
+                                              'invalid_tool_arguments'
+                                      ? host.errorDetail!
+                                      : host.error!,
+                                ),
+                                textAlign: TextAlign.center,
+                                style: TextStyle(color: Nova.red, fontSize: 13),
+                              ),
+                              // The ways out sit together on the line below.
+                              TextButtonTheme(
+                                data: TextButtonThemeData(
+                                  style: TextButton.styleFrom(
+                                    visualDensity: VisualDensity.compact,
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 10,
+                                    ),
                                   ),
                                 ),
-                              if (widget.onChooseModel != null &&
-                                  _modelSetupError(host.error!))
-                                TextButton(
-                                  onPressed: widget.onChooseModel,
-                                  child: Text(
-                                    _noModelError(host.error!)
-                                        ? t('配置密钥', 'Add an API key')
-                                        : host.experienceModel != null
-                                        ? t('配置自己的模型', 'Set up your own model')
-                                        : t('选择模型', 'Choose model'),
-                                  ),
+                                child: Wrap(
+                                  alignment: WrapAlignment.center,
+                                  children: [
+                                    if (_experienceCodeError(host.error!) &&
+                                        widget.onExperienceCode != null)
+                                      TextButton(
+                                        onPressed: widget.onExperienceCode,
+                                        child: Text(
+                                          t('兑换体验码', 'Redeem experience code'),
+                                        ),
+                                      ),
+                                    if (widget.onChooseModel != null &&
+                                        _modelSetupError(host.error!))
+                                      TextButton(
+                                        onPressed: widget.onChooseModel,
+                                        child: Text(
+                                          _noModelError(host.error!)
+                                              ? t('配置密钥', 'Add an API key')
+                                              : host.experienceModel != null
+                                              ? t(
+                                                  '配置自己的模型',
+                                                  'Set up your own model',
+                                                )
+                                              : t('选择模型', 'Choose model'),
+                                        ),
+                                      ),
+                                    if (host.error == 'experience_paused' &&
+                                        widget.onResumeExperience != null)
+                                      TextButton(
+                                        key: const ValueKey(
+                                          'chat.error.resumeTrial',
+                                        ),
+                                        onPressed: widget.onResumeExperience,
+                                        child: Text(
+                                          t('恢复体验模型', 'Resume the trial model'),
+                                        ),
+                                      ),
+                                    if (widget.onLocalModels != null &&
+                                        _noModelError(host.error!))
+                                      TextButton(
+                                        key: const ValueKey(
+                                          'chat.error.localModels',
+                                        ),
+                                        onPressed: widget.onLocalModels,
+                                        child: Text(
+                                          t('用本地模型', 'Use a local model'),
+                                        ),
+                                      ),
+                                  ],
                                 ),
-                              if (host.error == 'experience_paused' &&
-                                  widget.onResumeExperience != null)
-                                TextButton(
-                                  key: const ValueKey('chat.error.resumeTrial'),
-                                  onPressed: widget.onResumeExperience,
-                                  child: Text(
-                                    t('恢复体验模型', 'Resume the trial model'),
-                                  ),
-                                ),
-                              if (widget.onLocalModels != null &&
-                                  _noModelError(host.error!))
-                                TextButton(
-                                  key: const ValueKey('chat.error.localModels'),
-                                  onPressed: widget.onLocalModels,
-                                  child: Text(t('用本地模型', 'Use a local model')),
-                                ),
+                              ),
                             ],
                           ),
                         ),
-                      ],
-                    ),
-                  ),
-                if (_draftImages.isNotEmpty)
-                  Container(
+                ),
+                NovaPresence(
+                  visible: _draftImages.isNotEmpty,
+                  axisAlignment: 1,
+                  child: Container(
                     alignment: Alignment.centerLeft,
                     padding: const EdgeInsets.fromLTRB(20, 0, 20, 4),
                     child: Wrap(
@@ -4973,51 +5199,53 @@ class LocalChatPanelState extends State<LocalChatPanel>
                       runSpacing: 8,
                       children: [
                         for (final image in _draftImages)
-                          _DraftImage(
+                          NovaEnter(
                             key: ValueKey('draft-image:${image['path']}'),
-                            path: image['path'] as String,
-                            load: _loadImage,
-                            removeLabel: t('移除图片', 'Remove image'),
-                            onRemove: () =>
-                                setState(() => attachments.remove(image)),
+                            animate: true,
+                            child: _DraftImage(
+                              path: image['path'] as String,
+                              load: _loadImage,
+                              removeLabel: t('移除图片', 'Remove image'),
+                              onRemove: () =>
+                                  setState(() => attachments.remove(image)),
+                            ),
                           ),
                       ],
                     ),
                   ),
-                if (_draftFiles.isNotEmpty)
-                  Padding(
+                ),
+                NovaPresence(
+                  visible: _draftFiles.isNotEmpty,
+                  axisAlignment: 1,
+                  child: Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 20),
                     child: Wrap(
                       spacing: 8,
                       children: [
                         for (final file in _draftFiles)
-                          InputChip(
-                            avatar: const Icon(LucideIcons.paperclip, size: 16),
-                            label: Text(
-                              pathBaseName(file['path'] as String) ?? 'File',
+                          NovaEnter(
+                            key: ValueKey('draft-file:${file['path']}'),
+                            animate: true,
+                            child: InputChip(
+                              avatar: const Icon(
+                                LucideIcons.paperclip,
+                                size: 16,
+                              ),
+                              label: Text(
+                                pathBaseName(file['path'] as String) ?? 'File',
+                              ),
+                              onDeleted: () =>
+                                  setState(() => attachments.remove(file)),
                             ),
-                            onDeleted: () =>
-                                setState(() => attachments.remove(file)),
                           ),
                       ],
                     ),
                   ),
-                AnimatedSize(
-                  duration: NovaMotion.of(context).reduced
-                      ? Duration.zero
-                      : NovaMotion.base,
-                  curve: NovaMotion.enter,
-                  alignment: Alignment.bottomCenter,
-                  child: NovaSwitcher(
-                    duration: NovaMotion.quick,
-                    alignment: Alignment.bottomCenter,
-                    child: localHint
-                        ? KeyedSubtree(
-                            key: const ValueKey(true),
-                            child: _localHint(),
-                          )
-                        : const SizedBox.shrink(key: ValueKey(false)),
-                  ),
+                ),
+                NovaPresence(
+                  visible: localHint,
+                  axisAlignment: 1,
+                  child: localHint ? _localHint() : const SizedBox.shrink(),
                 ),
                 if (widget.shellJobs != null)
                   ShellJobPill(
@@ -5064,59 +5292,68 @@ class LocalChatPanelState extends State<LocalChatPanel>
                             children: [
                               attach,
                               Expanded(
-                                child: voiceInput && _mode.pad
-                                    ? DictationPad(
-                                        dictation: dictation!,
-                                        mode: _mode,
-                                        language: widget.language,
-                                        enabled:
-                                            widget.active &&
-                                            !widget.voiceBusy &&
-                                            !host.busy,
-                                        hasDraft: input.text.isNotEmpty,
-                                        onBegin: _beginDictation,
-                                      )
-                                    : ConstrainedBox(
-                                        constraints: BoxConstraints(
-                                          maxHeight: compact
-                                              ? (constraints.maxHeight * .45)
-                                                    .clamp(36, 90)
-                                                    .toDouble()
-                                              : 150,
-                                        ),
-                                        child: TextField(
-                                          controller: input,
-                                          focusNode: _inputFocus,
-                                          enabled: dictation?.busy != true,
-                                          onTapOutside: (_) => FocusManager
-                                              .instance
-                                              .primaryFocus
-                                              ?.unfocus(),
-                                          minLines: 1,
-                                          maxLines: 5,
-                                          textCapitalization:
-                                              TextCapitalization.sentences,
-                                          style: const TextStyle(
-                                            fontSize: 16,
-                                            height: 1.4,
+                                // Typing and talking trade places by
+                                // crossfade; the pill's height follows.
+                                child: NovaSwitcher(
+                                  duration: NovaMotion.quick,
+                                  style: NovaSwitch.fade,
+                                  alignment: Alignment.centerLeft,
+                                  child: voiceInput && _mode.pad
+                                      ? DictationPad(
+                                          key: const ValueKey('composer.pad'),
+                                          dictation: dictation!,
+                                          mode: _mode,
+                                          language: widget.language,
+                                          enabled:
+                                              widget.active &&
+                                              !widget.voiceBusy &&
+                                              !host.busy,
+                                          hasDraft: input.text.isNotEmpty,
+                                          onBegin: _beginDictation,
+                                        )
+                                      : ConstrainedBox(
+                                          key: const ValueKey('composer.field'),
+                                          constraints: BoxConstraints(
+                                            maxHeight: compact
+                                                ? (constraints.maxHeight * .45)
+                                                      .clamp(36, 90)
+                                                      .toDouble()
+                                                : 150,
                                           ),
-                                          decoration: InputDecoration(
-                                            hintMaxLines: 1,
-                                            hintText: t(
-                                              '想聊点什么？',
-                                              'What’s on your mind?',
+                                          child: TextField(
+                                            controller: input,
+                                            focusNode: _inputFocus,
+                                            enabled: dictation?.busy != true,
+                                            onTapOutside: (_) => FocusManager
+                                                .instance
+                                                .primaryFocus
+                                                ?.unfocus(),
+                                            minLines: 1,
+                                            maxLines: 5,
+                                            textCapitalization:
+                                                TextCapitalization.sentences,
+                                            style: const TextStyle(
+                                              fontSize: 16,
+                                              height: 1.4,
                                             ),
-                                            filled: false,
-                                            border: InputBorder.none,
-                                            enabledBorder: InputBorder.none,
-                                            focusedBorder: InputBorder.none,
-                                            contentPadding:
-                                                const EdgeInsets.symmetric(
-                                                  vertical: 13,
-                                                ),
+                                            decoration: InputDecoration(
+                                              hintMaxLines: 1,
+                                              hintText: t(
+                                                '想聊点什么？',
+                                                'What’s on your mind?',
+                                              ),
+                                              filled: false,
+                                              border: InputBorder.none,
+                                              enabledBorder: InputBorder.none,
+                                              focusedBorder: InputBorder.none,
+                                              contentPadding:
+                                                  const EdgeInsets.symmetric(
+                                                    vertical: 13,
+                                                  ),
+                                            ),
                                           ),
                                         ),
-                                      ),
+                                ),
                               ),
                               if (voiceInput)
                                 // Typed text owns the row: the voice key steps
@@ -5222,7 +5459,6 @@ class LocalChatPanelState extends State<LocalChatPanel>
 /// A picked photo waiting in the composer, with a corner key to drop it.
 class _DraftImage extends StatelessWidget {
   const _DraftImage({
-    super.key,
     required this.path,
     required this.load,
     required this.onRemove,
@@ -5324,6 +5560,16 @@ class _Unsent {
 
   /// How many messages its conversation held when the resend began.
   int from = 0;
+
+  /// It failed just now and has not been drawn yet: the first build shows
+  /// it turning from the message being sent into a failed one.
+  bool arrive = false;
+
+  bool takeArrival() {
+    final was = arrive;
+    arrive = false;
+    return was;
+  }
 }
 
 /// Reports its child's height after each layout that changes it.
@@ -5355,5 +5601,97 @@ class _RenderHeightReport extends RenderProxyBox {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (attached) onHeight(height);
     });
+  }
+}
+
+enum _Jump { hidden, arrow, fresh }
+
+/// The key that takes the chat back to its latest message. It comes in on
+/// [NovaMotion.settleScale] and a fade and goes 0.7× as fast; its words
+/// change by crossfade, the pill's width following.
+class _JumpKey extends StatelessWidget {
+  const _JumpKey({
+    required this.jump,
+    required this.language,
+    required this.onTap,
+  });
+  final _Jump jump;
+  final String language;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final motion = NovaMotion.of(context);
+    final shown = jump != _Jump.hidden;
+    final zh = language == 'zh';
+    final d = shown ? NovaMotion.base : NovaMotion.exit(NovaMotion.base);
+    final curve = shown ? NovaMotion.enter : NovaMotion.leave;
+    return IgnorePointer(
+      ignoring: !shown,
+      child: AnimatedOpacity(
+        key: const ValueKey('chat.jump'),
+        opacity: shown ? 1 : 0,
+        duration: d,
+        curve: curve,
+        child: AnimatedScale(
+          scale: shown ? 1 : motion.settleScale,
+          duration: motion.reduced ? Duration.zero : d,
+          curve: curve,
+          child: Semantics(
+            button: true,
+            label: zh ? '回到最新' : 'Jump to latest',
+            excludeSemantics: true,
+            onTap: shown ? onTap : null,
+            child: NovaPressable(
+              onTap: onTap,
+              child: Container(
+                constraints: const BoxConstraints(minHeight: 36, minWidth: 36),
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                decoration: novaSurface(
+                  context,
+                  level: NovaLevel.lifted,
+                  radius: BorderRadius.circular(18),
+                ),
+                child: NovaSwitcher(
+                  duration: NovaMotion.quick,
+                  style: NovaSwitch.fade,
+                  sized: true,
+                  child: jump == _Jump.fresh
+                      ? Row(
+                          key: const ValueKey('fresh'),
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              zh ? '新消息' : 'New',
+                              style: TextStyle(
+                                color: Nova.accent,
+                                fontSize: 13,
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                            const SizedBox(width: 4),
+                            Icon(
+                              LucideIcons.arrowDown,
+                              size: 14,
+                              color: Nova.accent,
+                            ),
+                          ],
+                        )
+                      : Padding(
+                          key: const ValueKey('arrow'),
+                          padding: const EdgeInsets.symmetric(vertical: 11),
+                          child: Icon(
+                            LucideIcons.arrowDown,
+                            size: 14,
+                            color: Nova.secondary,
+                          ),
+                        ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
   }
 }

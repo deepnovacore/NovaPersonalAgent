@@ -28,8 +28,18 @@ void main() {
     expect(find.text('step one'), findsNothing);
     await tester.tap(find.text('Working'));
     await tester.pump();
-    // The header arrow turns, and the open panel carries its own fold key.
-    expect(find.byIcon(LucideIcons.chevronUp), findsNWidgets(2));
+    // The header arrow turns (never swaps), and the open panel carries its
+    // own fold key.
+    expect(find.byIcon(LucideIcons.chevronDown), findsOneWidget);
+    expect(find.byIcon(LucideIcons.chevronUp), findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 250));
+    final turned = tester.widget<RotationTransition>(
+      find.ancestor(
+        of: find.byIcon(LucideIcons.chevronDown),
+        matching: find.byType(RotationTransition),
+      ),
+    );
+    expect(turned.turns.value, .5);
     expect(find.text('Hide'), findsOneWidget);
     expect(find.text('step one'), findsOneWidget);
     await tester.pump(const Duration(milliseconds: 250));

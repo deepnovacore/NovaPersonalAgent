@@ -89,18 +89,23 @@ class _TypingBubbleState extends State<TypingBubble>
                 ),
               ),
             ),
-            AnimatedSize(
-              duration: NovaMotion.quick,
-              child: note == null
-                  ? const SizedBox(width: double.infinity)
-                  : Padding(
-                      padding: const EdgeInsets.only(top: 6, left: 4),
-                      child: Text(
-                        note,
-                        key: const ValueKey('chat-typing-note'),
-                        style: TextStyle(color: Nova.tertiary, fontSize: 13),
-                      ),
-                    ),
+            // The note under the dots opens in, and one tool's name gives
+            // way to the next by crossfade.
+            NovaPresence(
+              visible: note != null,
+              child: Padding(
+                padding: const EdgeInsets.only(top: 6, left: 4),
+                child: NovaSwitcher(
+                  duration: NovaMotion.quick,
+                  style: NovaSwitch.fade,
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    note ?? '',
+                    key: ValueKey(note),
+                    style: TextStyle(color: Nova.tertiary, fontSize: 13),
+                  ),
+                ),
+              ),
             ),
           ],
         ),
