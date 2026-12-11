@@ -172,7 +172,7 @@ internal class NovaRuntime(context: Context) {
                             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                         JSONObject().put("opened", true)
                     }
-                    "weatherNow" -> weather.now()
+                    "weatherNow" -> weather.now(lastKnown = input.optBoolean("last_known", false))
                     "locationNow" -> weather.here()
                     else -> { weather.clear(); JSONObject().put("cleared", true) }
                 }

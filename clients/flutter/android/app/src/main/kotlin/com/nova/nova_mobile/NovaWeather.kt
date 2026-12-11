@@ -30,8 +30,8 @@ object NovaWeatherContract {
     fun url(latitude: Double, longitude: Double): String =
         "https://api.open-meteo.com/v1/forecast?latitude=${round(latitude)}&longitude=${round(longitude)}" +
             "&current=temperature_2m,apparent_temperature,relative_humidity_2m,wind_speed_10m,weather_code,is_day,uv_index" +
-            "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,uv_index_max" +
-            "&timezone=auto&forecast_days=1&timeformat=unixtime"
+            "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,uv_index_max,wind_speed_10m_max" +
+            "&timezone=auto&forecast_days=2&timeformat=unixtime"
 
     /** WMO weather codes in the words Apple Weather's descriptions use. */
     fun condition(code: Int): String = when (code) {
@@ -54,6 +54,15 @@ object NovaWeatherContract {
         else -> "Unknown"
     }
 
+    /** What falls, in WeatherKit's words (`Precipitation.rawValue`). */
+    fun precipitation(code: Int): String = when (code) {
+        51, 53, 55, 61, 63, 65, 80, 81, 82, 95 -> "rain"
+        56, 57, 66, 67 -> "sleet"
+        71, 73, 75, 77, 85, 86 -> "snow"
+        96, 99 -> "hail"
+        else -> "none"
+    }
+
     private fun tenth(value: Double) = Math.round(value * 10) / 10.0
 
     fun parse(body: JSONObject): JSONObject {
@@ -69,15 +78,24 @@ object NovaWeatherContract {
                 .put("uv_index", current.optDouble("uv_index", 0.0).let { Math.round(it).toInt() })
                 .put("daylight", current.optInt("is_day", 1) == 1))
         val daily = body.optJSONObject("daily")
-        if (daily != null && (daily.optJSONArray("time")?.length() ?: 0) > 0) {
-            fun first(key: String) = daily.optJSONArray(key)?.takeIf { it.length() > 0 && !it.isNull(0) }?.getDouble(0)
-            value.put("today", JSONObject()
-                .put("condition", condition(first("weather_code")?.toInt() ?: -1))
-                .put("high_c", tenth(first("temperature_2m_max") ?: 0.0))
-                .put("low_c", tenth(first("temperature_2m_min") ?: 0.0))
-                .put("precipitation_chance_percent", Math.round(first("precipitation_probability_max") ?: 0.0).toInt())
-                .put("uv_index_max", Math.round(first("uv_index_max") ?: 0.0).toInt()))
+        val days = daily?.optJSONArray("time")?.length() ?: 0
+        // Days start at the place's midnight; its offset gives the calendar date.
+        val offset = body.optLong("utc_offset_seconds", 0)
+        fun day(index: Int): JSONObject {
+            fun at(key: String) = daily!!.optJSONArray(key)?.takeIf { it.length() > index && !it.isNull(index) }?.getDouble(index)
+            val code = at("weather_code")?.toInt() ?: -1
+            return JSONObject()
+                .put("date", Instant.ofEpochSecond(daily!!.getJSONArray("time").getLong(index) + offset).toString().substring(0, 10))
+                .put("condition", condition(code))
+                .put("high_c", tenth(at("temperature_2m_max") ?: 0.0))
+                .put("low_c", tenth(at("temperature_2m_min") ?: 0.0))
+                .put("precipitation_chance_percent", Math.round(at("precipitation_probability_max") ?: 0.0).toInt())
+                .put("precipitation", precipitation(code))
+                .put("wind_max_kmh", Math.round(at("wind_speed_10m_max") ?: 0.0).toInt())
+                .put("uv_index_max", Math.round(at("uv_index_max") ?: 0.0).toInt())
         }
+        if (days > 0) value.put("today", day(0))
+        if (days > 1) value.put("tomorrow", day(1))
         return value
     }
 }
@@ -98,11 +116,20 @@ class NovaWeather(context: Context) {
     private val lock = Any()
     fun clear() = synchronized(lock) { cached = null; generation++ }
 
-    fun now(): JSONObject {
+    /**
+     * Current weather and the forecast for today and tomorrow. [lastKnown]:
+     * when no new fix comes (in the background, say), the last one the
+     * system has will do, at any age; the morning brief books tomorrow's
+     * forecast with it.
+     */
+    fun now(lastKnown: Boolean = false): JSONObject {
         if (NovaPermissions.status(app, "location") != "granted") throw LocalEventException("location_not_authorized")
         cached?.let { (at, value) -> if (System.currentTimeMillis() - at < 3600_000L) return value }
         val started = generation
-        val fix = position()
+        val fix = try { position() } catch (error: LocalEventException) {
+            if (!lastKnown) throw error
+            position(maxAgeMs = Long.MAX_VALUE, within = Float.MAX_VALUE, fresh = false)
+        }
         val connection = URL(NovaWeatherContract.url(fix.latitude, fix.longitude)).openConnection() as HttpURLConnection
         val value = try {
             connection.connectTimeout = 10_000; connection.readTimeout = 10_000
@@ -156,12 +183,13 @@ class NovaWeather(context: Context) {
     }
 
     @SuppressLint("MissingPermission")
-    private fun position(within: Float = 5_000f, maxAgeMs: Long = 30 * 60_000L): Location {
+    private fun position(within: Float = 5_000f, maxAgeMs: Long = 30 * 60_000L, fresh: Boolean = true): Location {
         val providers = manager.getProviders(true)
         val recent = providers.mapNotNull { runCatching { manager.getLastKnownLocation(it) }.getOrNull() }
             .filter { System.currentTimeMillis() - it.time < maxAgeMs && it.accuracy <= within }
             .maxByOrNull { it.time }
         if (recent != null) return recent
+        if (!fresh) throw LocalEventException("location_unavailable")
         val provider = when {
             Build.VERSION.SDK_INT >= 31 && LocationManager.FUSED_PROVIDER in providers -> LocationManager.FUSED_PROVIDER
             LocationManager.NETWORK_PROVIDER in providers -> LocationManager.NETWORK_PROVIDER

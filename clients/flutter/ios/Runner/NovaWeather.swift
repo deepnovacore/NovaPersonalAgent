@@ -15,6 +15,15 @@ import WeatherKit
   /// its position nor keeps what it got.
   private var generation = 0
   private static let lifetime: TimeInterval = 60 * 60
+  /// A forecast day as the phone's own calendar date, e.g. 2026-12-11.
+  private static let day: DateFormatter = {
+    let format = DateFormatter()
+    format.calendar = Calendar(identifier: .gregorian)
+    format.locale = Locale(identifier: "en_US_POSIX")
+    format.timeZone = .current
+    format.dateFormat = "yyyy-MM-dd"
+    return format
+  }()
 
   override private init() {
     super.init()
@@ -61,13 +70,20 @@ import WeatherKit
     generation += 1
   }
 
-  /// Current weather and today's forecast here. Throws when location is not
-  /// allowed, no fix comes, or WeatherKit refuses.
-  func now() async throws -> [String: Any] {
+  /// Current weather and the forecast for today and tomorrow here. Throws
+  /// when location is not allowed, no fix comes, or WeatherKit refuses.
+  /// [lastKnown]: when no new fix comes (in the background, say, where a
+  /// while-in-use permission gets none), the last one iOS has will do, at
+  /// any age: the morning weather brief books tomorrow's forecast with it.
+  func now(lastKnown: Bool = false) async throws -> [String: Any] {
     guard status == "granted" else { throw LocalAgentError("location_not_authorized") }
     if let cached, Date().timeIntervalSince(cached.at) < Self.lifetime { return cached.value }
     let started = generation
-    let fix = try await position()
+    let fix: CLLocation
+    do { fix = try await position() } catch {
+      guard lastKnown, let last = manager.location else { throw error }
+      fix = last
+    }
     guard generation == started else { throw LocalAgentError("weather_disconnected") }
     // Rounded to about a kilometre before it leaves the phone.
     let here = CLLocation(latitude: (fix.coordinate.latitude * 100).rounded() / 100,
@@ -97,14 +113,24 @@ import WeatherKit
       value["mark_dark_url"] = attribution.combinedMarkDarkURL.absoluteString
     }
     let calendar = Calendar.current
-    if let today = daily.forecast.first(where: { calendar.isDateInToday($0.date) }) ?? daily.forecast.first {
-      value["today"] = [
-        "condition": today.condition.description,
-        "high_c": celsius(today.highTemperature),
-        "low_c": celsius(today.lowTemperature),
-        "precipitation_chance_percent": Int((today.precipitationChance * 100).rounded()),
-        "uv_index_max": today.uvIndex.value,
+    func day(_ day: DayWeather) -> [String: Any] {
+      [
+        "date": Self.day.string(from: day.date),
+        "condition": day.condition.description,
+        "high_c": celsius(day.highTemperature),
+        "low_c": celsius(day.lowTemperature),
+        "precipitation_chance_percent": Int((day.precipitationChance * 100).rounded()),
+        // none, rain, snow, sleet, hail or mixed: what the brief's rules read.
+        "precipitation": day.precipitation.rawValue,
+        "wind_max_kmh": Int(day.wind.speed.converted(to: .kilometersPerHour).value.rounded()),
+        "uv_index_max": day.uvIndex.value,
       ]
+    }
+    if let today = daily.forecast.first(where: { calendar.isDateInToday($0.date) }) ?? daily.forecast.first {
+      value["today"] = day(today)
+    }
+    if let tomorrow = daily.forecast.first(where: { calendar.isDateInTomorrow($0.date) }) {
+      value["tomorrow"] = day(tomorrow)
     }
     guard generation == started else { throw LocalAgentError("weather_disconnected") }
     cached = (Date(), value)

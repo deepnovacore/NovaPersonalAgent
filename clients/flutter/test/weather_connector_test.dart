@@ -28,7 +28,8 @@ ToolRegistry _registry({Future<Map<String, dynamic>> Function()? weather}) =>
 class _Backend implements PermissionBackend {
   _Backend(this.current);
   final Map<PermissionPart, PermissionStatus> current;
-  int requests = 0;
+  final asked = <SystemPermission>[];
+  int get requests => asked.length;
   @override
   Future<Map<PermissionPart, PermissionStatus>> statuses() async =>
       Map.of(current);
@@ -36,8 +37,11 @@ class _Backend implements PermissionBackend {
   Future<Map<PermissionPart, PermissionStatus>> request(
     SystemPermission permission,
   ) async {
-    requests++;
-    current[PermissionPart.location] = PermissionStatus.granted;
+    asked.add(permission);
+    current[permission == SystemPermission.notifications
+            ? PermissionPart.notifications
+            : PermissionPart.location] =
+        PermissionStatus.granted;
     return Map.of(current);
   }
 }
@@ -126,6 +130,7 @@ void main() {
       'and a failed lookup changes nothing', () async {
     final backend = _Backend({
       PermissionPart.location: PermissionStatus.notDetermined,
+      PermissionPart.notifications: PermissionStatus.denied,
     });
     final permissions = PermissionCoordinator(
       backend: backend,
@@ -338,5 +343,52 @@ void main() {
     // Neither reply was replaced.
     expect(find.text('天气还没连接。'), findsOneWidget);
     expect(find.text('好的。'), findsOneWidget);
+  });
+
+  test('connecting asks for notifications too, once location is allowed, '
+      'and never what was already decided', () async {
+    Future<List<SystemPermission>> connect(
+      Map<PermissionPart, PermissionStatus> current,
+    ) async {
+      final backend = _Backend(current);
+      final permissions = PermissionCoordinator(
+        backend: backend,
+        isForeground: () => true,
+      );
+      addTearDown(permissions.dispose);
+      await permissions.refresh();
+      final weather = WeatherConnector(
+        permissions: permissions,
+        agent: _Native(),
+      );
+      addTearDown(weather.dispose);
+      await weather.connect();
+      return backend.asked;
+    }
+
+    // The morning brief rings with them: asked right after location.
+    expect(
+      await connect({
+        PermissionPart.location: PermissionStatus.notDetermined,
+        PermissionPart.notifications: PermissionStatus.notDetermined,
+      }),
+      [SystemPermission.location, SystemPermission.notifications],
+    );
+    // Answered before (either way): not asked again.
+    expect(
+      await connect({
+        PermissionPart.location: PermissionStatus.granted,
+        PermissionPart.notifications: PermissionStatus.denied,
+      }),
+      isEmpty,
+    );
+    // Location refused: Weather cannot work, so nothing more is asked.
+    expect(
+      await connect({
+        PermissionPart.location: PermissionStatus.denied,
+        PermissionPart.notifications: PermissionStatus.notDetermined,
+      }),
+      isEmpty,
+    );
   });
 }

@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show ValueNotifier;
 import 'package:flutter/services.dart';
 
 /// One booked reminder: [tag] keys it (the tag its result notices carry).
@@ -36,6 +37,11 @@ typedef UndeliveredReminder = ({
 });
 
 class ScheduleWake {
+  /// Counts the system's background wakes of this engine's scheduler, so
+  /// other work that wants the same time (the morning weather brief) can
+  /// ride along.
+  static final osWakes = ValueNotifier<int>(0);
+
   static const channel = MethodChannel('nova/schedule/v1');
   static const openedChannel = MethodChannel('nova/schedule/opened');
 

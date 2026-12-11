@@ -285,6 +285,7 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
   /// A wake the system started and will end through [expire].
   Future<void> osWake() {
     _osWakes++;
+    ScheduleWake.osWakes.value++;
     return wake().whenComplete(() => _osWakes--);
   }
 

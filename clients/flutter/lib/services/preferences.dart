@@ -75,6 +75,20 @@ final class Preferences {
   Future<void> saveAccentChoice(String wire) =>
       _saveString('accent_choice', wire);
 
+  /// Whether the home tab bar names its keys under the glyphs. Long-pressing
+  /// Nova's key turns the names off and on; there is no setting for it.
+  bool get homeTabLabels => storage.getBool('home_tab_labels') ?? true;
+  Future<void> saveHomeTabLabels(bool value) async {
+    try {
+      if (!await storage.setBool('home_tab_labels', value)) {
+        throw StateError('preference_save_failed');
+      }
+    } catch (_) {
+      await storage.reload();
+      rethrow;
+    }
+  }
+
   /// `small`, `medium` or `large` for the browser picture-in-picture.
   /// Where a new task in the Space [space] last went: `auto`, `''` for this
   /// device, or a device id.

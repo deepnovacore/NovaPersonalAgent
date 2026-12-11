@@ -239,6 +239,12 @@ List<String> closedReminderTags({
   return {...closed, ...booked.difference(open)}.toList()..sort();
 }
 
+/// Notifications booked beside the scheduler's and the todos': [reminders]
+/// read at planning time, a change announced to listeners.
+abstract interface class ExtraReminders implements Listenable {
+  List<Reminder> get reminders;
+}
+
 /// Keeps the booked reminders in step with [repository] and the Space.
 /// Native calls go out one at a time and only when the plan changed, except
 /// [refresh] with `force` (each app open: the system may have shown or
@@ -249,12 +255,14 @@ class ScheduleReminders {
     required this.space,
     this.todos,
     this.todoChanges,
+    this.extra,
     this.book = ScheduleWake.remind,
     this.dismiss = ScheduleWake.dismissReminders,
     DateTime Function()? now,
   }) : _now = now ?? DateTime.now {
     repository?.addListener(refresh);
     todoChanges?.addListener(refresh);
+    extra?.addListener(refresh);
     refresh(force: true);
   }
 
@@ -271,6 +279,10 @@ class ScheduleReminders {
   final _todoTags = <String>{};
   String? _dismissed;
   final Listenable? todoChanges;
+
+  /// Other notifications this device books with the rest (the morning
+  /// weather brief): the platform keeps one set, so they ride along.
+  final ExtraReminders? extra;
   ReminderSpace Function() space;
 
   /// True once the platform holds the whole set.
@@ -312,7 +324,7 @@ class ScheduleReminders {
           final todoPlan = planTodoReminders(todos: rows, now: now);
           _todoTags.addAll(todoPlan.map((r) => r.tag));
           final plan = mergeReminders(
-            todoPlan,
+            [...todoPlan, ...?extra?.reminders],
             repository == null
                 ? <Reminder>[]
                 : planReminders(
@@ -341,5 +353,6 @@ class ScheduleReminders {
     _closed = true;
     repository?.removeListener(refresh);
     todoChanges?.removeListener(refresh);
+    extra?.removeListener(refresh);
   }
 }

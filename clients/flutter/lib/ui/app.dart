@@ -109,6 +109,7 @@ import 'home_widgets.dart';
 import '../permissions/system_permissions.dart';
 import '../apple/alarm_book.dart';
 import '../apple/apple_connector.dart';
+import '../weather/weather_brief.dart';
 import '../weather/weather_connector.dart';
 import '../location/location_connector.dart';
 import '../photos/photo_evidence_source.dart';
@@ -568,6 +569,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
 
   /// The Weather connector (iOS, personal standalone Space only).
   WeatherConnector? _weather;
+  WeatherBrief? _weatherBrief;
   LocationConnector? _location;
 
   /// Apple Maps, Apple Music and Alarms (iOS, personal standalone Space only).
@@ -735,6 +737,8 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     unawaited(_takeReminderActions());
     unawaited(_takeReminderMisses());
     _reminders?.refresh(force: true);
+    // At or after 9:00 today's weather comes in; tomorrow's is booked.
+    unawaited(_weatherBrief?.refresh());
     unawaited(_takeWidgetRoute());
     // Setup may have been finished in system settings meanwhile.
     unawaited(callController?.refreshStanding());
@@ -2745,9 +2749,10 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     final todos = !_experience;
     if (_reminders == null ||
         !identical(_reminders?.repository, repository) ||
-        (_reminders?.todos != null) != todos) {
+        (_reminders?.todos != null) != todos ||
+        !identical(_reminders?.extra, _weatherBrief)) {
       final had = _reminders != null;
-      final off = repository == null && !todos;
+      final off = repository == null && !todos && _weatherBrief == null;
       _reminders?.dispose();
       // Only turning reminders off clears what was booked. A replacement
       // books its own set on creation (overdue and snoozed ones kept), and
@@ -2760,6 +2765,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
               space: _reminderSpace,
               todos: todos ? _todoRowsReady : null,
               todoChanges: todos ? lifeHost : null,
+              extra: _weatherBrief,
             );
     }
     final work = repository == null ? null : _spaceLogs?.work;
@@ -4615,6 +4621,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     _permissions.removeListener(_photoAccessChanged);
     _photos?.removeListener(_photosChanged);
     _photos?.dispose();
+    _weatherBrief?.dispose();
     _weather?.removeListener(_weatherChanged);
     _weather?.dispose();
     _location?.removeListener(_weatherChanged);

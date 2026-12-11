@@ -483,11 +483,11 @@ void main() {
     );
   });
 
-  testWidgets('Weather starts off and asks for location only on Connect', (
-    tester,
-  ) async {
+  testWidgets('Weather starts off and asks for location (and notifications, '
+      'for the morning brief) only on Connect', (tester) async {
     final backend = _FakeBackend({
       PermissionPart.location: PermissionStatus.notDetermined,
+      PermissionPart.notifications: PermissionStatus.notDetermined,
     });
     final permissions = await _permissions(backend.current, backend);
     final agent = _WeatherAgent();
@@ -518,7 +518,10 @@ void main() {
 
     await tester.tap(_end('connect', 'weather'));
     await tester.pumpAndSettle();
-    expect(backend.requested, [SystemPermission.location]);
+    expect(backend.requested, [
+      SystemPermission.location,
+      SystemPermission.notifications,
+    ]);
     expect(weather.connected, isTrue);
     expect(_state(tester, 'weather'), '已连接');
     expect((await weather.now())['available'], isTrue);
@@ -542,6 +545,8 @@ void main() {
       'prompt once Weather has location', (tester) async {
     final backend = _FakeBackend({
       PermissionPart.location: PermissionStatus.notDetermined,
+      // Answered long ago: Weather's Connect asks only for location.
+      PermissionPart.notifications: PermissionStatus.granted,
     });
     final permissions = await _permissions(backend.current, backend);
     final weather = await _weather(permissions);

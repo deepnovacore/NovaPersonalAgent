@@ -193,7 +193,14 @@ extension _ConnectorRoutes on _WorkbenchShellState {
     if (_weather != null) return;
     _weather = WeatherConnector(permissions: _permissions)
       ..addListener(_weatherChanged);
+    // The morning brief rides on the connector: nothing until it connects.
+    _weatherBrief = WeatherBrief(
+      weather: _weather!,
+      language: () => language,
+      conversations: () => agentCore?.store,
+    );
     unawaited(_weather!.load());
+    _bindReminders();
   }
 
   /// The Apple Maps, Music and Alarms connectors of this Space (iOS
