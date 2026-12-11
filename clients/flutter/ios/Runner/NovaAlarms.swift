@@ -179,6 +179,16 @@ import AlarmKit
     }
   }
 
+  /// Cancels an alarm; true once it is no longer scheduled, whether
+  /// cancelled now or already rung or removed.
+  @available(iOS 26.0, *)
+  private func retire(_ id: String) -> Bool {
+    guard let uuid = UUID(uuidString: id) else { return true }
+    if (try? AlarmManager.shared.cancel(id: uuid)) != nil { return true }
+    guard let live = try? liveIDs() else { return false }
+    return !live.contains(id)
+  }
+
   /// Settles moves cut short (Nova killed between scheduling the new alarm
   /// and recording it): the new one is ringing, so finish the move; it is
   /// not, so drop it and the old alarm stands.
@@ -187,11 +197,16 @@ import AlarmKit
     let pending = ledger.operations.filter { $0.value.kind == "move" }
     guard !pending.isEmpty, let live = try? liveIDs() else { return }
     for (key, move) in pending {
-      ledger.operations[key] = nil
       guard let next = move.nowID, live.contains(next), let made = creation(move.alarmID),
-            var entry = ledger.operations[made] else { continue }
+            var entry = ledger.operations[made] else { ledger.operations[key] = nil; continue }
       let old = entry.nowID ?? entry.alarmID
-      if old != next, let uuid = UUID(uuidString: old) { try? AlarmManager.shared.cancel(id: uuid) }
+      if old != next, !retire(old) {
+        // The old alarm will not go: take back the new one, the old stands.
+        // Neither goes: keep the move for the next run rather than lose one.
+        if retire(next) { ledger.operations[key] = nil }
+        continue
+      }
+      ledger.operations[key] = nil
       entry.nowID = next; entry.nowTitle = move.nowTitle; entry.nowFire = move.nowFire
       ledger.operations[made] = entry
     }
@@ -229,7 +244,7 @@ import AlarmKit
     let fire = askedFire ?? made.nowFire ?? made.fire ?? ""
     guard let date = Self.parse(fire), date > Date().addingTimeInterval(5) else { throw LocalAgentError("fire_date_in_past") }
     let old = made.nowID ?? made.alarmID
-    guard try liveIDs().contains(old), let oldUUID = UUID(uuidString: old) else { throw LocalAgentError("alarm_not_scheduled") }
+    guard try liveIDs().contains(old), UUID(uuidString: old) != nil else { throw LocalAgentError("alarm_not_scheduled") }
     let next = UUID()
     let pendingKey = "pending:\(id)"
     ledger.operations[pendingKey] = .init(kind: "move", title: nil, fire: nil, alarmID: id, nowID: next.uuidString, nowTitle: title, nowFire: fire)
@@ -246,7 +261,15 @@ import AlarmKit
     }
     // Another Space took over meanwhile: its next run settles this move.
     guard file == bound else { throw LocalAgentError("space_changed") }
-    try? AlarmManager.shared.cancel(id: oldUUID)
+    // Both would ring, and the list would show only the new one: the move
+    // completes only once the old alarm is gone.
+    guard retire(old) else {
+      if retire(next.uuidString) {
+        ledger.operations[pendingKey] = nil
+        try? save()
+      }
+      throw LocalAgentError("alarm_failed")
+    }
     var entry = made
     entry.nowID = next.uuidString; entry.nowTitle = title; entry.nowFire = fire
     ledger.operations[key] = entry
