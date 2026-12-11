@@ -40,13 +40,16 @@ const feishuChatsKey = 'feishu.chats';
 
 /// The chats and history mode of a `feishu.chats` value; null for a shape
 /// this phone cannot read.
+/// A Feishu chat id as the desktop takes it (runtime feishuSyncedChats).
+final feishuChatId = RegExp(r'^oc_[A-Za-z0-9_-]{1,128}$');
+
 ({List<String> chats, bool allHistory})? feishuChatsFrom(Object? v) {
   if (v is! Map || v['chats'] is! List || v['all_history'] is! bool) {
     return null;
   }
   final chats = v['chats'] as List;
   if (chats.length > 1000 ||
-      !chats.every((c) => c is String && c.isNotEmpty && c.length <= 200)) {
+      !chats.every((c) => c is String && feishuChatId.hasMatch(c))) {
     return null;
   }
   return (chats: chats.cast<String>(), allHistory: v['all_history'] as bool);
@@ -540,6 +543,27 @@ class PhoneSettingsBinding implements SettingsBinding {
   /// once Feishu is ready.
   Object? _feishuWaiting;
 
+  /// A `feishu.chats` value being applied now: read back as it is meanwhile,
+  /// since the chats half-changed would look like a change of this phone's
+  /// and overwrite the Space's choice.
+  Object? _feishuApplying;
+
+  /// The last `feishu.chats` value applied here. With no chats left, it is
+  /// what this phone holds when it named none: read back so the settings
+  /// log's record of it stays true (a chat added again later then counts as
+  /// a change).
+  Object? _feishuApplied;
+
+  Future<void> _apply(FeishuCollection f, Object? value) async {
+    _feishuApplying = value;
+    try {
+      await _applyFeishu(f, value);
+      _feishuApplied = value;
+    } finally {
+      if (identical(_feishuApplying, value)) _feishuApplying = null;
+    }
+  }
+
   static bool _feishuReady(FeishuCollection f) =>
       f.ingest.auth.authorized &&
       f.ingest.sources.identity == f.ingest.auth.identityKey &&
@@ -552,7 +576,9 @@ class PhoneSettingsBinding implements SettingsBinding {
     final sources = f.ingest.sources;
     final chats = [
       for (final id in sources.sources)
-        if (sources.checkpoint(id)['paused'] != true) id,
+        if (sources.checkpoint(id)['paused'] != true &&
+            feishuChatId.hasMatch(id))
+          id,
     ]..sort();
     if (chats.isEmpty) return null;
     return {'chats': chats, 'all_history': _allHistory(f, chats)};
@@ -615,15 +641,22 @@ class PhoneSettingsBinding implements SettingsBinding {
       if (waiting != null && _feishuReady(feishu)) {
         _feishuWaiting = null;
         unawaited(
-          _applyFeishu(feishu, waiting).catchError((Object e) {
+          _apply(feishu, waiting).catchError((Object e) {
             debugPrint('settings: Feishu chats not applied ($e)');
           }),
         );
       }
-      if (waiting != null) {
-        (feishuChats, hasFeishu) = (waiting, true);
+      final applying = _feishuApplying ?? waiting;
+      if (applying != null) {
+        (feishuChats, hasFeishu) = (applying, true);
       } else if (_feishuReady(feishu)) {
         feishuChats = _feishuChats(feishu);
+        // No chats: the Space's own empty choice reads back as it is; any
+        // other empty (before discovery, the computer pulling) says nothing.
+        if (feishuChats == null &&
+            feishuChatsFrom(_feishuApplied)?.chats.isEmpty == true) {
+          feishuChats = _feishuApplied;
+        }
         hasFeishu = feishuChats != null;
       }
     }
@@ -676,7 +709,7 @@ class PhoneSettingsBinding implements SettingsBinding {
       if (feishuChatsFrom(value) != null) {
         if (_feishuReady(f)) {
           _feishuWaiting = null;
-          await _applyFeishu(f, value);
+          await _apply(f, value);
         } else {
           _feishuWaiting = value;
         }

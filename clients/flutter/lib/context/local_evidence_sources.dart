@@ -136,6 +136,14 @@ String _clock(DateTime time) =>
 String _short(String text, int limit) =>
     text.length <= limit ? text : text.substring(0, limit);
 
+/// The native `available: false` codes that mean no access, as opposed to a
+/// read that failed (ios LocalEventTools.swift, android LocalEventTools.kt).
+const _noAccess = {
+  'permission_required_in_settings',
+  'permission_denied',
+  'foreground_required',
+};
+
 /// System Calendar events and Reminders, read without ever prompting: while
 /// access is not granted the source is simply not ready.
 class CalendarEvidenceSource implements StrictEvidenceSource {
@@ -165,16 +173,20 @@ class CalendarEvidenceSource implements StrictEvidenceSource {
   @override
   Duration? get retention => null;
 
-  /// Null when the native call threw (not for missing access).
+  /// Empty without access (the source is off); null when the read did not
+  /// answer: the native call threw, or reported `available: false` for any
+  /// other reason (a failed read). A strict read then says nothing, so the
+  /// `sources` log never takes a passing failure for an emptied calendar.
   Future<List<Map>?> _rows(String scope, Map<String, dynamic> input) async {
     try {
       // Never prompts: only an explicit chat ask may.
       final result = await query(
         {'scope': scope, ...input}..remove('request_permission'),
       );
-      if (result['available'] != true || result['items'] is! List) {
-        return const [];
+      if (result['available'] != true) {
+        return _noAccess.contains(result['error']) ? const [] : null;
       }
+      if (result['items'] is! List) return null;
       return (result['items'] as List).whereType<Map>().toList();
     } catch (_) {
       return null;

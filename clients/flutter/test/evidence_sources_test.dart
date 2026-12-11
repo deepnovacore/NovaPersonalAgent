@@ -85,7 +85,8 @@ Map<String, dynamic> _calendar(Map<String, dynamic> input) =>
           },
         ],
       }
-    : {'available': false};
+    // No Reminders access, as the native side reports it.
+    : {'available': false, 'error': 'permission_denied'};
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -119,6 +120,21 @@ void main() {
     );
     expect(await denied.read(now, now), isEmpty);
     expect(denied.ready, isTrue);
+
+    // The native side reports no access as `available: false`: empty too. A
+    // read that failed there is no answer for the strict read the `sources`
+    // log takes, so it never sends the calendar as emptied.
+    Future<Map<String, dynamic>> answer(String error) async => {
+      'available': false,
+      'error': error,
+    };
+    final off = CalendarEvidenceSource((_) => answer('permission_denied'));
+    expect(await off.readStrict(now, now), isEmpty);
+    final failed = CalendarEvidenceSource(
+      (_) => answer('reminders_read_failed'),
+    );
+    expect(await failed.read(now, now), isEmpty);
+    await expectLater(failed.readStrict(now, now), throwsStateError);
 
     final items = ItemsEvidenceSource(
       () => {
@@ -492,7 +508,12 @@ void main() {
       isA<List>(),
     );
     // Without access it is a real empty answer.
-    final denied = CalendarEvidenceSource((_) async => {'available': false});
+    final denied = CalendarEvidenceSource(
+      (_) async => {
+        'available': false,
+        'error': 'permission_required_in_settings',
+      },
+    );
     expect((await EvidenceHub.readSources([denied], now))['calendar'], isEmpty);
   });
 }

@@ -301,6 +301,7 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
       'settings-push',
       'work-sync.json',
       'sources-sync.json',
+      'derived-sync.json',
       'schedule-sync.json',
       'space-tasks-delivered.json',
       'space-tasks-parked.json',

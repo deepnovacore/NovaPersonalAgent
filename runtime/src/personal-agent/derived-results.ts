@@ -16,11 +16,12 @@ export const derivedCardSchema=timelineCardContract.extend({
 })
 export type DerivedCard=z.infer<typeof derivedCardSchema>
 const profileShape=profileContract.shape
-/** The profile contract with each entry's phone evidence ids. */
+/** The profile contract with each entry's phone evidence ids and Feishu message ids, as a card cites them. */
+const citing={refs:derivedRefsSchema,feishu_refs:derivedRefsSchema}
 export const derivedProfileSchema=profileContract.extend({
- work:z.array(profileShape.work.element.extend({refs:derivedRefsSchema})).max(6),
- interests:z.array(profileShape.interests.element.extend({refs:derivedRefsSchema})).max(8),
- keywords:z.array(profileShape.keywords.element.extend({refs:derivedRefsSchema})).max(6),
+ work:z.array(profileShape.work.element.extend(citing)).max(6),
+ interests:z.array(profileShape.interests.element.extend(citing)).max(8),
+ keywords:z.array(profileShape.keywords.element.extend(citing)).max(6),
 })
 export type DerivedProfile=z.infer<typeof derivedProfileSchema>
 export const derivedCardEntrySchema=z.object({card_id:z.string().min(1).max(128),card:derivedCardSchema,refs:derivedRefsSchema,feishu_refs:derivedRefsSchema,foreign_refs:z.number().int().nonnegative()})
@@ -91,12 +92,12 @@ export async function derivedResults(source:DerivedSource):Promise<DerivedResult
   // A loaded draft that shows nothing is as empty as no draft.
   let derivedProfile:DerivedProfile|'cleared'|null=draft==='empty'||profile?'cleared':null
   if(profile&&(profile.about||profile.work.length||profile.interests.length||profile.keywords?.length)){
-   const refs=(entry:{refs:{entry_id:string}[]})=>cite(entryRefs(entry),map).refs
+   const refs=(entry:{refs:{entry_id:string}[]})=>{const {refs,feishu_refs}=cite(entryRefs(entry),map);return {refs,feishu_refs}}
    const added=(at:string|undefined)=>at===undefined?{}:{added_at:at}
    derivedProfile=derivedProfileSchema.parse({about:profile.about?.text??'',
-    work:profile.work.map(entry=>({id:entry.id,title:entry.title,text:entry.text,...added(entry.added_at),refs:refs(entry)})),
-    interests:profile.interests.map(entry=>({id:entry.id,label:entry.label,detail:entry.detail,...added(entry.added_at),refs:refs(entry)})),
-    keywords:(profile.keywords??[]).map(entry=>({id:entry.id,text:entry.text,...added(entry.added_at),refs:refs(entry)}))})
+    work:profile.work.map(entry=>({id:entry.id,title:entry.title,text:entry.text,...added(entry.added_at),...refs(entry)})),
+    interests:profile.interests.map(entry=>({id:entry.id,label:entry.label,detail:entry.detail,...added(entry.added_at),...refs(entry)})),
+    keywords:(profile.keywords??[]).map(entry=>({id:entry.id,text:entry.text,...added(entry.added_at),...refs(entry)}))})
   }
   return {cards,timeline:{local_date:source.localDate(),...(opening.success?{opening:opening.data}:{}),card_ids:cards.map(card=>card.card_id)},profile:derivedProfile}
  }catch{

@@ -68,8 +68,14 @@ export class SourcesLogModel implements LogModel {
     }
   }
 
-  /** Every delete leaves the deleted text behind on the hub until a snapshot compacts it. */
-  erases(op: Obj): boolean { return op.type === 'source.delete_fact' || op.type === 'source.delete_source' }
+  /** This side never writes the log. */
+  erases(): boolean { return false }
+
+  /**
+   * A phone's delete leaves the deleted text behind on the hub until a snapshot compacts it. The phone holds none of the
+   * log's state, so the desktop, which holds all of it, writes that snapshot.
+   */
+  erasesForeign(op: Obj): boolean { return op.type === 'source.delete_fact' || op.type === 'source.delete_source' }
 
   async apply(ops: LoggedOp[]): Promise<void> {
     const bySender = new Map<string, Obj[]>()

@@ -4384,13 +4384,16 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                     language: language,
                     padding: const EdgeInsets.fromLTRB(20, 4, 20, 10),
                   ),
-                NovaProgressLine(
-                  generation: generation,
-                  progress: progress,
-                  language: language,
-                  avatar: _progressAvatar,
-                  padding: const EdgeInsets.fromLTRB(20, 4, 20, 14),
-                ),
+                // The owner computer's results are shown: this phone's own
+                // round says nothing about them.
+                if (value?['read_only'] != true)
+                  NovaProgressLine(
+                    generation: generation,
+                    progress: progress,
+                    language: language,
+                    avatar: _progressAvatar,
+                    padding: const EdgeInsets.fromLTRB(20, 4, 20, 14),
+                  ),
               ],
             ),
       language: language,

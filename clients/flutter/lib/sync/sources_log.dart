@@ -56,7 +56,7 @@ bool _isText(Object? v, [int max = 512]) =>
     v is String && v.isNotEmpty && v.length <= max;
 bool _isTime(Object? v) => v is String && DateTime.tryParse(v) != null;
 
-class SourcesSyncModel implements LogModel {
+class SourcesSyncModel implements LogModel, WritesNoSnapshot {
   SourcesSyncModel({
     required this.read,
     Json? state,
@@ -202,10 +202,12 @@ class SourcesSyncModel implements LogModel {
   @override
   Future<void> restore(Json snapshot) async {}
 
+  /// A delete's text leaves the hub with the next snapshot, which only the
+  /// computer can write: it holds the log's state, this phone none of it
+  /// (runtime SourcesLogModel.erasesForeign). One from here would be empty
+  /// and drop every fact still in the history.
   @override
-  bool erases(Json op) =>
-      op['type'] == 'source.delete_fact' ||
-      op['type'] == 'source.delete_source';
+  bool erases(Json op) => false;
 
   @override
   bool valid(Json op) {

@@ -162,12 +162,17 @@ class FeishuAuth extends ChangeNotifier {
     final generation = ++_generation;
     _pending = null;
     final app = Map<String, dynamic>.from(_data['app'] as Map);
+    // The Space's token family stays held until the new login replaces it:
+    // starting (or abandoning) a sign-in here must not send a removal that
+    // signs the computer out too.
+    final held = syncedValue;
     await _save({
       'version': 1,
       'generation': generation,
       'app': app,
       'binding_generation': bindingGeneration,
       'identity': ?knownIdentity,
+      'held': ?held,
     }, generation);
     final result = await api.oauth(
       app['brand'],

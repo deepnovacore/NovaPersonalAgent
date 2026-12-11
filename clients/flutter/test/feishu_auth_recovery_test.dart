@@ -87,6 +87,7 @@ Future<FeishuHost> _host(
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUp(() => FlutterSecureStorage.setMockInitialValues({}));
+  reauthorizationTests();
   for (final phase in ['queued', 'writing']) {
     test(
       'same-account reauthorization rejects an old page while $phase in source storage',
@@ -314,4 +315,21 @@ class _GateSourceDisk extends MemoryLifePersistence {
     }
     await super.write(value);
   }
+}
+
+void reauthorizationTests() {
+  test('starting or abandoning a new sign-in keeps the Space\'s token family, '
+      'so the computer is not signed out with it', () async {
+    final clock = DateTime.utc(2026, 10, 29);
+    final host = await _host(
+      FeishuApi(transport: (_, uri, _, _) async => _device),
+      () => clock,
+      validAccess: true,
+    );
+    final before = host.auth.syncedValue;
+    expect(before?['refresh_token'], 'old-refresh');
+    await host.auth.beginAuthorization();
+    expect(host.auth.authorized, isFalse);
+    expect(host.auth.syncedValue, before);
+  });
 }

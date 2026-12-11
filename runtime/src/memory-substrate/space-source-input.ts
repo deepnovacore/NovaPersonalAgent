@@ -17,6 +17,13 @@ export const spaceSourceInputSchema=z.discriminatedUnion('kind',[
 ]);
 export interface SpaceSourceScope {space:string;sender:string;opId:string}
 const DAY=86400000,RECEIPT_DAYS=31;
+/** Items one `space_source_inputs` call takes at most; callers slice larger pages to SPACE_SOURCE_INPUT_PAGE. */
+export const SPACE_SOURCE_INPUT_MAX=1000,SPACE_SOURCE_INPUT_PAGE=500;
+/**
+ * Live receipts one sender may hold: a guard against a runaway member, far above what a phone sends in the 31 days they
+ * live (each op one, a busy chat a few hundred a day). Past it an op is rejected, skipped and lost, so it must never bind.
+ */
+export const SPACE_SOURCE_RECEIPT_CAP=200000;
 export function initializeSpaceSources(db:LedgerDatabase){db.exec(`
  CREATE TABLE IF NOT EXISTS space_source_inputs(scope TEXT PRIMARY KEY,prefix TEXT NOT NULL,value TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS space_source_receipts(scope TEXT NOT NULL,op_id TEXT NOT NULL,hash TEXT NOT NULL,result TEXT NOT NULL,at INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(scope,op_id));
@@ -51,7 +58,7 @@ export function spaceSourceOperation(db:LedgerDatabase,operation:string,input:un
  }
  if(operation==='space_source_inputs'){
   // One page of a sender's ops in one transaction; each op is all or nothing, and a rejected one is reported, not thrown.
-  const q=z.object({...baseSchema,items:z.array(z.object({op_id:opId,input:z.unknown()}).strict()).max(1000)}).strict().parse(input);
+  const q=z.object({...baseSchema,items:z.array(z.object({op_id:opId,input:z.unknown()}).strict()).max(SPACE_SOURCE_INPUT_MAX)}).strict().parse(input);
   return q.items.map(item=>{
    db.exec('SAVEPOINT space_source_item');
    try{const result=applyInput(db,q,item.op_id,item.input,run);db.exec('RELEASE space_source_item');return {op_id:item.op_id,result}}
@@ -78,7 +85,7 @@ function applyInput(db:LedgerDatabase,q:Base,op:string,input:unknown,run:Run):un
  if(prior){if(prior.hash!==digest)throw Error('STORE_IDEMPOTENCY_CONFLICT');return JSON.parse(String(prior.result)) as unknown}
  // Receipts outlive the 30-day retention of what they admitted by a day; the cap counts live ones only.
  db.prepare('DELETE FROM space_source_receipts WHERE scope=? AND at<?').run(actor,now-RECEIPT_DAYS*DAY);
- if(Number(db.prepare('SELECT count(*) n FROM space_source_receipts WHERE scope=?').get(actor)!.n)>=10000)throw Error('STORE_INVALID_OPERATION');
+ if(Number(db.prepare('SELECT count(*) n FROM space_source_receipts WHERE scope=?').get(actor)!.n)>=SPACE_SOURCE_RECEIPT_CAP)throw Error('STORE_INVALID_OPERATION');
  let result:Record<string,unknown>;
  if(value.kind==='correction'){
   // An older client may still send a profile correction; it is acknowledged and ignored, never stored or applied.
@@ -111,8 +118,9 @@ function applyInput(db:LedgerDatabase,q:Base,op:string,input:unknown,run:Run):un
   }else{
    if(!state.grant?.allow_upload||!state.active_source||value.grant_revision!==state.revision)throw Error('STORE_INVALID_OPERATION');
    // A future event's own time is in `event_at`; the fact itself happened no later than now.
-   const occurred=Math.min(Date.parse(value.occurred_at),now),access=value.fetched_at?Date.parse(value.fetched_at):occurred;
-   if(access>now+300000||access<occurred-300000)throw Error('STORE_INVALID_OPERATION');
+   // A phone clock ahead of this one is not an error (rejected, the fact would be lost for good): its times count as now.
+   const occurred=Math.min(Date.parse(value.occurred_at),now),access=Math.min(value.fetched_at?Date.parse(value.fetched_at):occurred,now);
+   if(access<occurred-300000)throw Error('STORE_INVALID_OPERATION');
    if(access<=now-30*DAY)result={retained:false};else{
     const before=db.prepare('SELECT evidence_id,arrival FROM space_source_facts WHERE key=? AND resource_id=?').get(key,value.resource_id),arrival=Number(before?.arrival??0);
     const evidence_id=q.prefix+'e:space:'+sha256(canonicalJson(arrival?[state.active_source,value.resource_id,value.source_version,arrival]:[state.active_source,value.resource_id,value.source_version])),self=value.relation==='self';
