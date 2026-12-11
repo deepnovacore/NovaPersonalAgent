@@ -3,7 +3,7 @@ import '../space/space_storage.dart';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:flutter/foundation.dart' show ValueNotifier;
+import 'package:flutter/foundation.dart' show PlatformDispatcher, ValueNotifier;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import '../agent_core/model_client.dart';
@@ -12,6 +12,7 @@ import '../agent_core/model_settings.dart';
 import '../agent_core/provider_credentials.dart';
 import '../local_models/local_model_catalog.dart';
 import '../local_models/local_runtime.dart';
+import '../ui/appearance.dart' show NovaAppearance;
 
 enum VoicePipeline { integrated, cascaded }
 
@@ -325,6 +326,22 @@ class VoiceConfiguration {
   final IntegratedVoiceService integratedProfile;
   final SpeechProvider asrProvider, ttsProvider;
   final VoiceServiceConfiguration integrated, asr, tts, fastLlm;
+
+  /// The recognition service recommended (and set up by default) for the
+  /// app's [language]: Doubao recognises Chinese best, Gemini English.
+  static SpeechProvider recommendedAsr(String language) =>
+      language == 'zh' ? SpeechProvider.volcengine : SpeechProvider.gemini;
+
+  /// A fresh configuration for [language]; only recognition differs.
+  static VoiceConfiguration defaults(String language) {
+    final provider = recommendedAsr(language);
+    return provider == SpeechProvider.gemini
+        ? const VoiceConfiguration()
+        : const VoiceConfiguration().copyWith(
+            asrProvider: provider,
+            asr: speechDefaults(provider, asr: true),
+          );
+  }
 
   // Public service defaults mirror runtime/src/config/config.ts. No private
   // service, preset or credential is bundled with the phone application.
@@ -659,6 +676,12 @@ class VoiceSettings {
   final Future<bool> Function()? experienceHeld;
   final Future<bool> Function(String id) _localInstalled;
   final ModelSettings modelSettings;
+
+  /// What a first save starts from: recognition as the app language suggests.
+  static VoiceConfiguration get _fresh => VoiceConfiguration.defaults(
+    NovaAppearance.locale.value?.languageCode ??
+        PlatformDispatcher.instance.locale.languageCode,
+  );
   ProviderCredentials get credentials => modelSettings.credentials;
   final String _scopedKey = SpaceStorage.secureKey(storageKey);
   static const storageKey = 'nova.voice.v1';
@@ -1057,15 +1080,12 @@ class VoiceSettings {
   }) async {
     final old = await readDraft();
     final merged = _mergeDraft(
-      (old ?? const VoiceConfiguration()).copyWith(
-        ttsProvider: provider,
-        tts: tts,
-      ),
+      (old ?? _fresh).copyWith(ttsProvider: provider, tts: tts),
       old,
     );
     _validateLocalStages(merged, asr: false);
     return _stage((tx) async {
-      final value = (old ?? const VoiceConfiguration()).copyWith(
+      final value = (old ?? _fresh).copyWith(
         ttsProvider: provider,
         tts: _prepareService(
           tx,

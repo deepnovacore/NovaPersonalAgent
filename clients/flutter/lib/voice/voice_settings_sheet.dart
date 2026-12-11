@@ -547,7 +547,8 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
   void initState() {
     super.initState();
     unawaited(AutoRead.load());
-    final initial = widget.initial ?? const VoiceConfiguration();
+    final initial =
+        widget.initial ?? VoiceConfiguration.defaults(widget.language);
     final provider = initial.integratedProfile;
     // The integrated service only talks to the provider's official endpoint.
     // Historical custom endpoints are replaced instead of shown or kept.
@@ -1314,6 +1315,7 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
     final selected = asr ? _draft.asrProvider : _draft.ttsProvider;
     String label(SpeechProvider value) =>
         speechProviderLabel(value, asr: asr, language: widget.language);
+    final recommended = VoiceConfiguration.recommendedAsr(widget.language);
     return DropdownButtonFormField<SpeechProvider>(
       borderRadius: BorderRadius.circular(NovaRadius.panel),
       dropdownColor: Nova.inset,
@@ -1343,7 +1345,26 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
           SpeechProvider.openaiCompatible,
           SpeechProvider.selfHosted,
         ])
-          DropdownMenuItem(value: value, child: Text(label(value))),
+          DropdownMenuItem(
+            value: value,
+            // A quiet word after the name, no badge: the one that hears this
+            // language best.
+            child: asr && value == recommended
+                ? Text.rich(
+                    TextSpan(
+                      text: label(value),
+                      children: [
+                        TextSpan(
+                          text: '  ${t('推荐', 'Recommended')}',
+                          style: Theme.of(context).textTheme.bodySmall
+                              ?.copyWith(color: Nova.secondary),
+                        ),
+                      ],
+                    ),
+                    key: const ValueKey('asr.recommended'),
+                  )
+                : Text(label(value)),
+          ),
       ],
       onChanged: _saving
           ? null

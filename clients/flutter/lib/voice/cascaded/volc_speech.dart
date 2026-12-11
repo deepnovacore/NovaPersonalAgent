@@ -5,6 +5,7 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 import 'ports.dart';
+import 'speech_adapters.dart' show pcmWav;
 import 'volc_wire.dart';
 
 String _id() {
@@ -240,6 +241,138 @@ class VolcAsr implements CascadeAsr {
       throw const CascadeFailure('volc_asr_failed');
     } finally {
       await socket.close();
+    }
+  }
+}
+
+/// Doubao recording-file recognition, flash edition: one HTTPS request for a
+/// finished clip, more accurate than streaming. Dictation records first and
+/// transcribes after, so it uses this; calls keep [VolcAsr]. Same console key
+/// as streaming; the account needs `volc.bigasr.auc_turbo` enabled. When this
+/// service fails before any text (not enabled, say), [fallback] transcribes
+/// the same clip instead.
+class VolcFlashAsr implements CascadeAsr {
+  VolcFlashAsr({
+    required this.apiKey,
+    this.endpoint = defaultEndpoint,
+    this.fallback,
+    this.timeout = const Duration(seconds: 30),
+  }) {
+    final uri = Uri.tryParse(endpoint);
+    final host = (uri?.host ?? '').replaceAll('[', '').replaceAll(']', '');
+    final local =
+        host == 'localhost' ||
+        (InternetAddress.tryParse(host)?.isLoopback ?? false);
+    if (uri == null ||
+        !(uri.scheme == 'https' || local && uri.scheme == 'http') ||
+        host.isEmpty ||
+        uri.hasQuery ||
+        uri.userInfo.isNotEmpty ||
+        apiKey.trim().isEmpty ||
+        apiKey.length > 8192 ||
+        RegExp(r'[\x00-\x1f\x7f]').hasMatch(apiKey)) {
+      throw const CascadeFailure('invalid_volc_configuration');
+    }
+  }
+  static const defaultEndpoint =
+      'https://openspeech.bytedance.com/api/v3/auc/bigmodel/recognize/flash';
+  static const resourceId = 'volc.bigasr.auc_turbo';
+  final String apiKey, endpoint;
+  final CascadeAsr? fallback;
+  final Duration timeout;
+
+  @override
+  Stream<CascadeTranscript> transcribe(
+    Uint8List pcm16,
+    CascadeCancellation cancel,
+  ) async* {
+    if (pcm16.isEmpty || pcm16.length.isOdd || pcm16.length > 2080000) {
+      throw const CascadeFailure('invalid_input_audio');
+    }
+    final String text;
+    try {
+      text = await _recognize(pcm16, cancel);
+    } on CascadeFailure catch (error) {
+      cancel.check();
+      final other = fallback;
+      if (other == null) rethrow;
+      // Text never reached the caller, so the streaming model starts clean.
+      if (error.code != 'cancelled') {
+        yield* other.transcribe(pcm16, cancel);
+        return;
+      }
+      rethrow;
+    }
+    cancel.check();
+    yield CascadeTranscript(text, isFinal: true);
+  }
+
+  Future<String> _recognize(Uint8List pcm, CascadeCancellation cancel) async {
+    cancel.check();
+    final http = HttpClient()..connectionTimeout = const Duration(seconds: 15);
+    final remove = cancel.onCancel(() => http.close(force: true));
+    final timer = Timer(timeout, () => http.close(force: true));
+    try {
+      final request = await http.postUrl(Uri.parse(endpoint));
+      request.followRedirects = false;
+      request.headers
+        ..contentType = ContentType.json
+        ..set('X-Api-Key', apiKey)
+        ..set('X-Api-Resource-Id', resourceId)
+        ..set('X-Api-Request-Id', _id())
+        ..set('X-Api-Sequence', '-1');
+      request.write(
+        jsonEncode({
+          'user': {'uid': 'nearside'},
+          'audio': {'data': base64Encode(pcmWav(pcm, 16000)), 'format': 'wav'},
+          'request': {
+            'model_name': 'bigmodel',
+            'enable_itn': true,
+            'enable_punc': true,
+          },
+        }),
+      );
+      final response = await request.close();
+      final status = response.headers.value('x-api-status-code') ?? '';
+      if (response.statusCode != 200 ||
+          !RegExp(r'^2000000[0-3]$').hasMatch(status)) {
+        unawaited(response.drain<void>().catchError((Object _) {}));
+        throw CascadeFailure(
+          status.isEmpty
+              ? 'volc_flash_http_${response.statusCode}'
+              : 'volc_flash_$status',
+        );
+      }
+      // 20000003: the clip held no speech, an empty transcript.
+      if (status == '20000003') {
+        unawaited(response.drain<void>().catchError((Object _) {}));
+        return '';
+      }
+      final bytes = BytesBuilder();
+      await for (final chunk in response) {
+        cancel.check();
+        if (bytes.length + chunk.length > 1024 * 1024) {
+          throw const CascadeFailure('volc_flash_overflow');
+        }
+        bytes.add(chunk);
+      }
+      final root = jsonDecode(utf8.decode(bytes.takeBytes()));
+      final text = root is Map && root['result'] is Map
+          ? (root['result'] as Map)['text']
+          : null;
+      if (text is! String || text.length > 4000) {
+        throw const CascadeFailure('volc_flash_invalid_response');
+      }
+      return text.trim();
+    } on CascadeFailure {
+      rethrow;
+    } catch (_) {
+      cancel.check();
+      throw const CascadeFailure('volc_flash_failed');
+    } finally {
+      timer.cancel();
+      remove();
+      http.close(force: true);
     }
   }
 }

@@ -166,6 +166,18 @@ Building the iSH runtime requires Meson, Ninja, `ld.lld`, and libarchive ([detai
 
 Models, credentials and per-provider limits: [support matrix](docs/en/support-matrix.md).
 
+
+### 3.4 Getting your own keys
+
+**Volcengine speech (recommended recognition for Chinese)**: in the Volcengine Doubao speech console, enable the streaming speech recognition 2.0 and speech synthesis 2.0 models, plus the [big-model recording-file recognition flash edition](https://www.volcengine.com/docs/6561/1631584) if you want more accurate dictation, then create a key under API Key management. Recognition, synthesis and flash dictation all use that one key (`DOUBAO_BIGMODEL_API_KEY` on desktop; on the phone pick Volcengine in voice settings and paste it). Without the flash edition, dictation simply streams.
+
+**Amap (the phone's Connectors → Amap with your own key)**:
+
+1. Sign in to the [Amap console](https://console.amap.com/dev/key/app) and choose Create App under My Apps; any name and type.
+2. On that app, choose Add Key.
+3. Switch the platform to **Web Service**. The form starts on Android. Don't pick Web (JS API) next to it either: it sounds alike but is a key for web maps and does not work here (Android and iOS also ask for a SHA1 or Bundle ID). In the key list, the bound service should read Web服务 (Web Service); Web端 means the wrong platform.
+4. Name the key, leave the IP allowlist empty, accept the terms, submit, and paste the key into the app. The app tries it once before saving, and tells you if you pasted a key for another platform by mistake.
+
 ## 4. Documentation
 
 | Read this | For |

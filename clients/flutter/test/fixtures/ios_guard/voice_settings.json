@@ -16,6 +16,7 @@
     "ASR.advanced",
     "ASR.credentials",
     "asr.provider",
+    "asr.recommended",
     "localModels.voicePack",
     "voice.cancel",
     "voice.save"
@@ -48,6 +49,7 @@
     "ASR.advanced",
     "ASR.credentials",
     "asr.provider",
+    "asr.recommended",
     "localModels.voicePack",
     "localModels.voicePack.installed",
     "voice.cancel",

@@ -676,6 +676,12 @@ export function readSecret(settings, key, codec) {
   }
 }
 
+/** Speech recognition set up on first launch, and recommended in Settings: Doubao hears Chinese
+ *  best, Gemini English. A saved choice always stands. */
+export function recommendedAsrProvider(language) {
+  return language === 'en' ? 'gemini' : 'volcengine'
+}
+
 /** `initialize` pins a first-launch language choice to disk; pass false where the settings file
  *  must stay untouched, such as the recovery-failed path that still offers the previous file. */
 export async function loadSettings(file, systemLanguages, {initialize = true} = {}) {
@@ -687,7 +693,9 @@ export async function loadSettings(file, systemLanguages, {initialize = true} = 
     readable = error?.code === 'ENOENT'
     raw = undefined
   }
-  const settings = normalizeSettings(raw, {...DEFAULT_SETTINGS, language: systemLanguages ? preferredLanguage(systemLanguages) : DEFAULT_SETTINGS.language})
+  const systemLanguage = systemLanguages ? preferredLanguage(systemLanguages) : DEFAULT_SETTINGS.language
+  const language = ['zh-CN', 'en'].includes(raw?.language) ? raw.language : systemLanguage
+  const settings = normalizeSettings(raw, {...DEFAULT_SETTINGS, language: systemLanguage, cascadedAsrProvider: recommendedAsrProvider(language)})
   if (initialize && systemLanguages && readable && !['zh-CN', 'en'].includes(raw?.language)) await saveSettings(file, settings)
   return settings
 }

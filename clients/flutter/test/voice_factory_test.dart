@@ -122,4 +122,39 @@ void main() {
     expect(client.disableThinking, isTrue);
     await provider.close();
   });
+
+  test('Doubao dictation uses the flash model on the official host only', () {
+    VoiceConfiguration volc(String endpoint) => VoiceConfiguration(
+      asrProvider: SpeechProvider.volcengine,
+      asr: VoiceServiceConfiguration(
+        endpoint: endpoint,
+        key: 'fixture-key',
+        resourceId: 'volc.seedasr.sauc.duration',
+      ),
+    );
+    const official = 'wss://openspeech.bytedance.com/api/v3/sauc/bigmodel';
+    final flash = createVoiceAsr(volc(official), dictation: true);
+    expect(flash, isA<VolcFlashAsr>());
+    expect((flash as VolcFlashAsr).fallback, isA<VolcAsr>());
+    expect(createVoiceAsr(volc(official)), isA<VolcAsr>());
+    expect(
+      createVoiceAsr(volc('wss://proxy.example/asr'), dictation: true),
+      isA<VolcAsr>(),
+    );
+  });
+
+  test('recognition defaults follow the app language', () {
+    expect(VoiceConfiguration.recommendedAsr('zh'), SpeechProvider.volcengine);
+    expect(VoiceConfiguration.recommendedAsr('en'), SpeechProvider.gemini);
+    final zh = VoiceConfiguration.defaults('zh');
+    expect(zh.asrProvider, SpeechProvider.volcengine);
+    expect(zh.asr.endpoint, VoiceConfiguration.volcengineAsrEndpoint);
+    expect(zh.asr.resourceId, 'volc.seedasr.sauc.duration');
+    // Only recognition differs; speech output keeps its default.
+    expect(zh.ttsProvider, const VoiceConfiguration().ttsProvider);
+    expect(
+      VoiceConfiguration.defaults('en').asrProvider,
+      SpeechProvider.gemini,
+    );
+  });
 }

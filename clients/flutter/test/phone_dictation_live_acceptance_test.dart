@@ -156,12 +156,13 @@ void main() {
             return true;
           },
           readConfiguration: () async => configuration,
-          createAsr: (config) => _ObservedAsr(createVoiceAsr(config), (bytes) {
-            if (capture.capturing || bytes != pcm.length) {
-              throw StateError('capture_upload_contract_failed');
-            }
-            uploads++;
-          }),
+          createAsr: (config) =>
+              _ObservedAsr(createVoiceAsr(config, dictation: true), (bytes) {
+                if (capture.capturing || bytes != pcm.length) {
+                  throw StateError('capture_upload_contract_failed');
+                }
+                uploads++;
+              }),
         );
         for (var pass = 0; pass < 2; pass++) {
           final started = clock.elapsedMilliseconds;

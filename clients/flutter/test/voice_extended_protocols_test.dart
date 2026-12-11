@@ -438,4 +438,151 @@ void main() {
       FastLlmProtocol.chatCompletions,
     );
   });
+
+  group('Volc flash ASR', () {
+    Future<HttpServer> serve(
+      Future<void> Function(HttpRequest request) handle,
+    ) async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      server.listen(handle);
+      return server;
+    }
+
+    test(
+      'posts the clip as base64 WAV and yields one final transcript',
+      () async {
+        final server = await serve((request) async {
+          expect(request.method, 'POST');
+          expect(request.headers.value('X-Api-Key'), 'test-key');
+          expect(
+            request.headers.value('X-Api-Resource-Id'),
+            'volc.bigasr.auc_turbo',
+          );
+          expect(request.headers.value('X-Api-Sequence'), '-1');
+          expect(request.headers.value('X-Api-Request-Id'), hasLength(36));
+          final body = jsonDecode(await utf8.decodeStream(request)) as Map;
+          expect(body['audio']['format'], 'wav');
+          expect(body['request']['model_name'], 'bigmodel');
+          final wav = base64Decode(body['audio']['data'] as String);
+          expect(ascii.decode(wav.sublist(0, 4)), 'RIFF');
+          expect(wav.sublist(44), [1, 0, 2, 0]);
+          request.response.headers.set('X-Api-Status-Code', '20000000');
+          request.response.write(
+            jsonEncode({
+              'result': {'text': ' 合到 dev 分支。 '},
+            }),
+          );
+          await request.response.close();
+        });
+        final result =
+            await VolcFlashAsr(
+                  apiKey: 'test-key',
+                  endpoint: 'http://127.0.0.1:${server.port}/flash',
+                )
+                .transcribe(
+                  Uint8List.fromList([1, 0, 2, 0]),
+                  CascadeCancellation(),
+                )
+                .toList();
+        expect(result, hasLength(1));
+        expect(result.single.text, '合到 dev 分支。');
+        expect(result.single.isFinal, isTrue);
+      },
+    );
+
+    test('a silent clip is an empty transcript', () async {
+      final server = await serve((request) async {
+        await request.drain<void>();
+        request.response.headers.set('X-Api-Status-Code', '20000003');
+        await request.response.close();
+      });
+      final result = await VolcFlashAsr(
+        apiKey: 'test-key',
+        endpoint: 'http://127.0.0.1:${server.port}/flash',
+      ).transcribe(Uint8List(320), CascadeCancellation()).toList();
+      expect(result.single.text, '');
+      expect(result.single.isFinal, isTrue);
+    });
+
+    test('a refused request falls back to the streaming model', () async {
+      final server = await serve((request) async {
+        await request.drain<void>();
+        // The account has no flash resource enabled.
+        request.response.headers.set('X-Api-Status-Code', '45000030');
+        await request.response.close();
+      });
+      final fallback = _FixedAsr('流式结果');
+      final flash = VolcFlashAsr(
+        apiKey: 'test-key',
+        endpoint: 'http://127.0.0.1:${server.port}/flash',
+        fallback: fallback,
+      );
+      final result = await flash
+          .transcribe(Uint8List(320), CascadeCancellation())
+          .toList();
+      expect(result.single.text, '流式结果');
+      expect(fallback.calls, 1);
+      await expectLater(
+        VolcFlashAsr(
+          apiKey: 'test-key',
+          endpoint: 'http://127.0.0.1:${server.port}/flash',
+        ).transcribe(Uint8List(320), CascadeCancellation()).toList(),
+        throwsA(
+          isA<CascadeFailure>().having(
+            (f) => f.code,
+            'code',
+            'volc_flash_45000030',
+          ),
+        ),
+      );
+    });
+
+    test('cancellation stops the request without falling back', () async {
+      final server = await serve((request) async {
+        await request.drain<void>();
+        await Future<void>.delayed(const Duration(seconds: 5));
+        await request.response.close();
+      });
+      final fallback = _FixedAsr('不该出现');
+      final cancel = CascadeCancellation();
+      final pending = VolcFlashAsr(
+        apiKey: 'test-key',
+        endpoint: 'http://127.0.0.1:${server.port}/flash',
+        fallback: fallback,
+      ).transcribe(Uint8List(320), cancel).toList();
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      cancel.cancel();
+      await expectLater(pending, throwsA(isA<CascadeFailure>()));
+      expect(fallback.calls, 0);
+    });
+
+    test('only https, a key and valid audio are accepted', () {
+      expect(
+        () => VolcFlashAsr(apiKey: 'k', endpoint: 'http://example.com/flash'),
+        throwsA(isA<CascadeFailure>()),
+      );
+      expect(() => VolcFlashAsr(apiKey: ' '), throwsA(isA<CascadeFailure>()));
+      expect(
+        VolcFlashAsr(
+          apiKey: 'k',
+        ).transcribe(Uint8List(3), CascadeCancellation()).toList(),
+        throwsA(isA<CascadeFailure>()),
+      );
+    });
+  });
+}
+
+class _FixedAsr implements CascadeAsr {
+  _FixedAsr(this.text);
+  final String text;
+  int calls = 0;
+  @override
+  Stream<CascadeTranscript> transcribe(
+    Uint8List pcm16,
+    CascadeCancellation cancel,
+  ) async* {
+    calls++;
+    yield CascadeTranscript(text, isFinal: true);
+  }
 }

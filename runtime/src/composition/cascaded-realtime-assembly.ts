@@ -15,6 +15,8 @@ import {cascadedAuxiliaryModels, resolveToleratingMissingCredentials} from '../c
 import {credentialMissingProvider} from '../realtime/credential-missing-provider.js'
 import type {CommittedConversationPair} from '../realtime/history.js'
 import {transcribeDraft} from '../realtime/cascaded/transcribe.js'
+import {DictationError} from '../realtime/dictation.js'
+import {createVolcengineFlashAsrFactory,servesOfficialVolcengine} from '../realtime/volcengine/flash-asr.js'
 import type {PromptLanguage} from '../realtime/prompt-language.js'
 import type {RealtimeTelemetry} from '../realtime/telemetry.js'
 import {usageReporterForEndpoint, type UsageReporter} from '../realtime/usage.js'
@@ -189,7 +191,8 @@ export interface CascadedProviderRegistries {
     CascadedEndpointingProviderName,
     (input: AutoEndpointingFactoryInput) => EndpointingFactory
   >>
-  readonly asr: Readonly<{'openai-compatible'?:(input:CompatibleSpeechFactoryInput)=>AsrFactory;volcengine:(input:VolcengineAsrFactoryInput)=>AsrFactory; gemini:(input:GeminiSpeechFactoryInput)=>AsrFactory; 'self-hosted':(input:{config:SelfHostedSpeechConfig})=>AsrFactory}>
+  /** `volcengine-flash` transcribes finished dictation clips; calls keep streaming `volcengine`. */
+  readonly asr: Readonly<{'openai-compatible'?:(input:CompatibleSpeechFactoryInput)=>AsrFactory;'volcengine-flash'?:(input:VolcengineAsrFactoryInput)=>AsrFactory;volcengine:(input:VolcengineAsrFactoryInput)=>AsrFactory; gemini:(input:GeminiSpeechFactoryInput)=>AsrFactory; 'self-hosted':(input:{config:SelfHostedSpeechConfig})=>AsrFactory}>
   readonly llm: Readonly<{
     readonly qwen: (input: QwenLlmFactoryInput) => CascadedLlmFactory
     readonly ark: (input: ArkLlmFactoryInput) => CascadedLlmFactory
@@ -218,6 +221,7 @@ export const cascadedProviderRegistries: CascadedProviderRegistries = Object.fre
     'openai-compatible':(input:CompatibleSpeechFactoryInput)=>createCompatibleAsrFactory({...input.config,...(input.onUsage?{onUsage:input.onUsage}:{})}),
     'self-hosted':(input:{config:SelfHostedSpeechConfig})=>({openClient:()=>new SelfHostedAsrClient(input.config)}),
     gemini:(input:GeminiSpeechFactoryInput)=>createGeminiAsrFactory({...input.config,...(input.onUsage?{onUsage:input.onUsage}:{})}),
+    'volcengine-flash':(input:VolcengineAsrFactoryInput)=>createVolcengineFlashAsrFactory({apiKey:input.config.apiKey,...(input.onUsage?{onUsage:input.onUsage}:{})}),
     volcengine: (input: VolcengineAsrFactoryInput) => ({
       openClient: () => (input.clientFactory ?? defaultAsrClient)({
         ...(input.onUsage === undefined ? {} : {onUsage: input.onUsage}),
@@ -283,11 +287,18 @@ export function buildTextRealtimeAssembly(
   const support=supportComposition(options,selected.provider,selected.config.model,selected.config.apiKey,selected.config.baseUrl,clock,credentialMissing)
   const core=buildAssembly({...options,memoryTools,settings:support.settings,clock,ids,gateway:support.gateway,...((options.executors===undefined&&options.codexResource===undefined)?{}:{executors:[...(options.executors??[]),...(options.codexResource===undefined?[]:[options.codexResource.adapter])]})})
   // Dictation has its own ASR credential, resolved per draft, so it stays available whatever the LLM key.
-  const draft=(pcm:Uint8Array,signal:AbortSignal)=>{
+  // Doubao dictation goes through the flash recording-file model (more accurate on a finished clip)
+  // with the same key; if that service fails (not enabled on the account, say) it falls back to streaming.
+  const draft=async(pcm:Uint8Array,signal:AbortSignal)=>{
     signal.throwIfAborted()
     const config=requireSelectedCascadedAsrConfig(options.settings)
-    const factory=selectedAsrFactory(registry,{config,ids,...(options.asrClient===undefined?{}:{clientFactory:options.asrClient}),...(options.onUsage===undefined?{}:{onUsage:usageReporterForEndpoint(options.onUsage,config.endpoint)!})})
-    return transcribeDraft(factory.openClient(),pcm,signal)
+    const onUsage=options.onUsage===undefined?{}:{onUsage:usageReporterForEndpoint(options.onUsage,config.endpoint)!}
+    const streaming=()=>transcribeDraft(selectedAsrFactory(registry,{config,ids,...(options.asrClient===undefined?{}:{clientFactory:options.asrClient}),...onUsage}).openClient(),pcm,signal)
+    const flash=(config.provider===undefined||config.provider==='volcengine')&&servesOfficialVolcengine(config.endpoint)&&options.asrClient===undefined
+      ?registry.asr['volcengine-flash']?.({config,ids,...onUsage}):undefined
+    if(!flash)return streaming()
+    try{return await transcribeDraft(flash.openClient(),pcm,signal)}
+    catch(error){if(signal.aborted||error instanceof DictationError)throw error;return streaming()}
   }
   const provider=credentialMissing?credentialMissingProvider({textInput:true,transcribeDraft:draft}):(()=>{
     const llmFactory=selected.provider!=='ark'
