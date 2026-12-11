@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
+import 'home_header.dart' show novaPageBar, novaPageBody;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../agent_core/skill_store.dart';
@@ -879,133 +880,138 @@ class _SkillEditorPageState extends State<SkillEditorPage> {
     );
     return Scaffold(
       backgroundColor: Nova.sheet,
-      appBar: AppBar(
-        backgroundColor: Nova.sheet,
-        centerTitle: true,
-        leadingWidth: 76,
-        leading: TextButton(
-          onPressed: () => Navigator.of(context).pop(),
-          child: Text(_t('取消', 'Cancel')),
-        ),
-        title: Text(
-          widget.replacing == null
-              ? _t('新技能', 'New skill')
-              : (widget.name.isEmpty ? _t('技能', 'Skill') : widget.name),
-          style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
-        ),
-        actions: [
-          TextButton(
-            key: const ValueKey('skill.save'),
-            onPressed: problem == null && !_saving ? _save : null,
-            child: Text(
-              _t('保存', 'Save'),
-              style: const TextStyle(fontWeight: FontWeight.w600),
-            ),
+      appBar: novaPageBar(
+        language: widget.language,
+        AppBar(
+          backgroundColor: Nova.sheet,
+          centerTitle: true,
+          leadingWidth: 76,
+          leading: TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: Text(_t('取消', 'Cancel')),
           ),
-        ],
+          title: Text(
+            widget.replacing == null
+                ? _t('新技能', 'New skill')
+                : (widget.name.isEmpty ? _t('技能', 'Skill') : widget.name),
+            style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
+          ),
+          actions: [
+            TextButton(
+              key: const ValueKey('skill.save'),
+              onPressed: problem == null && !_saving ? _save : null,
+              child: Text(
+                _t('保存', 'Save'),
+                style: const TextStyle(fontWeight: FontWeight.w600),
+              ),
+            ),
+          ],
+        ),
       ),
-      body: ListView(
-        padding: EdgeInsets.fromLTRB(
-          16,
-          8,
-          16,
-          28 + MediaQuery.paddingOf(context).bottom,
-        ),
-        children: [
-          if (widget.source != null)
-            line(
-              LucideIcons.fileText,
-              _t('来自 ${widget.source}', 'From ${widget.source}'),
-              Nova.secondary,
-            ),
-          if (widget.files.isNotEmpty)
-            line(
-              LucideIcons.circleAlert,
-              _t(
-                '正文提到的 ${widget.files.join('、')} 不会导入，只导入正文',
-                '${widget.files.join(', ')}, mentioned in the text, isn’t imported. Only the text is.',
-              ),
-              Nova.amber,
-            ),
-          label(_t('名称', 'Name')),
-          Container(
-            decoration: box(duplicate || nameTooLong),
-            child: CupertinoTextField.borderless(
-              key: const ValueKey('skill.name'),
-              controller: _name,
-              style: fieldStyle,
-              padding: const EdgeInsets.all(14),
-              placeholder: _t('比如：论文速读', 'e.g. Paper digest'),
-            ),
+      body: novaPageBody(
+        ListView(
+          padding: EdgeInsets.fromLTRB(
+            16,
+            8,
+            16,
+            28 + MediaQuery.paddingOf(context).bottom,
           ),
-          if (nameTooLong)
-            error(
-              _t(
-                '名称最多 $skillNameLimit 个字',
-                'Names are up to $skillNameLimit characters',
+          children: [
+            if (widget.source != null)
+              line(
+                LucideIcons.fileText,
+                _t('来自 ${widget.source}', 'From ${widget.source}'),
+                Nova.secondary,
               ),
-            ),
-          if (duplicate)
-            error(
-              _t(
-                '已经有叫「${_name.text.trim()}」的技能',
-                'You already have a skill with this name',
-              ),
-            ),
-          label(_t('一句话', 'One line')),
-          Container(
-            decoration: box(false),
-            child: CupertinoTextField.borderless(
-              key: const ValueKey('skill.description'),
-              controller: _description,
-              style: fieldStyle,
-              padding: const EdgeInsets.all(14),
-              placeholder: _t('什么时候用它', 'When to use it'),
-            ),
-          ),
-          label(
-            _t('正文', 'Instructions'),
-            showCount
-                ? Text(
-                    '${kb(bytes)} / 16 KB',
-                    style: TextStyle(
-                      color: tooLong ? Nova.red : Nova.tertiary,
-                      fontSize: 13,
-                    ),
-                  )
-                : null,
-          ),
-          Container(
-            decoration: box(tooLong),
-            child: CupertinoTextField.borderless(
-              key: const ValueKey('skill.body'),
-              controller: _body,
-              minLines: 12,
-              maxLines: null,
-              padding: const EdgeInsets.all(14),
-              style: TextStyle(
-                color: Nova.text,
-                fontSize: 14,
-                height: 1.5,
-                fontFamily: 'Menlo',
-                fontFamilyFallback: const ['monospace'],
-              ),
-              placeholder: named(
+            if (widget.files.isNotEmpty)
+              line(
+                LucideIcons.circleAlert,
                 _t(
-                  '写给 Nova 的做法，支持 Markdown',
-                  'How Nova should do it. Markdown works.',
+                  '正文提到的 ${widget.files.join('、')} 不会导入，只导入正文',
+                  '${widget.files.join(', ')}, mentioned in the text, isn’t imported. Only the text is.',
+                ),
+                Nova.amber,
+              ),
+            label(_t('名称', 'Name')),
+            Container(
+              decoration: box(duplicate || nameTooLong),
+              child: CupertinoTextField.borderless(
+                key: const ValueKey('skill.name'),
+                controller: _name,
+                style: fieldStyle,
+                padding: const EdgeInsets.all(14),
+                placeholder: _t('比如：论文速读', 'e.g. Paper digest'),
+              ),
+            ),
+            if (nameTooLong)
+              error(
+                _t(
+                  '名称最多 $skillNameLimit 个字',
+                  'Names are up to $skillNameLimit characters',
+                ),
+              ),
+            if (duplicate)
+              error(
+                _t(
+                  '已经有叫「${_name.text.trim()}」的技能',
+                  'You already have a skill with this name',
+                ),
+              ),
+            label(_t('一句话', 'One line')),
+            Container(
+              decoration: box(false),
+              child: CupertinoTextField.borderless(
+                key: const ValueKey('skill.description'),
+                controller: _description,
+                style: fieldStyle,
+                padding: const EdgeInsets.all(14),
+                placeholder: _t('什么时候用它', 'When to use it'),
+              ),
+            ),
+            label(
+              _t('正文', 'Instructions'),
+              showCount
+                  ? Text(
+                      '${kb(bytes)} / 16 KB',
+                      style: TextStyle(
+                        color: tooLong ? Nova.red : Nova.tertiary,
+                        fontSize: 13,
+                      ),
+                    )
+                  : null,
+            ),
+            Container(
+              decoration: box(tooLong),
+              child: CupertinoTextField.borderless(
+                key: const ValueKey('skill.body'),
+                controller: _body,
+                minLines: 12,
+                maxLines: null,
+                padding: const EdgeInsets.all(14),
+                style: TextStyle(
+                  color: Nova.text,
+                  fontSize: 14,
+                  height: 1.5,
+                  fontFamily: 'Menlo',
+                  fontFamilyFallback: const ['monospace'],
+                ),
+                placeholder: named(
+                  _t(
+                    '写给 Nova 的做法，支持 Markdown',
+                    'How Nova should do it. Markdown works.',
+                  ),
                 ),
               ),
             ),
-          ),
-          if (tooLong)
-            error(
-              _t(
-                '超出 ${kb(over)} KB，删一些再保存',
-                '${kb(over)} KB over. Trim it to save.',
+            if (tooLong)
+              error(
+                _t(
+                  '超出 ${kb(over)} KB，删一些再保存',
+                  '${kb(over)} KB over. Trim it to save.',
+                ),
               ),
-            ),
-        ],
+          ],
+        ),
       ),
     );
   }

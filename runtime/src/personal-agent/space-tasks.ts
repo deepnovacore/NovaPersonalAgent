@@ -94,18 +94,25 @@ export type TaskStepStatus = 'running' | 'done' | 'failed'
  * since 12-10 an executor adds the tool, its status and its index in the run (a later report of the same index
  * replaces the earlier one), and the raw command or path as `detail`. Older steps carry `text` and `at` only.
  */
-export interface TaskStep {text: string, at: string, tool?: string, status?: TaskStepStatus, index?: number, detail?: string}
+export interface TaskStep {text: string, at: string, tool?: string, status?: TaskStepStatus, index?: number, detail?: string, reason?: TaskStepReason}
+/**
+ * Why a step ended as it did (since 12-11): with `done`, a warning (it ran to its end and answered, but some of it
+ * failed: `partial`, or `no_permission` when that was folders it may not read); with `failed`, the cause.
+ */
+export type TaskStepReason = 'partial' | 'no_permission' | 'timeout' | 'denied' | 'cancelled' | 'unknown' | 'error'
 /** What an executor reports: a plain line (as before 12-10), or a structured step. */
-export type TaskStepInput = string | {text: string, tool?: string, status?: TaskStepStatus, index?: number, detail?: string}
+export type TaskStepInput = string | {text: string, tool?: string, status?: TaskStepStatus, index?: number, detail?: string, reason?: TaskStepReason}
 const STEP_STATUS = new Set<string>(['running', 'done', 'failed'])
+const STEP_REASON = new Set<string>(['partial', 'no_permission', 'timeout', 'denied', 'cancelled', 'unknown', 'error'])
 /** The structured fields of a step, kept only when well-formed. */
 function stepFields(o: Record<string, unknown>): Omit<TaskStep, 'text' | 'at'> {
-  const {tool, status, index, detail} = o
+  const {tool, status, index, detail, reason} = o
   return {
     ...(typeof tool === 'string' && tool ? {tool: tool.slice(0, 80)} : {}),
     ...(typeof status === 'string' && STEP_STATUS.has(status) ? {status: status as TaskStepStatus} : {}),
     ...(typeof index === 'number' && Number.isSafeInteger(index) && index >= 0 ? {index} : {}),
     ...(typeof detail === 'string' && detail ? {detail: detail.slice(0, TASK_STEP_DETAIL_MAX)} : {}),
+    ...(typeof reason === 'string' && STEP_REASON.has(reason) ? {reason: reason as TaskStepReason} : {}),
   }
 }
 /** What the executor answers to `task.progress` (12 §7.1): its latest steps, oldest first. */
@@ -150,12 +157,13 @@ export const resultMessageId = (task: string): string => `task-result:${task}`.s
 
 export interface TaskResultMessage {id: string, conversation: string, text: string, task: string, status: string}
 
-/** The result message's text (15 §P4: results and "result unknown" land in the conversation); null for none. */
+/** The result message's text (15 §P4: results and "result unknown" land in the conversation); null for none. A done task with an answer is just the answer. */
 export function resultMessageText(spec: TaskSpec, status: string, reason: string | undefined, text: string | undefined, executor: string): string | null {
   const body = text?.trim() ?? ''
   if (reason === 'declined' || reason === 'cancelled') return null
   switch (status) {
-    case 'done': return `「${spec.title}」在${executor}上做完了。${body ? `\n\n${body}` : ''}`
+    // The answer itself, when there is one (feedback 12-11); the task card already names the task and its device.
+    case 'done': return body || `「${spec.title}」在${executor}上做完了。`
     case 'failed': return `「${spec.title}」在${executor}上没有做成。${body ? `\n\n${body}` : ''}`
     case 'unknown': return `「${spec.title}」结果未知：${executor}中途断开，不知道做到哪一步。做过的操作不会重放。`
     case 'expired': return `「${spec.title}」已过期：${executor} 24 小时内没有开始。`

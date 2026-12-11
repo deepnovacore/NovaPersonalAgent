@@ -311,11 +311,16 @@ const _zh = <String, String>{
   'Money': '财务',
   'Work and study': '事业与学习',
   'Hobbies': '兴趣',
-  'I want to set a goal for Health: ': '我想在健康方面定个目标：',
-  'I want to set a goal for Relationships: ': '我想在人际关系方面定个目标：',
-  'I want to set a goal for Money: ': '我想在财务方面定个目标：',
-  'I want to set a goal for Work and study: ': '我想在事业和学习方面定个目标：',
-  'I want to set a goal for Hobbies: ': '我想在兴趣方面定个目标：',
+  'I want to set a health goal: run three times a week for the next two months. Put the runs in my calendar on Monday and ask me on Sunday how many I did':
+      '我想定个健康目标：接下来两个月每周跑步三次，周一帮我把三次排进日程，周日问问我跑了几次',
+  'I want to set a relationships goal: call my parents every week. Remind me on Saturday evening and ask afterwards how they are':
+      '我想定个人际关系目标：每周给爸妈打一次电话，周六晚上提醒我，打完问问家里都好吗',
+  'I want to set a money goal: save 20,000 within six months. Every Sunday go over what I spent that week with me':
+      '我想定个财务目标：半年内存下两万块，每周日帮我对一下这周花了多少',
+  'I want to set a work and study goal: hold a casual conversation in Spanish within three months. Give me a topic to practise each day and chat with me for ten minutes every weekend':
+      '我想定个事业和学习目标：三个月内能用英语日常聊天，每天给我一个练习话题，周末陪我聊十分钟看看进步',
+  'I want to set a hobby goal: practise guitar for 20 minutes a day until the end of the year. Remind me after dinner and ask each week which song I learned':
+      '我想定个兴趣目标：每天练 20 分钟吉他，坚持到年底，每天晚饭后提醒我，每周问我学会了哪首',
   'I want to set a goal: ': '我想定个目标：',
   'Sleep, exercise, a weight to reach': '睡眠、运动、想到达的体重',
   'Family, friends, the people who matter': '家人、朋友，在乎的人',

@@ -1,6 +1,5 @@
 import '../context/owner_gate.dart';
 import '../sync/derived_log.dart' show DerivedResults;
-import 'owner_gate_notice.dart';
 import 'dart:async';
 import '../persona/persona.dart' show named;
 import '../persona/user_name.dart' show addressUser;
@@ -31,6 +30,7 @@ import '../photos/photo_evidence_source.dart' show photoOnlyTimelineEntry;
 import 'profile/profile_detail_sheet.dart' show ProfileSourceRow;
 import 'profile/profile_view.dart' show ProfileItem;
 import 'nova_notice.dart';
+import 'owner_gate_notice.dart';
 import 'pending_delete.dart';
 import 'date_words.dart';
 
@@ -109,6 +109,7 @@ class LocalProfileResults extends StatelessWidget
         TimelineBriefSummary,
         TimelineOpeningSource,
         TimelineProgressSource,
+        TimelineOwnerInfoSource,
         TimelineTodoHost {
   const LocalProfileResults({
     super.key,
@@ -226,9 +227,9 @@ class LocalProfileResults extends StatelessWidget
 
   @override
   Widget? timelineProgress() {
-    // The owner's results on show: the notice says who updated them and
-    // when, and this device's paused round has nothing to add.
-    final line = _lineShown && _shown()?['read_only'] != true
+    // The owner's results on show: the profile's ⓘ says who updated them
+    // and when, and this device's paused round has nothing to add.
+    return _lineShown && _shown()?['read_only'] != true
         ? NovaProgressLine(
             generation: generation!,
             progress: progress!,
@@ -237,16 +238,15 @@ class LocalProfileResults extends StatelessWidget
             padding: const EdgeInsets.only(bottom: 18),
           )
         : null;
+  }
+
+  /// D14 on the Days page: the same ⓘ as the profile's bar, beside the date.
+  @override
+  Widget? timelineOwnerInfo() {
     final gate = kind == 'timeline' ? ownerGate : null;
-    if (gate == null) return line;
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        OwnerGateNotice(gate: gate, derived: derived, language: language),
-        ?line,
-      ],
-    );
+    return gate == null
+        ? null
+        : OwnerGateInfo(gate: gate, derived: derived, language: language);
   }
 
   /// A round is under way and may still publish cards. Between rounds

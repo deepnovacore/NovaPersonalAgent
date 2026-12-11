@@ -12,12 +12,18 @@ class UsageTotals {
 
   /// Calls on a plan or a self-hosted service.
   int unbilled = 0;
-  int inputTokens = 0, outputTokens = 0, audioMs = 0, characters = 0;
+  int inputTokens = 0, outputTokens = 0, characters = 0;
+
+  /// Audio sent for recognition.
+  int audioMs = 0;
   final services = <UsageService>{};
   String? source;
 
   /// Calls with a known price, even a price of nothing.
   int pricedCalls = 0;
+
+  /// Of [pricedCalls], those priced in dollars.
+  int dollarCalls = 0;
 
   bool get priced => pricedCalls > 0;
 
@@ -32,7 +38,8 @@ class UsageTotals {
     services.add(r.service);
     inputTokens += r.inputTokens ?? 0;
     outputTokens += r.outputTokens ?? 0;
-    audioMs += r.audioMs ?? 0;
+    // Audio heard: a synthesizer's output is not recognition time.
+    if (r.service == UsageService.asr) audioMs += r.audioMs ?? 0;
     characters += r.characters ?? 0;
     if (usageUnbilled(r)) {
       unbilled++;
@@ -44,6 +51,7 @@ class UsageTotals {
       return;
     }
     pricedCalls++;
+    if (price.dollars) dollarCalls++;
     cny += price.cny;
     usd += price.usd;
     source ??= price.source;

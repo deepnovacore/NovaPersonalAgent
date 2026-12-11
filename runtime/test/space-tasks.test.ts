@@ -88,7 +88,7 @@ test('the executor starts only after its claim reads back; the creator puts the 
   assert.equal(phone.tasks.cards()[0]?.state, 'done')
   assert.equal(phone.messages.length, 1)
   assert.deepEqual({...phone.messages[0]!, text: undefined}, {id: resultMessageId(task), conversation: 'chat:main', task, status: 'done', text: undefined})
-  assert.match(phone.messages[0]!.text, /在MacBook Pro上做完了[\s\S]*42 个测试全部通过/u)
+  assert.equal(phone.messages[0]!.text, '依赖已升级，42 个测试全部通过。', 'just the answer (feedback 12-11)')
   phone.tasks.poke()
   assert.equal(phone.messages.length, 1, 'delivered once')
 })

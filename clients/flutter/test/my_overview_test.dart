@@ -220,6 +220,92 @@ void main() {
       await tester.tap(find.text('管理'));
       await tester.tap(find.byKey(const ValueKey('connector.calendar')));
       expect(manage, 2);
+      // The one with nothing to tap still counts on the way to every one.
+      expect(find.text('查看全部 5 个连接器'), findsOneWidget);
+      await tester.tap(
+        find.byKey(const ValueKey('my-overview.all-connectors')),
+      );
+      expect(manage, 3);
+    });
+
+    testWidgets('available shows the first few, then every connector', (
+      tester,
+    ) async {
+      var all = 0;
+      await tester.pumpWidget(
+        _app(
+          SingleChildScrollView(
+            child: SizedBox(
+              height: 1400,
+              child: MyOverview(
+                language: 'zh',
+                onOpen: (_) {},
+                onConnectors: () => all++,
+                connectors: [
+                  item('calendar', ConnectorAccess.connected),
+                  for (final id in [
+                    'photos',
+                    'weather',
+                    'location',
+                    'maps',
+                    'music',
+                    'alarms',
+                  ])
+                    item(id, ConnectorAccess.notRequested),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+      // Every connected one; of the rest the first three.
+      expect(find.byKey(const ValueKey('connector.calendar')), findsOneWidget);
+      for (final id in ['photos', 'weather', 'location']) {
+        expect(find.byKey(ValueKey('connector.$id')), findsOneWidget);
+      }
+      for (final id in ['maps', 'music', 'alarms']) {
+        expect(find.byKey(ValueKey('connector.$id')), findsNothing);
+      }
+      expect(find.text('查看全部 7 个连接器'), findsOneWidget);
+      await tester.tap(
+        find.byKey(const ValueKey('my-overview.all-connectors')),
+      );
+      expect(all, 1);
+
+      // Nowhere to go: no row.
+      await tester.pumpWidget(
+        _app(
+          MyOverview(
+            language: 'zh',
+            onOpen: (_) {},
+            connectors: [item('photos', ConnectorAccess.notRequested)],
+          ),
+        ),
+      );
+      expect(
+        find.byKey(const ValueKey('my-overview.all-connectors')),
+        findsNothing,
+      );
+    });
+
+    testWidgets('nothing left to connect: no 可连接 title, still every one', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        _app(
+          MyOverview(
+            language: 'zh',
+            onOpen: (_) {},
+            onConnectors: () {},
+            connectors: [
+              item('calendar', ConnectorAccess.connected),
+              item('notifications', ConnectorAccess.askLater),
+            ],
+          ),
+        ),
+      );
+      expect(find.text('可连接'), findsNothing);
+      expect(find.text('查看全部 2 个连接器'), findsOneWidget);
     });
 
     testWidgets('device card, knowledge, news and the experience code', (

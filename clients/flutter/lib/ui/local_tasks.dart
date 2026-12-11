@@ -2,6 +2,7 @@ import '../conversation/local_chat_panel.dart';
 import '../agent_core/model_settings.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'home_header.dart' show novaPageBar, novaPageBody;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'components.dart';
 import 'theme.dart';
@@ -179,185 +180,190 @@ class _LocalTasksPageState extends State<LocalTasksPage>
   @override
   Widget build(BuildContext context) => Scaffold(
     backgroundColor: Nova.page,
-    appBar: AppBar(
-      title: Text(t('执行记录', 'Activity')),
-      centerTitle: true,
-      actions: [
-        IconButton(
-          tooltip: t('模型设置', 'Model settings'),
-          onPressed: _settings,
-          icon: const Icon(LucideIcons.settings2),
-        ),
-      ],
+    appBar: novaPageBar(
+      language: widget.language,
+      AppBar(
+        title: Text(t('执行记录', 'Activity')),
+        centerTitle: true,
+        actions: [
+          IconButton(
+            tooltip: t('模型设置', 'Model settings'),
+            onPressed: _settings,
+            icon: const Icon(LucideIcons.settings2),
+          ),
+        ],
+      ),
     ),
-    body: ListView(
-      padding: const EdgeInsets.only(top: 8),
-      children: [
-        if (capabilities['platform'] == 'android' &&
-            capabilities['accessibility'] != true)
-          NovaSection(
-            children: [
-              NovaTile(
-                leading: NovaIconTile(LucideIcons.hand, color: Nova.amber),
-                title: t(
-                  '需要开启 NearSide 无障碍服务',
-                  'Turn on NearSide’s accessibility service',
-                ),
-                trailing: TextButton(
-                  onPressed: () => _command('accessibilitySettings', {}),
-                  child: Text(t('去设置', 'Open Settings')),
-                ),
-              ),
-            ],
-          ),
-        if (capabilities['model_configured'] != true)
-          NovaNotice(
-            t('请先在模型设置中配置服务。', 'Set up a service in model settings first.'),
-            tone: NovaTone.warning,
-          ),
-        if (error != null) NovaNotice(error!),
-        if (tasks.isEmpty)
-          EmptyNote(
-            t(
-              '交给我在手机上办的事会出现在这里，做完等你过目。',
-              'Things you hand me to do on this phone show up here, waiting for your review when done.',
-            ),
-            icon: LucideIcons.badgeCheck,
-          ),
-        for (final task in tasks)
-          NovaCard(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+    body: novaPageBody(
+      ListView(
+        padding: const EdgeInsets.only(top: 8),
+        children: [
+          if (capabilities['platform'] == 'android' &&
+              capabilities['accessibility'] != true)
+            NovaSection(
               children: [
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Expanded(
-                      child: Text(task['goal'] as String, style: _titleStyle),
+                NovaTile(
+                  leading: NovaIconTile(LucideIcons.hand, color: Nova.amber),
+                  title: t(
+                    '需要开启 NearSide 无障碍服务',
+                    'Turn on NearSide’s accessibility service',
+                  ),
+                  trailing: TextButton(
+                    onPressed: () => _command('accessibilitySettings', {}),
+                    child: Text(t('去设置', 'Open Settings')),
+                  ),
+                ),
+              ],
+            ),
+          if (capabilities['model_configured'] != true)
+            NovaNotice(
+              t('请先在模型设置中配置服务。', 'Set up a service in model settings first.'),
+              tone: NovaTone.warning,
+            ),
+          if (error != null) NovaNotice(error!),
+          if (tasks.isEmpty)
+            EmptyNote(
+              t(
+                '交给我在手机上办的事会出现在这里，做完等你过目。',
+                'Things you hand me to do on this phone show up here, waiting for your review when done.',
+              ),
+              icon: LucideIcons.badgeCheck,
+            ),
+          for (final task in tasks)
+            NovaCard(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: Text(task['goal'] as String, style: _titleStyle),
+                      ),
+                      const SizedBox(width: 8),
+                      NovaStatusChip(
+                        _phaseText(task['phase'], widget.language),
+                        tone: _phaseTone(task['phase']),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    t(
+                      '完成标准：${task['acceptance']}',
+                      'Done when: ${task['acceptance']}',
                     ),
-                    const SizedBox(width: 8),
-                    NovaStatusChip(
-                      _phaseText(task['phase'], widget.language),
-                      tone: _phaseTone(task['phase']),
+                    style: _metaStyle,
+                  ),
+                  if (task['phase'] == 'interrupted' &&
+                      hasReasonCopy(task['reason'] ?? task['cause']) &&
+                      _copy(task['reason'] ?? task['cause']) !=
+                          _reason(task['summary'])) ...[
+                    const SizedBox(height: 4),
+                    Text(
+                      _copy(task['reason'] ?? task['cause']),
+                      style: _metaStyle,
                     ),
                   ],
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  t(
-                    '完成标准：${task['acceptance']}',
-                    'Done when: ${task['acceptance']}',
-                  ),
-                  style: _metaStyle,
-                ),
-                if (task['phase'] == 'interrupted' &&
-                    hasReasonCopy(task['reason'] ?? task['cause']) &&
-                    _copy(task['reason'] ?? task['cause']) !=
-                        _reason(task['summary'])) ...[
-                  const SizedBox(height: 4),
-                  Text(
-                    _copy(task['reason'] ?? task['cause']),
-                    style: _metaStyle,
-                  ),
-                ],
-                if (task['summary'] != null) ...[
-                  const SizedBox(height: 4),
-                  Text(
-                    '${task['phase'] == 'verifying' ? t('等你确认：', 'Please confirm: ') : ''}${_reason(task['summary'])}',
-                    style: _metaStyle,
-                  ),
-                ],
-                if (task['evidence'] is String &&
-                    (task['evidence'] as String).trim().isNotEmpty) ...[
-                  const SizedBox(height: 4),
-                  Text(
-                    t(
-                      '依据：${_reason(task['evidence'])}',
-                      'Evidence: ${_reason(task['evidence'])}',
-                    ),
-                    style: _metaStyle,
-                  ),
-                ],
-                if (task['todo_ref'] != null) ...[
-                  const SizedBox(height: 4),
-                  Text(
-                    t(
-                      '核验完成后更新关联待办；待办有新修改时会提示你核对。',
-                      'The linked to-do is updated once this is verified; if it changed meanwhile, you’ll be asked to check.',
-                    ),
-                    style: _metaStyle,
-                  ),
-                ],
-                if (todoErrors[task['id']] != null) ...[
-                  const SizedBox(height: 4),
-                  Text(
-                    todoErrors[task['id']]!,
-                    style: TextStyle(color: Nova.amber, fontSize: 13),
-                  ),
-                ],
-                if (task['proposal'] != null) ...[
-                  const SizedBox(height: 8),
-                  Text(
-                    t(
-                      '拟执行：${task['proposal']['summary']}',
-                      'Next step: ${task['proposal']['summary']}',
-                    ),
-                  ),
-                  SelectableText(
-                    '${task['proposal']['action']}',
-                    style: _metaStyle,
-                  ),
-                  if (capabilities['platform'] == 'ios')
-                    Wrap(
-                      children: [
-                        TextButton(
-                          onPressed: () => _command('approve', {
-                            'id': task['id'],
-                            'proposal_id': task['proposal']['id'],
-                            'allow': false,
-                          }),
-                          child: Text(t('拒绝', 'Deny')),
-                        ),
-                        FilledButton(
-                          onPressed: () => _command('approve', {
-                            'id': task['id'],
-                            'proposal_id': task['proposal']['id'],
-                            'allow': true,
-                          }),
-                          child: Text(t('批准此操作', 'Approve this step')),
-                        ),
-                      ],
-                    )
-                  else
+                  if (task['summary'] != null) ...[
+                    const SizedBox(height: 4),
                     Text(
-                      named(
-                        t(
-                          '可在目标 App 上的 Nova 提示中批准；回到任务页面会使原界面审批失效。',
-                          'Approve it from Nova’s prompt in the target app; coming back to this page cancels that approval.',
-                        ),
+                      '${task['phase'] == 'verifying' ? t('等你确认：', 'Please confirm: ') : ''}${_reason(task['summary'])}',
+                      style: _metaStyle,
+                    ),
+                  ],
+                  if (task['evidence'] is String &&
+                      (task['evidence'] as String).trim().isNotEmpty) ...[
+                    const SizedBox(height: 4),
+                    Text(
+                      t(
+                        '依据：${_reason(task['evidence'])}',
+                        'Evidence: ${_reason(task['evidence'])}',
                       ),
                       style: _metaStyle,
                     ),
+                  ],
+                  if (task['todo_ref'] != null) ...[
+                    const SizedBox(height: 4),
+                    Text(
+                      t(
+                        '核验完成后更新关联待办；待办有新修改时会提示你核对。',
+                        'The linked to-do is updated once this is verified; if it changed meanwhile, you’ll be asked to check.',
+                      ),
+                      style: _metaStyle,
+                    ),
+                  ],
+                  if (todoErrors[task['id']] != null) ...[
+                    const SizedBox(height: 4),
+                    Text(
+                      todoErrors[task['id']]!,
+                      style: TextStyle(color: Nova.amber, fontSize: 13),
+                    ),
+                  ],
+                  if (task['proposal'] != null) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      t(
+                        '拟执行：${task['proposal']['summary']}',
+                        'Next step: ${task['proposal']['summary']}',
+                      ),
+                    ),
+                    SelectableText(
+                      '${task['proposal']['action']}',
+                      style: _metaStyle,
+                    ),
+                    if (capabilities['platform'] == 'ios')
+                      Wrap(
+                        children: [
+                          TextButton(
+                            onPressed: () => _command('approve', {
+                              'id': task['id'],
+                              'proposal_id': task['proposal']['id'],
+                              'allow': false,
+                            }),
+                            child: Text(t('拒绝', 'Deny')),
+                          ),
+                          FilledButton(
+                            onPressed: () => _command('approve', {
+                              'id': task['id'],
+                              'proposal_id': task['proposal']['id'],
+                              'allow': true,
+                            }),
+                            child: Text(t('批准此操作', 'Approve this step')),
+                          ),
+                        ],
+                      )
+                    else
+                      Text(
+                        named(
+                          t(
+                            '可在目标 App 上的 Nova 提示中批准；回到任务页面会使原界面审批失效。',
+                            'Approve it from Nova’s prompt in the target app; coming back to this page cancels that approval.',
+                          ),
+                        ),
+                        style: _metaStyle,
+                      ),
+                  ],
+                  if (task['phase'] == 'verifying')
+                    TextButton(
+                      onPressed: () => _command('verify', {'id': task['id']}),
+                      child: Text(t('对，已完成', 'Yes, it’s done')),
+                    ),
+                  if ([
+                    'running',
+                    'waiting_approval',
+                    'verifying',
+                  ].contains(task['phase']))
+                    TextButton(
+                      onPressed: () => _command('stop', {'id': task['id']}),
+                      child: Text(t('停止任务', 'Stop task')),
+                    ),
                 ],
-                if (task['phase'] == 'verifying')
-                  TextButton(
-                    onPressed: () => _command('verify', {'id': task['id']}),
-                    child: Text(t('对，已完成', 'Yes, it’s done')),
-                  ),
-                if ([
-                  'running',
-                  'waiting_approval',
-                  'verifying',
-                ].contains(task['phase']))
-                  TextButton(
-                    onPressed: () => _command('stop', {'id': task['id']}),
-                    child: Text(t('停止任务', 'Stop task')),
-                  ),
-              ],
+              ),
             ),
-          ),
-        const SizedBox(height: 80),
-      ],
+          const SizedBox(height: 80),
+        ],
+      ),
     ),
   );
 }

@@ -35,6 +35,25 @@ class ReplyBubble extends StatefulWidget {
 
   static const _padding = EdgeInsets.symmetric(horizontal: 16, vertical: 12);
 
+  /// How wide the card for [measure] is in a column [maxWidth] wide, once
+  /// it has all arrived; null when it takes its whole share.
+  static double? widthFor(
+    BuildContext context,
+    String measure, {
+    required double maxWidth,
+    TextStyle? style,
+    bool literal = false,
+  }) {
+    final tight = tightReply(
+      measure,
+      style: DefaultTextStyle.of(context).style.merge(style),
+      scaler: MediaQuery.textScalerOf(context),
+      maxWidth: maxWidth * replyWidthShare - _padding.horizontal,
+      literal: literal,
+    );
+    return tight == null ? null : tight.width + _padding.horizontal;
+  }
+
   @override
   State<ReplyBubble> createState() => _ReplyBubbleState();
 }

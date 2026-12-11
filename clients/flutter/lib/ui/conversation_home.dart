@@ -134,7 +134,10 @@ class _ConversationHomeState extends State<ConversationHome> {
     final message = shownMessages(row)
         .where(
           (m) =>
-              m['role'] != 'tool' && (m['content'] as String).trim().isNotEmpty,
+              m['role'] != 'tool' &&
+              // A task's hand-over shows as its timeline, never as words.
+              m['space_task'] == null &&
+              (m['content'] as String).trim().isNotEmpty,
         )
         .lastOrNull;
     return row['preview'] as String? ??

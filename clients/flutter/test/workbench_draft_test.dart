@@ -153,7 +153,22 @@ void main() {
     await tester.ensureVisible(find.text('Health'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Health'));
-    expect(delegated.last, 'I want to set a goal for Health: ');
+    expect(
+      delegated.last,
+      'I want to set a health goal: run three times a week for the next two months. Put the runs in my calendar on Monday and ask me on Sunday how many I did',
+    );
+
+    // Each direction puts a whole example goal in the chat, in Chinese too.
+    await _pump(tester, store, 4, delegated, language: 'zh');
+    for (final area in ['健康', '人际关系', '财务', '事业与学习', '兴趣']) {
+      await tester.ensureVisible(find.text(area));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(area));
+      await tester.pump();
+      expect(delegated.last, startsWith('我想定个'));
+      expect(delegated.last, isNot(endsWith('：')));
+      expect(delegated.last.length, greaterThan(20));
+    }
 
     await _pump(tester, store, 3, delegated, language: 'zh');
     await tester.tap(find.text('记个想法'));

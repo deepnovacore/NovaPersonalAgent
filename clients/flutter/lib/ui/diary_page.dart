@@ -1,5 +1,6 @@
 import 'motion.dart';
 import 'package:flutter/material.dart';
+import 'home_header.dart' show novaPageBar, novaPageBody;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../personal/local_diary.dart';
@@ -102,21 +103,26 @@ class DiaryPage extends StatelessWidget {
     decoration: novaBackground,
     child: Scaffold(
       backgroundColor: Colors.transparent,
-      appBar: AppBar(
-        backgroundColor: Colors.transparent,
-        surfaceTintColor: Colors.transparent,
-        scrolledUnderElevation: 0,
-        title: Text(t('$assistantName 的日记', '$assistantName’s diary')),
-      ),
-      body: DiaryList(
-        changes: changes,
-        entries: entries,
-        emptyText: emptyText,
-        onDelete: onDelete,
+      appBar: novaPageBar(
         language: language,
-        assistantName: assistantName,
-        writing: writing,
-        avatar: avatar,
+        AppBar(
+          backgroundColor: Colors.transparent,
+          surfaceTintColor: Colors.transparent,
+          scrolledUnderElevation: 0,
+          title: Text(t('$assistantName 的日记', '$assistantName’s diary')),
+        ),
+      ),
+      body: novaPageBody(
+        DiaryList(
+          changes: changes,
+          entries: entries,
+          emptyText: emptyText,
+          onDelete: onDelete,
+          language: language,
+          assistantName: assistantName,
+          writing: writing,
+          avatar: avatar,
+        ),
       ),
     ),
   );

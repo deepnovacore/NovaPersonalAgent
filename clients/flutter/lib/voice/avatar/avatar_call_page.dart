@@ -1,5 +1,6 @@
 // Full-screen avatar call. Reads everything from [AvatarCallState]; never
 // touches sockets or providers.
+import '../../ui/keyboard_dismiss.dart';
 import '../../ui/motion.dart';
 import 'dart:math' as math;
 
@@ -60,6 +61,17 @@ class AvatarCallPage extends StatefulWidget {
 }
 
 class _AvatarCallPageState extends State<AvatarCallPage> {
+  /// The call covers the chat: a keyboard left up for the field under it
+  /// would hide the call's own keys.
+  @override
+  void initState() {
+    super.initState();
+    NovaKeyboardDismiss.dismiss();
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => NovaKeyboardDismiss.dismiss(),
+    );
+  }
+
   void _leave() {
     if (widget.onBack != null) {
       widget.onBack!();
@@ -75,61 +87,67 @@ class _AvatarCallPageState extends State<AvatarCallPage> {
       zh: widget.language == 'zh',
       child: Scaffold(
         backgroundColor: _kScreen,
-        body: DefaultTextStyle.merge(
-          style: const TextStyle(color: _kFg),
-          child: ValueListenableBuilder<AvatarCallPhase>(
-            valueListenable: state.phase,
-            builder: (context, phase, _) => ValueListenableBuilder<bool>(
-              valueListenable: state.novaVideoOn,
-              builder: (context, videoOn, _) {
-                final voice =
-                    phase == AvatarCallPhase.voiceOnly ||
-                    (!videoOn && phase == AvatarCallPhase.live);
-                return Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    _Backdrop(
-                      state: state,
-                      zoom: widget.zoom,
-                      showFrames:
-                          (phase == AvatarCallPhase.live ||
-                              phase == AvatarCallPhase.recovering) &&
-                          videoOn,
-                    ),
-                    if (phase == AvatarCallPhase.connecting)
-                      const ColoredBox(color: Color(0x8C04070B)),
-                    SafeArea(
-                      child: Column(
-                        children: [
-                          _TopBar(
-                            state: state,
-                            phase: phase,
-                            onBack: _leave,
-                            showBack: widget.minimizable,
-                            onLook: widget.onLook,
-                          ),
-                          Expanded(
-                            child: _Middle(
+        // A tap anywhere the call's keys are not puts the keyboard away.
+        body: GestureDetector(
+          behavior: HitTestBehavior.translucent,
+          excludeFromSemantics: true,
+          onTap: NovaKeyboardDismiss.dismiss,
+          child: DefaultTextStyle.merge(
+            style: const TextStyle(color: _kFg),
+            child: ValueListenableBuilder<AvatarCallPhase>(
+              valueListenable: state.phase,
+              builder: (context, phase, _) => ValueListenableBuilder<bool>(
+                valueListenable: state.novaVideoOn,
+                builder: (context, videoOn, _) {
+                  final voice =
+                      phase == AvatarCallPhase.voiceOnly ||
+                      (!videoOn && phase == AvatarCallPhase.live);
+                  return Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      _Backdrop(
+                        state: state,
+                        zoom: widget.zoom,
+                        showFrames:
+                            (phase == AvatarCallPhase.live ||
+                                phase == AvatarCallPhase.recovering) &&
+                            videoOn,
+                      ),
+                      if (phase == AvatarCallPhase.connecting)
+                        const ColoredBox(color: Color(0x8C04070B)),
+                      SafeArea(
+                        child: Column(
+                          children: [
+                            _TopBar(
                               state: state,
                               phase: phase,
-                              voice: voice,
-                              videoOn: videoOn,
-                              onRetry: widget.onRetry,
-                              failureReason: widget.failureReason,
-                              voiceFallbackLabel: widget.voiceFallbackLabel,
+                              onBack: _leave,
+                              showBack: widget.minimizable,
+                              onLook: widget.onLook,
                             ),
-                          ),
-                          _Controls(
-                            state: state,
-                            ended: phase == AvatarCallPhase.ended,
-                            onHangUp: widget.onHangUp,
-                          ),
-                        ],
+                            Expanded(
+                              child: _Middle(
+                                state: state,
+                                phase: phase,
+                                voice: voice,
+                                videoOn: videoOn,
+                                onRetry: widget.onRetry,
+                                failureReason: widget.failureReason,
+                                voiceFallbackLabel: widget.voiceFallbackLabel,
+                              ),
+                            ),
+                            _Controls(
+                              state: state,
+                              ended: phase == AvatarCallPhase.ended,
+                              onHangUp: widget.onHangUp,
+                            ),
+                          ],
+                        ),
                       ),
-                    ),
-                  ],
-                );
-              },
+                    ],
+                  );
+                },
+              ),
             ),
           ),
         ),

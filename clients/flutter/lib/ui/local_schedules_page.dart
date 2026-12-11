@@ -3,6 +3,7 @@ import 'package:flutter/cupertino.dart'
     show CupertinoDatePickerMode, CupertinoSlidingSegmentedControl;
 import 'package:flutter/services.dart';
 import 'package:flutter/material.dart';
+import 'home_header.dart' show novaPageBar, novaPageBody;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../agent_core/schedule_tools.dart' show scheduleDefaultAcceptance;
 import '../agent_core/schedule_tools.dart' as tools show scheduleWhen;
@@ -836,192 +837,201 @@ class _ScheduleFormState extends State<_ScheduleForm> {
   @override
   Widget build(BuildContext context) => Scaffold(
     backgroundColor: Nova.sheet,
-    appBar: AppBar(
-      backgroundColor: Nova.sheet,
-      centerTitle: true,
-      leadingWidth: 76,
-      leading: TextButton(
-        onPressed: () => Navigator.pop(context),
-        child: Text(t('取消', 'Cancel')),
-      ),
-      title: Text(
-        existing == null
-            ? t('新的定时任务', 'New schedule')
-            : t('编辑定时任务', 'Edit schedule'),
-        style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
-      ),
-      actions: [
-        TextButton(
-          key: const ValueKey('schedule.save'),
-          onPressed: _ready && !_saving ? _save : null,
-          child: Text(
-            existing == null ? t('创建', 'Create') : t('保存', 'Save'),
-            style: const TextStyle(fontWeight: FontWeight.w600),
-          ),
+    appBar: novaPageBar(
+      language: widget.language,
+      AppBar(
+        backgroundColor: Nova.sheet,
+        centerTitle: true,
+        leadingWidth: 76,
+        leading: TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: Text(t('取消', 'Cancel')),
         ),
-        const SizedBox(width: 4),
-      ],
+        title: Text(
+          existing == null
+              ? t('新的定时任务', 'New schedule')
+              : t('编辑定时任务', 'Edit schedule'),
+          style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
+        ),
+        actions: [
+          TextButton(
+            key: const ValueKey('schedule.save'),
+            onPressed: _ready && !_saving ? _save : null,
+            child: Text(
+              existing == null ? t('创建', 'Create') : t('保存', 'Save'),
+              style: const TextStyle(fontWeight: FontWeight.w600),
+            ),
+          ),
+          const SizedBox(width: 4),
+        ],
+      ),
     ),
-    body: ListView(
-      padding: const EdgeInsets.only(top: 8, bottom: 40),
-      children: [
-        if (_saveError != null) NovaNotice(_saveError!),
-        NovaSection(
-          header: t('做什么', 'What'),
-          surface: Nova.sheetCell,
-          children: [
-            _field(
-              title,
-              t('名称', 'Name'),
-              hint: t('比如：早间简报', 'e.g. Morning brief'),
-            ),
-            _field(
-              goal,
-              t('具体要做什么', 'What exactly to do'),
-              hint: t(
-                '比如：看看今天的日程和天气，用三句话告诉我',
-                'e.g. Check today’s plans and weather and tell me in three sentences',
+    body: novaPageBody(
+      ListView(
+        padding: const EdgeInsets.only(top: 8, bottom: 40),
+        children: [
+          if (_saveError != null) NovaNotice(_saveError!),
+          NovaSection(
+            header: t('做什么', 'What'),
+            surface: Nova.sheetCell,
+            children: [
+              _field(
+                title,
+                t('名称', 'Name'),
+                hint: t('比如：早间简报', 'e.g. Morning brief'),
               ),
-              lines: 3,
-            ),
-          ],
-        ),
-        NovaSection(
-          header: t('什么时候', 'When'),
-          infoLabel: t('说明', 'Explain'),
-          footer: t(
-            '在前台时到点就做；在后台由系统择机唤醒，晚了 2 小时以上记为错过。',
-            'With the app open it runs on time; in the background the system wakes it when it can, and more than 2 hours late counts as missed.',
+              _field(
+                goal,
+                t('具体要做什么', 'What exactly to do'),
+                hint: t(
+                  '比如：看看今天的日程和天气，用三句话告诉我',
+                  'e.g. Check today’s plans and weather and tell me in three sentences',
+                ),
+                lines: 3,
+              ),
+            ],
           ),
-          surface: Nova.sheetCell,
-          children: [
-            Container(
-              color: Nova.sheetCell,
-              padding: const EdgeInsets.all(10),
-              child: CupertinoSlidingSegmentedControl<String>(
-                key: const ValueKey('schedule.kind'),
-                groupValue: kind,
-                children: {
-                  'once': Text(t('一次', 'Once')),
-                  'daily': Text(t('每天', 'Daily')),
-                  'weekly': Text(t('每周', 'Weekly')),
-                },
-                onValueChanged: (value) => setState(() => kind = value ?? kind),
-              ),
+          NovaSection(
+            header: t('什么时候', 'When'),
+            infoLabel: t('说明', 'Explain'),
+            footer: t(
+              '在前台时到点就做；在后台由系统择机唤醒，晚了 2 小时以上记为错过。',
+              'With the app open it runs on time; in the background the system wakes it when it can, and more than 2 hours late counts as missed.',
             ),
-            if (kind == 'once')
-              NovaTile(
-                key: const ValueKey('schedule.date'),
-                surface: Nova.sheetCell,
-                title: t('日期', 'Date'),
-                trailing: _value(date),
-                onTap: _pickDate,
-              ),
-            if (kind == 'weekly')
+            surface: Nova.sheetCell,
+            children: [
               Container(
                 color: Nova.sheetCell,
-                padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
-                child: Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
-                  children: [
-                    for (var n = 1; n <= 7; n++)
-                      FilterChip(
-                        label: Text(
-                          (widget.language == 'zh'
-                              ? _weekdays
-                              : _weekdaysEn)[n - 1],
+                padding: const EdgeInsets.all(10),
+                child: CupertinoSlidingSegmentedControl<String>(
+                  key: const ValueKey('schedule.kind'),
+                  groupValue: kind,
+                  children: {
+                    'once': Text(t('一次', 'Once')),
+                    'daily': Text(t('每天', 'Daily')),
+                    'weekly': Text(t('每周', 'Weekly')),
+                  },
+                  onValueChanged: (value) =>
+                      setState(() => kind = value ?? kind),
+                ),
+              ),
+              if (kind == 'once')
+                NovaTile(
+                  key: const ValueKey('schedule.date'),
+                  surface: Nova.sheetCell,
+                  title: t('日期', 'Date'),
+                  trailing: _value(date),
+                  onTap: _pickDate,
+                ),
+              if (kind == 'weekly')
+                Container(
+                  color: Nova.sheetCell,
+                  padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+                  child: Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      for (var n = 1; n <= 7; n++)
+                        FilterChip(
+                          label: Text(
+                            (widget.language == 'zh'
+                                ? _weekdays
+                                : _weekdaysEn)[n - 1],
+                          ),
+                          showCheckmark: false,
+                          selected: weekdays.contains(n),
+                          onSelected: (v) => setState(() {
+                            v ? weekdays.add(n) : weekdays.remove(n);
+                          }),
                         ),
-                        showCheckmark: false,
-                        selected: weekdays.contains(n),
-                        onSelected: (v) => setState(() {
-                          v ? weekdays.add(n) : weekdays.remove(n);
-                        }),
-                      ),
-                  ],
+                    ],
+                  ),
                 ),
-              ),
-            NovaTile(
-              key: const ValueKey('schedule.time'),
-              surface: Nova.sheetCell,
-              title: t('时间', 'Time'),
-              trailing: _value(time),
-              onTap: _pickTime,
-            ),
-            NovaTile(
-              key: const ValueKey('schedule.zone'),
-              surface: Nova.sheetCell,
-              title: t('时区', 'Time zone'),
-              trailing: _value(zone.text),
-              onTap: () => setState(() => _zoneOpen = !_zoneOpen),
-            ),
-            if (_zoneOpen)
-              _field(
-                zone,
-                t('时区，例如 Asia/Shanghai', 'Time zone, e.g. America/New_York'),
-              ),
-          ],
-        ),
-        NovaSection(
-          header: t('允许它用', 'It may use'),
-          surface: Nova.sheetCell,
-          children: [
-            NovaSwitchRow(
-              surface: Nova.sheetCell,
-              title: t('本机事项', 'Items on this phone'),
-              subtitle: t('读你的待办、想法和目标', 'Reads your to-dos, ideas and goals'),
-              value: life,
-              onChanged: (v) => setState(() => life = v),
-            ),
-            NovaSwitchRow(
-              surface: Nova.sheetCell,
-              title: t('网页', 'Web'),
-              subtitle: t('打开网页查资料', 'Opens web pages to look things up'),
-              value: web,
-              onChanged: (v) => setState(() => web = v),
-            ),
-            NovaSwitchRow(
-              surface: Nova.sheetCell,
-              title: t('工作区文件与命令', 'Workspace files and commands'),
-              subtitle: t('读写文件、装软件包、运行命令', 'Files, packages and commands'),
-              value: workspace,
-              onChanged: (v) => setState(() => workspace = v),
-            ),
-          ],
-        ),
-        NovaSection(
-          header: t('它能做到哪一步', 'How far it may go'),
-          surface: Nova.sheetCell,
-          children: [
-            for (final key in _permissionLabels.keys)
               NovaTile(
-                key: ValueKey('schedule.permission.$key'),
+                key: const ValueKey('schedule.time'),
                 surface: Nova.sheetCell,
-                title: _permission(_permissionLabels, key, widget.language),
-                subtitle: Text(
-                  _permission(_permissionHints, key, widget.language),
-                ),
-                trailing: NovaCheck(
-                  on: permission == key,
-                  size: 20,
-                  icon: Icon(LucideIcons.check, size: 20, color: Nova.accent),
-                ),
-                onTap: () => setState(() => permission = key),
+                title: t('时间', 'Time'),
+                trailing: _value(time),
+                onTap: _pickTime,
               ),
-          ],
-        ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(32, 0, 32, 0),
-          child: Text(
-            _permission(_permissionNotes, permission, widget.language),
-            style: TextStyle(
-              color: permission == 'auto' ? Nova.red : Nova.secondary,
-              fontSize: 13,
-              height: 1.5,
+              NovaTile(
+                key: const ValueKey('schedule.zone'),
+                surface: Nova.sheetCell,
+                title: t('时区', 'Time zone'),
+                trailing: _value(zone.text),
+                onTap: () => setState(() => _zoneOpen = !_zoneOpen),
+              ),
+              if (_zoneOpen)
+                _field(
+                  zone,
+                  t('时区，例如 Asia/Shanghai', 'Time zone, e.g. America/New_York'),
+                ),
+            ],
+          ),
+          NovaSection(
+            header: t('允许它用', 'It may use'),
+            surface: Nova.sheetCell,
+            children: [
+              NovaSwitchRow(
+                surface: Nova.sheetCell,
+                title: t('本机事项', 'Items on this phone'),
+                subtitle: t(
+                  '读你的待办、想法和目标',
+                  'Reads your to-dos, ideas and goals',
+                ),
+                value: life,
+                onChanged: (v) => setState(() => life = v),
+              ),
+              NovaSwitchRow(
+                surface: Nova.sheetCell,
+                title: t('网页', 'Web'),
+                subtitle: t('打开网页查资料', 'Opens web pages to look things up'),
+                value: web,
+                onChanged: (v) => setState(() => web = v),
+              ),
+              NovaSwitchRow(
+                surface: Nova.sheetCell,
+                title: t('工作区文件与命令', 'Workspace files and commands'),
+                subtitle: t('读写文件、装软件包、运行命令', 'Files, packages and commands'),
+                value: workspace,
+                onChanged: (v) => setState(() => workspace = v),
+              ),
+            ],
+          ),
+          NovaSection(
+            header: t('它能做到哪一步', 'How far it may go'),
+            surface: Nova.sheetCell,
+            children: [
+              for (final key in _permissionLabels.keys)
+                NovaTile(
+                  key: ValueKey('schedule.permission.$key'),
+                  surface: Nova.sheetCell,
+                  title: _permission(_permissionLabels, key, widget.language),
+                  subtitle: Text(
+                    _permission(_permissionHints, key, widget.language),
+                  ),
+                  trailing: NovaCheck(
+                    on: permission == key,
+                    size: 20,
+                    icon: Icon(LucideIcons.check, size: 20, color: Nova.accent),
+                  ),
+                  onTap: () => setState(() => permission = key),
+                ),
+            ],
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(32, 0, 32, 0),
+            child: Text(
+              _permission(_permissionNotes, permission, widget.language),
+              style: TextStyle(
+                color: permission == 'auto' ? Nova.red : Nova.secondary,
+                fontSize: 13,
+                height: 1.5,
+              ),
             ),
           ),
-        ),
-      ],
+        ],
+      ),
     ),
   );
 }

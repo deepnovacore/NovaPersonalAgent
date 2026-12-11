@@ -378,7 +378,7 @@ export class PersonalAgentHost {
     /** Board space-task-progress-1207 C: a delegated task's state and latest steps, asked of its executor now. */
     spaceTaskProgress:((input:{conversation:string;task?:string})=>Promise<Record<string,unknown>>)|undefined;
     spaceDelegateTargets:(()=>Array<{device:string;name:string;kind:'desktop'|'phone'}>)|undefined;
-    /** The user's "@设备名 …" message and the hand-over reply, stored as one completed exchange. */
+    /** The user's "@设备名 …" message, stored as completed; a reply only when it could not be handed over. */
     #handOffMention(id:string,text:string,mention:DeviceMention,requestId?:string,sourceTodo?:{id:string;version:number},context:ConversationTurnContext={}):Promise<void>{const references=context.references;return this.#serial(async()=>{
         // As a plain message's own step: closed, or the conversation cleared while this waited, nothing is handed over.
         if(!this.#opened)throw Error('unavailable');
@@ -393,7 +393,7 @@ export class PersonalAgentHost {
         const out=this.spaceDelegate?.({goal:mentionGoal(mention.goal,history,material.filter(Boolean).join('\n')),acceptance:[],title:mention.goal.slice(0,40),device:mention.target.device,conversation:id})??{error:'space_unavailable'};
         const now=this.#now().toISOString(),userId=randomUUID();
         item.messages.push({id:userId,conversation_id:id,role:'user',generation_status:'completed',text,...(sourceTodo?{source_todo:sourceTodo}:{}),...(references?{references}:{}),created_at:now,...(requestId?{request_id:requestId}:{})});
-        item.messages.push({id:randomUUID(),conversation_id:id,role:'assistant',reply_to:userId,text:mentionReply(mention.goal,'error' in out?mention.target.name:out.device,'error' in out?out.error:undefined),created_at:now});
+        if('error' in out)item.messages.push({id:randomUUID(),conversation_id:id,role:'assistant',reply_to:userId,text:mentionReply(mention.goal,mention.target.name,out.error),created_at:now});
         item.updated_at=now;
         await this.#commit(next);
     })}
@@ -1149,7 +1149,7 @@ export class PersonalAgentHost {
     #spaceFrameListeners=new Set<(frame:Record<string,unknown>)=>void>();
     subscribeSpaceFrames(listener:(frame:Record<string,unknown>)=>void):()=>void{this.#spaceFrameListeners.add(listener);return()=>this.#spaceFrameListeners.delete(listener)}
     spaceChatMessages(){return this.#state.conversations.items.filter(item=>item.kind!=='schedule'&&item.kind!=='build').flatMap(item=>item.messages.map(message=>({...structuredClone(message),status:message.generation_status??message.delivery??'completed'})))}
-    spaceChatResult(requestId:string,id:string):{text:string;status:string;message_id:string;error?:ChatFailure}|undefined{const item=this.#state.conversations.items.find(item=>item.id===id),user=item?.messages.find(message=>message.request_id===requestId);if(!user)return;const reply=item?.messages.find(message=>message.reply_to===user.id);if(reply)return {text:reply.text,status:'completed',message_id:reply.id};return {text:'',status:user.generation_status==='interrupted'?'cancelled':user.generation_status==='pending'?'interrupted':'failed',message_id:user.id+':result',...(user.generation_status==='failed'?{error:user.failure_reason??'unknown'}:{})}}
+    spaceChatResult(requestId:string,id:string):{text:string;status:string;message_id:string;error?:ChatFailure}|undefined{const item=this.#state.conversations.items.find(item=>item.id===id),user=item?.messages.find(message=>message.request_id===requestId);if(!user)return;const reply=item?.messages.find(message=>message.reply_to===user.id);if(reply)return {text:reply.text,status:'completed',message_id:reply.id};/* A task handed to another device (@device) is completed with no reply (feedback 12-11). */if(user.generation_status==='completed')return {text:'',status:'completed',message_id:user.id+':result'};return {text:'',status:user.generation_status==='interrupted'?'cancelled':user.generation_status==='pending'?'interrupted':'failed',message_id:user.id+':result',...(user.generation_status==='failed'?{error:user.failure_reason??'unknown'}:{})}}
     async cancelSpaceChat(id:string):Promise<void>{await this.#conversationPool?.clear(id);await this.waitConversation(id)}
     #conversationRuns=new Map<string,Promise<void>>();
     #goalProgressTail=new Map<string,Promise<void>>();

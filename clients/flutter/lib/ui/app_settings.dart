@@ -312,6 +312,9 @@ extension _SettingsRoutes on _WorkbenchShellState {
         await _languageSettings();
       case 'privacy_data':
         await openPrivacyData(context, language: language);
+        // Usage may have been cleared there.
+        _usageDetail = await usageSettingsDetail(language);
+        _settingsChanges.changed();
       case 'usage':
         await openUsagePage(context, language: language);
         _usageDetail = await usageSettingsDetail(language);

@@ -33,6 +33,13 @@ abstract interface class TimelineProgressSource {
   Widget? timelineProgress();
 }
 
+/// Optional ⓘ beside the Days header: on a device that does not own the
+/// background work, it names the owner and when it last updated. Null shows
+/// nothing.
+abstract interface class TimelineOwnerInfoSource {
+  Widget? timelineOwnerInfo();
+}
+
 /// A brief list that shows the user's own todos among its cards, in every
 /// state it can be in. The page then lists no plans of its own.
 abstract interface class TimelineTodoHost {
@@ -140,6 +147,9 @@ class TimelinePage extends StatelessWidget {
       final progress = source is TimelineProgressSource
           ? (source as TimelineProgressSource).timelineProgress()
           : null;
+      final ownerInfo = source is TimelineOwnerInfoSource
+          ? (source as TimelineOwnerInfoSource).timelineOwnerInfo()
+          : null;
       Widget withTodos(Widget child) => TimelineTodos(
         rows: todos,
         card: (context, row) => _todoCard(context, row, current),
@@ -157,7 +167,7 @@ class TimelinePage extends StatelessWidget {
           24 + MediaQuery.paddingOf(context).bottom,
         ),
         children: [
-          _todayHeader(context, current, life, briefs),
+          _todayHeader(context, current, life, briefs, ownerInfo),
           // Alarms still to ring, by day; nothing when there are none.
           TimelineAlarms(language: language),
           ?progress,
@@ -243,8 +253,9 @@ class TimelinePage extends StatelessWidget {
     BuildContext context,
     DateTime current,
     Map<String, dynamic> life,
-    int briefs,
-  ) => Padding(
+    int briefs, [
+    Widget? ownerInfo,
+  ]) => Padding(
     key: const ValueKey('timeline-today-header'),
     padding: const EdgeInsets.only(top: 6, bottom: 22),
     child: Column(
@@ -260,16 +271,31 @@ class TimelinePage extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 6),
-        Text(
-          _todayDateLabel(current),
-          key: const ValueKey('timeline-today-date'),
-          style: TextStyle(
-            color: Theme.of(context).colorScheme.onSurface,
-            fontSize: 26,
-            height: 1.25,
-            fontWeight: FontWeight.w600,
-            letterSpacing: -.2,
-          ),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            Expanded(
+              child: Text(
+                _todayDateLabel(current),
+                key: const ValueKey('timeline-today-date'),
+                style: TextStyle(
+                  color: Theme.of(context).colorScheme.onSurface,
+                  fontSize: 26,
+                  height: 1.25,
+                  fontWeight: FontWeight.w600,
+                  letterSpacing: -.2,
+                ),
+              ),
+            ),
+            // The ⓘ keeps its 44-point target without making the line
+            // taller, so nothing below moves when it comes or goes.
+            if (ownerInfo != null)
+              SizedBox(
+                width: 34,
+                height: 32,
+                child: OverflowBox(maxHeight: 44, child: ownerInfo),
+              ),
+          ],
         ),
         const SizedBox(height: 7),
         Text(

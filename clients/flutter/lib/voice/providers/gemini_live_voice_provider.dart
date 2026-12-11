@@ -312,6 +312,31 @@ class GeminiLiveVoiceProvider extends RealtimeSocketProvider {
     }
   }
 
+  /// A turn cut off by a failure or a hang-up still used what it reported:
+  /// a failure as an error, a hang-up as interrupted.
+  void _recordCutOff(UsageOutcome outcome) {
+    if (closed || _usage == null) return;
+    recordRealtimeUsage(
+      endpoint: endpoint,
+      model: model,
+      usage: _usage,
+      outcome: outcome,
+    );
+    _usage = null;
+  }
+
+  @override
+  void fail(String code) {
+    _recordCutOff(UsageOutcome.error);
+    super.fail(code);
+  }
+
+  @override
+  Future<void> close() async {
+    _recordCutOff(UsageOutcome.cancelled);
+    await super.close();
+  }
+
   @override
   void onFrame(Map<String, dynamic> frame) {
     if (frame['error'] != null || frame['goAway'] != null) {

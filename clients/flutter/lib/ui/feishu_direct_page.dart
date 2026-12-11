@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
+import 'home_header.dart' show novaPageBar, novaPageBody;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../connectors/feishu/browser.dart';
@@ -172,23 +173,26 @@ class _FeishuDirectPageState extends State<FeishuDirectPage>
       novaRoute(
         (routeContext) => Scaffold(
           backgroundColor: Nova.page,
-          appBar: AppBar(
-            title: Text(t('近况与个人信息', 'Updates and personal info')),
+          appBar: novaPageBar(
+            language: widget.language,
+            AppBar(title: Text(t('近况与个人信息', 'Updates and personal info'))),
           ),
-          body: ListView(
-            padding: const EdgeInsets.all(20),
-            children: [
-              LocalProfileResults(
-                host: host,
-                publication: widget.publication,
-                repository: profile.repository,
-                generation: widget.generation,
-                kind: 'all',
-                language: widget.language,
-                adoptTodo: widget.adoptTodo,
-                revision: profile.repository.value?['revision'] as int? ?? 0,
-              ),
-            ],
+          body: novaPageBody(
+            ListView(
+              padding: const EdgeInsets.all(20),
+              children: [
+                LocalProfileResults(
+                  host: host,
+                  publication: widget.publication,
+                  repository: profile.repository,
+                  generation: widget.generation,
+                  kind: 'all',
+                  language: widget.language,
+                  adoptTodo: widget.adoptTodo,
+                  revision: profile.repository.value?['revision'] as int? ?? 0,
+                ),
+              ],
+            ),
           ),
         ),
       ),
