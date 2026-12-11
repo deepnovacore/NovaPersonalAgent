@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../sync/schedule_reminders.dart' show reminderDelivery, reminderMoment;
 import 'components.dart';
+import 'date_wheel.dart';
 import 'reminder_time.dart';
 import 'local_dialog.dart';
 import 'strings.dart';
@@ -54,51 +55,16 @@ class _TodoEditorState extends State<TodoEditor> {
   }
 
   Future<void> _pickDue() async {
-    var picked = DateTime.tryParse(due ?? '') ?? DateTime.now();
-    final ok = await showCupertinoModalPopup<bool>(
-      context: context,
-      builder: (context) => Container(
-        height: 300,
-        color: Nova.sheet,
-        child: SafeArea(
-          top: false,
-          child: Column(
-            children: [
-              Row(
-                mainAxisAlignment: MainAxisAlignment.end,
-                children: [
-                  CupertinoButton(
-                    onPressed: () => Navigator.pop(context, true),
-                    child: Text(
-                      t('Done'),
-                      style: TextStyle(
-                        color: Nova.accent,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              Expanded(
-                child: CupertinoTheme(
-                  data: CupertinoThemeData(
-                    brightness: Nova.dark ? Brightness.dark : Brightness.light,
-                  ),
-                  child: CupertinoDatePicker(
-                    mode: CupertinoDatePickerMode.date,
-                    initialDateTime: picked,
-                    minimumYear: 2020,
-                    maximumYear: 2100,
-                    onDateTimeChanged: (value) => picked = value,
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
+    final picked = await showNovaDateWheel(
+      context,
+      mode: CupertinoDatePickerMode.date,
+      initial: DateTime.tryParse(due ?? '') ?? DateTime.now(),
+      language: widget.language,
+      minimumYear: 2020,
+      maximumYear: 2100,
+      doneKey: const ValueKey('todo.due.done'),
     );
-    if (ok == true && mounted) {
+    if (picked != null && mounted) {
       setState(() => due = picked.toIso8601String().substring(0, 10));
     }
   }

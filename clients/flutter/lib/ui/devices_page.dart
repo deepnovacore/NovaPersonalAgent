@@ -161,9 +161,7 @@ class _DevicesPageState extends State<DevicesPage> {
       if (link == null || !mounted) return;
     }
     await Navigator.of(context).push<bool>(
-      CupertinoPageRoute(
-        builder: (_) => AddDevicePage(sync: link!, language: widget.language),
-      ),
+      novaRoute((_) => AddDevicePage(sync: link!, language: widget.language)),
     );
     _changed();
   }

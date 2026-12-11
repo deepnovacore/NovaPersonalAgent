@@ -1,6 +1,6 @@
 import 'package:flutter/cupertino.dart';
 
-import 'theme.dart';
+import 'date_wheel.dart';
 import 'date_words.dart';
 
 /// A todo's reminder time as people say it: `15:00` today, `明天 15:00`,
@@ -45,7 +45,6 @@ Future<DateTime?> pickReminderTime(
   required DateTime initial,
   required String language,
 }) async {
-  String t(String zh, String en) => language == 'zh' ? zh : en;
   // A reminder rings ahead: the wheel starts no earlier than the next minute.
   final now = DateTime.now();
   final earliest = DateTime(
@@ -55,60 +54,15 @@ Future<DateTime?> pickReminderTime(
     now.hour,
     now.minute,
   ).add(const Duration(minutes: 1));
-  if (initial.isBefore(earliest)) initial = earliest;
-  var picked = initial;
-  final ok = await showCupertinoModalPopup<bool>(
-    context: context,
-    builder: (context) => Container(
-      height: 320,
-      color: Nova.sheet,
-      child: SafeArea(
-        top: false,
-        child: Column(
-          children: [
-            Row(
-              children: [
-                CupertinoButton(
-                  onPressed: () => Navigator.pop(context, false),
-                  child: Text(
-                    t('取消', 'Cancel'),
-                    style: TextStyle(color: Nova.secondary),
-                  ),
-                ),
-                const Spacer(),
-                CupertinoButton(
-                  key: const ValueKey('reminder.time.done'),
-                  onPressed: () => Navigator.pop(context, true),
-                  child: Text(
-                    t('完成', 'Done'),
-                    style: TextStyle(
-                      color: Nova.accent,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            Expanded(
-              child: CupertinoTheme(
-                data: CupertinoThemeData(
-                  brightness: Nova.dark ? Brightness.dark : Brightness.light,
-                ),
-                child: CupertinoDatePicker(
-                  mode: CupertinoDatePickerMode.dateAndTime,
-                  initialDateTime: initial,
-                  minimumDate: earliest,
-                  use24hFormat: true,
-                  onDateTimeChanged: (value) => picked = value,
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    ),
+  final picked = await showNovaDateWheel(
+    context,
+    mode: CupertinoDatePickerMode.dateAndTime,
+    initial: initial,
+    language: language,
+    minimum: earliest,
+    doneKey: const ValueKey('reminder.time.done'),
   );
   // The clock may have passed the choice while the wheel was open.
-  if (ok != true) return null;
+  if (picked == null) return null;
   return picked.isAfter(DateTime.now()) ? picked : null;
 }

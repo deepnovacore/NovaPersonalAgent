@@ -320,6 +320,15 @@ class _CredentialKeySheetState<T> extends State<_CredentialKeySheet<T>> {
     final copy = _copy;
     final typing = widget.keyField.text.isNotEmpty;
     final getKey = _saved ? null : widget.onGetKey?.call();
+    final line = _error != null
+        ? _line(
+            _error!,
+            key: const ValueKey('credential.error'),
+            color: Nova.red,
+          )
+        : _saved && typing
+        ? _line(copy.replacing, key: const ValueKey('credential.replacing'))
+        : null;
     return Padding(
       padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
       child: Column(
@@ -343,9 +352,14 @@ class _CredentialKeySheetState<T> extends State<_CredentialKeySheet<T>> {
                     Padding(
                       padding: const EdgeInsets.only(bottom: 14),
                       child: Center(
-                        child: CredentialStatusChip(
-                          state,
-                          language: widget.language,
+                        child: NovaSwitcher(
+                          duration: NovaMotion.quick,
+                          style: NovaSwitch.fade,
+                          child: CredentialStatusChip(
+                            key: ValueKey(state),
+                            state,
+                            language: widget.language,
+                          ),
                         ),
                       ),
                     ),
@@ -363,25 +377,30 @@ class _CredentialKeySheetState<T> extends State<_CredentialKeySheet<T>> {
                       child: Text(_shown ? copy.hide : copy.show),
                     ),
                   ),
-                  if (_askModel && widget.modelHint != null)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 8),
-                      child: _field(
-                        key: const ValueKey('credential.model'),
-                        controller: widget.modelField,
-                        hint: widget.modelHint!,
-                        error: _error != null,
-                        url: true,
+                  if (widget.modelHint != null)
+                    NovaPresence(
+                      visible: _askModel,
+                      child: Padding(
+                        padding: const EdgeInsets.only(top: 8),
+                        child: _field(
+                          key: const ValueKey('credential.model'),
+                          controller: widget.modelField,
+                          hint: widget.modelHint!,
+                          error: _error != null,
+                          url: true,
+                        ),
                       ),
                     ),
-                  if (_error != null)
-                    _line(
-                      _error!,
-                      key: const ValueKey('credential.error'),
-                      color: Nova.red,
-                    )
-                  else if (_saved && typing)
-                    _line(copy.replacing),
+                  // The error and the replace hint take the same place: one
+                  // fades into the other, and the line opens and closes.
+                  NovaPresence(
+                    visible: line != null,
+                    child: NovaSwitcher(
+                      sized: true,
+                      alignment: Alignment.topLeft,
+                      child: line ?? const SizedBox.shrink(),
+                    ),
+                  ),
                   if (getKey != null)
                     Align(
                       alignment: Alignment.centerLeft,
@@ -488,8 +507,9 @@ class _CredentialKeySheetState<T> extends State<_CredentialKeySheet<T>> {
             ],
           ),
         ),
-        if (_whereOpen)
-          Padding(
+        NovaPresence(
+          visible: _whereOpen,
+          child: Padding(
             padding: const EdgeInsets.only(top: 6),
             child: Text(
               copy.whereBody,
@@ -501,6 +521,7 @@ class _CredentialKeySheetState<T> extends State<_CredentialKeySheet<T>> {
               ),
             ),
           ),
+        ),
       ],
     ),
   );

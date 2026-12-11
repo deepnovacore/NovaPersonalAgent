@@ -4,9 +4,11 @@ import 'dart:async';
 import '../persona/persona.dart' show named;
 
 import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 
 import 'components.dart';
+import 'disclosure.dart';
 import 'home_tab_icons.dart';
 import 'theme.dart';
 import 'timeline_page.dart';
@@ -632,10 +634,8 @@ class LocalProfileResults extends StatelessWidget
         ),
     ];
     if (notes.isEmpty) return const SizedBox.shrink();
-    return ExpansionTile(
-      tilePadding: EdgeInsets.zero,
+    return NovaDisclosure(
       childrenPadding: const EdgeInsets.only(bottom: 16),
-      expandedCrossAxisAlignment: CrossAxisAlignment.start,
       title: Text(
         t('整理范围', 'Review coverage'),
         style: TextStyle(
@@ -896,8 +896,9 @@ class LocalProfileResults extends StatelessWidget
     BuildContext context,
     ProfileRepository profile,
     Map entry,
-  ) => showDialog<void>(
+  ) => showCupertinoDialog<void>(
     context: context,
+    barrierDismissible: true,
     builder: (_) => LocalProfileScope(
       host: host,
       publication: publication,
@@ -918,46 +919,45 @@ class LocalProfileResults extends StatelessWidget
         messages.sort(
           (a, b) => (a['created_at'] as int).compareTo(b['created_at'] as int),
         );
-        return AlertDialog(
+        return CupertinoAlertDialog(
           title: Text(t('聊天原文', 'Source messages')),
-          content: SizedBox(
-            width: 500,
-            child: SingleChildScrollView(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  if (loading)
-                    Text(t('正在加载原文…', 'Loading source messages…'))
-                  else if (failed) ...[
-                    Text(
-                      t(
-                        '暂时无法加载原文，请重试。',
-                        'Could not load source messages. Please retry.',
-                      ),
-                    ),
-                    TextButton(onPressed: retry, child: Text(t('重试', 'Retry'))),
-                  ],
-                  for (final m in messages) ...[
-                    Text(
-                      '${sourceTime(DateTime.fromMillisecondsSinceEpoch(m['created_at']).toIso8601String())} · ${switch (m['relation']) {
-                        'self' => t('我', 'You'),
-                        'addressed' => t('直接@你', 'Directly mentions you'),
-                        'participant' => t('其他参与者', 'Another participant'),
-                        'app' => t('应用或机器人', 'App or bot'),
-                        _ => t('未知', 'Unknown'),
-                      }}',
-                    ),
-                    SelectableText(
-                      m['text'] as String? ?? t('正文不可用', 'Message unavailable'),
-                    ),
-                    const Divider(),
-                  ],
-                ],
-              ),
-            ),
+          // The dialog scrolls its own content.
+          content: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (loading)
+                Text(t('正在加载原文…', 'Loading source messages…'))
+              else if (failed) ...[
+                Text(
+                  t(
+                    '暂时无法加载原文，请重试。',
+                    'Could not load source messages. Please retry.',
+                  ),
+                ),
+                CupertinoButton(
+                  onPressed: retry,
+                  child: Text(t('重试', 'Retry')),
+                ),
+              ],
+              for (final m in messages) ...[
+                Text(
+                  '${sourceTime(DateTime.fromMillisecondsSinceEpoch(m['created_at']).toIso8601String())} · ${switch (m['relation']) {
+                    'self' => t('我', 'You'),
+                    'addressed' => t('直接@你', 'Directly mentions you'),
+                    'participant' => t('其他参与者', 'Another participant'),
+                    'app' => t('应用或机器人', 'App or bot'),
+                    _ => t('未知', 'Unknown'),
+                  }}',
+                ),
+                SelectableText(
+                  m['text'] as String? ?? t('正文不可用', 'Message unavailable'),
+                ),
+                const Divider(),
+              ],
+            ],
           ),
           actions: [
-            TextButton(
+            CupertinoDialogAction(
               onPressed: () => Navigator.pop(dialogContext),
               child: Text(t('关闭', 'Close')),
             ),

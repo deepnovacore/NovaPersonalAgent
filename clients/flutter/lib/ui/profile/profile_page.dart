@@ -8,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../appear_once.dart';
 import '../components.dart';
+import '../nova_menu.dart';
 import '../nova_notice.dart';
 import '../theme.dart';
 import '../pending_delete.dart';
@@ -333,8 +334,8 @@ class _ProfilePageState extends State<ProfilePage> {
 
   Future<void> _showAll(String title, List<ProfileItem> Function() items) =>
       Navigator.of(context).push<void>(
-        MaterialPageRoute(
-          builder: (_) => ListenableBuilder(
+        novaRoute(
+          (_) => ListenableBuilder(
             listenable: _pending,
             builder: (context, _) => _ProfileListPage(
               title: title,
@@ -399,41 +400,35 @@ class _ProfilePageState extends State<ProfilePage> {
         ),
     ];
     if (items.isEmpty) return const SizedBox(width: 48);
-    return PopupMenuButton<String>(
-      key: const ValueKey('profile-menu'),
-      tooltip: t('更多', 'More'),
-      icon: const Icon(LucideIcons.ellipsis),
-      color: Nova.page,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(14),
-        side: BorderSide(color: Nova.separator, width: .6),
+    return Builder(
+      builder: (anchor) => IconButton(
+        key: const ValueKey('profile-menu'),
+        tooltip: t('更多', 'More'),
+        icon: const Icon(LucideIcons.ellipsis),
+        onPressed: () async {
+          final value = await showNovaMenu<String>(
+            anchor,
+            alignEnd: true,
+            keyPrefix: 'profile-menu',
+            items: [
+              for (final (value, icon, label) in items)
+                NovaMenuItem(value: value, title: label, icon: icon),
+            ],
+          );
+          if (!mounted) return;
+          final current = _view;
+          switch (value) {
+            case 'markdown':
+              unawaited(
+                _copy(profileMarkdown(current, language: widget.language)),
+              );
+            case 'json':
+              unawaited(_copy(profileJson(current)));
+            case 'sources':
+              widget.onSources?.call();
+          }
+        },
       ),
-      onSelected: (value) {
-        final current = _view;
-        switch (value) {
-          case 'markdown':
-            unawaited(
-              _copy(profileMarkdown(current, language: widget.language)),
-            );
-          case 'json':
-            unawaited(_copy(profileJson(current)));
-          case 'sources':
-            widget.onSources?.call();
-        }
-      },
-      itemBuilder: (_) => [
-        for (final (value, icon, label) in items)
-          PopupMenuItem(
-            value: value,
-            child: Row(
-              children: [
-                Icon(icon, size: 18, color: Nova.text),
-                const SizedBox(width: 12),
-                Text(label, style: TextStyle(color: Nova.text, fontSize: 15)),
-              ],
-            ),
-          ),
-      ],
     );
   }
 

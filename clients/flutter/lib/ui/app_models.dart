@@ -184,8 +184,8 @@ extension _ModelRoutes on _WorkbenchShellState {
     if (!mounted) return;
     if (settings == null || !fits) return _modelServices();
     await Navigator.of(context).push<void>(
-      CupertinoPageRoute(
-        builder: (_) => LocalChatModelsPage(
+      novaRoute(
+        (_) => LocalChatModelsPage(
           manager: localModels,
           settings: settings,
           selections: SettingsLocalModelSelections(
@@ -291,8 +291,8 @@ extension _ModelRoutes on _WorkbenchShellState {
       }
       await Navigator.of(context)
           .push<void>(
-            CupertinoPageRoute(
-              builder: (context) => StatefulBuilder(
+            novaRoute(
+              (context) => StatefulBuilder(
                 builder: (context, update) {
                   redraw = () {
                     if (context.mounted) update(() {});
@@ -539,8 +539,8 @@ extension _ModelRoutes on _WorkbenchShellState {
                                   ),
                                   onTap: () async {
                                     await Navigator.of(context).push<void>(
-                                      CupertinoPageRoute(
-                                        builder: (_) => LocalChatModelsPage(
+                                      novaRoute(
+                                        (_) => LocalChatModelsPage(
                                           manager: localModels,
                                           settings: settings,
                                           selections: selections,

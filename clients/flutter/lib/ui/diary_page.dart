@@ -4,6 +4,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../personal/local_diary.dart';
 import 'appear_once.dart';
+import 'nova_menu.dart';
 import 'nova_progress_line.dart';
 import 'theme.dart';
 import 'pending_delete.dart';
@@ -452,23 +453,33 @@ class _DiaryDayState extends State<_DiaryDay> {
                   ),
                 ),
                 if (widget.page.onDelete != null && !widget.writing)
-                  PopupMenuButton<String>(
-                    tooltip: t('更多', 'More'),
-                    icon: Icon(
-                      LucideIcons.ellipsis,
-                      size: 18,
-                      color: Nova.tertiary,
-                    ),
-                    onSelected: (_) => widget.page._delete(context, entry),
-                    itemBuilder: (context) => [
-                      PopupMenuItem(
-                        value: 'delete',
-                        child: Text(
-                          t('删除日记', 'Delete entry'),
-                          style: TextStyle(color: Nova.red),
-                        ),
+                  Builder(
+                    builder: (anchor) => IconButton(
+                      tooltip: t('更多', 'More'),
+                      icon: Icon(
+                        LucideIcons.ellipsis,
+                        size: 18,
+                        color: Nova.tertiary,
                       ),
-                    ],
+                      onPressed: () async {
+                        final value = await showNovaMenu<String>(
+                          anchor,
+                          alignEnd: true,
+                          keyPrefix: 'diary.more',
+                          items: [
+                            NovaMenuItem(
+                              value: 'delete',
+                              title: t('删除日记', 'Delete entry'),
+                              icon: LucideIcons.trash2,
+                              destructive: true,
+                            ),
+                          ],
+                        );
+                        if (value == 'delete' && context.mounted) {
+                          widget.page._delete(context, entry);
+                        }
+                      },
+                    ),
                   ),
               ],
             ),

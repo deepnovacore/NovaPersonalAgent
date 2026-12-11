@@ -89,7 +89,7 @@ void main() {
         findsOneWidget,
       );
       expect(find.byType(NovaNotice), findsNothing);
-      await tester.tap(find.byType(PopupMenuButton<String>));
+      await tester.tap(find.byTooltip('更多'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('退出此账号'));
       await tester.pumpAndSettle();
@@ -98,7 +98,7 @@ void main() {
       await tester.tap(find.text('取消'));
       await tester.pumpAndSettle();
       expect((await accounts.active())!['access_token'], isNotNull);
-      await tester.tap(find.byType(PopupMenuButton<String>));
+      await tester.tap(find.byTooltip('更多'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('退出此账号'));
       await tester.pumpAndSettle();

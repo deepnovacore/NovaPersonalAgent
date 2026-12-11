@@ -14,11 +14,14 @@ import '../agent_core/model_client.dart';
 import '../context/local_publication.dart';
 import '../context/profile_agent.dart';
 import 'components.dart';
+import 'date_wheel.dart';
+import 'disclosure.dart';
 import 'local_profile_results.dart';
 import 'theme.dart';
 import 'profile_generation_status.dart';
 import '../context/profile_generation_coordinator.dart';
 import 'motion.dart';
+import 'nova_menu.dart';
 
 /// Short display copy only; detailed agent diagnostics never become progress UI.
 String profileProgressLabel(String status, {String language = 'en'}) {
@@ -397,12 +400,13 @@ class _FeishuDirectPageState extends State<FeishuDirectPage>
   }
 
   Future<void> _select(String id) async {
-    final now = DateTime.now();
-    final date = await showDatePicker(
-      context: context,
-      initialDate: DateTime.utc(1970),
-      firstDate: DateTime.utc(1970),
-      lastDate: now,
+    final date = await showNovaDateWheel(
+      context,
+      mode: CupertinoDatePickerMode.date,
+      language: widget.language,
+      initial: DateTime(1970),
+      minimum: DateTime(1970),
+      maximum: DateTime.now(),
     );
     if (date != null) await host.sources.select(id, date, updateRange: true);
   }
@@ -992,15 +996,12 @@ class _FeishuDirectPageState extends State<FeishuDirectPage>
     children: [
       Material(
         type: MaterialType.transparency,
-        child: ExpansionTile(
+        child: NovaDisclosure(
           leading: NovaIconTile(icon),
-          shape: const Border(),
-          collapsedShape: const Border(),
-          tilePadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
           childrenPadding: childrenPadding,
-          expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
-          iconColor: Nova.tertiary,
-          collapsedIconColor: Nova.tertiary,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          chevronColor: Nova.tertiary,
           title: Text(
             title,
             style: TextStyle(
@@ -1394,18 +1395,17 @@ class _FeishuDirectPageState extends State<FeishuDirectPage>
                 style: TextStyle(color: Nova.secondary, fontSize: 13),
               ),
               const SizedBox(height: 12),
-              DropdownButtonFormField<String>(
-                borderRadius: BorderRadius.circular(NovaRadius.panel),
-                dropdownColor: Nova.inset,
-                initialValue: brand,
+              NovaMenuField<String>(
+                value: brand,
+                keyPrefix: 'feishu.brand',
                 decoration: InputDecoration(labelText: t('应用品牌', 'App brand')),
                 items: const [
-                  DropdownMenuItem(value: 'feishu', child: Text('飞书')),
-                  DropdownMenuItem(value: 'lark', child: Text('Lark')),
+                  NovaMenuItem(value: 'feishu', title: '飞书'),
+                  NovaMenuItem(value: 'lark', title: 'Lark'),
                 ],
                 onChanged: bindBusy
                     ? null
-                    : (value) => setState(() => brand = value!),
+                    : (value) => setState(() => brand = value),
               ),
               const SizedBox(height: 12),
               TextField(

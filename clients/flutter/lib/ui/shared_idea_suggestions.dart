@@ -7,6 +7,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../generic/nova_opening.dart';
 import '../generic/shared_ideas.dart';
 import 'components.dart';
+import 'motion.dart';
 import 'reply_bubble.dart';
 import 'theme.dart';
 
@@ -110,10 +111,10 @@ class _NovaOpeningMessageState extends State<NovaOpeningMessage>
         MediaQuery.disableAnimationsOf(context)) {
       return;
     }
-    _arrival = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 700),
-    )..forward();
+    // Two arrivals in turn (the message, then its actions), each fading in
+    // over [NovaMotion.base]: a third of the whole.
+    _arrival = AnimationController(vsync: this, duration: NovaMotion.base * 3)
+      ..forward();
   }
 
   @override
@@ -133,7 +134,11 @@ class _NovaOpeningMessageState extends State<NovaOpeningMessage>
       child: FadeTransition(
         opacity: CurvedAnimation(
           parent: arrival,
-          curve: Interval(from, math.min(1, from + .4), curve: Curves.easeOut),
+          curve: Interval(
+            from,
+            math.min(1, from + 1 / 3),
+            curve: NovaMotion.enter,
+          ),
         ),
         child: child,
       ),

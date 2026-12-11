@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:nova_mobile/agent_core/model_client.dart';
 import 'package:nova_mobile/agent_core/model_presets.dart';
 import 'package:nova_mobile/agent_core/model_settings.dart';
+import 'package:nova_mobile/ui/nova_menu.dart';
 import 'package:nova_mobile/ui/theme.dart';
 import 'package:nova_mobile/voice/voice_settings.dart';
 import 'package:nova_mobile/voice/voice_settings_sheet.dart';
@@ -201,17 +202,13 @@ void main() {
     // Model and voice are closed dropdowns, not free-text fields.
     expect(
       find.byWidgetPredicate(
-        (widget) =>
-            widget is DropdownButtonFormField<String> &&
-            widget.key == _modelKey,
+        (widget) => widget is NovaMenuField<String> && widget.key == _modelKey,
       ),
       findsOneWidget,
     );
     expect(
       find.byWidgetPredicate(
-        (widget) =>
-            widget is DropdownButtonFormField<String> &&
-            widget.key == _voiceKey,
+        (widget) => widget is NovaMenuField<String> && widget.key == _voiceKey,
       ),
       findsOneWidget,
     );

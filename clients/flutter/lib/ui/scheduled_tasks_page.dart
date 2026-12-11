@@ -10,6 +10,8 @@ import '../protocol/request_id.dart';
 import 'schedule_editor.dart';
 import 'strings.dart';
 import 'motion.dart';
+import 'disclosure.dart';
+import 'nova_menu.dart';
 
 String scheduleRuleText(Map<String, dynamic> rule, String language) {
   final days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
@@ -473,8 +475,10 @@ class _ScheduledTasksPageState extends State<ScheduledTasksPage> {
               }, icon: LucideIcons.circleStop),
           ],
         ),
-        ExpansionTile(
+        NovaDisclosure(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
           title: Text(t('Success criteria')),
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             for (final text in item['acceptance'] as List)
               ListTile(title: Text(text as String)),
@@ -547,7 +551,10 @@ class _ScheduledTasksPageState extends State<ScheduledTasksPage> {
         if (notice != null)
           Semantics(liveRegion: true, child: Text(t(notice!))),
         const SizedBox(height: 20),
-        ExpansionTile(
+        NovaDisclosure(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          childrenPadding: const EdgeInsets.symmetric(horizontal: 16),
+          crossAxisAlignment: CrossAxisAlignment.center,
           title: Text(
             t('Delete schedule'),
             style: TextStyle(color: colors.error),
@@ -599,15 +606,14 @@ class _ScheduledTasksPageState extends State<ScheduledTasksPage> {
                 style: Theme.of(sheet).textTheme.titleLarge,
               ),
               const SizedBox(height: 18),
-              DropdownButtonFormField<String>(
-                borderRadius: BorderRadius.circular(NovaRadius.panel),
-                dropdownColor: Nova.inset,
-                initialValue: kind,
+              NovaMenuField<String>(
+                value: kind,
+                keyPrefix: 'schedule.adopt.kind',
                 items: [
-                  DropdownMenuItem(value: 'todo', child: Text(t('Todo'))),
-                  DropdownMenuItem(value: 'idea', child: Text(t('Idea'))),
+                  NovaMenuItem(value: 'todo', title: t('Todo')),
+                  NovaMenuItem(value: 'idea', title: t('Idea')),
                 ],
-                onChanged: saving ? null : (v) => setSheet(() => kind = v!),
+                onChanged: saving ? null : (v) => setSheet(() => kind = v),
                 decoration: InputDecoration(labelText: t('Item type')),
               ),
               const SizedBox(height: 12),
@@ -625,19 +631,15 @@ class _ScheduledTasksPageState extends State<ScheduledTasksPage> {
                 maxLines: 5,
                 decoration: InputDecoration(labelText: t('Note')),
               ),
-              DropdownButtonFormField<String>(
-                borderRadius: BorderRadius.circular(NovaRadius.panel),
-                dropdownColor: Nova.inset,
-                initialValue: goal,
+              NovaMenuField<String?>(
+                value: goal,
+                keyPrefix: 'schedule.adopt.goal',
                 items: [
-                  DropdownMenuItem(
-                    value: null,
-                    child: Text(t('No linked goal')),
-                  ),
+                  NovaMenuItem(value: null, title: t('No linked goal')),
                   for (final row in goals)
-                    DropdownMenuItem(
+                    NovaMenuItem(
                       value: row['id'] as String,
-                      child: Text(row['title'] as String),
+                      title: row['title'] as String,
                     ),
                 ],
                 onChanged: saving ? null : (v) => setSheet(() => goal = v),

@@ -70,6 +70,7 @@ class _CallSheetState extends State<CallSheet> {
         );
       } else if (c.outcome != null) {
         face = _ResultFace(
+          key: ValueKey(c.outcome),
           outcome: c.outcome!,
           t: t,
           onClose: () {
@@ -79,11 +80,20 @@ class _CallSheetState extends State<CallSheet> {
         );
       } else {
         WidgetsBinding.instance.addPostFrameCallback((_) => _close());
-        face = const SizedBox(height: 120);
+        face = const SizedBox(key: ValueKey('call.idle'), height: 120);
       }
       return PopScope(
         canPop: c.proposal == null,
-        child: SafeArea(top: false, child: face),
+        // Confirm, live and result swap in place: the sheet eases to the
+        // new face's height instead of jumping.
+        child: SafeArea(
+          top: false,
+          child: NovaSwitcher(
+            sized: true,
+            alignment: Alignment.topCenter,
+            child: face,
+          ),
+        ),
       );
     },
   );
@@ -648,6 +658,7 @@ class _Captions extends StatelessWidget {
 
 class _ResultFace extends StatelessWidget {
   const _ResultFace({
+    super.key,
     required this.outcome,
     required this.t,
     required this.onClose,

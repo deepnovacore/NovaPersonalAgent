@@ -27,8 +27,8 @@ Future<void> showCallsPage(
   CallRecordStore? records,
   Future<void> Function()? openPhoneControl,
 }) => Navigator.of(context).push<void>(
-  CupertinoPageRoute(
-    builder: (_) => CallsPage(
+  novaRoute(
+    (_) => CallsPage(
       calls: calls,
       language: language,
       records: records,
@@ -300,8 +300,8 @@ class _CallsPageState extends State<CallsPage> {
 
   Future<void> _openNumbers({required bool always}) =>
       Navigator.of(context).push<void>(
-        CupertinoPageRoute(
-          builder: (_) => _NumbersPage(
+        novaRoute(
+          (_) => _NumbersPage(
             calls: _calls,
             always: always,
             language: widget.language,
@@ -716,8 +716,8 @@ class _CallsPageState extends State<CallsPage> {
         ],
       ),
       onTap: () => Navigator.of(context).push<void>(
-        CupertinoPageRoute(
-          builder: (_) => _RecordPage(
+        novaRoute(
+          (_) => _RecordPage(
             record: r,
             language: widget.language,
             onDelete: widget.records == null ? null : () => _deleteRecord(r),
@@ -778,8 +778,8 @@ class _CallsPageState extends State<CallsPage> {
     await _refresh();
     if (!mounted) return;
     await Navigator.of(context).push<void>(
-      CupertinoPageRoute(
-        builder: (_) => _ReadinessPage(
+      novaRoute(
+        (_) => _ReadinessPage(
           calls: _calls,
           language: widget.language,
           openPhoneControl: widget.openPhoneControl,

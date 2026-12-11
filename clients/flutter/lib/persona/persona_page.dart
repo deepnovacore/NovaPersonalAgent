@@ -9,7 +9,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../personal/local_diary.dart' show DiaryModel;
 import '../ui/components.dart';
-import '../ui/motion.dart' show NovaPressable;
+import '../ui/motion.dart' show NovaMotion, NovaPressable, novaRoute;
 import '../ui/pet_avatar.dart';
 import '../ui/nova_notice.dart';
 import '../ui/theme.dart';
@@ -30,8 +30,8 @@ Future<void> openPersonaPage(
   void Function(BuildContext page)? onSamples,
   String language = 'zh',
 }) => Navigator.of(context).push<void>(
-  CupertinoPageRoute(
-    builder: (_) => PersonaPage(
+  novaRoute(
+    (_) => PersonaPage(
       avatar: avatar,
       persona: persona,
       name: name,
@@ -726,7 +726,10 @@ class _PersonaPageState extends State<PersonaPage> {
                 // portrait fades and a thin ring turns around it.
                 child: AnimatedOpacity(
                   opacity: _picking && widget.avatar.busy ? .55 : 1,
-                  duration: const Duration(milliseconds: 150),
+                  // Loading over the content: a fade only, kept under
+                  // Reduce Motion.
+                  duration: NovaMotion.base,
+                  curve: NovaMotion.standard,
                   child: PetAvatar(
                     store: widget.avatar,
                     size: 96,

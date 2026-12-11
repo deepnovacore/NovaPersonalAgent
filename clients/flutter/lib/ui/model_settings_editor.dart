@@ -49,8 +49,8 @@ Future<void> showModelSettingsEditor(
   final view = await backend.load();
   if (!context.mounted) return;
   await Navigator.of(context).push<void>(
-    CupertinoPageRoute(
-      builder: (_) => ModelSettingsPage(
+    novaRoute(
+      (_) => ModelSettingsPage(
         backend: backend,
         view: view,
         language: language,
