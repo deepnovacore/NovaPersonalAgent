@@ -733,7 +733,7 @@ void profileSection() {
     );
     await tester.pumpAndSettle();
     expect(find.text('照片里的你'), findsOneWidget);
-    expect(find.text('已看 640 / 1,820 张'), findsOneWidget);
+    expect(find.bySemanticsLabel('已看 640 / 1,820 张'), findsOneWidget);
     expect(find.text('翻到 11月20日，那天拍了 23 张'), findsOneWidget);
     expect(find.text('西湖'), findsOneWidget);
     await tester.tap(find.bySemanticsLabel('湖，28 张'));

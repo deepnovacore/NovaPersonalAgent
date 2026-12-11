@@ -91,9 +91,19 @@ class _SyncCardCollection extends FeishuCollection {
     running = true;
   }
   int pauseCalls = 0;
+
+  /// While set, a pause is asked for but the current page is still being
+  /// finished: [running] stays true until [release].
+  bool holdPause = false;
   @override
   void pause() {
     pauseCalls++;
+    if (holdPause) return;
+    running = false;
+    notifyListeners();
+  }
+
+  void release() {
     running = false;
     notifyListeners();
   }
@@ -547,7 +557,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 100));
       expect(find.text('示例用户'), findsOneWidget);
       expect(find.text('已授权'), findsOneWidget);
-      expect(find.text('已保存 1 条消息 · 1 个对话'), findsOneWidget);
+      expect(find.bySemanticsLabel('已保存 1 条消息 · 1 个对话'), findsOneWidget);
       expect(find.byKey(const ValueKey('feishu.sync.spinner')), findsOneWidget);
       expect(find.byType(LinearProgressIndicator), findsNothing);
       expect(find.text('正在同步，可继续使用其他页面。'), findsOneWidget);
@@ -557,6 +567,8 @@ void main() {
       await tester.tap(pause);
       await tester.pump();
       expect(host.sync.pauseCalls, 1);
+      // The progress panel folds away with a crossfade.
+      await tester.pump(const Duration(milliseconds: 400));
       // Removing the status row shifts the button above the aligned viewport.
       await tester.scrollUntilVisible(
         find.text('同步消息'),
@@ -582,6 +594,70 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     },
     timeout: const Timeout(Duration(seconds: 45)),
+  );
+
+  testWidgets(
+    'while syncing, updates can come from what is saved after a pause',
+    (tester) async {
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        const MethodChannel('plugins.it_nomads.com/flutter_secure_storage'),
+        (_) async => null,
+      );
+      final host = _SyncCardHost();
+      final publication = LocalPublicationContext(MemoryLifePersistence());
+      await publication.open();
+      addTearDown(host.dispose);
+      addTearDown(publication.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: FeishuDirectPage(
+            language: 'zh',
+            host: host,
+            models: FixtureModels(),
+            publication: publication,
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      final hint = find.byKey(const ValueKey('feishu.syncing-hint'));
+      await tester.scrollUntilVisible(
+        hint,
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      // No more "wait until the sync is done": pausing is enough.
+      expect(find.textContaining('同步完成后即可'), findsNothing);
+      expect(
+        find.descendant(of: hint, matching: find.textContaining('先暂停同步')),
+        findsOneWidget,
+      );
+      final go = find.byKey(const ValueKey('feishu.pause-and-generate'));
+      await tester.ensureVisible(go);
+      await tester.pump();
+      host.sync.holdPause = true;
+      await tester.tap(go);
+      await tester.pump();
+      await tester.pump();
+      expect(host.sync.pauseCalls, 1);
+      // Still finishing a page: no generation yet, and a second tap is
+      // ignored while it waits.
+      expect(find.text('正在暂停同步…'), findsOneWidget);
+      await tester.tap(go, warnIfMissed: false);
+      await tester.pump();
+      expect(host.sync.pauseCalls, 1);
+      expect(find.byType(CupertinoActionSheet), findsNothing);
+      // The page settles: generation starts, which first asks for consent.
+      host.sync.release();
+      await tester.pumpAndSettle();
+      expect(find.byType(CupertinoActionSheet), findsOneWidget);
+      expect(hint, findsNothing);
+      await tester.tap(find.text('取消').last);
+      await tester.pumpAndSettle();
+      expect(find.byType(CupertinoActionSheet), findsNothing);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+    },
   );
 
   testWidgets('disconnecting says what it deletes and can be declined', (

@@ -73,8 +73,13 @@ class WorkbenchPage extends StatefulWidget {
     this.showHeading = true,
     this.language = 'en',
     this.emptyGlyph,
+    this.focusGoal,
   });
   final PersonalStore store;
+
+  /// On the goals page, a goal id set here opens that goal's detail (from a
+  /// goal card in the chat); the page clears it once opened.
+  final ValueNotifier<String?>? focusGoal;
 
   /// Drawn over an empty to-do, idea or goal list, such as the user's avatar.
   final Widget? emptyGlyph;
@@ -98,11 +103,46 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
   void initState() {
     super.initState();
     _syncNewsLanguage();
+    widget.focusGoal?.addListener(_focusGoal);
+    _focusGoal();
   }
+
+  @override
+  void dispose() {
+    widget.focusGoal?.removeListener(_focusGoal);
+    super.dispose();
+  }
+
+  /// Opens the goal [WorkbenchPage.focusGoal] names, after the frame that
+  /// brings this page into view.
+  void _focusGoal() {
+    final focus = widget.focusGoal;
+    final id = focus?.value;
+    if (id == null || widget.page != 4) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted || focus!.value != id) return;
+      focus.value = null;
+      // A second card tap while the sheet is up does not stack another.
+      if (_focusedGoalOpen) return;
+      _focusedGoalOpen = true;
+      try {
+        await _goalDetail(id);
+      } finally {
+        _focusedGoalOpen = false;
+      }
+    });
+  }
+
+  bool _focusedGoalOpen = false;
 
   @override
   void didUpdateWidget(covariant WorkbenchPage oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.focusGoal != widget.focusGoal) {
+      oldWidget.focusGoal?.removeListener(_focusGoal);
+      widget.focusGoal?.addListener(_focusGoal);
+      _focusGoal();
+    }
     if (widget.page == 1 &&
         (oldWidget.language != widget.language ||
             oldWidget.store != store ||

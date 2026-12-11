@@ -3,6 +3,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../persona/user_name.dart' show activeUserName;
 import '../motion.dart';
+import '../skeleton.dart';
 import '../theme.dart';
 import 'profile_page.dart' show profileSummaryText, profileUpdatedAt;
 import 'profile_view.dart';
@@ -171,26 +172,7 @@ class KnowledgeCard extends StatelessWidget {
   Widget _body(BuildContext context) {
     final prose = text?.trim() ?? '';
     if (prose.isEmpty && loading) {
-      return ExcludeSemantics(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            for (final (i, width) in const [1.0, .8, .55].indexed) ...[
-              if (i > 0) const SizedBox(height: 10),
-              FractionallySizedBox(
-                widthFactor: width,
-                child: Container(
-                  height: 12,
-                  decoration: BoxDecoration(
-                    color: Nova.cellPressed,
-                    borderRadius: BorderRadius.circular(6),
-                  ),
-                ),
-              ),
-            ],
-          ],
-        ),
-      );
+      return const NovaSkeletonLines();
     }
     if (prose.isEmpty) {
       return Text(

@@ -3,6 +3,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../persona/user_name.dart' show activeUserName, tabUserName;
 import '../components.dart';
+import '../skeleton.dart';
 import '../theme.dart';
 import 'profile_view.dart';
 
@@ -148,26 +149,7 @@ class AboutUserBrief extends StatelessWidget {
               style: TextStyle(color: Nova.text, fontSize: 15, height: 1.6),
             )
           else if (view.fillingIn)
-            ExcludeSemantics(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  for (final (i, width) in const [1.0, .7].indexed) ...[
-                    if (i > 0) const SizedBox(height: 10),
-                    FractionallySizedBox(
-                      widthFactor: width,
-                      child: Container(
-                        height: 12,
-                        decoration: BoxDecoration(
-                          color: Nova.cellPressed,
-                          borderRadius: BorderRadius.circular(6),
-                        ),
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-            )
+            const NovaSkeletonLines(widths: [1, .7])
           else
             Text(
               t('还没有介绍，多聊几句我就会写一段。', 'No introduction yet.'),

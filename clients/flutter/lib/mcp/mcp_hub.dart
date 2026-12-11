@@ -46,6 +46,10 @@ final class McpHub extends ChangeNotifier implements ExternalToolSource {
   /// The user's own Amap Web Service key, kept on this phone only.
   static const amapKeyStorage = 'nova.amap.key.v1';
 
+  /// Where the user makes that key: the Amap console's app list, where an
+  /// app gets a key of the Web Service platform.
+  static const amapKeyPage = 'https://console.amap.com/dev/key/app';
+
   /// Whether Amap runs on the user's own key rather than Bailian's.
   bool hasOwnAmapKey = false;
 

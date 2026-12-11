@@ -341,6 +341,8 @@ void main() {
       expect(opacity(tag('显卡电源')), 1);
       // Run over: no placeholders are left.
       await tester.pumpWidget(page(['装机', '显卡电源'], running: false));
+      // The skeletons crossfade out rather than vanish.
+      await tester.pump(const Duration(milliseconds: 400));
       expect(find.byKey(const ValueKey('profile-skeleton')), findsNothing);
       expect(find.byKey(const ValueKey('profile-tag-skeleton')), findsNothing);
       // Outside a run a new keyword simply appears.

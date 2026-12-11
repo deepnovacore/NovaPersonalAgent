@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'appear_once.dart';
 import 'components.dart';
 import 'home_tab_icons.dart';
+import 'skeleton.dart';
 import 'theme.dart';
 import 'timeline_page.dart';
 import 'timeline_palette.dart';
@@ -1211,34 +1212,35 @@ NovaLevel timelineCardLevel(Map entry, {bool historical = false}) {
       : NovaLevel.resting;
 }
 
-/// The next card while it is still being written: static bars, no shimmer.
+/// The next card while it is still being written: bars under the shared
+/// [NovaShimmer] (still under Reduce Motion and in tests).
 class TimelineSkeletonCard extends StatelessWidget {
   const TimelineSkeletonCard({super.key});
 
   @override
   Widget build(BuildContext context) {
-    Widget bar(double width, double height) => Container(
+    Widget bar(double width, double height) => NovaSkeletonBlock(
       width: width,
       height: height,
-      decoration: BoxDecoration(
-        color: Nova.inset,
-        borderRadius: BorderRadius.circular(4),
-      ),
+      radius: 4,
+      color: Nova.inset,
     );
     return ExcludeSemantics(
       child: TimelineCardFace(
         key: const ValueKey('timeline-skeleton'),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 15),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              bar(72, 10),
-              const SizedBox(height: 9),
-              FractionallySizedBox(widthFactor: .7, child: bar(210, 14)),
-              const SizedBox(height: 9),
-              bar(150, 10),
-            ],
+          child: NovaShimmer(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                bar(72, 10),
+                const SizedBox(height: 9),
+                FractionallySizedBox(widthFactor: .7, child: bar(210, 14)),
+                const SizedBox(height: 9),
+                bar(150, 10),
+              ],
+            ),
           ),
         ),
       ),

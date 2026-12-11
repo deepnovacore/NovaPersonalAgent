@@ -18,6 +18,7 @@ import 'profile_view.dart';
 import '../../photos/photo_index.dart' show PhotoCount;
 import '../../persona/user_name.dart' show aboutUserTitle;
 import '../motion.dart';
+import '../skeleton.dart';
 import '../date_words.dart';
 
 /// 「关于你」: what Nova knows about the user, in one layout for both modes.
@@ -515,66 +516,43 @@ class _ProfilePageState extends State<ProfilePage> {
         ?widget.progress,
         if (view.action case final action?) _actionCard(action),
         _hero(view),
-        if (view.work case final work?)
-          _card(
-            icon: LucideIcons.briefcase,
-            tint: Nova.accent,
-            title: t('工作', 'Work'),
-            onTap: () => _open(
-              view.workItems.length == 1 ? view.workItems.single : work,
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                // Each line opens on its own, so one can be forgotten alone.
-                for (final item in view.workItems.take(
-                  _allWork ? view.workItems.length : 3,
-                ))
-                  NovaAppear.keyed(
-                    id: item.key,
-                    child: InkWell(
-                      onTap: view.workItems.length == 1
-                          ? null
-                          : () => _open(item),
-                      child: Text(
-                        ProfileView.workLine(
-                          item,
-                          english: widget.language != 'zh',
-                        ),
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: Nova.text,
-                          fontSize: 15,
-                          height: 1.6,
-                        ),
-                      ),
-                    ),
-                  ),
-                if (view.workItems.length > 3 && !_allWork)
-                  TextButton(
-                    style: TextButton.styleFrom(
-                      alignment: Alignment.centerLeft,
-                      padding: EdgeInsets.zero,
-                    ),
-                    // Each item stays its own line, so any one can be forgotten.
-                    onPressed: () => setState(() => _allWork = true),
-                    child: Text(
-                      t(
-                        '还有 ${view.workItems.length - 3} 项',
-                        '${view.workItems.length - 3} more',
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-          )
-        else if (view.fillingIn)
-          const ProfileSkeleton(lines: 2),
-        if (view.interests.isNotEmpty)
-          _interests(view)
-        else if (view.fillingIn)
-          const ProfileSkeleton(chips: true),
+        // A skeleton hands over to its section with a crossfade.
+        NovaSwitcher(
+          sized: true,
+          alignment: Alignment.topCenter,
+          child: view.work != null
+              ? KeyedSubtree(
+                  key: const ValueKey('profile-work-section'),
+                  child: _workCard(view, view.work!),
+                )
+              : view.fillingIn
+              ? const ProfileSkeleton(
+                  key: ValueKey('profile-work-skeleton'),
+                  lines: 2,
+                )
+              : const SizedBox(
+                  key: ValueKey('profile-work-none'),
+                  width: double.infinity,
+                ),
+        ),
+        NovaSwitcher(
+          sized: true,
+          alignment: Alignment.topCenter,
+          child: view.interests.isNotEmpty
+              ? KeyedSubtree(
+                  key: const ValueKey('profile-interests-section'),
+                  child: _interests(view),
+                )
+              : view.fillingIn
+              ? const ProfileSkeleton(
+                  key: ValueKey('profile-interests-skeleton'),
+                  chips: true,
+                )
+              : const SizedBox(
+                  key: ValueKey('profile-interests-none'),
+                  width: double.infinity,
+                ),
+        ),
         if (view.photos case final photos? when !photos.isEmpty) ...[
           ?widget.photoProgress,
           _photos(photos),
@@ -583,6 +561,50 @@ class _ProfilePageState extends State<ProfilePage> {
       ],
     );
   }
+
+  Widget _workCard(ProfileView view, ProfileItem work) => _card(
+    icon: LucideIcons.briefcase,
+    tint: Nova.accent,
+    title: t('工作', 'Work'),
+    onTap: () =>
+        _open(view.workItems.length == 1 ? view.workItems.single : work),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        // Each line opens on its own, so one can be forgotten alone.
+        for (final item in view.workItems.take(
+          _allWork ? view.workItems.length : 3,
+        ))
+          NovaAppear.keyed(
+            id: item.key,
+            child: InkWell(
+              onTap: view.workItems.length == 1 ? null : () => _open(item),
+              child: Text(
+                ProfileView.workLine(item, english: widget.language != 'zh'),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(color: Nova.text, fontSize: 15, height: 1.6),
+              ),
+            ),
+          ),
+        if (view.workItems.length > 3 && !_allWork)
+          TextButton(
+            style: TextButton.styleFrom(
+              alignment: Alignment.centerLeft,
+              padding: EdgeInsets.zero,
+            ),
+            // Each item stays its own line, so any one can be forgotten.
+            onPressed: () => setState(() => _allWork = true),
+            child: Text(
+              t(
+                '还有 ${view.workItems.length - 3} 项',
+                '${view.workItems.length - 3} more',
+              ),
+            ),
+          ),
+      ],
+    ),
+  );
 
   bool _allWork = false;
 
@@ -802,26 +824,52 @@ class _ProfilePageState extends State<ProfilePage> {
               ),
               const SizedBox(height: 10),
             ],
-            if (about != null)
-              Text(
-                about.text,
-                maxLines: 4,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(color: Nova.text, fontSize: 15, height: 1.65),
-              )
-            else if (view.fillingIn)
-              const _Bars(widths: [1, .8, .55])
-            else
-              Text(
-                opens
-                    ? t('还没有介绍，点一下写一段', 'No introduction yet. Tap to write one')
-                    : t('还没有介绍', 'No introduction yet'),
-                style: TextStyle(
-                  color: Nova.tertiary,
-                  fontSize: 15,
-                  height: 1.65,
-                ),
-              ),
+            // The placeholder hands over to the words with a crossfade.
+            NovaSwitcher(
+              sized: true,
+              alignment: Alignment.topLeft,
+              child: about != null
+                  ? Text(
+                      about.text,
+                      key: const ValueKey('profile-about'),
+                      maxLines: 4,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: Nova.text,
+                        fontSize: 15,
+                        height: 1.65,
+                      ),
+                    )
+                  : view.fillingIn
+                  ? Column(
+                      key: const ValueKey('profile-about-loading'),
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        NovaGettingToKnow(
+                          label: t(
+                            '${widget.assistantName} 正在了解你…',
+                            '${widget.assistantName} is getting to know you…',
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        const NovaSkeletonLines(),
+                      ],
+                    )
+                  : Text(
+                      opens
+                          ? t(
+                              '还没有介绍，点一下写一段',
+                              'No introduction yet. Tap to write one',
+                            )
+                          : t('还没有介绍', 'No introduction yet'),
+                      key: const ValueKey('profile-about-empty'),
+                      style: TextStyle(
+                        color: Nova.tertiary,
+                        fontSize: 15,
+                        height: 1.65,
+                      ),
+                    ),
+            ),
             if (view.coreTags.isNotEmpty || view.fillingIn) ...[
               const SizedBox(height: 14),
               Wrap(
@@ -854,14 +902,13 @@ class _ProfilePageState extends State<ProfilePage> {
                     ),
                   // More keywords may still come.
                   if (view.fillingIn)
-                    ExcludeSemantics(
-                      child: Container(
-                        key: const ValueKey('profile-tag-skeleton'),
-                        width: 62,
-                        height: 29,
-                        decoration: BoxDecoration(
-                          color: Nova.cellPressed,
-                          borderRadius: BorderRadius.circular(999),
+                    const ExcludeSemantics(
+                      child: NovaShimmer(
+                        child: NovaSkeletonBlock(
+                          key: ValueKey('profile-tag-skeleton'),
+                          width: 62,
+                          height: 29,
+                          radius: 999,
                         ),
                       ),
                     ),
@@ -943,12 +990,36 @@ class _ProfilePageState extends State<ProfilePage> {
               ),
               if (photos.total > 0 &&
                   (photos.indexing || photos.seen < photos.total))
-                Text(
-                  t(
+                // The seen count rolls as photos are read; one label for
+                // screen readers.
+                Semantics(
+                  container: true,
+                  label: t(
                     '已看 ${_number(photos.seen)} / ${_number(photos.total)} 张',
                     '${_number(photos.seen)} of ${_number(photos.total)} seen',
                   ),
-                  style: tertiary,
+                  child: ExcludeSemantics(
+                    child: Row(
+                      key: const ValueKey('profile-photos-seen'),
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (widget.language == 'zh')
+                          Text('已看 ', style: tertiary),
+                        NovaCount(
+                          photos.seen,
+                          style: tertiary,
+                          format: (v) => _number(v.toInt()),
+                        ),
+                        Text(
+                          t(
+                            ' / ${_number(photos.total)} 张',
+                            ' of ${_number(photos.total)} seen',
+                          ),
+                          style: tertiary,
+                        ),
+                      ],
+                    ),
+                  ),
                 )
               else if (photos.limited)
                 Text(t('仅部分照片', 'Selected photos only'), style: tertiary),
@@ -1320,7 +1391,7 @@ class ProfileSummary extends StatelessWidget {
     String t(String zh, String en) => language == 'zh' ? zh : en;
     final text = profileSummaryText(view);
     if (text.isEmpty && view.fillingIn) {
-      return const _Bars(widths: [1, .8, .55]);
+      return const NovaSkeletonLines();
     }
     if (text.isEmpty) {
       return FittedBox(
@@ -1343,15 +1414,14 @@ class ProfileSummary extends StatelessWidget {
   }
 }
 
-/// Static placeholder for a section Nova has not written yet: grey blocks,
-/// no shimmer, so it never animates forever and tests stay deterministic.
+/// Placeholder for a section Nova has not written yet: shapes under the
+/// shared [NovaShimmer], which holds still under Reduce Motion and in tests.
 class ProfileSkeleton extends StatelessWidget {
   const ProfileSkeleton({super.key, this.lines = 3, this.chips = false});
   final int lines;
   final bool chips;
   @override
   Widget build(BuildContext context) {
-    final fill = Nova.cellPressed;
     return ExcludeSemantics(
       child: Container(
         key: const ValueKey('profile-skeleton'),
@@ -1361,70 +1431,45 @@ class ProfileSkeleton extends StatelessWidget {
           color: Nova.cell,
           borderRadius: BorderRadius.circular(NovaRadius.panel),
         ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                _block(fill, 30, 30, 8),
-                const SizedBox(width: 10),
-                _block(fill, 64, 14, 7),
-              ],
-            ),
-            const SizedBox(height: 14),
-            if (chips)
-              Wrap(
-                spacing: 8,
+        child: NovaShimmer(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Row(
                 children: [
-                  for (final width in const [88.0, 72.0, 80.0])
-                    _block(fill, width, 36, 18),
+                  NovaSkeletonBlock(width: 30, height: 30, radius: 8),
+                  SizedBox(width: 10),
+                  NovaSkeletonBlock(width: 64, height: 14, radius: 7),
                 ],
-              )
-            else
-              _Bars(
-                widths: [for (var i = 0; i < lines; i++) i.isEven ? 1 : .7],
               ),
-          ],
+              const SizedBox(height: 14),
+              if (chips)
+                Wrap(
+                  spacing: 8,
+                  children: [
+                    for (final width in const [88.0, 72.0, 80.0])
+                      NovaSkeletonBlock(width: width, height: 36, radius: 18),
+                  ],
+                )
+              else
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    for (var i = 0; i < lines; i++) ...[
+                      if (i > 0) const SizedBox(height: 10),
+                      FractionallySizedBox(
+                        widthFactor: i.isEven ? 1 : .7,
+                        child: const NovaSkeletonBlock(height: 12),
+                      ),
+                    ],
+                  ],
+                ),
+            ],
+          ),
         ),
       ),
     );
   }
-
-  static Widget _block(Color color, double width, double height, double r) =>
-      Container(
-        width: width,
-        height: height,
-        decoration: BoxDecoration(
-          color: color,
-          borderRadius: BorderRadius.circular(r),
-        ),
-      );
-}
-
-class _Bars extends StatelessWidget {
-  const _Bars({required this.widths});
-  final List<double> widths;
-  @override
-  Widget build(BuildContext context) => ExcludeSemantics(
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        for (final (index, width) in widths.indexed) ...[
-          if (index > 0) const SizedBox(height: 10),
-          FractionallySizedBox(
-            widthFactor: width,
-            child: Container(
-              height: 12,
-              decoration: BoxDecoration(
-                color: Nova.cellPressed,
-                borderRadius: BorderRadius.circular(6),
-              ),
-            ),
-          ),
-        ],
-      ],
-    ),
-  );
 }
 
 /// 「全部」: every interest or memory, each row opening the same sheet.
