@@ -140,12 +140,28 @@ class TaskStep {
     this.status,
     this.index,
     this.detail,
+    this.reason,
   });
   final String text;
   final String? at, tool, status, detail;
   final int? index;
 
+  /// Why the step ended as it did (since 12-11): with `done` a warning
+  /// (`partial`, `no_permission`: it answered, but part of it failed), with
+  /// `failed` the cause (`timeout`, `denied`, `cancelled`, `unknown`,
+  /// `error`).
+  final String? reason;
+
   static const statuses = {'running', 'done', 'failed'};
+  static const reasons = {
+    'partial',
+    'no_permission',
+    'timeout',
+    'denied',
+    'cancelled',
+    'unknown',
+    'error',
+  };
 
   /// A step as another device sent it; null when malformed. Junk in the
   /// structured fields is dropped, the line itself kept.
@@ -153,6 +169,7 @@ class TaskStep {
     if (e is! Map || e['text'] is! String) return null;
     final text = e['text'] as String, at = e['at'], tool = e['tool'];
     final status = e['status'], index = e['index'], detail = e['detail'];
+    final reason = e['reason'];
     return TaskStep(
       text.length > taskStepMax ? text.substring(0, taskStepMax) : text,
       at: at is String ? at : null,
@@ -166,6 +183,7 @@ class TaskStep {
                 ? detail.substring(0, _taskStepDetailMax)
                 : detail)
           : null,
+      reason: reason is String && reasons.contains(reason) ? reason : null,
     );
   }
 
@@ -176,6 +194,7 @@ class TaskStep {
     'status': ?status,
     'index': ?index,
     'detail': ?detail,
+    'reason': ?reason,
   };
 
   TaskStep withAt(String? at) => TaskStep(
@@ -185,6 +204,7 @@ class TaskStep {
     status: status,
     index: index,
     detail: detail,
+    reason: reason,
   );
 
   @override
@@ -269,7 +289,8 @@ typedef TaskResultMessage = ({
   String status,
 });
 
-/// The result message's text; null for none (cancelled, declined).
+/// The result message's text; null for none (cancelled, declined). A done
+/// task with an answer is just the answer.
 String? resultMessageText(
   TaskSpec spec,
   String status,
@@ -281,7 +302,9 @@ String? resultMessageText(
   if (reason == 'declined' || reason == 'cancelled') return null;
   switch (status) {
     case 'done':
-      return '「${spec.title}」在$executor上做完了。${body.isEmpty ? '' : '\n\n$body'}';
+      // The answer itself when there is one (feedback 12-11); the task card
+      // already names the task and its device.
+      return body.isEmpty ? '「${spec.title}」在$executor上做完了。' : body;
     case 'failed':
       return '「${spec.title}」在$executor上没有做成。${body.isEmpty ? '' : '\n\n$body'}';
     case 'unknown':

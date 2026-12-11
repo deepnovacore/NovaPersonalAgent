@@ -51,19 +51,30 @@ Future<(WorkModel, SpaceTasks)> _phone(
   return (model, tasks);
 }
 
-Future<void> _pump(WidgetTester tester, SpaceTasks tasks) async {
+Future<void> _pump(
+  WidgetTester tester,
+  SpaceTasks tasks, {
+  List<String> show = const ['t1'],
+  bool online = false,
+}) async {
   await tester.pumpWidget(
     MaterialApp(
       home: Scaffold(
-        body: SpaceTaskCards(
-          tasks: tasks,
-          names: () => {'mac': 'MacBook Pro', 'pad': 'iPad'},
-          conversation: () => 'chat:main',
-          targets: () => [
-            (device: 'mac', name: 'MacBook Pro', kind: 'desktop'),
-            (device: 'pad', name: 'iPad', kind: 'phone'),
+        body: Column(
+          children: [
+            for (final task in show)
+              TaskTimeline(
+                tasks: tasks,
+                task: task,
+                names: () => {'mac': 'MacBook Pro', 'pad': 'iPad'},
+                targets: () => [
+                  (device: 'mac', name: 'MacBook Pro', kind: 'desktop'),
+                  (device: 'pad', name: 'iPad', kind: 'phone'),
+                ],
+                online: (_) => online,
+                now: () => _now,
+              ),
           ],
-          now: () => _now,
         ),
       ),
     ),
@@ -71,27 +82,34 @@ Future<void> _pump(WidgetTester tester, SpaceTasks tasks) async {
 }
 
 void main() {
-  testWidgets('running: title, where, how long and 取消 only; its steps are '
-      'in the conversation (feedback 12-10)', (tester) async {
+  testWidgets('running: where, how long and 取消 in the timeline\'s quiet '
+      'line; no card above the chat (feedback 12-11)', (tester) async {
     final (model, tasks) = await _phone([
       (_create('t1'), 'phone'),
       ({'type': 'task.claim', 'task': 't1'}, 'mac'),
     ]);
+    tasks.askProgress = (_, _) async => const [];
     await _pump(tester, tasks);
-    expect(find.text('升级 nova-site 依赖'), findsOneWidget);
+    await tester.pump();
+    expect(find.text('升级 nova-site 依赖'), findsNothing);
     expect(find.text('在 MacBook Pro 上做 · 3 分钟'), findsOneWidget);
     expect(find.text('查看进展'), findsNothing);
     expect(find.text('换一台'), findsNothing);
     await tester.tap(find.text('取消'));
     await tester.pump();
     expect((model.state['unsent'] as List).last['type'], 'task.cancel');
+    await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('waiting and the long-wait question', (tester) async {
+  testWidgets('waiting: being handed over while the device is online, else '
+      'when it starts; and the long-wait question', (tester) async {
     final (model, tasks) = await _phone([(_create('t1'), 'phone')]);
+    await _pump(tester, tasks, online: true);
+    expect(find.text('正在交给 MacBook Pro…'), findsOneWidget);
+    expect(find.textContaining('上线'), findsNothing);
     await _pump(tester, tasks);
-    expect(find.text('等 MacBook Pro 上线'), findsOneWidget);
     expect(find.text('上线后自动开始 · 24 小时内有效'), findsOneWidget);
+    expect(find.text('换一台'), findsOneWidget);
     await tester.tap(find.text('取消'));
     await tester.pump();
     expect((model.state['unsent'] as List).last['type'], 'task.cancel');
@@ -110,9 +128,8 @@ void main() {
         'mac',
       ),
     ]);
-    await _pump(tester, asking);
-    expect(find.text('MacBook Pro 上线了'), findsOneWidget);
-    expect(find.text('这个任务排了 3 小时，还要做吗？'), findsOneWidget);
+    await _pump(tester, asking, show: const ['t2']);
+    expect(find.text('MacBook Pro 上线了。这个任务排了 3 小时，还要做吗？'), findsOneWidget);
     expect(find.text('取消'), findsNothing, reason: 'not the creator');
     await tester.tap(find.text('开始'));
     await tester.pump();
@@ -124,7 +141,7 @@ void main() {
     asking.approvals!.dispose();
   });
 
-  testWidgets('unknown and expired keep a card; done shows none', (
+  testWidgets('unknown and expired keep a card under the steps; done none', (
     tester,
   ) async {
     final (_, tasks) = await _phone([
@@ -161,10 +178,12 @@ void main() {
         'mac',
       ),
     ]);
-    await _pump(tester, tasks);
-    expect(find.text('结果未知'), findsOneWidget);
+    tasks.askProgress = (_, _) async => const [];
+    await _pump(tester, tasks, show: const ['t1', 't2', 't3']);
+    await tester.pump();
+    expect(find.textContaining('结果未知：'), findsOneWidget);
     expect(find.text('重新做'), findsOneWidget);
-    expect(find.text('已过期'), findsOneWidget);
+    expect(find.textContaining('已过期：'), findsOneWidget);
     expect(find.text('重新交代'), findsOneWidget);
     expect(find.byKey(const ValueKey('task-t3')), findsNothing);
     await tester.tap(find.text('重新做'));
@@ -404,7 +423,8 @@ void main() {
       ),
     ]);
     await tester.pump();
-    await tester.pump();
+    // The rail folds into its line in place (564f60a5c).
+    await tester.pumpAndSettle();
     expect(asked, ending + 1);
     expect(find.text('2 次工具调用 · 有 1 步没完成或需要你确认'), findsOneWidget);
     expect(find.text('执行命令 · npm'), findsNothing);
@@ -484,7 +504,8 @@ void main() {
     await pumpTimeline(tester, waiting, language: 'en');
     await tester.pump(progressRefresh);
     expect(find.byType(ToolTimeline), findsNothing);
-    expect(asked, 0, reason: 'not started: the card says what it waits for');
+    expect(asked, 0, reason: 'not started: nothing to ask yet');
+    expect(find.text('Handing over to MacBook Pro…'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
   });
 

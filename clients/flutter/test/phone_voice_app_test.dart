@@ -144,8 +144,12 @@ void main() {
       );
       expect(mainPanel.host, same(fixture.host));
       expect(mainPanel.externalTaskBusy, false);
-      await tester.ensureVisible(find.text('View task').last);
-      await tester.tap(find.text('View task').last);
+      // The task's banner over its messages (board task-delegation-1211 c).
+      final banner = find.byWidgetPredicate(
+        (w) => '${w.key}'.contains('delegate.open:'),
+      );
+      await tester.ensureVisible(banner.last);
+      await tester.tap(banner.last);
       await tester.pumpAndSettle();
       final taskPanel = tester.widget<LocalChatPanel>(
         find.byType(LocalChatPanel),

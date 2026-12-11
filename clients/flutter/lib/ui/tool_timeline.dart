@@ -165,6 +165,7 @@ String toolTimelineSummary({
         step.completedReadPath!,
   };
   final unfinished = steps.where((step) => !step.completed).length;
+  final warned = steps.where((step) => step.warned).length;
   return [
     if (files.isNotEmpty)
       t('查看了 ${files.length} 个文件', 'Read ${files.length} files'),
@@ -175,6 +176,11 @@ String toolTimelineSummary({
         unfinished == 1
             ? '1 step incomplete or needs your confirmation'
             : '$unfinished steps incomplete or need your confirmation',
+      ),
+    if (warned > 0)
+      t(
+        '$warned 步部分报错',
+        warned == 1 ? '1 step partly failed' : '$warned steps partly failed',
       ),
   ].join(' · ');
 }
@@ -304,7 +310,7 @@ List<ToolTimelineRow> buildToolSteps(
                   ? '$title · ${t('${draft.count} 次', '×${draft.count}')}'
                   : title),
           subtitle: [
-            if (!last.completed) last.state,
+            if (!last.completed || last.warned) last.state,
             if (last.explanation.isNotEmpty) last.explanation,
           ].join(' · '),
           state: i == drafts.length - 1
