@@ -227,7 +227,7 @@ class DictationPad extends StatefulWidget {
   }
 
   static const _cancelDistance = 48.0;
-  static const _shortest = Duration(milliseconds: 500);
+  static const _shortest = Duration(milliseconds: 300);
 
   @override
   State<DictationPad> createState() => _DictationPadState();
@@ -235,6 +235,9 @@ class DictationPad extends StatefulWidget {
 
 class _DictationPadState extends State<DictationPad> {
   bool _wasRecording = false;
+
+  /// This touch started the microphone on contact, before it became a hold.
+  bool _pressed = false;
 
   @override
   void initState() {
@@ -280,9 +283,31 @@ class _DictationPadState extends State<DictationPad> {
     widget.onBegin();
   }
 
-  void _start(LongPressStartDetails _) {
+  /// The microphone starts on contact: it takes a moment to deliver sound,
+  /// and waiting for the hold to register first cut off the first words.
+  void _down(PointerDownEvent _) {
     if (!widget.enabled || widget.dictation.busy) return;
+    _pressed = true;
     _begin();
+  }
+
+  /// A touch that never became a hold (a tap, a scroll) lets go of the
+  /// microphone it started; a hold ends in [_end].
+  void _up(PointerEvent _) {
+    final dictation = widget.dictation;
+    if (_pressed &&
+        !widget.mode.holding &&
+        (dictation.starting || dictation.recording)) {
+      unawaited(dictation.cancel());
+    }
+    _pressed = false;
+  }
+
+  void _start(LongPressStartDetails _) {
+    if (!_pressed) {
+      if (!widget.enabled || widget.dictation.busy) return;
+      _begin();
+    }
     if (widget.dictation.busy) widget.mode._press(true);
   }
 
@@ -343,7 +368,9 @@ class _DictationPadState extends State<DictationPad> {
   Widget build(BuildContext context) {
     final dictation = widget.dictation, mode = widget.mode;
     final recording = dictation.recording;
-    final live = recording || (mode.holding && dictation.starting);
+    // Lit only once sound arrives, so nobody starts talking into a microphone
+    // that is still starting.
+    final live = recording;
     final label = dictation.transcribing
         ? _t(widget.language, '正在识别…', 'Transcribing…')
         : widget.hasDraft
@@ -356,74 +383,81 @@ class _DictationPadState extends State<DictationPad> {
       label: live ? _t(widget.language, '结束录音', 'End recording') : label,
       onTap: widget.enabled || live ? _activate : null,
       excludeSemantics: true,
-      child: RawGestureDetector(
-        behavior: HitTestBehavior.opaque,
-        excludeFromSemantics: true,
-        gestures: {
-          LongPressGestureRecognizer:
-              GestureRecognizerFactoryWithHandlers<LongPressGestureRecognizer>(
-                () => LongPressGestureRecognizer(
-                  duration: const Duration(milliseconds: 120),
+      child: Listener(
+        onPointerDown: _down,
+        onPointerUp: _up,
+        onPointerCancel: _up,
+        child: RawGestureDetector(
+          behavior: HitTestBehavior.opaque,
+          excludeFromSemantics: true,
+          gestures: {
+            LongPressGestureRecognizer:
+                GestureRecognizerFactoryWithHandlers<
+                  LongPressGestureRecognizer
+                >(
+                  () => LongPressGestureRecognizer(
+                    duration: const Duration(milliseconds: 120),
+                  ),
+                  (recognizer) => recognizer
+                    ..onLongPressStart = _start
+                    ..onLongPressMoveUpdate = _move
+                    ..onLongPressEnd = ((_) => _end())
+                    ..onLongPressCancel = _touchLost,
                 ),
-                (recognizer) => recognizer
-                  ..onLongPressStart = _start
-                  ..onLongPressMoveUpdate = _move
-                  ..onLongPressEnd = ((_) => _end())
-                  ..onLongPressCancel = _touchLost,
-              ),
-          TapGestureRecognizer:
-              GestureRecognizerFactoryWithHandlers<TapGestureRecognizer>(
-                TapGestureRecognizer.new,
-                (recognizer) => recognizer.onTap = () {
-                  if (widget.enabled && !dictation.busy) {
-                    mode.hint = DictationHint.hold;
-                  }
-                },
-              ),
-        },
-        child: AnimatedContainer(
-          duration: _motion(context, 120),
-          height: DictationPad.height,
-          alignment: Alignment.center,
-          padding: EdgeInsets.symmetric(horizontal: live ? 14 : 6),
-          decoration: BoxDecoration(
-            color: live && novaGlassAvailable
-                ? Colors.transparent
-                : live
-                ? (mode.armed ? Nova.red : Nova.voice)
-                : dictation.transcribing
-                ? _idleFill.withValues(alpha: 0)
-                : _idleFill,
-            // Concentric with the composer pill: 26 less its 6 padding.
-            borderRadius: BorderRadius.circular(20),
+            TapGestureRecognizer:
+                GestureRecognizerFactoryWithHandlers<TapGestureRecognizer>(
+                  TapGestureRecognizer.new,
+                  (recognizer) => recognizer.onTap = () {
+                    if (widget.enabled && !dictation.busy) {
+                      mode.hint = DictationHint.hold;
+                    }
+                  },
+                ),
+          },
+          child: AnimatedContainer(
+            duration: _motion(context, 120),
+            height: DictationPad.height,
+            alignment: Alignment.center,
+            padding: EdgeInsets.symmetric(horizontal: live ? 14 : 6),
+            decoration: BoxDecoration(
+              color: live && novaGlassAvailable
+                  ? Colors.transparent
+                  : live
+                  ? (mode.armed ? Nova.red : Nova.voice)
+                  : dictation.transcribing
+                  ? _idleFill.withValues(alpha: 0)
+                  : _idleFill,
+              // Concentric with the composer pill: 26 less its 6 padding.
+              borderRadius: BorderRadius.circular(20),
+            ),
+            child: live
+                ? ListenableBuilder(
+                    listenable: dictation.meter,
+                    builder: (_, _) => CustomPaint(
+                      size: const Size(double.infinity, 28),
+                      painter: _WavePainter(
+                        List.of(dictation.meter.levels),
+                        Nova.onAccent,
+                      ),
+                    ),
+                  )
+                : FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      label,
+                      maxLines: 1,
+                      style: TextStyle(
+                        color: dictation.transcribing
+                            ? Nova.secondary
+                            : widget.enabled
+                            ? Nova.text
+                            : Nova.tertiary,
+                        fontSize: 16,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
           ),
-          child: live
-              ? ListenableBuilder(
-                  listenable: dictation.meter,
-                  builder: (_, _) => CustomPaint(
-                    size: const Size(double.infinity, 28),
-                    painter: _WavePainter(
-                      List.of(dictation.meter.levels),
-                      Nova.onAccent,
-                    ),
-                  ),
-                )
-              : FittedBox(
-                  fit: BoxFit.scaleDown,
-                  child: Text(
-                    label,
-                    maxLines: 1,
-                    style: TextStyle(
-                      color: dictation.transcribing
-                          ? Nova.secondary
-                          : widget.enabled
-                          ? Nova.text
-                          : Nova.tertiary,
-                      fontSize: 16,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
         ),
       ),
     );

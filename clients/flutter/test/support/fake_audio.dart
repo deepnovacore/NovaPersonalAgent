@@ -21,6 +21,7 @@ class FakeAudio implements AudioPort {
     required bool capture,
     required double threshold,
     bool recordingCompatible = false,
+    bool echoCancellation = true,
   }) async {
     if (failStart) throw StateError('capture failed');
     startCount++;
@@ -44,5 +45,29 @@ class FakeAudio implements AudioPort {
   @override
   Future<void> disconnect() async {
     stopCount++;
+  }
+}
+
+/// A microphone that delivers a first frame of silence as soon as it starts,
+/// as a device does; dictation goes live on it.
+class LiveFakeAudio extends FakeAudio {
+  @override
+  Future<void> startRelay({
+    required int generation,
+    required bool capture,
+    required double threshold,
+    bool recordingCompatible = false,
+    bool echoCancellation = true,
+  }) async {
+    await super.startRelay(
+      generation: generation,
+      capture: capture,
+      threshold: threshold,
+    );
+    controller.add({
+      'kind': 'pcm',
+      'generation': generation,
+      'pcm': Uint8List(640),
+    });
   }
 }

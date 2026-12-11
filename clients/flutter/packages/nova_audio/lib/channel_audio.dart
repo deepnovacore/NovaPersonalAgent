@@ -70,6 +70,7 @@ final class ChannelAudio implements AudioPort, AoqPort {
     required bool capture,
     required double threshold,
     bool recordingCompatible = false,
+    bool echoCancellation = true,
   }) async {
     _generation = generation;
     try {
@@ -78,6 +79,7 @@ final class ChannelAudio implements AudioPort, AoqPort {
         'capture': capture,
         'threshold': threshold,
         'recording_compatible': recordingCompatible,
+        'echo_cancellation': echoCancellation,
       });
     } catch (_) {
       if (_generation == generation) _generation = null;

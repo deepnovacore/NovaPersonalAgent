@@ -86,12 +86,14 @@ private final class CaptureGate: @unchecked Sendable {
 
     deinit { for observer in observers { NotificationCenter.default.removeObserver(observer) } }
 
-    func start(threshold: Float, capture: Bool = true) throws {
+    func start(threshold: Float, capture: Bool = true, echoCancellation: Bool = true) throws {
         guard !running else { return }
         pcmCount = 0; captureGate = CaptureGate(); startupReconfigurations = 0
         startupInput = StartupInputCheck()
         let session = AVAudioSession.sharedInstance()
-        if capture { try session.setCategory(.playAndRecord, mode: .voiceChat, options: [.defaultToSpeaker, .allowBluetooth]) }
+        // Dictation plays nothing while it listens, so it skips voice processing: its unit takes
+        // hundreds of milliseconds to start and reconfigures the engine once it is running.
+        if capture { try session.setCategory(.playAndRecord, mode: echoCancellation ? .voiceChat : .default, options: [.defaultToSpeaker, .allowBluetooth]) }
         else { try session.setCategory(.playback, mode: .default) }
         try session.setPreferredSampleRate(48000)
         try session.setPreferredIOBufferDuration(0.01)
@@ -99,7 +101,7 @@ private final class CaptureGate: @unchecked Sendable {
         do {
             engine = AVAudioEngine(); player = AVAudioPlayerNode()
             engine.attach(player)
-            if capture { try engine.inputNode.setVoiceProcessingEnabled(true) }
+            if capture && echoCancellation { try engine.inputNode.setVoiceProcessingEnabled(true) }
             engine.connect(player, to: engine.mainMixerNode, format: outputFormat)
             detector = SpeechDetector(threshold: threshold)
             if capture { try installCapture() }

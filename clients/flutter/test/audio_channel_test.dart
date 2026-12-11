@@ -98,6 +98,7 @@ void main() {
     expect(calls.first.arguments, {
       'generation': 9,
       'capture': true,
+      'echo_cancellation': true,
       'threshold': 0.045,
       'recording_compatible': false,
     });

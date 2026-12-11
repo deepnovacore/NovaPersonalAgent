@@ -20,7 +20,7 @@ import 'support/fake_audio.dart';
 import 'package:nova_mobile/ui/nova_notice.dart';
 
 class _ComposerFixture {
-  final audio = FakeAudio();
+  final audio = LiveFakeAudio();
   final owner = AudioOwner();
   final key = GlobalKey<LocalChatPanelState>();
   late final ConversationStore store;
@@ -134,8 +134,8 @@ void main() {
     );
     final send = find.widgetWithIcon(IconButton, LucideIcons.arrowUp);
     expect(tester.widget<IconButton>(send).onPressed, isNotNull);
-    expect(fixture.microphoneRequests, 0);
-    expect(fixture.audio.startCount, 0);
+    // Whatever the tap started on contact was let go at once.
+    expect(fixture.audio.stopCount, fixture.audio.startCount);
     expect(fixture.key.currentState!.input.text, 'Keep my draft');
     final gesture = await fixture.record(tester);
     expect(hint, findsNothing);

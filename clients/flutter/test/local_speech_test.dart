@@ -452,7 +452,8 @@ void main() {
         },
       );
       await dictation.begin('zh');
-      expect(dictation.recording, isTrue);
+      // Capturing, though this fake microphone sends no sound to go live on.
+      expect(dictation.busy, isTrue);
       expect(used!.asrProvider, SpeechProvider.local);
       await dictation.cancel();
       dictation.dispose();

@@ -72,6 +72,7 @@ class OwnedAudioPort implements AudioPort, AoqPort {
     required bool capture,
     required double threshold,
     bool recordingCompatible = false,
+    bool echoCancellation = true,
   }) => owner.acquire(this, () async {
     _clientGeneration = generation;
     _nativeGeneration = owner.nextGeneration();
@@ -80,6 +81,7 @@ class OwnedAudioPort implements AudioPort, AoqPort {
       capture: capture,
       threshold: threshold,
       recordingCompatible: recordingCompatible,
+      echoCancellation: echoCancellation,
     );
   });
   @override

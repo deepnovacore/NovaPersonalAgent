@@ -21,6 +21,11 @@ class _DictationRun {
   /// Settings read and recognizer made; runs while the microphone captures.
   Future<void>? ready;
   bool startSubmitted = false, accepting = false;
+
+  /// The native capture is running ([relayed]) and has delivered audio
+  /// ([live]); only then does the pad light up and buzz.
+  bool relayed = false, live = false;
+  Timer? firstFrame;
   Future<void>? stopping;
 }
 
@@ -142,12 +147,12 @@ class PhoneDictation extends ChangeNotifier with WidgetsBindingObserver {
       if (_teardownFailed) throw const CascadeFailure('dictation_unavailable');
       final ready = run.ready = _prepare(run);
       final check = available;
+      Future<bool>? settled;
       if (check == null) {
         await ready;
       } else {
         // Read alongside the capture, not before it: a trial token can take
         // seconds, and the first words come as soon as the pad lights up.
-        // Nothing set up still fails before any microphone prompt.
         unawaited(
           ready.then<void>(
             (_) {},
@@ -158,9 +163,10 @@ class PhoneDictation extends ChangeNotifier with WidgetsBindingObserver {
             },
           ),
         );
-        if (!await check()) {
-          throw const CascadeFailure('dictation_settings_required');
-        }
+        // Even the phone-only check reads secure storage (about half a second
+        // on a device), so it too runs while the microphone starts. The pad
+        // offers itself only once dictation was set up, so this rarely fails.
+        settled = check().catchError((Object _) => false);
       }
       if (!_owns(run)) return;
       if (!await requestMicrophone()) {
@@ -173,21 +179,43 @@ class PhoneDictation extends ChangeNotifier with WidgetsBindingObserver {
         generation: run.generation,
         capture: true,
         threshold: .035,
+        echoCancellation: false,
       );
       if (!_owns(run)) {
         await _stop(run);
         return;
       }
-      starting = false;
-      recording = true;
-      _limit = Timer(limit, () => unawaited(finish()));
-      _changed();
+      run.relayed = true;
+      if (run.pcm.length > 0) {
+        _goLive(run);
+      } else {
+        run.firstFrame = Timer(firstFrameLimit, () {
+          if (_owns(run) && !run.live) _fail('dictation_unavailable');
+        });
+      }
+      if (settled != null && !await settled) {
+        throw const CascadeFailure('dictation_settings_required');
+      }
     } catch (error) {
       if (_owns(run)) {
         notice = _beginNotice(error);
         await cancel();
       }
     }
+  }
+
+  /// How long a started microphone may stay silent before dictation gives up.
+  static const firstFrameLimit = Duration(seconds: 3);
+
+  /// Audio is arriving: only now is the user told to speak.
+  void _goLive(_DictationRun run) {
+    if (!run.relayed || run.live || !_owns(run)) return;
+    run.live = true;
+    run.firstFrame?.cancel();
+    starting = false;
+    recording = true;
+    _limit = Timer(limit, () => unawaited(finish()));
+    _changed();
   }
 
   static String _beginNotice(Object error) =>
@@ -253,6 +281,7 @@ class PhoneDictation extends ChangeNotifier with WidgetsBindingObserver {
         : pcm;
     run.pcm.add(kept);
     meter._add(kept);
+    _goLive(run);
     if (run.pcm.length == _maxCaptureBytes) {
       run.accepting = false;
       unawaited(finish());
@@ -383,6 +412,7 @@ class PhoneDictation extends ChangeNotifier with WidgetsBindingObserver {
     final run = _run;
     _run = null;
     _limit?.cancel();
+    run?.firstFrame?.cancel();
     run?.cancel.cancel();
     run?.pcm.clear();
     if (!_disposed) meter._reset();

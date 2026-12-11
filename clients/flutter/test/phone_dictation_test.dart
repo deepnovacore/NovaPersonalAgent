@@ -14,14 +14,21 @@ class DictationAudio extends FakeAudio {
   int? generation;
   Completer<void>? startGate, stopGate;
   bool failStop = false;
+
+  /// Like a microphone, sends a first frame of silence once started; off to
+  /// hold dictation in its starting phase.
+  bool firstFrame = true;
+  bool? echoCancellation;
   @override
   Future<void> startRelay({
     required int generation,
     required bool capture,
     required double threshold,
     bool recordingCompatible = false,
+    bool echoCancellation = true,
   }) async {
     this.generation = generation;
+    this.echoCancellation = echoCancellation;
     expect(capture, true);
     await super.startRelay(
       generation: generation,
@@ -29,6 +36,7 @@ class DictationAudio extends FakeAudio {
       threshold: threshold,
     );
     if (startGate != null) await startGate!.future;
+    if (firstFrame) pcm(Uint8List(320));
   }
 
   @override
@@ -102,9 +110,14 @@ void main() {
   test(
     'PCM API ASR finishes only after capture stops and inserts a draft once',
     () async {
+      audio.firstFrame = false;
       await input.begin('zh');
-      expect(input.recording, true);
+      // Not lit until the microphone delivers sound.
+      expect(input.recording, false);
+      expect(input.starting, true);
       audio.pcm(Uint8List.fromList([1, 0, 2, 0]));
+      expect(input.recording, true);
+      expect(audio.echoCancellation, false);
       audio.stopGate = Completer<void>();
       final ending = input.finish();
       await Future<void>.delayed(Duration.zero);
@@ -152,6 +165,7 @@ void main() {
 
       var ticks = 0;
       input.meter.addListener(() => ticks++);
+      audio.firstFrame = false;
       await input.begin('zh');
       expect(input.meter.levels, everyElement(0));
       // Four 20 ms chunks make one 80 ms bar.
@@ -187,10 +201,11 @@ void main() {
         readConfiguration: () => settings.future,
         createAsr: (_) => asr,
       );
+      audio.firstFrame = false;
       await input.begin('zh');
       // The first words are captured while the trial token is still coming.
-      expect(input.recording, true);
       audio.pcm(Uint8List.fromList([1, 0, 2, 0]));
+      expect(input.recording, true);
       final ending = input.finish();
       await Future<void>.delayed(Duration.zero);
       expect(asr.inputs, isEmpty);
@@ -203,7 +218,7 @@ void main() {
     },
   );
   test(
-    'with a local readiness check, nothing set up asks for no microphone',
+    'with a local readiness check, nothing set up keeps no capture',
     () async {
       input.dispose();
       var permissions = 0;
@@ -220,9 +235,12 @@ void main() {
         createAsr: (_) => asr,
       );
       await input.begin('zh');
+      // The check runs alongside the capture (the pad is offered only once
+      // dictation was set up); a capture it finds unusable is stopped.
       expect(input.notice, 'dictation_settings_required');
-      expect(permissions, 0);
-      expect(audio.startCount, 0);
+      expect(permissions, 1);
+      expect(input.busy, false);
+      expect(audio.stopCount, 1);
     },
   );
   test(
@@ -486,14 +504,83 @@ void main() {
       expect(clock.pendingTimers, isEmpty);
     });
   });
+  test('sound that arrives while the microphone starts is kept', () async {
+    audio.firstFrame = false;
+    audio.startGate = Completer<void>();
+    final beginning = input.begin('zh');
+    await until(() => audio.generation != null);
+    // The engine already delivers before the start call has returned.
+    audio.pcm(Uint8List.fromList([5, 0, 6, 0]));
+    expect(input.recording, false);
+    audio.startGate!.complete();
+    await beginning;
+    expect(input.recording, true);
+    audio.pcm(Uint8List.fromList([7, 0]));
+    final ending = input.finish();
+    await until(() => asr.inputs.isNotEmpty);
+    expect(asr.inputs.single, [5, 0, 6, 0, 7, 0]);
+    asr.finalText();
+    await ending;
+    expect(output, ['你好 Nova']);
+  });
+
+  test('a slow setup check does not hold back the microphone', () async {
+    input.dispose();
+    final ready = Completer<bool>();
+    input = PhoneDictation(
+      onText: output.add,
+      audio: audio,
+      audioOwner: owner,
+      requestMicrophone: () async => true,
+      available: () => ready.future,
+      readConfiguration: () async => const VoiceConfiguration(),
+      createAsr: (_) => asr,
+    );
+    final beginning = input.begin('zh');
+    await until(() => input.recording);
+    expect(audio.startCount, 1);
+    ready.complete(true);
+    await beginning;
+    expect(input.recording, true);
+    expect(input.notice, '');
+  });
+
+  test('a microphone that never delivers sound gives up', () {
+    fakeAsync((clock) {
+      final capture = DictationAudio()..firstFrame = false;
+      final controller = PhoneDictation(
+        onText: (_) {},
+        audio: capture,
+        audioOwner: AudioOwner(),
+        requestMicrophone: () async => true,
+        readConfiguration: () async => const VoiceConfiguration(),
+        createAsr: (_) => DictationAsr(),
+      );
+      unawaited(controller.begin('zh'));
+      clock.flushMicrotasks();
+      expect(controller.starting, true);
+      clock.elapse(PhoneDictation.firstFrameLimit);
+      clock.flushMicrotasks();
+      expect(controller.busy, false);
+      expect(controller.notice, 'dictation_unavailable');
+      expect(capture.stopCount, 1);
+      controller.dispose();
+      clock.flushMicrotasks();
+      unawaited(capture.controller.close());
+      clock.flushMicrotasks();
+    });
+  });
+
   test(
-    'stale generation is ignored and empty capture does not call ASR',
+    'stale generation is ignored and a silent capture does not call ASR',
     () async {
+      audio.firstFrame = false;
       await input.begin('zh');
       audio.pcm(Uint8List.fromList([1, 0]), epoch: audio.generation! - 1);
+      expect(input.recording, false);
       await input.finish();
       expect(asr.inputs, isEmpty);
-      expect(input.notice, 'dictation_empty');
+      expect(input.busy, false);
       expect(output, isEmpty);
     },
   );

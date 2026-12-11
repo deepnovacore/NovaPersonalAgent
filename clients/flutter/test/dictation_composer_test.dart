@@ -25,6 +25,7 @@ class _Audio extends FakeAudio {
     required bool capture,
     required double threshold,
     bool recordingCompatible = false,
+    bool echoCancellation = true,
   }) async {
     this.generation = generation;
     await super.startRelay(
@@ -32,6 +33,8 @@ class _Audio extends FakeAudio {
       capture: capture,
       threshold: threshold,
     );
+    // A started microphone delivers sound right away.
+    speak(20);
   }
 
   void speak(int ms) => controller.add({
@@ -397,11 +400,12 @@ void main() {
     await dictation.cancel();
   });
 
-  testWidgets('a recording under half a second is discarded with a hint', (
+  testWidgets('a recording under 0.3 seconds is discarded with a hint', (
     tester,
   ) async {
     await open(tester);
-    final gesture = await hold(tester, speakMs: 320);
+    // With the 20 ms the microphone sends as it starts.
+    final gesture = await hold(tester, speakMs: 260);
     await gesture.up();
     await settle(tester);
     expect(asr.calls, 0);
@@ -409,12 +413,31 @@ void main() {
     expect(find.text('说话时间太短'), findsOneWidget);
   });
 
+  testWidgets('the microphone starts on contact, before the hold registers', (
+    tester,
+  ) async {
+    await open(tester);
+    final gesture = await tester.startGesture(tester.getCenter(pad));
+    await tester.pump(const Duration(milliseconds: 10));
+    expect(audio.startCount, 1);
+    expect(dictation.recording, isTrue);
+    await tester.pump(const Duration(milliseconds: 150));
+    audio.speak(1000);
+    await gesture.up();
+    await settle(tester);
+    expect(asr.calls, 1);
+    await dictation.cancel();
+  });
+
   testWidgets('a tap explains the gesture and records nothing', (tester) async {
     await open(tester);
     await tester.tap(pad);
     await settle(tester);
     expect(find.text('按住说话，松开转文字'), findsOneWidget);
-    expect(audio.startCount, 0);
+    // The microphone a tap started on contact is let go at once.
+    expect(dictation.busy, isFalse);
+    expect(audio.stopCount, audio.startCount);
+    expect(asr.calls, 0);
     // The next press replaces the hint.
     final gesture = await hold(tester);
     expect(find.text('按住说话，松开转文字'), findsNothing);
@@ -468,9 +491,10 @@ void main() {
   testWidgets('the last ten seconds count down', (tester) async {
     await open(tester);
     final gesture = await hold(tester, speakMs: 0);
-    for (var i = 0; i < 38; i++) {
+    for (var i = 0; i < 37; i++) {
       audio.speak(1000);
     }
+    audio.speak(980);
     await tester.pump();
     expect(find.text('还剩 7 秒'), findsOneWidget);
     expect(find.text('0:38'), findsNothing);
