@@ -152,6 +152,27 @@ void main() {
     expect(find.byKey(const ValueKey('browser-pip-stop')), findsOneWidget);
   });
 
+  testWidgets('a thrown PiP caught mid-snap stays under the finger', (
+    tester,
+  ) async {
+    final s = _state(BrowserPhase.working);
+    await tester.pumpWidget(_app(_pip(s.state)));
+    await tester.pumpAndSettle();
+    final pip = find.byKey(const ValueKey('browser-pip-working'));
+    await tester.fling(pip, const Offset(-120, -250), 1500);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 48));
+    final caught = tester.getRect(pip);
+    final gesture = await tester.startGesture(caught.center);
+    await gesture.moveBy(const Offset(20, 0));
+    await tester.pump();
+    final held = tester.getRect(pip);
+    expect((held.top - caught.top).abs(), lessThan(2));
+    expect((held.left - caught.left).abs(), lessThan(24));
+    await gesture.up();
+    await tester.pumpAndSettle();
+  });
+
   testWidgets('reduced motion keeps the needs-you border still', (
     tester,
   ) async {
