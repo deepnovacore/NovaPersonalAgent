@@ -554,10 +554,16 @@ class PhoneSettingsBinding implements SettingsBinding {
   /// a change).
   Object? _feishuApplied;
 
+  /// Applies run one after another, so an older value never lands after a
+  /// newer one.
+  Future<void> _feishuTail = Future.value();
+
   Future<void> _apply(FeishuCollection f, Object? value) async {
     _feishuApplying = value;
+    final run = _feishuTail.then((_) => _applyFeishu(f, value));
+    _feishuTail = run.catchError((Object _) {});
     try {
-      await _applyFeishu(f, value);
+      await run;
       _feishuApplied = value;
     } finally {
       if (identical(_feishuApplying, value)) _feishuApplying = null;

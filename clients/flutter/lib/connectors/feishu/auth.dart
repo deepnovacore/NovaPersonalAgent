@@ -464,7 +464,11 @@ class FeishuAuth extends ChangeNotifier {
   Future<void> disconnect({bool revoke = false}) async {
     final previous = copyJson(_data), generation = ++_generation;
     _pending = null;
-    final token = previous['credential']?['refresh_token'];
+    // A sign-in begun and abandoned holds the family it replaced: that is
+    // the token to revoke.
+    final token =
+        previous['credential']?['refresh_token'] ??
+        previous['held']?['refresh_token'];
     await _save({
       'version': 1,
       'generation': generation,

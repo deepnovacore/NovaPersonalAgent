@@ -83,9 +83,10 @@ function applyInput(db:LedgerDatabase,q:Base,op:string,input:unknown,run:Run):un
  const actor=sha256(canonicalJson([q.prefix,q.space,q.sender])),value=spaceSourceInputSchema.parse(input),digest=sha256(canonicalJson(value)),now=Date.now();
  const prior=db.prepare('SELECT hash,result FROM space_source_receipts WHERE scope=? AND op_id=?').get(actor,op);
  if(prior){if(prior.hash!==digest)throw Error('STORE_IDEMPOTENCY_CONFLICT');return JSON.parse(String(prior.result)) as unknown}
- // Receipts outlive the 30-day retention of what they admitted by a day; the cap counts live ones only.
+ // Receipts outlive the 30-day retention of what they admitted by a day; the cap counts live ones only, and neither
+ // stops a delete nor counts one (deletes cannot grow what is stored).
  db.prepare('DELETE FROM space_source_receipts WHERE scope=? AND at<?').run(actor,now-RECEIPT_DAYS*DAY);
- if(Number(db.prepare('SELECT count(*) n FROM space_source_receipts WHERE scope=?').get(actor)!.n)>=SPACE_SOURCE_RECEIPT_CAP)throw Error('STORE_INVALID_OPERATION');
+ if(value.kind!=='delete_fact'&&value.kind!=='delete_source'&&Number(db.prepare("SELECT count(*) n FROM space_source_receipts WHERE scope=? AND json_extract(result,'$.deleted') IS NULL").get(actor)!.n)>=SPACE_SOURCE_RECEIPT_CAP)throw Error('STORE_INVALID_OPERATION');
  let result:Record<string,unknown>;
  if(value.kind==='correction'){
   // An older client may still send a profile correction; it is acknowledged and ignored, never stored or applied.

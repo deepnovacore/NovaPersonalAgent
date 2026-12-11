@@ -17,7 +17,8 @@ export const derivedCardSchema=timelineCardContract.extend({
 export type DerivedCard=z.infer<typeof derivedCardSchema>
 const profileShape=profileContract.shape
 /** The profile contract with each entry's phone evidence ids and Feishu message ids, as a card cites them. */
-const citing={refs:derivedRefsSchema,feishu_refs:derivedRefsSchema}
+/** `feishu_refs` optional: a profile an older desktop published without it still reads. */
+const citing={refs:derivedRefsSchema,feishu_refs:derivedRefsSchema.optional()}
 export const derivedProfileSchema=profileContract.extend({
  work:z.array(profileShape.work.element.extend(citing)).max(6),
  interests:z.array(profileShape.interests.element.extend(citing)).max(8),

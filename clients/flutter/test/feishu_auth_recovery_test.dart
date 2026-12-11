@@ -332,4 +332,27 @@ void reauthorizationTests() {
     expect(host.auth.authorized, isFalse);
     expect(host.auth.syncedValue, before);
   });
+
+  test('disconnecting after an abandoned sign-in still revokes the held '
+      'token', () async {
+    final clock = DateTime.utc(2026, 10, 29);
+    final revoked = <String>[];
+    final host = await _host(
+      FeishuApi(
+        transport: (_, uri, _, body) async {
+          if (uri.path.contains('revoke')) {
+            revoked.add('$body');
+            return const FeishuResponse(200, {'code': 0});
+          }
+          return _device;
+        },
+      ),
+      () => clock,
+      validAccess: true,
+    );
+    await host.auth.beginAuthorization();
+    await host.auth.disconnect(revoke: true);
+    expect(revoked.join(), contains('old-refresh'));
+    expect(host.auth.syncedValue, isNull);
+  });
 }

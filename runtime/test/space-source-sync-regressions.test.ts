@@ -6,13 +6,13 @@ import {mkdtemp, rm} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {initializeMemory, memoryOperation} from '../src/memory-substrate/store.js'
-import {SPACE_SOURCE_INPUT_MAX} from '../src/memory-substrate/space-source-input.js'
+import {SPACE_SOURCE_INPUT_MAX, SPACE_SOURCE_RECEIPT_CAP} from '../src/memory-substrate/space-source-input.js'
 import {MemoryLedgerClient} from '../src/memory-ledger/store-client.js'
 import {SubstrateMemoryResource} from '../src/memory-substrate/resource.js'
 import type {ModelGateway} from '../src/model/model-gateway.js'
 import {SourcesLogModel, type SourceInputItem, type SourceScope, type SourcesHost} from '../src/ledger-v2/sources-log.js'
 import {OpLog, type LogModel, type LoggedOp, type Obj} from '../src/ledger-v2/op-log.js'
-import {DerivedModel} from '../src/ledger-v2/derived-log.js'
+import {DerivedModel, derivedOpSchema} from '../src/ledger-v2/derived-log.js'
 import type {DerivedResults} from '../src/personal-agent/derived-results.js'
 import {FakeHub, FakeIdentity, Keyring} from './support/sync-fake-hub.js'
 
@@ -140,4 +140,67 @@ test('a removed member\'s published results are forgotten', async () => {
   assert.equal(m.publisher('dev-old'), null)
   assert.ok(m.publisher('dev-mac-2'))
   assert.equal(m.forget(new Set(['dev-mac', 'dev-mac-2'])), false)
+})
+
+test('a desktop that was offline while a delete was compacted deletes the fact itself on restore', async () => {
+  const hub = new FakeHub('space-1'), keys = new Keyring(), now = Date.now()
+  const phoneModel = new PhoneWriter()
+  const phone = OpLog.open({name: 'sources', space: 'space-1', model: phoneModel, options: {identity: new FakeIdentity('dev-phone', keys), save: () => {}}})
+  const hostA = new Host(), hostB = new Host()
+  const a = OpLog.open({name: 'sources', space: 'space-1', model: new SourcesLogModel(hostA, 'space-1', null), options: {identity: new FakeIdentity('dev-a', keys), save: () => {}}})
+  const b = OpLog.open({name: 'sources', space: 'space-1', model: new SourcesLogModel(hostB, 'space-1', null), options: {identity: new FakeIdentity('dev-b', keys), save: () => {}}})
+  phoneModel.queue.push({id: 'g1', type: 'source.grant', source_id: 'chat-1', revision: 1}, fact('f1', 'a', now - 60000), fact('f2', 'b', now - 50000),
+    {id: 'g2', type: 'source.grant', source_id: 'calendar-1', revision: 1}, {...fact('f3', 'e', now - 40000), source_id: 'calendar-1', source_kind: 'calendar'})
+  await phone.sync(hub.as('dev-phone'))
+  await a.sync(hub.as('dev-a'))
+  await b.sync(hub.as('dev-b'))
+  hostB.items = []
+  // B is offline: the phone deletes one fact and a whole source, A compacts both deletes away.
+  phoneModel.queue.push({id: 'd1', type: 'source.delete_fact', source_id: 'chat-1', resource_id: 'a'}, {id: 'd2', type: 'source.delete_source', source_id: 'calendar-1'})
+  await phone.sync(hub.as('dev-phone'))
+  await a.sync(hub.as('dev-a'))
+  assert.ok(hub.snapshot !== null && hub.floorSeq > 0)
+  await b.sync(hub.as('dev-b'))
+  const inputs = hostB.items.map(item => item.input)
+  assert.ok(inputs.some(input => input.kind === 'delete_fact' && input.resource_id === 'a'), 'the fact deleted meanwhile is deleted here')
+  assert.ok(inputs.some(input => input.kind === 'delete_source' && input.source_id === 'calendar-1'), 'the source deleted meanwhile is deleted here')
+  assert.ok(!inputs.some(input => input.kind === 'delete_fact' && input.resource_id === 'b'))
+})
+
+test('the receipt cap never stops a delete', () => {
+  const {db, send} = ledger()
+  try {
+    const at = iso(Date.now() - 60000)
+    const first = send('v1', {kind: 'source_fact', source_id: 'calendar-1', grant_revision: 1, resource_id: 'event', source_version: 'v1', source_kind: 'calendar', text: 'Dentist', relation: 'unknown', occurred_at: at})
+    const actor = String(db.prepare('SELECT scope FROM space_source_receipts').get()!.scope), insert = db.prepare('INSERT INTO space_source_receipts VALUES(?,?,?,?,?)')
+    db.exec('BEGIN'); for (let i = 0; i < SPACE_SOURCE_RECEIPT_CAP; i++) insert.run(actor, 'live-' + i, 'h', '{}', Date.now()); db.exec('COMMIT')
+    assert.equal(send('drop', {kind: 'delete_fact', source_id: 'calendar-1', resource_id: 'event'}).error, undefined)
+    // Deletes do not count toward the cap: once the live receipts age out a new fact is taken again, whatever deletes came.
+    for (let i = 0; i < 3; i++) send('again-' + i, {kind: 'delete_fact', source_id: 'calendar-1', resource_id: 'event'})
+    db.prepare("DELETE FROM space_source_receipts WHERE op_id LIKE 'live-%' AND rowid % 2 = 0").run()
+    assert.equal(send('next', {kind: 'source_fact', source_id: 'calendar-1', grant_revision: 1, resource_id: 'next', source_version: 'v1', source_kind: 'calendar', text: 'Gym', relation: 'unknown', occurred_at: at}).error, undefined)
+    assert.deepEqual(memoryOperation(db, 'timeline_retired', {ids: [first.result!.evidence_id as string]}), [first.result!.evidence_id])
+  } finally { db.close() }
+})
+
+test('a profile an older desktop published without feishu_refs still reads', () => {
+  const fixture = JSON.parse(readFileSync(new URL('../../../clients/flutter/test/sync/fixtures/derived-ops.json', import.meta.url), 'utf8')) as {ops: Obj[]}
+  const op = structuredClone(fixture.ops.find(o => o.type === 'derived.profile.set')!)
+  for (const section of ['work', 'interests', 'keywords']) for (const entry of (op.profile as Obj)[section] as Obj[]) delete entry.feishu_refs
+  assert.equal(derivedOpSchema.safeParse(op).success, true)
+})
+
+test('a restore deletes nothing that merely aged out of retention', async () => {
+  const now = Date.now(), host = new Host()
+  const model = new SourcesLogModel(host, 'space-1', null, () => now)
+  const logged = (op: Obj): LoggedOp => ({op: {...op, n: 1, at: iso(now)}, from: 'phone', own: false})
+  await model.apply([logged({id: 'g1', type: 'source.grant', source_id: 'chat-1', revision: 1}), logged(fact('f-old', 'old', now - 29.9 * 86_400_000)), logged(fact('f-new', 'new', now - 60000))])
+  // Later: the old fact passed 30 days, so a snapshot written now lacks it; the phone never deleted it.
+  const later = new SourcesLogModel(new Host(), 'space-1', null, () => now + 86_400_000)
+  await later.apply([logged({id: 'g1', type: 'source.grant', source_id: 'chat-1', revision: 1}), logged(fact('f-new', 'new', now - 60000))])
+  const snapshot = later.snapshot()
+  const aged = new SourcesLogModel(host, 'space-1', structuredClone(model.state), () => now + 86_400_000)
+  host.items = []
+  await aged.restore(snapshot)
+  assert.deepEqual(host.items.filter(item => item.input.kind === 'delete_fact'), [])
 })

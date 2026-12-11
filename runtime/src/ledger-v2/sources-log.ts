@@ -1,3 +1,4 @@
+import {createHash} from 'node:crypto'
 import type {LogModel, LoggedOp, Obj} from './op-log.js'
 
 // docs/specs/space-source-sync.md: the `sources` log on the desktop. A member phone writes its raw inputs (chat,
@@ -128,10 +129,31 @@ export class SourcesLogModel implements LogModel {
     return state
   }
 
-  /** Feeds the snapshot's inputs to memory again; its receipts make what it already holds a no-op. */
+  /**
+   * Feeds the snapshot's inputs to memory again; its receipts make what it already holds a no-op. What this desktop held
+   * that the snapshot no longer has was deleted meanwhile (the hub compacted those deletes away): it is deleted here too.
+   */
   async restore(snapshot: Obj): Promise<void> {
     const state: State = {senders: structuredClone((snapshot as Partial<State>).senders ?? {})}
     this.#prune(state)
+    const gone = (...parts: string[]): string => 'gone-' + createHash('sha256').update(JSON.stringify(parts)).digest('hex').slice(0, 40)
+    // Only what is still within retention: a fact that merely aged out keeps its inferences, as on a desktop that stayed online.
+    const before = structuredClone(this.#state)
+    this.#prune(before)
+    for (const [sender, held] of Object.entries(before.senders)) {
+      const items: SourceInputItem[] = []
+      for (const [sourceId, source] of Object.entries(held)) {
+        const now = state.senders[sender]?.[sourceId]
+        if (!now) {
+          items.push({opId: gone(sender, sourceId), input: {kind: 'delete_source', source_id: sourceId}})
+          continue
+        }
+        for (const [resource, op] of Object.entries(source.facts)) {
+          if (!(resource in now.facts)) items.push({opId: gone(sender, sourceId, resource, String(op.id)), input: {kind: 'delete_fact', source_id: sourceId, resource_id: resource}})
+        }
+      }
+      if (items.length > 0) await this.host.receiveSourceInputs({space: this.space, sender}, items)
+    }
     for (const [sender, sources] of Object.entries(state.senders)) {
       const items: SourceInputItem[] = []
       for (const source of Object.values(sources)) {
