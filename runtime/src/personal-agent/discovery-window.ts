@@ -28,6 +28,12 @@ export class DiscoveryWindow {
     this.#timer.unref()
   }
 
+  /** Someone is waiting on the user: judge the pooled window now instead of waiting for the stream to go quiet. */
+  flush(): void | Promise<void> {
+    this.cancel()
+    return this.#fire()
+  }
+
   cancel(): void {
     if (this.#timer !== undefined) clearTimeout(this.#timer)
     this.#timer = undefined

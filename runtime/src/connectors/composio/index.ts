@@ -19,7 +19,7 @@ const SCOPE_KIND:Record<z.infer<typeof configSchema>['toolkit'],string>={gmail:'
 /** Offset or search scans are not a stable inventory: a short one must not retire what it did not reach. */
 const PARTIAL_SCANS=new Set(['macos_mail','github'])
 /** GitHub allows 30 searches a minute per account, shared with everything else the user runs. */
-const GITHUB_PAGE=2500,GITHUB_POLL=300000
+const GITHUB_PAGE=2500,GITHUB_POLL=300000,GITHUB_RECONCILE=15*60000
 const stateSchema=z.object({providerCursor:z.json().nullable(),anchor:z.number(),snapshot:z.boolean(),reconciling:z.boolean(),after:z.string().nullable(),nextCheckpoint:z.json().nullable()}).strict()
 const checkpointSchema=z.object({historyId:z.string().optional(),fullAt:z.number(),limited:z.boolean().optional()})
 const inventorySchema=z.object({connections:z.array(connectionSchema),next:z.string().nullable()})
@@ -31,6 +31,12 @@ export class ComposioConnector {
  #timer:ReturnType<typeof setTimeout>|undefined
  #closed=true
  #active=new Map<string,{abort:AbortController;promise:Promise<void>}>()
+ /** GitHub's notification feed per connection: the trigger for a scan. `ok` while it answers; `seen` the newest thread time already covered. */
+ #githubWatch=new Map<string,{since:string|null;next:number;ok:boolean;seen:number}>()
+ /** A trigger arrived while a scan was already past some of its queries: one more whole scan follows it. */
+ #githubRescan=new Set<string>()
+ /** When the last whole scan began (its anchor): what was updated before then it covered. Lost on restart, when one extra scan is the price. */
+ #githubCovered=new Map<string,number>()
  #commands:Promise<unknown>=Promise.resolve()
  #rows:Record<string,unknown>[]=[]
  readonly #provider:Provider|null
@@ -64,11 +70,11 @@ export class ComposioConnector {
    await Promise.all(Array.from({length:Math.min(4,connections.length)},async()=>{
     while(next<connections.length&&!this.#closed){
      const c=connections[next++]!
-     try{if(c.deleting.length){await this.#deleteStep(c.fence.connection_id);await this.#refresh()}else if(c.state==='connected'&&(c.sync_status?.retry_at??0)<=Date.now())await this.#run(c.fence.connection_id)}catch{ /* One unavailable connection must not block the others. */ }
+     try{if(c.deleting.length){await this.#deleteStep(c.fence.connection_id);await this.#refresh()}else if(c.state==='connected'&&(await this.#watchGitHub(c)||(c.sync_status?.retry_at??0)<=Date.now()))await this.#run(c.fence.connection_id)}catch{ /* One unavailable connection must not block the others. */ }
     }
    }))
   }catch{ /* unavailable memory retries at the next tick */ }
-  this.#schedule(this.#rows.some(r=>r.has_pending)?1000:60000)
+  this.#schedule(this.#rows.some(r=>r.has_pending)||this.#githubRescan.size?1000:60000)
  }
  #allowed(grant:ProcessingGrant,expected:ProcessingGrant):boolean{return !!grant.extraction_provider&&grant.extraction_provider===expected.extraction_provider&&grant.embedding_provider===expected.embedding_provider}
  async #deleteStep(id:string):Promise<void>{await this.#memory().options.client.memory('source_connection',{action:'delete_step',id,limit:200})}
@@ -183,10 +189,38 @@ export class ComposioConnector {
   if((await github.user(createGitHubBudget(signal))).id!==accountId)throw new ComposioFailure('identity_mismatch')
   return github
  }
- /** A change the user just made should not wait out the polling interval, but a provider's own limit still holds. */
- async #wakeGitHub(id:string):Promise<void>{
-  const c=await this.#get(id)
-  if(c.sync_status&&c.sync_status.error!=='rate_limited'&&c.sync_status.retry_at>Date.now())await this.#memory().options.client.memory('source_connection',{action:'sync_status',id,expected_epoch:c.fence.epoch,status:{...c.sync_status,retry_at:0}})
+ /** A change the user just made should not wait out the polling interval, but a provider's own limit still holds. True when a scan may run now. */
+ async #wakeGitHub(id:string,keepBackoff=false):Promise<boolean>{
+  const c=await this.#get(id),status=c.sync_status
+  // A provider limit always holds; a failure's backoff holds too when the feed, not the user, asks.
+  if(status&&status.retry_at>Date.now()&&(status.error==='rate_limited'||keepBackoff&&status.error!==null))return false
+  if(status&&status.retry_at>Date.now())await this.#memory().options.client.memory('source_connection',{action:'sync_status',id,expected_epoch:c.fence.epoch,status:{...status,retry_at:0}})
+  return true
+ }
+ /**
+  * GitHub's notification feed triggers the scan: a participating thread (a mention, a review request, an assignment) in a
+  * chosen repository, updated after what was already covered, wakes it at once. Asked with If-Modified-Since at the
+  * interval GitHub sets, an unchanged feed costs nothing. When the feed cannot be read (some token types cannot) the
+  * scan keeps its own short interval.
+  */
+ async #watchGitHub(c:SourceConnection):Promise<boolean>{
+  const config=configSchema.parse(c.scope),read=this.options.github?.notifications,id=c.fence.connection_id
+  if(config.provider!=='github'||config.selection?.kind!=='github'||!read)return false
+  const now=Date.now(),stored=this.#githubWatch.get(id)??{since:null,next:0,ok:false,seen:0},watch={...stored,seen:Math.max(stored.seen,this.#githubCovered.get(id)??0)}
+  if(watch.next>now||c.sync_status?.error==='rate_limited'&&c.sync_status.retry_at>now)return false
+  let answer:Awaited<ReturnType<typeof read>>
+  try{answer=await read.call(this.options.github,watch.since)}catch(error){
+   this.#githubWatch.set(id,{...watch,ok:false,next:now+Math.max(GITHUB_POLL,error instanceof ComposioFailure&&error.retryAfter?error.retryAfter*1000:0)})
+   // The feed stopped answering, and the scan's long interval assumed it: the short one starts now. A rate limit is not a reason to ask GitHub again at once.
+   const limited=error instanceof ComposioFailure&&error.code==='rate_limited'
+   return !limited&&(c.sync_status?.retry_at??0)>now+GITHUB_POLL&&await this.#wakeGitHub(id,true)
+  }
+  const wanted=new Set(config.selection.repos.map(repo=>repo.toLowerCase()))
+  const fresh=answer.changed?answer.threads.filter(thread=>Date.parse(thread.updated_at)>watch.seen&&(!wanted.size||wanted.has(thread.repo.toLowerCase()))):[]
+  this.#githubWatch.set(id,{since:answer.changed?answer.since:watch.since,next:now+answer.interval*1000,ok:true,seen:Math.max(watch.seen,...fresh.map(thread=>Date.parse(thread.updated_at)))})
+  if(!fresh.length)return false
+  if(c.continuation!==null||this.#active.has(id))this.#githubRescan.add(id)
+  return this.#wakeGitHub(id,true)
  }
  async #grant(c:SourceConnection):Promise<ProcessingGrant>{
   const m=this.#memory(),raw=await m.options.client.memory('source_grant',{source_id:c.fence.connection_id,action:'get'})
@@ -225,6 +259,7 @@ export class ComposioConnector {
    await m.options.client.memory('source_connection',{action:'reset_sync',id,expected_epoch:c.fence.epoch});return
   }
   await m.options.client.memory('source_connection',{action:'sync_status',id,expected_epoch:c.fence.epoch,status:{attempt_at:Date.now(),complete_at:c.sync_status?.complete_at??null,error:null,failures:c.sync_status?.failures??0,retry_at:0}})
+  if(c.continuation===null)this.#githubRescan.delete(id)
   const old=c.continuation===null?null:stateSchema.parse(c.continuation),state=old??{providerCursor:null,anchor:Date.now(),snapshot:!c.checkpoint||config.toolkit!=='gmail',reconciling:false,after:null,nextCheckpoint:null}
   const batch=c.batch>c.completed_batch?c.batch:c.completed_batch+1,changes:ApplyPage['changes']=[]
   let complete=false
@@ -267,7 +302,8 @@ export class ComposioConnector {
   }
   signal.throwIfAborted()
   await m.applySourcePage({fence:c.fence,batch_id:String(batch),page_id:hash(canonicalJson(c.continuation)),changes,pending_ids:state.providerCursor&&typeof state.providerCursor==='object'&&!Array.isArray(state.providerCursor)&&Array.isArray(state.providerCursor.pending)?state.providerCursor.pending.map(item=>hash('mail::'+z.object({id:z.string()}).parse(item).id)):[],continuation:complete?null:state,checkpoint:complete?state.nextCheckpoint:c.checkpoint,complete})
-  await m.options.client.memory('source_connection',{action:'sync_status',id,expected_epoch:c.fence.epoch,status:{attempt_at:Date.now(),complete_at:complete?Date.now():c.sync_status?.complete_at??null,error:null,failures:0,retry_at:config.provider==='github'?Date.now()+(complete?GITHUB_POLL:state.reconciling?0:GITHUB_PAGE):complete?Date.now()+60000:0}})
+  if(complete&&config.provider==='github')this.#githubCovered.set(id,state.anchor)
+  await m.options.client.memory('source_connection',{action:'sync_status',id,expected_epoch:c.fence.epoch,status:{attempt_at:Date.now(),complete_at:complete?Date.now():c.sync_status?.complete_at??null,error:null,failures:0,retry_at:config.provider==='github'?Date.now()+(complete?(this.#githubRescan.has(id)?0:this.#githubWatch.get(id)?.ok?GITHUB_RECONCILE:GITHUB_POLL):state.reconciling?0:GITHUB_PAGE):complete?Date.now()+60000:0}})
  }
  #change(c:SourceConnection,o:GoogleObject|GitHubObject,batch:number):ApplyPage['changes'][number]{
   const m=this.#memory(),source_id=connectorSourceId(c.namespace,c.fence.generation,o.key)

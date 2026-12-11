@@ -14,7 +14,7 @@ const NOT_OWNER_RETRY_MS=10*60_000
 import {profileAddedAt,timelineClosingSchema,timelineOpeningSchema,timelineQuestionSchema} from './display-contract.js'
 
 export interface TimelineAccess {scope:string;allowed:boolean;legacy_refs:readonly string[]}
-export interface TimelineInput {account_scope?:string;history_only?:boolean;id:string;version:string;kind:string;text:string;observed_at:string;group?:string;evidence_refs?:string[];relation?:'self'|'addressed'|'participant'|'system';source?:SourceTag;author?:{key:string;name?:string;kind:'person'|'system'|'unknown';is_user:boolean}}
+export interface TimelineInput {account_scope?:string;history_only?:boolean;id:string;version:string;kind:string;text:string;observed_at:string;group?:string;evidence_refs?:string[];relation?:'self'|'addressed'|'participant'|'system';/** The provider marked it addressed to the user after processing was allowed (not a backfilled older message). */auto_capture?:true;source?:SourceTag;author?:{key:string;name?:string;kind:'person'|'system'|'unknown';is_user:boolean}}
 /** One already-published card, as a bounded index for an incremental synthesis. Never evidence. */
 export interface TimelinePriorCard {id:string;title:string;category:string;why_now:string;anchor_date:string|null;evidence_ids?:string[]}
 /** Shared by generation and publication so omitted identities cannot bypass revision checks. */

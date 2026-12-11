@@ -55,6 +55,8 @@ export interface FeedItem {
     action_label?:string|undefined;
     /** The producer's own tier hint (Discovery's `timing`); arbitration may still lower it. */
     timing?:ArbitrationTier|undefined;
+    /** Admitted `now` from evidence addressed to the user; the daily allowance does not hold it back. */
+    addressed?:true|undefined;
     /** Set once by arbitration and never re-decided; `group` is the digest slot key that released it (its own message carries it), `covered_by` the id of the group member whose message says its matter (cleared with `group` when that one will not be said), `said_at` when its message, or the covering member's, entered the conversation, `dismissed_at` when the user dismissed it. */
     arbitration?:Arbitration|undefined;
     id: string;
@@ -115,7 +117,7 @@ export interface PersonalSettings {
 export const feedItemSchema: z.ZodType<FeedItem> = z.object({
     memory_basis:z.record(z.string().min(1).max(256),z.string().regex(/^[a-f0-9]{64}$/)).refine(value=>Object.keys(value).length<=16).optional(),
     memory_origin:z.literal('non_product').optional(),task_id:z.string().min(1).max(128).optional(),
-    schedule_ref:scheduleReferenceSchema.optional(),goal_proposal:goalProposalSchema.optional(),goal_checkin:goalCheckinSchema.optional(),deadline_todos:z.array(deadlineTodoRefSchema).min(1).max(16).optional(),timeline_cards:z.array(timelineCardRefSchema).min(1).max(4).optional(),prepared:preparedContentSchema.optional(),action_label:z.string().trim().min(1).max(80).optional(),timing:z.enum(['now','digest','feed']).optional(),arbitration:arbitrationSchema.optional(),
+    schedule_ref:scheduleReferenceSchema.optional(),goal_proposal:goalProposalSchema.optional(),goal_checkin:goalCheckinSchema.optional(),deadline_todos:z.array(deadlineTodoRefSchema).min(1).max(16).optional(),timeline_cards:z.array(timelineCardRefSchema).min(1).max(4).optional(),prepared:preparedContentSchema.optional(),action_label:z.string().trim().min(1).max(80).optional(),timing:z.enum(['now','digest','feed']).optional(),addressed:z.literal(true).optional(),arbitration:arbitrationSchema.optional(),
     id: z.string().min(1).max(128), kind: z.enum(['notify', 'question', 'task_result', 'schedule', 'change']), title: z.string().max(120), why_now: z.string().max(200), evidence_refs: z.array(z.string().max(512)).max(16), memory_refs: z.array(z.object({ entry_id: z.string().max(256), version: versionSchema }).strict()).max(16), source: z.object({ type: z.enum(['conversation', 'task', 'memory', 'file', 'mail', 'calendar', 'im', 'news', 'deadline']), ref: z.string().max(512) }).strict(), suggestion_id: z.string().nullable(), task_ref: z.object({ work_id: z.string() }).strict().nullable(), subject_key: z.string(), priority: z.number().finite(), created_at: z.string().datetime(), updated_at: z.string().datetime(), expires_at: z.string().datetime().nullable(), user_state: z.enum(['new', 'seen', 'snoozed', 'dismissed']), snooze_until: z.string().datetime().nullable(), lifecycle: z.enum(['active', 'resolved', 'invalidated']), delivery: z.object({ presented_at: z.string().datetime().nullable(), notified_at: z.string().datetime().nullable(), spoken_at: z.string().datetime().nullable(), im_sent_at: z.string().datetime().nullable().optional() }).strict(),
 }).strict();
 const wallClockSchema=z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/u);

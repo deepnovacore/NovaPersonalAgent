@@ -159,3 +159,36 @@ test('without a token the connector is unavailable, and the command is allowlist
   assert(PERSONAL_SETTINGS_METHODS.includes('connector.github_connect'));assert.equal(personalCommandSchema.safeParse({type:'personal.command',request_id:'1',method:'connector.github_connect',params:{}}).success,true)
  }finally{await f.close()}
 })
+test('the notification feed triggers a scan when someone addresses me in a chosen repository; an unchanged feed does nothing and the periodic scan slows down',async t=>{
+ t.mock.timers.enable({apis:['setTimeout','Date'],now:Date.now()})
+ const root=await mkdtemp(join(tmpdir(),'nova-github-watch-'))
+ const gateway:ModelGateway={async *stream(){ /* unused */ },complete(){return Promise.resolve({text:'{"entries":[]}'})}}
+ const memory=new SubstrateMemoryResource({client:new MemoryLedgerClient(join(root,'memory.sqlite')),userId:'fixture',gateway,model:'fixture',conversationProviders:['chat']})
+ const feed:{threads:{reason:string;repo:string;updated_at:string}[]|null}={threads:[]},seen:(string|null)[]=[];let searches=0
+ const github:GitHubReader={user:()=>Promise.resolve({id:'7',login:'me'}),repos:()=>Promise.resolve({items:[],next:null}),comments:()=>Promise.resolve([]),events:()=>Promise.resolve([]),
+  search:()=>{searches++;return Promise.resolve({total_count:0,incomplete_results:false,items:[]})},
+  notifications:since=>{seen.push(since);const threads=feed.threads;return Promise.resolve(threads===null?{changed:false as const,interval:60}:{changed:true as const,since:'Fri, 11 Dec 2026 05:00:00 GMT',interval:60,threads})}}
+ const connector=new ComposioConnector({memory:()=>memory,client:null,github,onChange:()=>{ /* snapshot only */ }})
+ // Real I/O (the ledger) finishes between turns; mocked timers only move when told.
+ // Bounded by real time (performance.now is not mocked), so a loaded machine gets as long as an idle one.
+ const until=async(done:()=>boolean,ms:number)=>{const end=performance.now()+ms;while(!done()&&performance.now()<end)await new Promise(resolve=>setImmediate(resolve))}
+ const advance=async(ms:number,done?:()=>boolean)=>{t.mock.timers.tick(ms);await until(done??(()=>false),done?10000:300)}
+ try{
+  await memory.open();await connector.open()
+  const {id}=await connector.command('connector.github_connect') as {id:string}
+  await connector.command('connector.configure',{id,scope:{kind:'github',repos:['o/r'],pastDays:30},processingConsent:true})
+  const status=async()=>(await memory.options.client.memory('source_connection',{action:'get',id}) as {sync_status:{retry_at:number;complete_at:number|null}}).sync_status
+  const scanned=async(after:number)=>{for(let i=0;i<30&&((await status()).complete_at??0)<=after;i++)await advance(3000)}
+  await advance(1000,()=>searches>0);await scanned(0)
+  assert.deepEqual(seen,[null],'the first ask carries no validator');const first=searches;assert.ok(first>0,'the first scan runs')
+  const c={sync_status:await status()}
+  assert.ok(c.sync_status.retry_at>Date.now()+14*60000,'with the feed answering, the periodic scan waits 15 minutes')
+  feed.threads=[{reason:'mention',repo:'x/elsewhere',updated_at:iso()}];await advance(60000)
+  assert.equal(searches,first,'activity outside the chosen repositories does not scan')
+  feed.threads=[{reason:'mention',repo:'o/r',updated_at:iso(-3600000)}];await advance(60000)
+  assert.equal(searches,first,'an unread thread the last scan already covered does not scan again')
+  feed.threads=null;await advance(60000);assert.equal(searches,first,'an unchanged feed does not scan');assert.equal(seen.at(-1),'Fri, 11 Dec 2026 05:00:00 GMT','asked with If-Modified-Since')
+  feed.threads=[{reason:'review_requested',repo:'O/R',updated_at:iso()}];const before=Date.now();await advance(60000,()=>searches>first);await scanned(before)
+  assert.ok(searches>first,'a review request in a chosen repository scans at once')
+ }finally{await connector.close();await memory.close();await rm(root,{recursive:true,force:true})}
+})
