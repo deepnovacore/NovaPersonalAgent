@@ -159,7 +159,7 @@ void main() {
       ttsProvider: SpeechProvider.elevenLabs,
       tts: defaults.copyWith(key: 'k'),
     );
-    expect(createVoiceTts(config), isA<ElevenLabsTts>());
+    expect(unmetered(createVoiceTts(config)), isA<ElevenLabsTts>());
     expect(
       () => config
           .copyWith(

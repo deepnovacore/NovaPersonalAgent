@@ -71,6 +71,7 @@ Future<ProbeResult> probeModelTool(
   final client =
       clientFactory?.call() ??
       ModelClient(
+        usageFeature: UsageFeature.probe,
         timeout: timeout,
         maxDuration: timeout,
         disableThinking: true,

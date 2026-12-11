@@ -6,6 +6,9 @@ import 'chatgpt_accounts.dart';
 import 'model_catalog.dart';
 import 'model_presets.dart';
 import '../telemetry/telemetry.dart';
+import '../usage/usage_meter.dart';
+import '../usage/usage_record.dart';
+export '../usage/usage_record.dart' show UsageFeature;
 
 class AgentFailure implements Exception {
   const AgentFailure(this.code);
@@ -279,12 +282,16 @@ class ModelClient {
     this.maxBytes = 16 * 1024 * 1024,
     this.maxOutputBytes = 512 * 1024,
     this.collectUsage = false,
+    this.usageFeature = UsageFeature.other,
     this.disableThinking = false,
     this.jsonObject = false,
     this.maxOutputTokens,
     this.retryDelays = const [Duration(seconds: 1), Duration(seconds: 2)],
   });
   final bool collectUsage;
+
+  /// What this client's calls are for, in the phone's usage ledger.
+  final UsageFeature usageFeature;
 
   /// Waits before re-sending a request the provider answered with a passing
   /// server fault (502/503/504, for example DeepSeek's "server overloaded"),
@@ -333,6 +340,11 @@ class ModelClient {
       throw const AgentFailure('local_model_unsupported');
     }
     completedUsage = null;
+    // The usage ledger watches; it never changes what is sent or streamed.
+    final metered = _meteredProvider(configuration);
+    final meter = metered == null ? null : LlmUsageMeter();
+    final meterAt = DateTime.now(), meterWatch = Stopwatch()..start();
+    var meterDone = false, meterFailed = false;
     final usage =
         collectUsage && configuration.protocol == ModelProtocol.chatCompletions
         ? ChatCompletionUsage(
@@ -367,7 +379,7 @@ class ModelClient {
           tools,
           disableThinking: disableThinking,
           jsonObject: jsonObject,
-          includeUsage: usage != null,
+          includeUsage: usage != null || _requestsUsage(configuration),
           maxOutputTokens: maxOutputTokens,
         ),
       });
@@ -461,12 +473,14 @@ class ModelClient {
               throw const AgentFailure('model_stream_interrupted');
             }
             completedUsage = usage?.finish();
+            meterDone = true;
             return;
           }
           final root = jsonDecode(event) as Map<String, dynamic>;
           if (root['error'] != null) {
             throw responseFailure(root);
           }
+          meter?.add(root);
           usage?.add(root);
           final Map<String, dynamic> delta;
           var reasoningBytes = 0;
@@ -508,15 +522,20 @@ class ModelClient {
           }
           if (delta.isNotEmpty) receivedOutput();
           yield delta;
-          if (responses.finished) return;
+          if (responses.finished) {
+            meterDone = true;
+            return;
+          }
         } else if (line.startsWith('data:')) {
           data.add(line.substring(5).replaceFirst(RegExp(r'^ '), ''));
         }
       }
       throw const AgentFailure('model_stream_interrupted');
     } on AgentFailure {
+      meterFailed = true;
       rethrow;
     } catch (_) {
+      meterFailed = true;
       throw AgentFailure(
         _cancelled
             ? 'cancelled'
@@ -525,12 +544,53 @@ class ModelClient {
             : 'model_request_failed',
       );
     } finally {
+      if (meter != null && metered != null) {
+        final (provider, billing) = metered;
+        recordLlmUsage(
+          meter,
+          provider: provider,
+          billing: billing,
+          configuration: configuration,
+          feature: usageFeature,
+          at: meterAt,
+          watch: meterWatch,
+          outcome: meterDone
+              ? UsageOutcome.success
+              : meterFailed && !_cancelled
+              ? UsageOutcome.error
+              : UsageOutcome.cancelled,
+        );
+      }
       await accountChanges?.cancel();
       timer.cancel();
       idleTimer?.cancel();
       http.close(force: true);
       _http = null;
     }
+  }
+}
+
+(String, UsageBilling)? _meteredProvider(ModelConfiguration configuration) =>
+    meteredLlmProvider(configuration);
+
+bool _requestsUsage(ModelConfiguration configuration) =>
+    requestsUsageSafely(configuration);
+
+/// [llmProvider], or null when it cannot tell.
+(String, UsageBilling)? meteredLlmProvider(ModelConfiguration configuration) {
+  try {
+    return llmProvider(configuration);
+  } catch (_) {
+    return null;
+  }
+}
+
+/// [requestsUsage], or false when it cannot tell.
+bool requestsUsageSafely(ModelConfiguration configuration) {
+  try {
+    return requestsUsage(configuration);
+  } catch (_) {
+    return false;
   }
 }
 

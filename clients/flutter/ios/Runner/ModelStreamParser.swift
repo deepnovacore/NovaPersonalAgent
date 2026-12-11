@@ -7,6 +7,8 @@ final class ModelStreamParser {
   private var content = "", reasoning = "", tools = [Int: [String: Any]]()
   private let responses: Bool
   private var responseItems = [[String:Any]]()
+  /// The provider's usage report, passed back untouched for the phone's usage ledger.
+  private var usage: [String: Any]?
   private let emit: ([String: Any]) -> Void
   private(set) var finished = false
   init(responses: Bool = false, emit: @escaping ([String: Any]) -> Void) { self.responses = responses; self.emit = emit }
@@ -32,6 +34,7 @@ final class ModelStreamParser {
     // JSON null decodes to NSNull: `"error": null` means no error. A real
     // error keeps the provider's own code, as the Dart client reports it.
     if let error = root["error"], !(error is NSNull) { throw Self.failure(root) }
+    if let value = root["usage"] as? [String: Any] { usage = value }
     if responses { try responseEvent(root); return }
     guard let choices = root["choices"] as? [[String:Any]] else { throw LocalAgentError("invalid_model_response") }
     if choices.isEmpty { return }
@@ -88,6 +91,7 @@ final class ModelStreamParser {
     case "response.completed":
       guard let response = root["response"] as? [String:Any], response["status"] == nil || response["status"] as? String == "completed" else { throw LocalAgentError("model_stream_interrupted") }
       finished = true
+      if let value = response["usage"] as? [String: Any] { usage = value }
     case "response.failed", "response.incomplete", "error":
       throw Self.failure(root)
     default: break
@@ -107,6 +111,8 @@ final class ModelStreamParser {
     if !reasoning.isEmpty { message["reasoning_content"] = reasoning }
     if responses { message["_nova_response_items"] = responseItems }
     if !tools.isEmpty { message["tool_calls"] = tools.keys.sorted().map { tools[$0]! } }
-    return ["choices":[["finish_reason":tools.isEmpty ? "stop" : "tool_calls", "message":message]], "_nova_streamed":true]
+    var result: [String: Any] = ["choices":[["finish_reason":tools.isEmpty ? "stop" : "tool_calls", "message":message]], "_nova_streamed":true]
+    if let usage { result["usage"] = usage }
+    return result
   }
 }

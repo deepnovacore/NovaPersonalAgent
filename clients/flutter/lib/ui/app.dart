@@ -168,6 +168,7 @@ import '../context/local_evidence_sources.dart';
 import '../local_models/tool_intent.dart';
 import '../local_models/local_model_catalog.dart';
 import '../local_models/local_model_client.dart';
+import 'usage_page.dart';
 import '../local_models/local_runtime.dart';
 import '../local_models/local_model_selections.dart';
 import '../local_models/local_model_manager.dart';
@@ -497,7 +498,11 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     audio: audio,
     owner: audioOwner,
     readConfiguration: voiceSettings.readForSpeech,
-    createTts: (config) => createVoiceTts(config, language: language),
+    createTts: (config) => createVoiceTts(
+      config,
+      language: language,
+      feature: UsageFeature.readAloud,
+    ),
   );
   PhoneVoiceSession? phoneVoice;
   CallController? callController;
@@ -1470,7 +1475,9 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
             // unwrap it for task and background clients.
             clientFactory: LocalModelClient.wrap(
               () => ModelActivity.track(
-                iosTasks == null ? ModelClient() : IosModelClient(),
+                iosTasks == null
+                    ? ModelClient(usageFeature: UsageFeature.chat)
+                    : IosModelClient(usageFeature: UsageFeature.chat),
               ),
               // The on-device model replaces the host's system messages, so
               // the persona is handed to it here (it only ever chats).
@@ -1821,6 +1828,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
             }) => IosModelClient(
               timeout: timeout,
               collectUsage: collectUsage,
+              usageFeature: UsageFeature.profile,
               disableThinking: disableThinking,
               jsonObject: jsonObject,
             )
@@ -2413,6 +2421,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     return isScheduleRequest(text, (messages) async {
       final model = support;
       final client = ModelClient(
+        usageFeature: UsageFeature.chat,
         disableThinking: true,
         jsonObject: model.supportsJsonObject,
         maxOutputTokens: 200,
@@ -3783,6 +3792,9 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   /// What the conversation runs on, as Settings shows it under 模型服务;
   /// read before Settings opens and again when a model page closes.
   String? _conversationModelLabel;
+
+  /// 设置 › 用量与费用's detail; null hides the row (nothing recorded yet).
+  String? _usageDetail;
 
   /// Tells pages pushed over the shell (Settings) that [_experienceEnrolled]
   /// or [_conversationModelLabel] changed.

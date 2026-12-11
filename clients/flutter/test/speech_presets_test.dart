@@ -42,9 +42,10 @@ void main() {
         final restored = VoiceConfiguration.fromJson(config.toJson());
         expect(restored.asrProvider, asr);
         expect(restored.ttsProvider, tts);
-        expect(createVoiceAsr(restored), isA<OpenAiCompatibleAsr>());
+        expect(unmetered(createVoiceAsr(restored)), isA<OpenAiCompatibleAsr>());
         expect(
-          (createVoiceAsr(restored) as OpenAiCompatibleAsr).sendResponseFormat,
+          (unmetered(createVoiceAsr(restored)) as OpenAiCompatibleAsr)
+              .sendResponseFormat,
           asr != SpeechProvider.mistral && asr != SpeechProvider.zhipu,
         );
         expect(createVoiceProvider(restored), isA<CascadedVoiceProvider>());

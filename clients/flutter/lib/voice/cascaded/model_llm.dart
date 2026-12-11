@@ -10,6 +10,7 @@ class ChatCompletionsCascadeLlm implements CascadeLlm {
   }) : clientFactory =
            clientFactory ??
            (() => ModelClient(
+             usageFeature: UsageFeature.call,
              maxOutputBytes: 32000,
              maxDuration: const Duration(minutes: 2),
              disableThinking: true,

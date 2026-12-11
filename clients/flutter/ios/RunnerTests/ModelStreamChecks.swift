@@ -11,6 +11,10 @@ import Foundation
   let message = (response["choices"] as! [[String:Any]])[0]["message"] as! [String:Any]
   assert(message["content"] as? String == "你好")
   assert((message["tool_calls"] as! [[String:Any]])[0]["id"] as? String == "x")
+  assert(response["usage"] == nil)
+  let counted = ModelStreamParser { _ in }
+  try counted.append(Data("data: {\"choices\":[{\"delta\":{\"content\":\"a\"}}]}\n\ndata: {\"choices\":[],\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":1}}\n\ndata: [DONE]\n\n".utf8))
+  assert((counted.response()["usage"] as? [String:Any])?["prompt_tokens"] as? Int == 3)
   let truncated = ModelStreamParser { _ in }
   do { try truncated.append(Data("data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"length\"}]}\n\n".utf8)); fatalError("truncation accepted") } catch let error as LocalAgentError { assert(error.code == "model_output_limit") }
   var reasoningEvents = [[String:Any]]()

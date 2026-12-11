@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'dart:io';
 import '../../agent_core/model_client.dart';
 import 'ports.dart';
+import '../../usage/usage_meter.dart';
+import '../../usage/usage_record.dart';
 
 /// Stateless Responses transport: provider-owned history is sent explicitly,
 /// so a cancelled/tool-incomplete response cannot become a continuation anchor.
@@ -115,6 +117,11 @@ class ArkResponsesCascadeLlm implements CascadeLlm {
       expired = true;
       stop();
     });
+    // The usage ledger watches; it never changes what is sent or streamed.
+    final metered = meteredLlmProvider(configuration);
+    final meter = LlmUsageMeter();
+    final meterAt = DateTime.now(), meterWatch = Stopwatch()..start();
+    var meterDone = false, meterSent = false;
     Future<T> wait<T>(Future<T> future) => Future.any<T>([
       future,
       stopped.future.then<T>((_) {
@@ -133,6 +140,7 @@ class ArkResponsesCascadeLlm implements CascadeLlm {
       configuration.authHeaders.forEach(request.headers.set);
       request.headers.set('Accept', 'text/event-stream');
       request.add(body);
+      meterSent = true;
       final response = await wait(request.close());
       if (response.statusCode < 200 || response.statusCode >= 300) {
         throw const CascadeFailure('ark_http');
@@ -144,6 +152,7 @@ class ArkResponsesCascadeLlm implements CascadeLlm {
       var textSeen = false, outputLength = 0;
       CascadeLlmDelta? pendingTool;
       await for (final event in _events(response.timeout(timeout), cancel)) {
+        meter.add(event);
         cancel.check();
         if (expired) throw const CascadeFailure('ark_timeout');
         final type = event['type'];
@@ -193,6 +202,7 @@ class ArkResponsesCascadeLlm implements CascadeLlm {
             throw const CascadeFailure('ark_protocol');
           }
           cancel.check();
+          meterDone = true;
           if (pendingTool != null) yield pendingTool;
           return;
         } else if (type == 'error' ||
@@ -208,6 +218,22 @@ class ArkResponsesCascadeLlm implements CascadeLlm {
       cancel.check();
       throw CascadeFailure(expired ? 'ark_timeout' : 'ark_request_failed');
     } finally {
+      if (meterSent && metered != null) {
+        recordLlmUsage(
+          meter,
+          provider: metered.$1,
+          billing: metered.$2,
+          configuration: configuration,
+          feature: UsageFeature.call,
+          at: meterAt,
+          watch: meterWatch,
+          outcome: meterDone
+              ? UsageOutcome.success
+              : cancel.isCancelled
+              ? UsageOutcome.cancelled
+              : UsageOutcome.error,
+        );
+      }
       timer.cancel();
       remove();
       http.close(force: true);

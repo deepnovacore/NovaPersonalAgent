@@ -1,0 +1,797 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/cupertino.dart';
+import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+import '../usage/usage_ledger.dart';
+import '../usage/usage_pricing.dart';
+import '../usage/usage_record.dart';
+import '../usage/usage_summary.dart';
+import 'components.dart';
+import 'motion.dart';
+import 'nova_notice.dart';
+import 'theme.dart';
+
+// 设置 › 模型 › 用量与费用 (board mobile-usage-1211).
+
+String _tr(String language, String zh, String en) => language == 'zh' ? zh : en;
+
+/// ¥1.23, or ¥0.004 for a single call; below a tenth of a fen, <¥0.001.
+String usageMoney(double value, {String symbol = '¥', bool fine = false}) {
+  if (value > 0 && value < .001) return '<${symbol}0.001';
+  return '$symbol${value.toStringAsFixed(fine && value < 1 ? 3 : 2)}';
+}
+
+/// Money of [t] in each currency it has, joined: ¥12.40 + $0.83.
+String usageAmount(UsageTotals t, {bool fine = false}) {
+  final parts = [
+    if (t.cny > 0) usageMoney(t.cny, fine: fine),
+    if (t.usd > 0) usageMoney(t.usd, symbol: r'$', fine: fine),
+  ];
+  return parts.isEmpty ? usageMoney(0) : parts.join(' + ');
+}
+
+String _count(int n, String language) {
+  if (language == 'zh') {
+    if (n >= 100000000) return '${(n / 1e8).toStringAsFixed(1)} 亿';
+    if (n >= 10000) return '${(n / 1e4).toStringAsFixed(1)} 万';
+    return '$n';
+  }
+  if (n >= 1000000) return '${(n / 1e6).toStringAsFixed(1)}M';
+  if (n >= 1000) return '${(n / 1e3).toStringAsFixed(1)}K';
+  return '$n';
+}
+
+String _duration(int ms, String language) {
+  final minutes = ms ~/ 60000;
+  if (minutes < 1) {
+    return _tr(
+      language,
+      '${(ms / 1000).toStringAsFixed(1)} 秒',
+      '${(ms / 1000).toStringAsFixed(1)} s',
+    );
+  }
+  final h = minutes ~/ 60, m = minutes % 60;
+  if (h == 0) return _tr(language, '$m 分钟', '$m min');
+  return _tr(language, '$h 小时 $m 分', '$h h $m min');
+}
+
+/// The sizes [t] used, in each service's own unit.
+String usageMeters(UsageTotals t, String language) {
+  final parts = <String>[
+    if (t.inputTokens + t.outputTokens > 0)
+      _tr(
+        language,
+        '${_count(t.inputTokens + t.outputTokens, language)}词元',
+        '${_count(t.inputTokens + t.outputTokens, language)} tokens',
+      ),
+    if (t.audioMs > 0 && t.services.contains(UsageService.asr))
+      _duration(t.audioMs, language),
+    if (t.characters > 0)
+      _tr(
+        language,
+        '${_count(t.characters, language)} 字',
+        '${_count(t.characters, language)} chars',
+      ),
+  ];
+  return parts.isEmpty
+      ? _tr(language, '${t.calls} 次调用', '${t.calls} calls')
+      : parts.join(' · ');
+}
+
+/// The money line of a row: its amount, else why there is none.
+String usageAmountOrReason(UsageTotals t, String language) {
+  if (t.priced) return usageAmount(t);
+  if (t.allUnbilled) return _tr(language, '不计费', 'Not billed');
+  return _tr(language, '未定价', 'No price');
+}
+
+Future<void> openUsagePage(
+  BuildContext context, {
+  required String language,
+  UsageLedger? ledger,
+}) => Navigator.of(context).push<void>(
+  novaRoute(
+    (_) =>
+        UsagePage(ledger: ledger ?? UsageLedger.instance, language: language),
+  ),
+);
+
+/// The settings row's detail: this month's money, or its call count; null
+/// when nothing was ever recorded (the row is then left out).
+Future<String?> usageSettingsDetail(
+  String language, {
+  UsageLedger? ledger,
+}) async {
+  try {
+    final l = ledger ?? UsageLedger.instance;
+    final months = await l.months();
+    if (months.isEmpty) return null;
+    final now = DateTime.now();
+    final month = UsageMonth(await l.month(DateTime(now.year, now.month)));
+    final t = month.total;
+    if (t.priced) {
+      return _tr(
+        language,
+        '本月 ${usageAmount(t)}',
+        'This month ${usageAmount(t)}',
+      );
+    }
+    return _tr(language, '本月 ${t.calls} 次', 'This month ${t.calls} calls');
+  } catch (_) {
+    return null;
+  }
+}
+
+const _vendorColors = [
+  Color(0xff2f62de),
+  Color(0xff5a5fd6),
+  Color(0xff3dbe8b),
+  Color(0xfff29a1f),
+  Color(0xff6e679e),
+  Color(0xff4f7a55),
+];
+
+class UsagePage extends StatefulWidget {
+  const UsagePage({super.key, required this.ledger, required this.language});
+  final UsageLedger ledger;
+  final String language;
+  @override
+  State<UsagePage> createState() => _UsagePageState();
+}
+
+class _UsagePageState extends State<UsagePage> {
+  List<DateTime> _months = const [];
+  DateTime? _month;
+  UsageMonth? _data;
+  bool _byFeature = false;
+  String _t(String zh, String en) => _tr(widget.language, zh, en);
+
+  @override
+  void initState() {
+    super.initState();
+    widget.ledger.revision.addListener(_load);
+    unawaited(_load());
+  }
+
+  @override
+  void dispose() {
+    widget.ledger.revision.removeListener(_load);
+    super.dispose();
+  }
+
+  int _loading = 0;
+
+  Future<void> _load() async {
+    final ledger = widget.ledger, token = ++_loading;
+    final months = await ledger.months();
+    final now = DateTime.now();
+    final current = DateTime(now.year, now.month);
+    if (!months.contains(current)) months.insert(0, current);
+    final month = _month != null && months.contains(_month) ? _month! : current;
+    final data = UsageMonth(await ledger.month(month));
+    // Only the latest load, and only while the page is open.
+    if (!mounted || token != _loading) return;
+    setState(() {
+      _months = months;
+      _month = month;
+      _data = data;
+    });
+  }
+
+  void _step(int by) {
+    final i = _months.indexOf(_month!) - by;
+    if (i < 0 || i >= _months.length) return;
+    _month = _months[i];
+    unawaited(_load());
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final data = _data;
+    return NovaPage(
+      title: _t('用量与费用', 'Usage and cost'),
+      body: data == null
+          ? const SizedBox.shrink()
+          : ListView(
+              padding: const EdgeInsets.only(top: 8, bottom: 24),
+              children: [
+                _totalCard(data),
+                if (data.records.isEmpty)
+                  EmptyNote(
+                    _t(
+                      '用自己的 Key 对话或通话后，花费会显示在这里。',
+                      'Chat or call with your own key and the cost shows here.',
+                    ),
+                    title: _t('本月还没有调用', 'No calls this month'),
+                    icon: LucideIcons.receipt,
+                  )
+                else ...[
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
+                    child: CupertinoSlidingSegmentedControl<bool>(
+                      key: const ValueKey('usage.dimension'),
+                      groupValue: _byFeature,
+                      onValueChanged: (v) =>
+                          setState(() => _byFeature = v ?? false),
+                      children: {
+                        false: Text(_t('按厂商', 'By vendor')),
+                        true: Text(_t('按功能', 'By feature')),
+                      },
+                    ),
+                  ),
+                  _byFeature ? _features(data) : _vendors(data),
+                ],
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(32, 4, 32, 0),
+                  child: Text(
+                    widget.ledger.failed
+                        ? _t(
+                            '部分用量记录读取或保存失败。',
+                            'Some usage records could not be read or saved.',
+                          )
+                        : _t(
+                            '费用是按用量估算的，以厂商账单为准。体验额度和端侧模型不计入。',
+                            'Costs are estimates from usage; the vendor\'s bill is what counts. Trial access and on-device models are not included.',
+                          ),
+                    style: TextStyle(color: Nova.tertiary, fontSize: 12.5),
+                  ),
+                ),
+              ],
+            ),
+    );
+  }
+
+  Widget _totalCard(UsageMonth data) {
+    final t = data.total;
+    final month = _month!;
+    final i = _months.indexOf(month);
+    final now = DateTime.now();
+    final current = month.year == now.year && month.month == now.month;
+    final label = current
+        ? _t('${month.month} 月', _monthName(month))
+        : _t('${month.month} 月 · 已结束', '${_monthName(month)} · ended');
+    final cnyVendors = data.vendorsByCost
+        .where((e) => e.value.cny > 0)
+        .toList();
+    return Container(
+      margin: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+      padding: const EdgeInsets.fromLTRB(16, 10, 16, 14),
+      decoration: BoxDecoration(
+        color: Nova.sheetCell,
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              _arrow(
+                LucideIcons.chevronLeft,
+                i < _months.length - 1 ? () => _step(-1) : null,
+                'usage.prev',
+              ),
+              Text(
+                label,
+                style: TextStyle(color: Nova.secondary, fontSize: 13),
+              ),
+              _arrow(
+                LucideIcons.chevronRight,
+                i > 0 ? () => _step(1) : null,
+                'usage.next',
+              ),
+              const Spacer(),
+              Text(
+                _t('${t.calls} 次调用', '${t.calls} calls'),
+                style: TextStyle(color: Nova.tertiary, fontSize: 13),
+              ),
+            ],
+          ),
+          const SizedBox(height: 2),
+          Text(
+            t.priced
+                ? usageAmount(t)
+                : (t.calls == 0
+                      ? usageMoney(0)
+                      : usageAmountOrReason(t, widget.language)),
+            key: const ValueKey('usage.total'),
+            style: TextStyle(
+              fontSize: 30,
+              fontWeight: FontWeight.w700,
+              color: t.priced || t.calls == 0 ? Nova.text : Nova.tertiary,
+            ),
+          ),
+          Text(
+            t.priced
+                ? _t(
+                    '按 ${usagePriceDate.substring(5)} 价格估算${t.partial ? '，部分调用未定价' : ''}',
+                    'Estimated at $usagePriceDate prices${t.partial ? '; some calls unpriced' : ''}',
+                  )
+                : t.calls == 0
+                ? ''
+                : _t(
+                    '这些服务还没有单价，下面是原始用量',
+                    'No prices for these services yet; usage is below',
+                  ),
+            style: TextStyle(color: Nova.tertiary, fontSize: 12),
+          ),
+          if (cnyVendors.length > 1) ...[
+            const SizedBox(height: 10),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(99),
+              child: SizedBox(
+                height: 6,
+                child: Row(
+                  children: [
+                    for (var k = 0; k < cnyVendors.length; k++)
+                      Expanded(
+                        flex: (cnyVendors[k].value.cny / t.cny * 1000)
+                            .round()
+                            .clamp(1, 1000),
+                        child: ColoredBox(
+                          color: _vendorColors[k % _vendorColors.length],
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  String _monthName(DateTime m) => const [
+    'January',
+    'February',
+    'March',
+    'April',
+    'May',
+    'June',
+    'July',
+    'August',
+    'September',
+    'October',
+    'November',
+    'December',
+  ][m.month - 1];
+
+  Widget _arrow(IconData icon, VoidCallback? onTap, String key) =>
+      GestureDetector(
+        key: ValueKey(key),
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+          child: Icon(
+            icon,
+            size: 16,
+            color: onTap == null ? Nova.separator : Nova.accent,
+          ),
+        ),
+      );
+
+  Widget _vendors(UsageMonth data) {
+    final total = data.total.cny;
+    final rows = data.vendorsByCost;
+    var colored = 0;
+    return NovaSection(
+      surface: Nova.sheetCell,
+      children: [
+        for (final MapEntry(key: vendor, value: t) in rows)
+          NovaTile(
+            key: ValueKey('usage.vendor.$vendor'),
+            surface: Nova.sheetCell,
+            leading: Container(
+              width: 9,
+              height: 9,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: t.cny > 0
+                    ? _vendorColors[colored++ % _vendorColors.length]
+                    : Nova.separator,
+              ),
+            ),
+            leadingSize: 12,
+            title: usageVendorLabel(vendor, widget.language),
+            muted: !t.priced,
+            subtitle: Text(
+              (t.services.toList()..sort((a, b) => a.index.compareTo(b.index)))
+                  .map((s) => usageServiceLabel(s, widget.language))
+                  .join(' · '),
+            ),
+            trailing: _amount(
+              t,
+              t.priced
+                  ? (t.cny > 0 && total > 0
+                        ? '${(t.cny / total * 100).round()}%'
+                        : vendor == 'openrouter'
+                        ? _t('厂商返回', 'Reported')
+                        : '')
+                  : usageMeters(t, widget.language),
+              chevron: true,
+            ),
+            onTap: () => Navigator.of(context).push<void>(
+              novaRoute(
+                (_) => UsageVendorPage(
+                  ledger: widget.ledger,
+                  language: widget.language,
+                  month: _month!,
+                  vendor: vendor,
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _features(UsageMonth data) => NovaSection(
+    surface: Nova.sheetCell,
+    children: [
+      for (final MapEntry(key: feature, value: t) in data.featuresByCost)
+        NovaTile(
+          key: ValueKey('usage.feature.${feature.name}'),
+          surface: Nova.sheetCell,
+          title: usageFeatureLabel(feature, widget.language),
+          muted: !t.priced,
+          subtitle: Text(
+            [
+              ...(t.services.toList()
+                    ..sort((a, b) => a.index.compareTo(b.index)))
+                  .map((s) => usageServiceLabel(s, widget.language)),
+              if (usageFeatureBackground(feature)) _t('后台', 'background'),
+            ].join(' · '),
+          ),
+          trailing: _amount(t, t.priced ? '' : usageMeters(t, widget.language)),
+        ),
+    ],
+  );
+
+  Widget _amount(UsageTotals t, String detail, {bool chevron = false}) => Row(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          Text(
+            usageAmountOrReason(t, widget.language),
+            style: TextStyle(
+              fontSize: 15,
+              fontWeight: FontWeight.w600,
+              color: t.priced ? Nova.text : Nova.tertiary,
+            ),
+          ),
+          if (detail.isNotEmpty)
+            Text(detail, style: TextStyle(fontSize: 12, color: Nova.tertiary)),
+        ],
+      ),
+      if (chevron) ...[
+        const SizedBox(width: 6),
+        Icon(CupertinoIcons.chevron_right, size: 15, color: Nova.tertiary),
+      ],
+    ],
+  );
+}
+
+/// One vendor's month: each service's models with their own units.
+class UsageVendorPage extends StatelessWidget {
+  const UsageVendorPage({
+    super.key,
+    required this.ledger,
+    required this.language,
+    required this.month,
+    required this.vendor,
+  });
+  final UsageLedger ledger;
+  final String language, vendor;
+  final DateTime month;
+  String _t(String zh, String en) => _tr(language, zh, en);
+
+  @override
+  Widget build(BuildContext context) => NovaPage(
+    title: usageVendorLabel(vendor, language),
+    body: FutureBuilder<List<UsageRecord>>(
+      future: ledger.month(month),
+      builder: (context, snapshot) {
+        final records = snapshot.data;
+        if (records == null) return const SizedBox.shrink();
+        final data = UsageMonth(records);
+        final t = data.vendors[vendor] ?? UsageTotals();
+        final models = data.models(vendor);
+        final source = t.source;
+        return ListView(
+          padding: const EdgeInsets.only(top: 8, bottom: 24),
+          children: [
+            Container(
+              margin: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+              padding: const EdgeInsets.fromLTRB(16, 10, 16, 14),
+              decoration: BoxDecoration(
+                color: Nova.sheetCell,
+                borderRadius: BorderRadius.circular(16),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Text(
+                        _t('${month.month} 月', '${month.year}-${month.month}'),
+                        style: TextStyle(color: Nova.secondary, fontSize: 13),
+                      ),
+                      const Spacer(),
+                      Text(
+                        _t('${t.calls} 次调用', '${t.calls} calls'),
+                        style: TextStyle(color: Nova.tertiary, fontSize: 13),
+                      ),
+                    ],
+                  ),
+                  Text(
+                    usageAmountOrReason(t, language),
+                    style: TextStyle(
+                      fontSize: 30,
+                      fontWeight: FontWeight.w700,
+                      color: t.priced ? Nova.text : Nova.tertiary,
+                    ),
+                  ),
+                  if (t.priced)
+                    Text(
+                      _t(
+                        '按 ${usagePriceDate.substring(5)} 价格估算',
+                        'Estimated at $usagePriceDate prices',
+                      ),
+                      style: TextStyle(color: Nova.tertiary, fontSize: 12),
+                    ),
+                ],
+              ),
+            ),
+            for (final service in UsageService.values)
+              if (models[service] case final byModel?)
+                NovaSection(
+                  header: usageServiceLabel(service, language),
+                  surface: Nova.sheetCell,
+                  children: [
+                    for (final MapEntry(key: model, value: m)
+                        in byModel.entries)
+                      NovaTile(
+                        surface: Nova.sheetCell,
+                        title: model,
+                        titleLines: 2,
+                        muted: !m.priced,
+                        subtitle: Text(
+                          '${usageMeters(m, language)} · ${_t('${m.calls} 次', '${m.calls} calls')}',
+                        ),
+                        trailing: Text(
+                          usageAmountOrReason(m, language),
+                          style: TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w600,
+                            color: m.priced ? Nova.text : Nova.tertiary,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+            NovaSection(
+              surface: Nova.sheetCell,
+              children: [
+                NovaTile(
+                  key: const ValueKey('usage.recent'),
+                  surface: Nova.sheetCell,
+                  title: _t('最近调用', 'Recent calls'),
+                  trailing: const Icon(CupertinoIcons.chevron_right, size: 16),
+                  onTap: () => Navigator.of(context).push<void>(
+                    novaRoute(
+                      (_) => UsageCallsPage(
+                        ledger: ledger,
+                        language: language,
+                        month: month,
+                        vendor: vendor,
+                      ),
+                    ),
+                  ),
+                ),
+                if (source != null)
+                  NovaTile(
+                    surface: Nova.sheetCell,
+                    title: _t('单价来源', 'Price source'),
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          _t('官方价格页', 'Official page'),
+                          style: TextStyle(color: Nova.secondary, fontSize: 15),
+                        ),
+                        const SizedBox(width: 6),
+                        Icon(
+                          LucideIcons.arrowUpRight,
+                          size: 16,
+                          color: Nova.secondary,
+                        ),
+                      ],
+                    ),
+                    onTap: () => unawaited(
+                      launchUrl(
+                        Uri.parse(source),
+                        mode: LaunchMode.externalApplication,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ],
+        );
+      },
+    ),
+  );
+}
+
+/// A vendor's calls this month, newest first, by day.
+class UsageCallsPage extends StatelessWidget {
+  const UsageCallsPage({
+    super.key,
+    required this.ledger,
+    required this.language,
+    required this.month,
+    required this.vendor,
+  });
+  final UsageLedger ledger;
+  final String language, vendor;
+  final DateTime month;
+  String _t(String zh, String en) => _tr(language, zh, en);
+
+  String _size(UsageRecord r) => switch (r.service) {
+    UsageService.asr when r.audioMs != null => _duration(r.audioMs!, language),
+    UsageService.tts when r.characters != null => _t(
+      '${r.characters} 字',
+      '${r.characters} chars',
+    ),
+    _ when r.inputTokens != null && r.outputTokens != null => _t(
+      '输入 ${r.inputTokens} · 输出 ${r.outputTokens} 词元',
+      'in ${r.inputTokens} · out ${r.outputTokens} tokens',
+    ),
+    _ => _t('未返回用量', 'No usage reported'),
+  };
+
+  @override
+  Widget build(BuildContext context) => NovaPage(
+    title: _t('最近调用', 'Recent calls'),
+    actions: [
+      TextButton(
+        key: const ValueKey('usage.export'),
+        onPressed: () =>
+            unawaited(exportUsage(context, language: language, ledger: ledger)),
+        child: Text(_t('导出', 'Export')),
+      ),
+    ],
+    body: FutureBuilder<List<UsageRecord>>(
+      future: ledger.month(month),
+      builder: (context, snapshot) {
+        final records = (snapshot.data ?? const <UsageRecord>[])
+            .where((r) => usageVendor(r) == vendor)
+            .toList()
+            .reversed
+            .take(300)
+            .toList();
+        final days = <DateTime, List<UsageRecord>>{};
+        for (final r in records) {
+          (days[DateTime(r.at.year, r.at.month, r.at.day)] ??= []).add(r);
+        }
+        final now = DateTime.now(),
+            today = DateTime(now.year, now.month, now.day);
+        return ListView(
+          padding: const EdgeInsets.only(top: 8, bottom: 24),
+          children: [
+            for (final MapEntry(key: day, value: calls) in days.entries)
+              NovaSection(
+                header: day == today
+                    ? _t('今天', 'Today')
+                    : day == today.subtract(const Duration(days: 1))
+                    ? _t('昨天', 'Yesterday')
+                    : _t(
+                        '${day.month} 月 ${day.day} 日',
+                        '${day.month}/${day.day}',
+                      ),
+                surface: Nova.sheetCell,
+                children: [
+                  for (final r in calls)
+                    NovaTile(
+                      surface: Nova.sheetCell,
+                      title:
+                          '${usageFeatureLabel(r.feature, language)} · ${usageServiceLabel(r.service, language)}',
+                      titleTag: switch (r.outcome) {
+                        UsageOutcome.cancelled => _t('已打断', 'Interrupted'),
+                        UsageOutcome.error => _t('失败', 'Failed'),
+                        UsageOutcome.success => null,
+                      },
+                      subtitle: Text(
+                        '${TimeOfDay.fromDateTime(r.at).format(context)} · ${r.model} · ${_size(r)}',
+                      ),
+                      trailing: Text(
+                        _callAmount(r),
+                        style: TextStyle(fontSize: 14, color: Nova.secondary),
+                      ),
+                    ),
+                ],
+              ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(32, 4, 32, 0),
+              child: Text(
+                _t('明细保留 12 个月。', 'Details are kept for 12 months.'),
+                style: TextStyle(color: Nova.tertiary, fontSize: 12.5),
+              ),
+            ),
+          ],
+        );
+      },
+    ),
+  );
+
+  String _callAmount(UsageRecord r) {
+    if (usageUnbilled(r)) return _t('不计费', 'Not billed');
+    final p = priceUsage(r);
+    if (p == null) return '—';
+    final t = UsageTotals()
+      ..cny = p.cny
+      ..usd = p.usd;
+    return usageAmount(t, fine: true);
+  }
+}
+
+/// Saves every kept record as CSV where the person chooses.
+Future<void> exportUsage(
+  BuildContext context, {
+  required String language,
+  UsageLedger? ledger,
+}) async {
+  try {
+    final csv = await (ledger ?? UsageLedger.instance).exportCsv();
+    final now = DateTime.now();
+    await FilePicker.saveFile(
+      mimeType: 'text/csv',
+      fileName:
+          'nearside-usage-${now.year}${now.month.toString().padLeft(2, '0')}${now.day.toString().padLeft(2, '0')}.csv',
+      bytes: Uint8List.fromList(utf8.encode(csv)),
+    );
+  } catch (_) {
+    if (!context.mounted) return;
+    NovaFloatingNotice.show(
+      context,
+      title: _tr(language, '没能导出，请重试', 'Could not export. Try again.'),
+      icon: LucideIcons.circleAlert,
+    );
+  }
+}
+
+/// Clears the records at once, with an undo.
+Future<void> clearUsage(
+  BuildContext context, {
+  required String language,
+  UsageLedger? ledger,
+}) async {
+  final l = ledger ?? UsageLedger.instance;
+  final cleared = await l.clear();
+  if (!context.mounted) return;
+  if (!cleared) {
+    NovaFloatingNotice.show(
+      context,
+      title: _tr(language, '没能清空，请重试', 'Could not clear. Try again.'),
+      icon: LucideIcons.circleAlert,
+    );
+    return;
+  }
+  NovaFloatingNotice.show(
+    context,
+    title: _tr(language, '已清空用量记录', 'Usage records cleared'),
+    icon: LucideIcons.trash2,
+    actionLabel: _tr(language, '撤销', 'Undo'),
+    onAction: () => unawaited(l.undoClear()),
+  );
+}
