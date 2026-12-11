@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
+import '../context/evidence_source.dart';
 import '../conversation/local_conversation_store.dart';
 import '../ledger/replay.dart' show Json;
 import '../agent_core/chatgpt_accounts.dart';
@@ -16,6 +17,7 @@ import 'op_log.dart';
 import 'owner_prefs.dart';
 import 'push_notice.dart';
 import 'settings_sync.dart';
+import 'sources_log.dart';
 import 'space_sync.dart';
 import 'sync_crypto.dart' show unb64u;
 import 'work_log.dart';
@@ -43,6 +45,8 @@ class SpaceLogs {
     // This device's copy of the owner choices (S7): what it decides with, so
     // a change not sent yet is not undone by the Space's older value.
     OwnerPrefsStore? owners,
+    // space-source-sync §1.3: how the `sources` log reads the phone sources.
+    SourcesRead readSources = readPhoneSources,
   }) {
     OpLog open(
       String name,
@@ -113,6 +117,25 @@ class SpaceLogs {
     sync.logs.addAll(logs);
     store.addListener(sync.nudge);
     settingsChanges?.addListener(sync.nudge);
+    // space-source-sync §1.3: once the Space is shared, whoever owns it, the
+    // phone's raw sources go to the computers; opened in the round that
+    // first finds another member, as a sole Space has nobody to send to.
+    OpLog? sources;
+    bool openSources() {
+      if (sources != null || !sync.shared) return false;
+      final log = open(
+        'sources',
+        'sources-sync.json',
+        (state, _) => SourcesSyncModel(read: readSources, state: state),
+      );
+      sources = log;
+      logs.add(log);
+      sync.logs.add(log);
+      EvidenceHub.changes.addListener(sync.nudge);
+      return true;
+    }
+
+    openSources();
     final model = [
       for (final log in logs)
         if (log.model case final SettingsSyncModel m) m,
@@ -124,6 +147,14 @@ class SpaceLogs {
       if (_pushedKeys(directory) case final keys?) model.pushLocal(keys);
     }
     void adopt() {
+      // Opened mid-round, or a backfill stopped at its cap once the hub took
+      // what it sent: the next round right after this one.
+      if (openSources() ||
+          (sources != null &&
+              (sources!.model as SourcesSyncModel).more &&
+              !sources!.hasUnsent)) {
+        sync.roundNow();
+      }
       if (model == null) return;
       if (!model.pushPending && marker.existsSync()) marker.deleteSync();
       sync.ownerPreferences =
@@ -161,6 +192,8 @@ class SpaceLogs {
       }
       store.removeListener(sync.nudge);
       settingsChanges?.removeListener(sync.nudge);
+      if (sources != null) EvidenceHub.changes.removeListener(sync.nudge);
+      sources?.closed = true;
       if (sync.afterLogs == adopt) sync.afterLogs = null;
       if (sync.noticeKeyListener == noticeKey) sync.noticeKeyListener = null;
       sync.logs.removeWhere(logs.contains);

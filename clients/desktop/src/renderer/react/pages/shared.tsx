@@ -16,7 +16,7 @@ export function Action({children,action,actionKey,disabled=false,className='',..
 export function Field({label,value,onChange,multiline=false,maxLength=4000,disabled=false,...rest}:any){const {connected}=usePage();const Component=multiline?'textarea':'input';return <label>{t(label)}<Component {...rest} aria-label={t(label)} value={value??''} disabled={disabled||!connected} maxLength={maxLength} onChange={(e:any)=>onChange(e.target.value)}/></label>}
 export function Select({label,value,onChange,options,disabled=false,className=''}:any){const {connected}=usePage();return <select aria-label={t(label)} className={className} value={value??''} disabled={disabled||!connected} onChange={e=>onChange(e.target.value)}>{options.map(([value,label]:any)=><option value={value} key={value}>{t(label)}</option>)}</select>}
 export function Tags({items=[]}:any){return items.filter((i:any)=>i?.label).length?<div className="card-tags">{items.filter((i:any)=>i?.label).map((item:any,i:number)=><span key={i} className={`card-tag tag-${item.tone??'context'}`} data-tone={item.tone??'context'}>{t(item.label)}</span>)}</div>:null}
-const channels:any={mail:'邮件',calendar:'日程',im:'IM',file:'文件',conversation:'对话',task:'任务'}
+const channels:any={mail:'邮件',calendar:'日程',im:'IM',photo:'相册',file:'文件',conversation:'对话',task:'任务'}
 export function safeURL(value:any){try{const url=new URL(value);return ['https:','http:'].includes(url.protocol)&&!url.username&&!url.password?url.href:null}catch{return null}}
 const SourceContext=createContext<any>(null)
 export type ContextMenuItem={label:string,onSelect:()=>void,disabled?:boolean}

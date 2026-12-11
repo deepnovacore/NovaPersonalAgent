@@ -3494,6 +3494,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
 
   void _photosChanged() {
     _photoChanges.value++;
+    EvidenceHub.changes.changed();
     if (mounted) setState(() {});
   }
 

@@ -43,7 +43,7 @@ export interface SpaceLogSnapshot {
 }
 
 /** Names of a Space's independent logs (12-hub-spec §2.1). */
-export const LOG_NAMES = ['ledger', 'conversations', 'settings', 'work', 'credentials'] as const;
+export const LOG_NAMES = ['ledger', 'conversations', 'settings', 'work', 'credentials', 'sources', 'derived'] as const;
 export type LogName = (typeof LOG_NAMES)[number];
 export function assertLogName(value: unknown): asserts value is LogName {
   if (!LOG_NAMES.includes(value as LogName)) throw new RelayError('invalid_log');

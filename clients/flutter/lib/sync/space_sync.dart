@@ -294,6 +294,7 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
       'settings-sync.json',
       'settings-push',
       'work-sync.json',
+      'sources-sync.json',
       'schedule-sync.json',
       'space-tasks-delivered.json',
       'space-tasks-parked.json',
@@ -484,7 +485,15 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
     'settings',
     'work',
     'credentials',
+    // space-source-sync §1.1: the phone's raw sources and the owner's
+    // results. A hub not yet updated refuses them (`invalid_log`).
+    'sources',
+    'derived',
   ];
+
+  /// Logs a hub may not know yet: its `invalid_log` skips them instead of
+  /// failing the round or the erase.
+  static const optionalHubLogs = {'sources', 'derived'};
 
   /// Deletes what the hub keeps of this Space: every log with its snapshots,
   /// and this device's push registration. Only the sole member may (12 §2.6);
@@ -497,7 +506,14 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
     for (final name in hubLogs) {
       final log = session.log(name);
       for (var attempt = 0; ; attempt++) {
-        final status = await log.deleteSpace((await log.status()).lastSeq);
+        final int lastSeq;
+        try {
+          lastSeq = (await log.status()).lastSeq;
+        } on HubFailure catch (failure) {
+          if (_optionalRefused(failure, name)) break;
+          rethrow;
+        }
+        final status = await log.deleteSpace(lastSeq);
         if (status == 'ok') break;
         if (status == 'not_sole') throw const HubFailure('not_sole', 409);
         // A round appended between reading and deleting: read again.
@@ -1046,6 +1062,31 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
   /// owner setting counts in the same round.
   void Function()? afterLogs;
 
+  /// One round of every log in [logs]; the first failure, or null. A copy:
+  /// logs attach and detach while a round awaits (the credentials log after
+  /// its keychain read). An optional log the hub does not know yet is passed
+  /// over, so the round still reads as synced.
+  @visibleForTesting
+  static Future<Object?> syncLogs(
+    List<OpLog> logs,
+    Hub Function(String name) hub,
+  ) async {
+    Object? stopped;
+    for (final log in logs.toList()) {
+      try {
+        await log.sync(hub(log.name));
+      } on HubFailure catch (failure) {
+        if (!_optionalRefused(failure, log.name)) stopped ??= failure;
+      } catch (failure) {
+        stopped ??= failure;
+      }
+    }
+    return stopped;
+  }
+
+  static bool _optionalRefused(HubFailure failure, String log) =>
+      failure.code == 'invalid_log' && optionalHubLogs.contains(log);
+
   OpLogOptions logOptions(void Function(Json file) save) => OpLogOptions(
     identity: identity,
     save: save,
@@ -1093,15 +1134,7 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
       final merge = await applyPendingMerge(ledger);
       stopped = merge.stopped;
       if (merge.wrote) await ledger.runSync((engine) => engine.sync(hub));
-      // A copy: logs attach and detach while a round awaits (the credentials
-      // log after its keychain read).
-      for (final log in logs.toList()) {
-        try {
-          await log.sync(session.log(log.name));
-        } catch (failure) {
-          stopped ??= failure;
-        }
-      }
+      stopped ??= await syncLogs(logs, session.log);
       afterLogs?.call();
       await _decideOwners();
       if (stopped != null) throw stopped;

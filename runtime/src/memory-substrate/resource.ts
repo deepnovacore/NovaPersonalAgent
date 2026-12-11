@@ -584,10 +584,23 @@ export class SubstrateMemoryResource implements PersonalMemoryResource {
     return results
   }
   async receiveSpaceSourceInput(scope:{space:string;sender:string;opId:string},input:unknown):Promise<unknown>{
+    const [item]=await this.receiveSpaceSourceInputs({space:scope.space,sender:scope.sender},[{opId:scope.opId,input}])
+    if(item?.error)throw Error(item.error)
+    return item?.result
+  }
+  /** One sender's ops in one ledger transaction; a rejected op comes back with its `error` code instead of failing the rest. */
+  async receiveSpaceSourceInputs(scope:{space:string;sender:string},items:readonly {opId:string;input:unknown}[]):Promise<{op_id:string;result?:unknown;error?:string}[]>{
     this.#ready()
+    if(!items.length)return []
     const llm=this.sourceProcessingLlm(),provider=llm?llm.baseUrl+'|'+llm.model:''
-    const result=await this.options.client.memory('space_source_input',{prefix:this.prefix,space:scope.space,sender:scope.sender,op_id:scope.opId,provider,consumer:this.#extractionFingerprint(),input})
-    await this.#refresh();this.#wakeSources();return result
+    const results=await this.options.client.memory('space_source_inputs',{prefix:this.prefix,space:scope.space,sender:scope.sender,provider,consumer:this.#extractionFingerprint(),items:items.map(item=>({op_id:item.opId,input:item.input}))}) as {op_id:string;result?:unknown;error?:string}[]
+    await this.#refresh();this.#wakeSources();return results
+  }
+  /** A member left the Space: what it sent is deleted as if it had removed each source. */
+  async forgetSpaceSourceSender(scope:{space:string;sender:string}):Promise<number>{
+    this.#ready()
+    const {forgotten}=await this.options.client.memory('space_source_forget_sender',{prefix:this.prefix,space:scope.space,sender:scope.sender}) as {forgotten:number}
+    if(forgotten)await this.#refresh();return forgotten
   }
   /** All chunks of one document in a single ledger transaction; the source grant is stated once. */
   async recordEvidenceBatch(inputs:readonly {sourceId:string;locator:string;text:string;observedAt:string;kind:'file'|'im';embeddingConsent:boolean;processingConsent?:ProcessingGrant;retentionUntil?:string;im?:ImMetadata}[]):Promise<{evidence_id:string}[]>{
@@ -876,7 +889,7 @@ export class SubstrateMemoryResource implements PersonalMemoryResource {
     return records.map(e=>{
       const attribution=profileSourceInput(e).source!,system=e.source_metadata?.sender_type==='app'
       const author={key:attribution.sender_id!,...(attribution.sender_name?{name:attribution.sender_name}:{}),kind:system?'system' as const:e.source_metadata?.sender_type==='user'?'person' as const:'unknown' as const,is_user:!system&&attribution.relation==='self'}
-      return {...(typeof e.source_metadata?.account_id==='string'?{account_scope:e.source_metadata.account_id}:{}),id:e.id,version:e.hash,kind:e.source_kind,history_only:Date.parse(e.observed_at)<since,group:e.source_metadata?.chat_id??e.source_id,text:e.raw_text!,observed_at:e.observed_at,author,relation:system?'system' as const:attribution.relation??'participant' as const,source:{evidence_id:e.id,type:e.source_kind as 'im'|'mail'|'calendar',observed_at:e.observed_at,summary:e.raw_text!.slice(0,700),...(e.source_metadata?.provider?{provider:e.source_metadata.provider}:{})}}
+      return {...(typeof e.source_metadata?.account_id==='string'?{account_scope:e.source_metadata.account_id}:{}),id:e.id,version:e.hash,kind:e.source_kind,history_only:Date.parse(e.observed_at)<since,group:e.source_metadata?.chat_id??e.source_id,text:e.raw_text!,observed_at:e.observed_at,author,relation:system?'system' as const:attribution.relation??'participant' as const,source:{evidence_id:e.id,type:e.source_kind as 'im'|'mail'|'calendar'|'photo',observed_at:e.observed_at,summary:e.raw_text!.slice(0,700),...(e.source_metadata?.provider?{provider:e.source_metadata.provider}:{})}}
     })
   }
   async dailyBriefEvidence(input:{localDate:string;timezone:string;signal?:AbortSignal}){

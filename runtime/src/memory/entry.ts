@@ -4,7 +4,7 @@ import {z} from 'zod'
 
 const text = (max: number) => z.string().min(1).max(max).refine(value => !value.includes('\0'))
 export const MemorySourceRefSchema = z.object({
-  type: z.enum(['conversation', 'file', 'mail', 'calendar', 'task', 'im']),
+  type: z.enum(['conversation', 'file', 'mail', 'calendar', 'task', 'im', 'photo']),
   ref: text(256),
   observed_at: z.iso.datetime({offset: true}),
 }).strict()

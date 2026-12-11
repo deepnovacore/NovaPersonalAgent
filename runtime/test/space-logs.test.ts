@@ -13,12 +13,15 @@ import {randomBytes} from 'node:crypto'
 import {FileBindingStore, SpaceSync} from '../src/ledger-v2/space-sync.js'
 import {extractionOff, type DeviceInfo, type SettingsSyncModel} from '../src/personal-agent/settings-sync.js'
 import {FakeHub, FakeIdentity, Keyring} from './support/sync-fake-hub.js'
+import {OpLog} from '../src/ledger-v2/op-log.js'
+import {HubFailure} from '../src/ledger-v2/hub-client.js'
+import type {Hub} from '../src/ledger-v2/sync.js'
 
 // 14 on the desktop host: two personal hosts kept in step through SpaceLogs over the in-process hub.
 
 test('two desktop hosts share conversations, settings, names and the owner choice', async () => {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'nova-space-logs-')))
-  const hubs = {conversations: new FakeHub('space-1'), settings: new FakeHub('space-1'), work: new FakeHub('space-1')}
+  const hubs = {conversations: new FakeHub('space-1'), settings: new FakeHub('space-1'), work: new FakeHub('space-1'), sources: new FakeHub('space-1')}
   const keys = new Keyring()
   const desktop = async (name: string) => {
     const directory = join(root, name)
@@ -162,7 +165,7 @@ test('without a binding the logs stay idle', async () => {
 
 test('the join flow can choose this desktop\'s settings before the logs first run', async () => {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'nova-space-logs-')))
-  const hubs = {conversations: new FakeHub('space-1'), settings: new FakeHub('space-1'), work: new FakeHub('space-1')}
+  const hubs = {conversations: new FakeHub('space-1'), settings: new FakeHub('space-1'), work: new FakeHub('space-1'), sources: new FakeHub('space-1')}
   const keys = new Keyring()
   const desktop = async (name: string) => {
     const directory = join(root, name)
@@ -192,7 +195,7 @@ test('the join flow can choose this desktop\'s settings before the logs first ru
 
 test('the logs take the binding\'s identity each round, so a rekey or add is not stuck until restart', async () => {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'nova-space-logs-')))
-  const hubs = {conversations: new FakeHub('space-1'), settings: new FakeHub('space-1'), work: new FakeHub('space-1')}
+  const hubs = {conversations: new FakeHub('space-1'), settings: new FakeHub('space-1'), work: new FakeHub('space-1'), sources: new FakeHub('space-1')}
   const keys = new Keyring(), stale = new Keyring()
   const desktop = async (name: string) => {
     const directory = join(root, name)
@@ -254,7 +257,7 @@ test('17: a write main could not finish is answered with what it stored, and fai
 
 test('17: credentials ride the rounds once the binding is ready, and their engine file is sealed', async () => {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'nova-space-logs-')))
-  const hubs = {conversations: new FakeHub('space-1'), settings: new FakeHub('space-1'), work: new FakeHub('space-1'), credentials: new FakeHub('space-1')}
+  const hubs = {conversations: new FakeHub('space-1'), settings: new FakeHub('space-1'), work: new FakeHub('space-1'), sources: new FakeHub('space-1'), credentials: new FakeHub('space-1')}
   const keys = new Keyring()
   const desktop = async (name: string) => {
     const directory = join(root, name)
@@ -302,7 +305,7 @@ test('17: credentials ride the rounds once the binding is ready, and their engin
 
 test('17: a restart keeps this device\'s baselines; a rejoin under a new device id never reads them as removals', async () => {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'nova-space-logs-')))
-  const hubs = {conversations: new FakeHub('space-1'), settings: new FakeHub('space-1'), work: new FakeHub('space-1'), credentials: new FakeHub('space-1')}
+  const hubs = {conversations: new FakeHub('space-1'), settings: new FakeHub('space-1'), work: new FakeHub('space-1'), sources: new FakeHub('space-1'), credentials: new FakeHub('space-1')}
   const keys = new Keyring(), sealing = randomBytes(32)
   const desktop = async (directory: string, device: () => string) => {
     const host = new PersonalAgentHost({path: join(directory, 'personal.json'), userScope: 'test', memory: () => undefined, pool: new SuggestionPool(), evidence: () => null})
@@ -365,7 +368,7 @@ test('17: a restart keeps this device\'s baselines; a rejoin under a new device 
 
 test('after a recover gives this desktop a new device id, its device entry is written under the new id', async () => {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'nova-space-logs-')))
-  const hubs = {conversations: new FakeHub('space-1'), settings: new FakeHub('space-1'), work: new FakeHub('space-1')}
+  const hubs = {conversations: new FakeHub('space-1'), settings: new FakeHub('space-1'), work: new FakeHub('space-1'), sources: new FakeHub('space-1')}
   const keys = new Keyring()
   try {
     const host = new PersonalAgentHost({path: join(root, 'personal.json'), userScope: 'test', memory: () => undefined, pool: new SuggestionPool(), evidence: () => null})
@@ -386,7 +389,7 @@ test('after a recover gives this desktop a new device id, its device entry is wr
 
 test('a desktop that starts without memory and then opens it clears extraction: false from its entry', async () => {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'nova-space-logs-')))
-  const hubs = {conversations: new FakeHub('space-1'), settings: new FakeHub('space-1'), work: new FakeHub('space-1')}
+  const hubs = {conversations: new FakeHub('space-1'), settings: new FakeHub('space-1'), work: new FakeHub('space-1'), sources: new FakeHub('space-1')}
   const keys = new Keyring()
   const desktop = async (name: string, self: DeviceInfo) => {
     const host = new PersonalAgentHost({path: join(root, name, 'personal.json'), userScope: 'test', memory: () => undefined, pool: new SuggestionPool(), evidence: () => null})
@@ -417,7 +420,7 @@ test('an entry another process sent under this device id is put right even thoug
   // The desktop and its background turn share one device id: an entry the turn sent must not stick because the
   // desktop's own last send already matches what it says now.
   const root = await realpath(await mkdtemp(join(tmpdir(), 'nova-space-logs-')))
-  const hubs = {conversations: new FakeHub('space-1'), settings: new FakeHub('space-1'), work: new FakeHub('space-1')}
+  const hubs = {conversations: new FakeHub('space-1'), settings: new FakeHub('space-1'), work: new FakeHub('space-1'), sources: new FakeHub('space-1')}
   const keys = new Keyring()
   const open = async (directory: string, self: DeviceInfo) => {
     const host = new PersonalAgentHost({path: join(root, directory, 'personal.json'), userScope: 'test', memory: () => undefined, pool: new SuggestionPool(), evidence: () => null})
@@ -483,6 +486,80 @@ test('a synced Space\'s refresher waits while this desktop\'s credential values 
     assert.equal(await decided(), 'decided')
     await host.close()
   } finally {
+    await rm(root, {recursive: true, force: true})
+  }
+})
+
+// docs/specs/space-source-sync.md: the `sources` log a phone writes and this desktop only reads.
+async function sourcesDesktop(root: string, log: (name: string) => Hub, members: () => Set<string>) {
+  const keys = new Keyring()
+  const host = new PersonalAgentHost({path: join(root, 'mac', 'personal.json'), userScope: 'test', memory: () => undefined, pool: new SuggestionPool(), evidence: () => null})
+  await host.open()
+  const received: {sender: string, ops: string[]}[] = [], forgotten: string[] = []
+  host.receiveSourceInputs = async (scope, items) => { received.push({sender: scope.sender, ops: items.map(item => item.opId)}) }
+  host.forgetSourceSender = async scope => { forgotten.push(`${scope.space}/${scope.sender}`) }
+  const identity = new FakeIdentity('mac', keys), phone = new FakeIdentity('phone', keys)
+  const logs = new SpaceLogs({directory: join(root, 'mac'), host, link: () => ({hubSpace: 'space-1', device: 'mac', identity, isOwner: true, members: members(), log})})
+  return {host, logs, received, forgotten, phone}
+}
+
+/** Writes [ops] to the `sources` hub as [identity], the way the phone's log does. */
+async function phoneWrites(hub: FakeHub, identity: FakeIdentity, ops: Record<string, unknown>[]): Promise<void> {
+  let pending = ops
+  const model = {state: {}, changes: async () => { const out = pending; pending = []; return out }, apply: async () => {}, snapshot: () => ({}), restore: async () => {}, erases: () => false, valid: () => true}
+  await OpLog.open({name: 'sources', space: 'space-1', model, options: {identity, save: () => {}}}).sync(hub.as(identity.device))
+}
+
+test('sources: a phone\'s inputs reach the host; a removed member is forgotten once', async () => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'nova-space-logs-')))
+  const hubs = {conversations: new FakeHub('space-1'), settings: new FakeHub('space-1'), work: new FakeHub('space-1'), sources: new FakeHub('space-1')}
+  let members = new Set(['mac', 'phone'])
+  const d = await sourcesDesktop(root, log => hubs[log as keyof typeof hubs].as('mac'), () => members)
+  try {
+    await phoneWrites(hubs.sources, d.phone, [{id: 'g1', type: 'source.grant', source_id: 'chat-1', revision: 1},
+      {id: 'f1', type: 'source.fact', source_id: 'chat-1', grant_revision: 1, resource_id: 'm1', source_version: 'v1', source_kind: 'im', text: 'hi', relation: 'self', occurred_at: new Date().toISOString()}])
+    await d.logs.round()
+    assert.equal(d.logs.lastError, null)
+    assert.deepEqual(d.received, [{sender: 'phone', ops: ['g1', 'f1']}])
+    assert.ok(JSON.parse(await readFile(join(root, 'mac', 'sources-sync.json'), 'utf8')).model.senders.phone, 'the engine file keeps what was taken')
+    await d.logs.round()
+    assert.equal(d.received.length, 1)
+    assert.deepEqual(d.forgotten, [])
+    members = new Set(['mac'])
+    await d.logs.round()
+    assert.deepEqual(d.forgotten, ['space-1/phone'])
+    await d.logs.round()
+    assert.deepEqual(d.forgotten, ['space-1/phone'])
+    assert.equal(JSON.parse(await readFile(join(root, 'mac', 'sources-sync.json'), 'utf8')).model.senders.phone, undefined)
+  } finally {
+    await d.host.close()
+    await rm(root, {recursive: true, force: true})
+  }
+})
+
+test('sources: a hub that does not keep the log yet is not a failure, and a failing sources log holds back no other', async () => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'nova-space-logs-')))
+  const hubs = {conversations: new FakeHub('space-1'), settings: new FakeHub('space-1'), work: new FakeHub('space-1')}
+  let refusal: Error = new HubFailure('invalid_log', 400)
+  const fail = async (): Promise<never> => { throw refusal }
+  const refusing = {append: fail, read: fail, status: fail, getSnapshot: fail, putSnapshot: fail} as unknown as Hub
+  const d = await sourcesDesktop(root, log => log === 'sources' ? refusing : hubs[log as keyof typeof hubs].as('mac'), () => new Set(['mac']))
+  const say = (id: string) => d.host.syncConversations().edit(state => {
+    state.items.find(i => i.id === 'chat:main')!.messages.push({id, conversation_id: 'chat:main', role: 'user', text: id, created_at: new Date().toISOString()})
+  })
+  try {
+    await say('mac:1')
+    await d.logs.round()
+    assert.equal(d.logs.lastError, null)
+    const sent = hubs.conversations.entries.length
+    assert.ok(sent > 0 && hubs.settings.entries.length > 0, 'the other logs synced')
+    refusal = new HubFailure('unreachable')
+    await say('mac:2')
+    await d.logs.round()
+    assert.equal(d.logs.lastError, 'unreachable')
+    assert.ok(hubs.conversations.entries.length > sent, 'conversations still went out')
+  } finally {
+    await d.host.close()
     await rm(root, {recursive: true, force: true})
   }
 })

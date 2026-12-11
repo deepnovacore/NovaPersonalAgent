@@ -10,7 +10,9 @@ import {JOIN_FILES, mergeTooLarge, type JoinPlan} from './join-merge.js'
 import {writeFileAtomic, type LedgerSyncSetup, type SpaceLedger} from './space-ledger.js'
 
 /** Every log the hub keeps for a Space (12 §2.1). */
-export const HUB_LOGS = ['ledger', 'conversations', 'settings', 'work', 'credentials'] as const
+export const HUB_LOGS = ['ledger', 'conversations', 'settings', 'work', 'credentials', 'sources', 'derived'] as const
+/** Logs added after the first hubs: one that refuses them (`invalid_log`) has nothing of them to keep or delete. */
+export const OPTIONAL_HUB_LOGS: ReadonlySet<string> = new Set(['sources', 'derived'])
 import {b64u, KeyPairs, newRecoveryCode, parseRecoveryCode, randomKey, recoveryKeys, sha256b64u, unb64u, type Jwk, type JsonRecord} from './sync-crypto.js'
 import {SyncLedger, type CounterStore, type SyncFile, type SyncOptions} from './sync.js'
 
@@ -187,7 +189,7 @@ export class SpaceSync implements LedgerSyncSetup {
     // is plain local again and a later join starts clean.
     if (directory === undefined) return
     for (const file of [OWNER_FILE, 'conversation-sync.json', 'settings-sync.json', 'settings-push', 'owner-preference.json',
-      'work-sync.json', 'credentials-sync.json', 'schedule-sync.json', 'space-tasks-delivered.json', 'space-tasks-parked.json', 'calls-seen.json', 'task-mode.json', ...JOIN_FILES]) {
+      'work-sync.json', 'sources-sync.json', 'credentials-sync.json', 'schedule-sync.json', 'space-tasks-delivered.json', 'space-tasks-parked.json', 'calls-seen.json', 'task-mode.json', ...JOIN_FILES]) {
       rmSync(join(directory, file), {force: true})
     }
   }
@@ -372,7 +374,15 @@ export class SpaceSync implements LedgerSyncSetup {
     for (const name of HUB_LOGS) {
       const log = this.session.log(name)
       for (let attempt = 0; ; attempt++) {
-        const status = await log.deleteSpace((await log.status()).lastSeq)
+        let lastSeq: number
+        try {
+          lastSeq = (await log.status()).lastSeq
+        } catch (error) {
+          // A hub older than this log never kept it.
+          if (error instanceof HubFailure && error.code === 'invalid_log' && OPTIONAL_HUB_LOGS.has(name)) break
+          throw error
+        }
+        const status = await log.deleteSpace(lastSeq)
         if (status === 'ok') break
         if (status === 'not_sole') throw new HubFailure('not_sole', 409)
         // A round appended between reading and deleting: read again.

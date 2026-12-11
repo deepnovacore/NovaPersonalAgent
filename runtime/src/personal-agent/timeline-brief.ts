@@ -36,7 +36,7 @@ const TIMELINE_BATCH_SPACING_MS=10*60_000
 const TIMELINE_BACKLOG_SPACING_MS=60_000
 const TIMELINE_DAY_SPACING_MS=30*60_000
 const TIMELINE_IDLE_SPACING_MS=4*3600_000
-const MESSAGE_KINDS=new Set(['im','mail','calendar'])
+const MESSAGE_KINDS=new Set(['im','mail','calendar','photo'])
 export const TIMELINE_MAX_REFS=16
 const ref=z.string().min(1).max(600)
 /** An optional field that does not meet its format is dropped on its own: it never fails the card, the batch or a retry. */

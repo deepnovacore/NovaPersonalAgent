@@ -15,6 +15,7 @@ import 'package:nova_mobile/context/profile_repository.dart';
 import 'package:nova_mobile/context/profile_tool.dart';
 import 'package:nova_mobile/context/source_store.dart';
 import 'package:nova_mobile/personal/local_diary.dart';
+import 'package:nova_mobile/sync/sources_log.dart';
 
 import 'local_life_test.dart' show MemoryLifePersistence;
 
@@ -425,4 +426,87 @@ void main() {
       forward.map((r) => r['evidence_id']),
     );
   });
+
+  test('per source, one that did not answer is null, not empty', () async {
+    final hub = EvidenceHub(
+      SourceStore(MemoryLifePersistence(), now: () => now),
+      ownSources: [
+        FixedSource('chat', [said('m1', '周五去杭州')]),
+        FixedSource('calendar', const []),
+        FixedSource('photos', [said('p1', '西湖')], ready: false),
+        _FailingSource('memory'),
+        _SlowSource('diary'),
+      ],
+    );
+    final read = await hub.readLocalBySource(
+      timeout: const Duration(milliseconds: 20),
+    );
+    expect(read.keys, ['chat', 'calendar', 'photos', 'memory', 'diary']);
+    expect(read['chat'], hasLength(1));
+    expect(read['calendar'], isEmpty);
+    expect(read['calendar'], isNotNull);
+    expect(read['photos'], isNull);
+    expect(read['memory'], isNull);
+    expect(read['diary'], isNull);
+    // Only the sources asked for are read.
+    expect((await hub.readLocalBySource(only: {'calendar'})).keys, [
+      'calendar',
+    ]);
+    // readLocal, with no time limit, still reads what answers.
+    expect((await hub.readLocal()).map((r) => r['text']).toSet(), {
+      '周五去杭州',
+      'late',
+    });
+  });
+
+  test('a failed native calendar read is null for the sources log, not '
+      'empty, and deletes nothing', () async {
+    var fail = false;
+    final calendar = CalendarEvidenceSource((input) async {
+      if (fail && input['scope'] == 'calendar') {
+        throw StateError('native channel failed');
+      }
+      return calendarQuery(input);
+    });
+    final hub = EvidenceHub(
+      SourceStore(MemoryLifePersistence(), now: () => now),
+      ownSources: [calendar],
+    );
+    final sent = await hub.readLocalBySource();
+    expect(sent['calendar'], isNotEmpty);
+    final model = SourcesSyncModel(
+      read: (_) => hub.readLocalBySource(),
+      now: () => now,
+    );
+    expect(
+      (await model.changes()).where((op) => op['type'] == 'source.fact'),
+      isNotEmpty,
+    );
+
+    fail = true;
+    expect((await hub.readLocalBySource())['calendar'], isNull);
+    expect(await model.changes(), isEmpty);
+    // The profile still reads what the calendar could read (reminders).
+    expect(
+      await calendar.read(now.subtract(const Duration(days: 30)), now),
+      isA<List>(),
+    );
+    // Without access it is a real empty answer.
+    final denied = CalendarEvidenceSource((_) async => {'available': false});
+    expect((await EvidenceHub.readSources([denied], now))['calendar'], isEmpty);
+  });
+}
+
+class _FailingSource extends FixedSource {
+  _FailingSource(String id) : super(id, const []);
+  @override
+  Future<List<Map<String, dynamic>>> read(DateTime from, DateTime to) =>
+      Future.error(StateError('unreadable'));
+}
+
+class _SlowSource extends FixedSource {
+  _SlowSource(String id) : super(id, [said('d1', 'late')]);
+  @override
+  Future<List<Map<String, dynamic>>> read(DateTime from, DateTime to) =>
+      Future.delayed(const Duration(milliseconds: 500), () => rows);
 }

@@ -4,7 +4,7 @@ import {DatabaseSync} from 'node:sqlite'
 import {initializeMemory,memoryOperation,type EvidenceRecord} from '../src/memory-substrate/store.js'
 const prefix='personal:fixture:',provider='https://model.invalid|fixture',consumer='model-fingerprint';
 const grant={kind:'grant',source_id:'chat',revision:1,provider,allow_upload:true,allow_processing:true};
-const fact={kind:'source_fact',source_id:'chat',grant_revision:1,resource_id:'message',source_version:'v1',text:'I prefer short replies',relation:'self',occurred_at:new Date().toISOString()};
+const fact={kind:'source_fact',source_id:'chat',grant_revision:1,resource_id:'message',source_version:'v1',source_kind:'im',group:'nova-chat',text:'I prefer short replies',relation:'self',occurred_at:new Date().toISOString()};
 function fixture(){const db=new DatabaseSync(':memory:');initializeMemory(db);const apply=(op:string,input:unknown,sender='phone')=>memoryOperation(db,'space_source_input',{prefix,space:'space',sender,op_id:op,provider,consumer,input});return {db,apply}}
 test('source admission, source consent and idempotency receipts commit in one Host ledger',()=>{
  const {db,apply}=fixture();try{
@@ -51,3 +51,91 @@ test('a correction stored by an earlier version never reaches the model context'
  }finally{db.close()}
 });
 
+
+const count=(db:DatabaseSync,sql='SELECT count(*) n FROM memory_evidence')=>Number(db.prepare(sql).get()!.n);
+test('syncing is the consent: a phone on another model still grants this desktop\'s own',()=>{
+ const {db,apply}=fixture();try{
+  apply('grant',{...grant,provider:'https://phone.invalid|other-model'});const saved=apply('fact',fact) as {evidence_id:string};
+  assert.ok(memoryOperation(db,'processing_stamp',{ids:[saved.evidence_id],purpose:'extraction',provider:consumer}));
+  const {provider:_provider,...bare}=grant;void _provider;apply('grant-bare',{...bare,source_id:'calendar'});
+  assert.ok(memoryOperation(db,'processing_stamp',{ids:[(apply('cal',{...fact,source_id:'calendar',resource_id:'event'}) as {evidence_id:string}).evidence_id],purpose:'extraction',provider:consumer}));
+ }finally{db.close()}
+});
+test('calendar and photo facts keep their kind, the group and the phone as provider; a self chat is the user\'s own',()=>{
+ const {db,apply}=fixture();try{
+  apply('grant',grant);
+  const chat=memoryOperation(db,'evidence',{id:(apply('chat',fact) as {evidence_id:string}).evidence_id}) as EvidenceRecord;
+  assert.equal(chat.source_kind,'im');assert.equal(chat.source_metadata?.provider,'nova_phone');assert.equal(chat.source_metadata?.chat_id,'nova-chat');
+  assert.equal(chat.source_metadata?.sender_id,'self');assert.equal(chat.source_metadata?.recipient_id,'self');
+  for(const kind of ['calendar','photo'] as const){
+   const saved=apply(kind,{...fact,resource_id:kind+'-1',source_kind:kind,group:kind,relation:'unknown'}) as {evidence_id:string};
+   const record=memoryOperation(db,'evidence',{id:saved.evidence_id}) as EvidenceRecord;assert.equal(record.source_kind,kind);assert.equal(record.source_metadata?.chat_id,kind);
+   assert.equal(record.trust,'untrusted_external');assert.equal(record.source_metadata?.sender_id,'external');
+  }
+  assert.throws(()=>apply('mail',{...fact,resource_id:'m',source_kind:'mail'}));
+ }finally{db.close()}
+});
+test('a future time is cut to now and accepted (a future event sends its own time as event_at)',()=>{
+ const {db,apply}=fixture();try{
+  apply('grant',grant);const later=new Date(Date.now()+7*86400000).toISOString(),before=Date.now();
+  const saved=apply('future',{...fact,resource_id:'event',source_kind:'calendar',occurred_at:later,event_at:later}) as {evidence_id:string,retained:boolean};
+  assert.equal(saved.retained,true);
+  const record=memoryOperation(db,'evidence',{id:saved.evidence_id}) as EvidenceRecord;
+  assert.ok(Date.parse(record.observed_at)>=before&&Date.parse(record.observed_at)<=Date.now());
+  assert.throws(()=>apply('fetched-later',{...fact,resource_id:'late',fetched_at:later}),/INVALID_OPERATION/);
+ }finally{db.close()}
+});
+test('a new version of a resource retires the old evidence; delete_fact retires the current one',()=>{
+ const {db,apply}=fixture();try{
+  apply('grant',grant);
+  const first=apply('v1',fact) as {evidence_id:string},second=apply('v2',{...fact,source_version:'v2',text:'I prefer long replies'}) as {evidence_id:string};
+  assert.notEqual(first.evidence_id,second.evidence_id);
+  assert.equal((memoryOperation(db,'evidence',{id:first.evidence_id}) as EvidenceRecord).raw_text,null);
+  assert.equal((memoryOperation(db,'evidence',{id:second.evidence_id}) as EvidenceRecord).raw_text,'I prefer long replies');
+  assert.deepEqual(apply('drop',{kind:'delete_fact',source_id:'chat',resource_id:'message'}),{resource_id:'message',deleted:true});
+  assert.equal((memoryOperation(db,'evidence',{id:second.evidence_id}) as EvidenceRecord).raw_text,null);
+  assert.equal(count(db,'SELECT count(*) n FROM space_source_facts WHERE evidence_id IS NOT NULL'),0);
+  assert.deepEqual(apply('drop-again',{kind:'delete_fact',source_id:'chat',resource_id:'message'}),{resource_id:'message',deleted:false});
+  assert.throws(()=>apply('no-source',{kind:'delete_fact',source_id:'never',resource_id:'message'}),/INVALID_OPERATION/);
+ }finally{db.close()}
+});
+test('receipts older than 31 days are cleared, so the cap counts only live ones',()=>{
+ const {db,apply}=fixture();try{
+  apply('grant',grant);const actor=String(db.prepare('SELECT scope FROM space_source_receipts').get()!.scope),old=Date.now()-32*86400000;
+  const insert=db.prepare('INSERT INTO space_source_receipts VALUES(?,?,?,?,?)');
+  db.exec('BEGIN');for(let n=0;n<10000;n++)insert.run(actor,'old-'+n,'h','{}',old);db.exec('COMMIT');
+  assert.ok((apply('after-cleanup',fact) as {retained:boolean}).retained);
+  assert.equal(count(db,'SELECT count(*) n FROM space_source_receipts'),2);
+  db.exec('BEGIN');for(let n=0;n<10000;n++)insert.run(actor,'live-'+n,'h','{}',Date.now());db.exec('COMMIT');
+  assert.throws(()=>apply('over-cap',{...fact,resource_id:'other'}),/INVALID_OPERATION/);
+ }finally{db.close()}
+});
+test('after a source is deleted the phone grants a new source id and its facts are taken again',()=>{
+ const {db,apply}=fixture();try{
+  apply('grant',{...grant,source_id:'chat-1'});apply('fact',{...fact,source_id:'chat-1'});
+  apply('delete',{kind:'delete_source',source_id:'chat-1'});assert.equal(count(db),0);
+  assert.throws(()=>apply('reuse',{...grant,source_id:'chat-1',revision:2}),/INVALID_OPERATION/);
+  apply('regrant',{...grant,source_id:'chat-2'});
+  const saved=apply('refact',{...fact,source_id:'chat-2'}) as {evidence_id:string};
+  assert.equal((memoryOperation(db,'evidence',{id:saved.evidence_id}) as EvidenceRecord).raw_text,fact.text);
+ }finally{db.close()}
+});
+test('a batch takes each op on its own: a rejected one is reported, the rest commit',()=>{
+ const {db}=fixture();try{
+  const results=memoryOperation(db,'space_source_inputs',{prefix,space:'space',sender:'phone',provider,consumer,items:[
+   {op_id:'g',input:grant},{op_id:'bad',input:{...fact,grant_revision:9}},{op_id:'malformed',input:{kind:'source_fact'}},{op_id:'f',input:fact}]}) as {op_id:string,error?:string}[];
+  assert.deepEqual(results.map(r=>r.error??'ok'),['ok','STORE_INVALID_OPERATION','STORE_INVALID_INPUT','ok']);
+  assert.equal(count(db),1);assert.equal(count(db,'SELECT count(*) n FROM space_source_receipts'),2);
+ }finally{db.close()}
+});
+test('forgetting a sender deletes every source it sent, and only its own',()=>{
+ const {db,apply}=fixture();try{
+  apply('grant',grant);apply('fact',fact);apply('grant-cal',{...grant,source_id:'calendar'});apply('fact-cal',{...fact,source_id:'calendar',resource_id:'e',source_kind:'calendar'});
+  apply('other-grant',grant,'tablet');apply('other-fact',fact,'tablet');
+  assert.equal(count(db),3);
+  assert.deepEqual(memoryOperation(db,'space_source_forget_sender',{prefix,space:'space',sender:'phone'}),{forgotten:2});
+  assert.equal(count(db),1);
+  assert.deepEqual(memoryOperation(db,'space_source_forget_sender',{prefix,space:'space',sender:'phone'}),{forgotten:0});
+  assert.throws(()=>apply('late',{...fact,resource_id:'late'}),/INVALID_OPERATION/);
+ }finally{db.close()}
+});

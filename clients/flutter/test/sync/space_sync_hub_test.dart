@@ -2,11 +2,17 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nova_mobile/ledger/ledger.dart';
+import 'package:nova_mobile/ledger/replay.dart' show Json;
+import 'package:nova_mobile/ledger/sync.dart';
 import 'package:nova_mobile/personal/local_life.dart';
 import 'package:nova_mobile/sync/background_owner.dart';
 import 'package:nova_mobile/sync/device_calls.dart';
 import 'package:nova_mobile/sync/hub_client.dart';
+import 'package:nova_mobile/sync/op_log.dart';
+import 'package:nova_mobile/sync/sources_log.dart';
 import 'package:nova_mobile/sync/space_sync.dart';
+
+import '../support/sync_fake_hub.dart';
 
 // Against a real relay: NOVA_TEST_HUB=http://127.0.0.1:<port>, started with
 // relay/scripts/serve-dev.mjs (open chain-Space creation). Skipped otherwise.
@@ -82,6 +88,7 @@ void main() {
       'settings-sync.json',
       'settings-push',
       'work-sync.json',
+      'sources-sync.json',
       'schedule-sync.json',
       'space-tasks-delivered.json',
       'join-plan.json',
@@ -103,6 +110,44 @@ void main() {
       SpaceSync.credentialsStorageKey('hub-1', 'd2'),
       SpaceSync.credentialsStorageKey('hub-2', 'd1'),
     ]);
+  });
+
+  test('the hub keeps the source and derived logs', () {
+    expect(SpaceSync.hubLogs, containsAll(['sources', 'derived']));
+    expect(SpaceSync.optionalHubLogs, {'sources', 'derived'});
+  });
+
+  test('a hub that does not know an optional log yet leaves the round '
+      'synced; any other refusal still stops it', () async {
+    final keys = Keyring();
+    final fake = FakeHub('s');
+    OpLog log(String name, LogModel model) => OpLog.open(
+      name: name,
+      space: 's',
+      model: model,
+      options: OpLogOptions(identity: FakeIdentity('d1', keys), save: (_) {}),
+    );
+    final sources = log(
+      'sources',
+      SourcesSyncModel(read: (_) async => const {}),
+    );
+    final derived = log(
+      'derived',
+      SourcesSyncModel(read: (_) async => const {}),
+    );
+    final work = log('work', SourcesSyncModel(read: (_) async => const {}));
+    Hub hub(String name) =>
+        name == 'work' ? fake.as('d1') : const _Refusing('invalid_log');
+    expect(await SpaceSync.syncLogs([sources, derived, work], hub), isNull);
+    expect(work.caughtUp, isTrue);
+
+    Hub refusingAll(String name) => const _Refusing('invalid_log');
+    final stopped = await SpaceSync.syncLogs([work], refusingAll);
+    expect((stopped as HubFailure).code, 'invalid_log');
+    final other = await SpaceSync.syncLogs([
+      sources,
+    ], (_) => const _Refusing('forbidden'));
+    expect((other as HubFailure).code, 'forbidden');
   });
 
   test(
@@ -384,4 +429,24 @@ void main() {
     },
     skip: hub == null ? 'set NOVA_TEST_HUB' : false,
   );
+}
+
+/// A hub that refuses every call with [code].
+class _Refusing implements Hub {
+  const _Refusing(this.code);
+  final String code;
+  Never _fail() => throw HubFailure(code, 400);
+  @override
+  Future<AppendResult> append(Json entry) async => _fail();
+  @override
+  Future<HubPage?> read(int after, int limit) async => _fail();
+  @override
+  Future<HubStatus> status() async => _fail();
+  @override
+  Future<Json?> getSnapshot() async => _fail();
+  @override
+  Future<String> putSnapshot(Json snapshot, int compactThrough) async =>
+      _fail();
+  @override
+  Future<String> deleteSpace(int expectLastSeq) async => _fail();
 }

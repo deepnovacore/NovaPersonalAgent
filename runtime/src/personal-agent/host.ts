@@ -1694,6 +1694,22 @@ export class PersonalAgentHost {
         for(const c of next.conversations.items)for(const m of c.messages){const prev=before.get(c.id+'\n'+m.id);if(prev&&prev.feedback!==m.feedback&&prev.feedback_at===m.feedback_at){if(m.feedback)m.feedback_at=at;else delete m.feedback_at}}
         await this.#commit(next)})}}
     /** 14 §3.1: the personal settings as synced keys. */
+    /**
+     * docs/specs/space-source-sync.md: a member phone's raw inputs from the `sources` log, in one ledger transaction. An op
+     * the ledger rejects (stale, conflicting, malformed) is logged and skipped; memory that is not open throws, so the
+     * log's round rolls back and the next one retries.
+     */
+    async receiveSourceInputs(scope:{space:string;sender:string},items:readonly {opId:string;input:unknown}[]):Promise<void>{
+        const memory=this.#productMemory();if(!memory?.receiveSpaceSourceInputs)throw Error('personal_memory_unavailable');
+        const results=await memory.receiveSpaceSourceInputs(scope,items);
+        for(const result of results)if(result.error)try{this.options.onDiagnostic?.(`space_source_rejected code=${result.error}`)}catch{/* diagnostics never block sync */}
+        if(results.some(result=>!result.error)){this.#timelineInvalidated();void this.refreshTimeline().catch(()=>undefined)}
+    }
+    /** A member left the Space: what its phone sent is deleted. Throws while memory is not open, so the next round retries. */
+    async forgetSourceSender(scope:{space:string;sender:string}):Promise<void>{
+        const memory=this.#productMemory();if(!memory?.forgetSpaceSourceSender)throw Error('personal_memory_unavailable');
+        if(await memory.forgetSpaceSourceSender(scope)){this.#timelineInvalidated();void this.refreshTimeline().catch(()=>undefined)}
+    }
     syncSettings():SettingsBinding{return {read:()=>personalSettingsView(this.#state.settings),write:values=>this.#serial(async()=>{const next=structuredClone(this.#state);/* Key by key: a value another device holds but this one cannot (an empty name, a malformed preset) stays in the formal state only, and the rest still applies. */for(const [key,value] of Object.entries(values)){const parsed=personalSettingsSchema.safeParse(applyPersonalSettings(next.settings,{[key]:value}));if(parsed.success)next.settings=parsed.data}await this.#commit(next)})}}
     #now(): Date { return this.options.now?.() ?? new Date(); }
     #serial<T>(fn: () => Promise<T>): Promise<T> { const run = this.#tail.then(fn); this.#tail = run.catch(() => { /* optional observer or cleanup already reported */ }); return run; }

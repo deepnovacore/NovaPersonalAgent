@@ -1,0 +1,248 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:nova_mobile/context/evidence_source.dart';
+import 'package:nova_mobile/ledger/replay.dart' show Json;
+import 'package:nova_mobile/sync/sources_log.dart';
+
+// space-source-sync §1.3. The fixture is shared with the desktop's reader
+// (runtime/test/sources-log.test.ts): what this model writes is what it reads.
+
+final now = DateTime.utc(2026, 12, 10, 8);
+
+Map<String, dynamic> record(
+  String source,
+  String id,
+  String chat,
+  DateTime at,
+  String text,
+) => localEvidenceRecord(
+  source: source,
+  id: id,
+  chat: chat,
+  relation: 'self',
+  at: at,
+  text: text,
+);
+
+final chatRow = record(
+  'chat',
+  'c1:2026-12-10T07:00:00.000Z',
+  'c1',
+  DateTime.utc(2026, 12, 10, 7),
+  '明天下午和小林去看房',
+);
+final calendarRow = record(
+  'calendar',
+  'event:e1:2026-12-11',
+  'calendar',
+  DateTime.utc(2026, 12, 11, 9),
+  '2026-12-11 17:00–18:00 装机评审',
+);
+final photoRow = record(
+  'photos',
+  'day:2026-12-09',
+  'photos',
+  DateTime.utc(2026, 12, 9, 4),
+  '2026-12-09 · 西湖 · 23 张 · 湖、日落',
+);
+
+class Fixed implements EvidenceSource {
+  Fixed(this.id, this.rows, {this.ready = true});
+  @override
+  final String id;
+  List<Map<String, dynamic>> rows;
+  @override
+  bool ready;
+  @override
+  String name(String language) => id;
+  @override
+  Duration? get retention => null;
+  @override
+  Future<List<Map<String, dynamic>>> read(DateTime from, DateTime to) async =>
+      rows;
+  @override
+  List<Map<String, dynamic>> byIds(Iterable<Object?> ids) => const [];
+}
+
+/// A model over [read], at [clock], with numbered op ids.
+SourcesSyncModel model(
+  Map<String, List<Map<String, dynamic>>?> Function() read, {
+  DateTime Function()? clock,
+  Json? state,
+}) {
+  var n = 0;
+  return SourcesSyncModel(
+    read: (_) async => read(),
+    now: clock ?? () => now,
+    state: state,
+    newId: () => '00000000-0000-4000-8000-${(++n).toString().padLeft(12, '0')}',
+  );
+}
+
+void main() {
+  final fixture = [
+    for (final op
+        in jsonDecode(
+              File('test/sync/fixtures/sources-ops.json').readAsStringSync(),
+            )
+            as List)
+      Map<String, dynamic>.from(op as Map),
+  ];
+
+  test('writes the shared fixture: grants, facts, then a delete', () async {
+    var read = <String, List<Map<String, dynamic>>?>{
+      'chat': [chatRow],
+      'calendar': [calendarRow],
+      'photos': [photoRow],
+    };
+    final m = model(() => read);
+    // Newest first, each source's grant before its first fact; the planned
+    // event is clamped to now and keeps its time in `event_at`.
+    expect(await m.changes(), fixture.sublist(0, 6));
+    expect(await m.changes(), isEmpty);
+
+    read = {
+      'chat': [],
+      'calendar': [calendarRow],
+      'photos': [photoRow],
+    };
+    final deleted = await m.changes();
+    expect(deleted, hasLength(1));
+    expect(deleted.single, {...fixture[6], 'id': deleted.single['id']});
+
+    for (final op in fixture) {
+      expect(m.valid(op), isTrue, reason: op['type'] as String);
+    }
+    expect(fixture.where(m.erases).map((op) => op['type']), [
+      'source.delete_fact',
+      'source.delete_source',
+    ]);
+    expect(m.valid({...fixture[1], 'source_kind': 'mail'}), isFalse);
+    expect(m.valid({...fixture[1], 'source_id': 'memory-1'}), isFalse);
+  });
+
+  test('a backfill stops at the cap, newest first, and goes on', () async {
+    final rows = [
+      for (var i = 0; i < 400; i++)
+        record(
+          'chat',
+          'c1:$i',
+          'c1',
+          now.subtract(Duration(minutes: 400 - i)),
+          'message $i',
+        ),
+    ];
+    final m = model(() => {'chat': rows});
+    final first = await m.changes();
+    expect(first, hasLength(sourcesRoundOps));
+    expect(first.first['type'], 'source.grant');
+    final texts = [for (final op in first.skip(1)) op['text']];
+    expect(texts.first, 'message 399');
+    expect(texts.last, 'message ${400 - (sourcesRoundOps - 1)}');
+    expect(m.more, isTrue);
+
+    final second = await m.changes();
+    expect(second, hasLength(400 - (sourcesRoundOps - 1)));
+    expect(second.every((op) => op['type'] == 'source.fact'), isTrue);
+    expect(second.first['text'], 'message ${400 - sourcesRoundOps}');
+    expect(second.last['text'], 'message 0');
+    expect(m.more, isFalse);
+    expect(await m.changes(), isEmpty);
+  });
+
+  test('memory, the diary and items stay in the ledger', () async {
+    final previous = EvidenceHub.localSources;
+    addTearDown(() => EvidenceHub.localSources = previous);
+    EvidenceHub.register([
+      Fixed('chat', [chatRow]),
+      for (final id in ['memory', 'diary', 'items'])
+        Fixed(id, [record(id, 'x', id, now, 'from $id')]),
+    ]);
+    final m = SourcesSyncModel(read: readPhoneSources, now: () => now);
+    final ops = await m.changes();
+    expect(
+      ops
+          .map((op) => op['source_id'] as String)
+          .every((id) => id.startsWith('chat-')),
+      isTrue,
+    );
+    expect(ops.where((op) => op['type'] == 'source.fact'), hasLength(1));
+  });
+
+  test('a source that did not answer deletes nothing', () async {
+    List<Map<String, dynamic>>? chat = [chatRow];
+    final m = model(() => {'chat': chat});
+    expect(await m.changes(), hasLength(2));
+
+    // Not ready, failed or too slow (EvidenceHub.readSources): null.
+    chat = null;
+    expect(await m.changes(), isEmpty);
+    expect(m.state['sent'], contains(chatRow['evidence_id']));
+    // Not registered at all: the same.
+    final absent = model(() => const {}, state: m.state);
+    expect(await absent.changes(), isEmpty);
+
+    // Read and empty: the record is gone.
+    chat = [];
+    expect((await m.changes()).single['type'], 'source.delete_fact');
+  });
+
+  test('a changed record is sent again under the same resource', () async {
+    var row = chatRow;
+    final m = model(
+      () => {
+        'chat': [row],
+      },
+    );
+    final first = await m.changes();
+    row = {...chatRow, 'text': '改到后天看房'};
+    final second = await m.changes();
+    expect(second, hasLength(1));
+    expect(second.single['type'], 'source.fact');
+    expect(second.single['resource_id'], chatRow['evidence_id']);
+    expect(second.single['source_id'], first.first['source_id']);
+    expect(second.single['source_version'], sourceVersion('改到后天看房'));
+    expect(
+      second.single['source_version'],
+      isNot(first.last['source_version']),
+    );
+  });
+
+  test(
+    'records past the window leave quietly, and state carries over',
+    () async {
+      var at = now;
+      var rows = [chatRow];
+      final m = model(() => {'chat': rows}, clock: () => at);
+      await m.changes();
+
+      // Saved and reopened: nothing is sent twice.
+      final reopened = model(
+        () => {'chat': rows},
+        clock: () => at,
+        state: jsonDecode(jsonEncode(m.state)) as Json,
+      );
+      expect(await reopened.changes(), isEmpty);
+
+      at = now.add(const Duration(days: 31));
+      rows = [];
+      expect(await reopened.changes(), isEmpty);
+      expect(reopened.state['sent'], isEmpty);
+      expect(reopened.state['grants'], contains('chat'));
+    },
+  );
+
+  test('long text is cut to the limit, never inside a pair', () async {
+    final long = '${'a' * (sourceTextMax - 1)}😀tail';
+    final m = model(
+      () => {
+        'chat': [record('chat', 'long', 'c1', now, long)],
+      },
+    );
+    final fact = (await m.changes()).last;
+    expect((fact['text'] as String).length, sourceTextMax - 1);
+    expect(m.valid(fact), isTrue);
+  });
+}

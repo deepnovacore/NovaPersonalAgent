@@ -128,7 +128,7 @@ const CLOSE_TIMEOUT_MS = 5_000
 
 // Include compound operations: they may change evidence, revisions, or consumer grants internally.
 const recallAuthorityMutations = new Set<MemoryOperation>([
-  'space_source_input', 'explicit_write', 'source_processing', 'append_evidence_batch',
+  'space_source_input', 'space_source_inputs', 'space_source_forget_sender', 'explicit_write', 'source_processing', 'append_evidence_batch',
   'invalidate_message', 'purge_index_complete', 'purge', 'enable_files', 'commit_diary',
   'commit_consolidation', 'life_load', 'life_mutate', 'life_capture_im', 'append_evidence', 'merge',
   'delete_source', 'forget', 'record_extraction', 'record_evidence_batch',

@@ -10,6 +10,7 @@ A Space with a single device does not sync and uploads nothing.
 - Which devices belong to the Space is recorded in a member chain signed by member devices. Removing a device rotates the keys, so it cannot read anything written later.
 - The sync server runs no model and handles no conversation.
 - Model keys, ChatGPT accounts and connector grants also sync, encrypted, so a new device does not need them entered again.
+- When the Space has a computer, the phone syncs, encrypted, what you said in chats, calendar events and reminders, and the daily photo summaries (text only) from the last 30 days. The computer that does the background work processes them with its own model, and the results sync back to the phone. Syncing is the consent: the computer need not use the phone's model. The server therefore sees two more kinds of log: sources and derived results.
 
 ## The sync server
 
