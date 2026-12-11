@@ -994,6 +994,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       tone: NovaNoticeTone.warning,
       actionLabel: _t('换云端', 'Switch'),
       onAction: () => unawaited(_openSetting('chat_model')),
+      onTap: () => unawaited(_openSetting('chat_model')),
     );
   }
 
@@ -2145,6 +2146,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       tone: NovaNoticeTone.warning,
       actionLabel: _t('查看', 'View'),
       onAction: () => unawaited(_devices()),
+      onTap: () => unawaited(_devices()),
     );
   }
 
@@ -3039,6 +3041,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       detail: _t('点右上角形象按钮随时切换', 'Switch any time with the look button'),
       actionLabel: _t('试试', 'Try'),
       onAction: () => unawaited(_chooseLook()),
+      onTap: () => unawaited(_chooseLook()),
     );
   }
 
@@ -3971,6 +3974,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       tone: notice.failed ? NovaNoticeTone.error : NovaNoticeTone.success,
       actionLabel: _t('查看', 'View'),
       onAction: () => _openTask(notice.id),
+      onTap: () => _openTask(notice.id),
     );
   }
 

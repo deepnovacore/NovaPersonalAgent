@@ -235,6 +235,13 @@ test('read-only preparation makes one completion and rejects invented or stale s
  const brief=await writer.prepareBrief(snapshot,{kind:'outlook',local_date:'2026-09-14',timezone:'Asia/Shanghai',scheduled_at:'2026-09-14T00:30:00Z',dedupe_key:'brief:test'},new AbortController().signal)
  assert.equal(brief?.action_label,'查看简报')
  assert.equal(gateway.completions.length,2)
+ // A proposal's text is Nova talking to the user: the rules stay rules, never section labels or disclaimers.
+ const proposalSystem=gateway.completions[0]!.system,briefSystem=gateway.completions[1]!.system
+ assert.match(proposalSystem,/Nova talking to the user/);assert.match(proposalSystem,/never restate them to the user/)
+ assert.match(proposalSystem,/No headings, no bracketed or bold section labels/);assert.match(proposalSystem,/no statement that you will not act/)
+ assert.match(proposalSystem,/little to add, keep it to one sentence/)
+ assert.doesNotMatch(briefSystem,/Nova talking to the user/,'a brief keeps its own voice rules')
+ assert.match(briefSystem,/Acknowledge limited coverage in a brief/)
 })
 
 
@@ -853,6 +860,7 @@ test('discovery prompt distinguishes invitation conflicts from contradictions an
  assert.match(request.system,/local_date, local_time and timezone/);assert.match(request.system,/never invent hour countdowns/)
  assert.match(request.system,/memory_refs must contain objects \{entry_id,version\}, never bare strings/)
  assert.match(request.system,/include a preference memory reference/)
+ assert.match(request.system,/same request repeated across conversations.*are not a matter to raise/)
  assert.equal((JSON.parse(request.prompt) as {local_time:unknown}).local_time,'13:42')
 })
 

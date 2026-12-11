@@ -177,4 +177,67 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(NovaFloatingNotice.key), findsNothing);
   });
+
+  testWidgets('a tappable notice opens its target from anywhere on the card', (
+    tester,
+  ) async {
+    late BuildContext ctx;
+    await tester.pumpWidget(
+      _app(
+        home: (c) {
+          ctx = c;
+          return const SizedBox();
+        },
+      ),
+    );
+    var opened = 0;
+    NovaFloatingNotice.show(
+      ctx,
+      title: '飞书周报 · 已完成',
+      detail: '本周周报',
+      tone: NovaNoticeTone.success,
+      onTap: () => opened++,
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.byKey(const ValueKey('nova.notice.chevron')), findsOneWidget);
+    await tester.tap(find.text('本周周报'));
+    await tester.pump();
+    expect(opened, 1);
+    expect(find.byKey(NovaFloatingNotice.key), findsNothing);
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('a plain notice shows no chevron and ignores taps', (
+    tester,
+  ) async {
+    late BuildContext ctx;
+    await tester.pumpWidget(
+      _app(
+        home: (c) {
+          ctx = c;
+          return const SizedBox();
+        },
+      ),
+    );
+    NovaFloatingNotice.show(ctx, title: 'plain');
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.byKey(const ValueKey('nova.notice.chevron')), findsNothing);
+    expect(find.byKey(const ValueKey('nova.notice.open')), findsNothing);
+    await tester.tap(find.text('plain'), warnIfMissed: false);
+    await tester.pump();
+    expect(find.byKey(NovaFloatingNotice.key), findsOneWidget);
+    NovaFloatingNotice.dismiss();
+    await tester.pumpAndSettle();
+  });
+
+  test('noticeLine keeps the first line without Markdown marks', () {
+    expect(noticeLine('\n## 本周周报（12-07）\n正文'), '本周周报（12-07）');
+    expect(noticeLine('- **已完成** 部署'), '已完成 部署');
+    expect(noticeLine('> 引用'), '引用');
+    expect(noticeLine('plain'), 'plain');
+    expect(noticeLine('```json\n{"a":1}\n```'), '{"a":1}');
+    expect(noticeLine('---\n见 [周报](https://x) 与 __init__'), '见 周报 与 __init__');
+  });
 }

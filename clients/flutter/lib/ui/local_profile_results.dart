@@ -30,6 +30,7 @@ import '../photos/photo_evidence_source.dart' show photoOnlyTimelineEntry;
 import 'profile/profile_detail_sheet.dart' show ProfileSourceRow;
 import 'profile/profile_view.dart' show ProfileItem;
 import 'nova_notice.dart';
+import 'owner_gate_notice.dart';
 import 'pending_delete.dart';
 import 'date_words.dart';
 
@@ -108,6 +109,7 @@ class LocalProfileResults extends StatelessWidget
         TimelineBriefSummary,
         TimelineOpeningSource,
         TimelineProgressSource,
+        TimelineOwnerInfoSource,
         TimelineTodoHost {
   const LocalProfileResults({
     super.key,
@@ -236,6 +238,15 @@ class LocalProfileResults extends StatelessWidget
             padding: const EdgeInsets.only(bottom: 18),
           )
         : null;
+  }
+
+  /// D14 on the Days page: the same ⓘ as the profile's bar, beside the date.
+  @override
+  Widget? timelineOwnerInfo() {
+    final gate = kind == 'timeline' ? ownerGate : null;
+    return gate == null
+        ? null
+        : OwnerGateInfo(gate: gate, derived: derived, language: language);
   }
 
   /// A round is under way and may still publish cards. Between rounds

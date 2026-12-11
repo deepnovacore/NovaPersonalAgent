@@ -203,6 +203,41 @@ void main() {
     });
   });
 
+  testWidgets('a source that names an owner puts its ⓘ beside the date', (
+    tester,
+  ) async {
+    final store = _store(const []);
+    addTearDown(store.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: novaTheme(),
+        home: Scaffold(
+          body: TimelinePage(
+            store: store,
+            language: 'zh',
+            now: DateTime(2026, 12, 11, 21),
+            sourceTimeline: const _OwnedSource(),
+          ),
+        ),
+      ),
+    );
+    final info = find.byKey(const ValueKey('owner-info'));
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('timeline-today-header')),
+        matching: info,
+      ),
+      findsOneWidget,
+    );
+    expect(
+      tester.getCenter(info).dy,
+      closeTo(
+        tester.getCenter(find.byKey(const ValueKey('timeline-today-date'))).dy,
+        8,
+      ),
+    );
+  });
+
   group('todos and pages', () {
     Map<String, dynamic> todo(
       String id, {
@@ -953,4 +988,15 @@ class _HostedHarness extends StatelessWidget implements TimelineTodoHost {
     live: true,
     child: TimelineBriefs(entries: entries),
   );
+}
+
+class _OwnedSource extends StatelessWidget implements TimelineOwnerInfoSource {
+  const _OwnedSource();
+
+  @override
+  Widget? timelineOwnerInfo() =>
+      const SizedBox(key: ValueKey('owner-info'), width: 34, height: 44);
+
+  @override
+  Widget build(BuildContext context) => const SizedBox.shrink();
 }
