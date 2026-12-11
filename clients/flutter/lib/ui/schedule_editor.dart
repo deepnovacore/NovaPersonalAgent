@@ -5,6 +5,7 @@ import '../agent_core/schedule_time.dart';
 import '../personal/personal_store.dart';
 import '../protocol/request_id.dart';
 import 'strings.dart';
+import '../persona/persona.dart' show named;
 
 /// Codes after which the same request cannot succeed: the draft is released
 /// for editing and a later save is a new request.
@@ -391,7 +392,7 @@ class _ScheduleEditorState extends State<ScheduleEditor> {
               maxLines: 6,
               maxLength: 16000,
               decoration: InputDecoration(
-                labelText: t('What should Nova do?'),
+                labelText: named(t('What should Nova do?')),
                 counterText: '',
               ),
             ),

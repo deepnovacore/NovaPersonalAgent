@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -234,6 +235,7 @@ void main() {
         find.textContaining('起床 · 明天 · 9 小时 12 分后', findRichText: true),
         findsOneWidget,
       );
+      expect(find.byKey(const ValueKey('alarm.card.glyph')), findsOneWidget);
       expect(find.byKey(const ValueKey('alarm.card.adjust')), findsOneWidget);
 
       await tester.runAsync(() => book.cancel('A'));
@@ -376,7 +378,15 @@ void main() {
       );
       expect(find.textContaining('后', findRichText: true), findsOneWidget);
       expect(find.textContaining('时钟', findRichText: true), findsOneWidget);
+      // Each row deletes with one small key; no chevrons.
+      expect(find.byKey(const ValueKey('alarm.row.delete.A')), findsOneWidget);
+      expect(find.byIcon(CupertinoIcons.chevron_right), findsNothing);
+      // Disconnect is a key in the bar that asks once.
       await tester.tap(find.byKey(const ValueKey('alarms.disconnect')));
+      await tester.pumpAndSettle();
+      expect(disconnected, isFalse);
+      expect(find.textContaining('已设的闹钟照常会响'), findsOneWidget);
+      await tester.tap(find.text('断开闹钟'));
       await tester.pumpAndSettle();
       expect(disconnected, isTrue);
     });
@@ -489,6 +499,10 @@ void main() {
     );
     await tester.pump(const Duration(milliseconds: 100));
     expect(find.byKey(const ValueKey('alarm.card.A1')), findsOneWidget);
+    expect(
+      tester.getSize(find.byKey(const ValueKey('alarm.card.A1'))).width,
+      lessThan(tester.getSize(find.byType(ListView).first).width * .85),
+    );
     expect(find.textContaining('设好了', findRichText: true), findsOneWidget);
   });
 }

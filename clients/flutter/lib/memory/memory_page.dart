@@ -15,6 +15,7 @@ import '../ui/profile/recency_group.dart';
 import '../ui/theme.dart';
 import 'local_memory_store.dart';
 import '../ui/date_words.dart';
+import '../persona/persona.dart' show defaultAssistantName;
 
 /// Opens the list of what the assistant remembers. Returns once a forget
 /// still inside its undo window is written too, so a count read right after
@@ -23,7 +24,7 @@ Future<void> openMemoryPage(
   BuildContext context, {
   required LocalMemoryStore store,
   required String language,
-  String assistantName = 'Nova',
+  String assistantName = defaultAssistantName,
 }) async {
   // Created here so the forget is written before this returns: the page is
   // disposed only after its exit animation, well after the caller has gone
@@ -52,7 +53,7 @@ class MemoryPage extends StatefulWidget {
     super.key,
     required this.store,
     required this.language,
-    this.assistantName = 'Nova',
+    this.assistantName = defaultAssistantName,
     this.pending,
   });
   final LocalMemoryStore store;
@@ -231,7 +232,7 @@ class MemoryList extends StatefulWidget {
     required this.store,
     required this.pending,
     required this.language,
-    this.assistantName = 'Nova',
+    this.assistantName = defaultAssistantName,
     this.header,
     this.trailing,
     this.emptyText,
@@ -669,7 +670,7 @@ class _MemoryListState extends State<MemoryList> {
 String memoryMarkdown(
   List<LocalMemoryEntry> entries, {
   required String language,
-  String assistantName = 'Nova',
+  String assistantName = defaultAssistantName,
 }) {
   final zh = language == 'zh';
   final out = StringBuffer(

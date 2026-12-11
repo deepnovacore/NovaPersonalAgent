@@ -4,6 +4,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import 'components.dart';
 import 'theme.dart';
+import '../persona/persona.dart' show named;
 
 /// 「分享到 Nova」: how to hand things to Nova from anywhere on an iPhone,
 /// as steps only. Sharing needs no setup; the back tap is one gesture.
@@ -73,7 +74,7 @@ class QuickEntryPage extends StatelessWidget {
           (LucideIcons.send, t('在分享面板里选 NearSide', 'Choose NearSide')),
           (
             LucideIcons.messageCircle,
-            t('Nova 打开就开始办', 'Nova opens and gets on it'),
+            named(t('Nova 打开就开始办', 'Nova opens and gets on it')),
           ),
         ]),
         const SizedBox(height: 14),
@@ -114,7 +115,7 @@ class QuickEntryPage extends StatelessWidget {
           ),
           (
             LucideIcons.bell,
-            t('点开通知，Nova 已经在办', 'Open the notification; Nova is on it'),
+            named(t('点开通知，Nova 已经在办', 'Open the notification; Nova is on it')),
           ),
         ]),
         const SizedBox(height: 14),

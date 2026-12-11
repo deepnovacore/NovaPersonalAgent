@@ -51,7 +51,7 @@ class NovaHomeHeader extends StatelessWidget implements PreferredSizeWidget {
     this.trailing,
     this.speaker,
     this.bottom,
-    this.name = 'Nova',
+    this.name = defaultAssistantName,
     this.persona,
     this.onAvatar,
     this.calling = false,

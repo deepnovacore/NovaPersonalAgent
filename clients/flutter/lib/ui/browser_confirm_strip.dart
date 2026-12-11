@@ -160,7 +160,7 @@ class BrowserConfirmStrip extends StatelessWidget {
       ),
       'new_site' => (
         t('打开', 'Open'),
-        t('Nova 会去这个新网站继续', 'Nova continues on this new site'),
+        named(t('Nova 会去这个新网站继续', 'Nova continues on this new site')),
       ),
       'long_query' => (
         t('发送', 'Send'),
@@ -168,7 +168,7 @@ class BrowserConfirmStrip extends StatelessWidget {
       ),
       _ => (
         t('继续', 'Continue'),
-        t('Nova 会在这个网站继续操作', 'Nova keeps going on this site'),
+        named(t('Nova 会在这个网站继续操作', 'Nova keeps going on this site')),
       ),
     };
     return Padding(

@@ -556,7 +556,13 @@ class _MeetAssistantState extends State<MeetAssistant>
           children: [
             Text(
               widget.firstRun
-                  ? t('另一台设备上已经有诺诺？', 'Already have Nova on another device?')
+                  ? named(
+                      t(
+                        '另一台设备上已经有 Nova？',
+                        'Already have Nova on another device?',
+                      ),
+                      assistantNameIn(activeAssistantName, widget.language),
+                    )
                   : t('也可以', 'Or'),
               style: NovaText.caption,
             ),

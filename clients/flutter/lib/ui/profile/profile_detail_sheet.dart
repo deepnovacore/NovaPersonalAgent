@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 
 import '../theme.dart';
 import 'profile_view.dart';
+import '../../persona/persona.dart' show defaultAssistantName;
 
 /// One source line under an item: where and when, and what was said.
 typedef ProfileSourceRow = ({String meta, String text});
@@ -19,7 +20,7 @@ Future<ProfileDetailAction?> showProfileDetail(
   required ProfileItem item,
   required String title,
   required String language,
-  String assistantName = 'Nova',
+  String assistantName = defaultAssistantName,
   List<ProfileSourceRow>? sources,
   bool canEdit = false,
   bool canForget = false,
@@ -49,7 +50,7 @@ class ProfileDetailSheet extends StatelessWidget {
     required this.item,
     required this.title,
     required this.language,
-    this.assistantName = 'Nova',
+    this.assistantName = defaultAssistantName,
     this.sources,
     this.canEdit = false,
     this.canForget = false,

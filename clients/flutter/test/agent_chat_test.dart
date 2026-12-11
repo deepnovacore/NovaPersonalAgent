@@ -340,6 +340,60 @@ void main() {
       },
     );
   }
+  testWidgets('a failed message stays where it was sent, above later ones', (
+    tester,
+  ) async {
+    final persistence = DelayedPersistence();
+    final store = ConversationStore(persistence);
+    await store.open();
+    final id = await store.create();
+    final settings = ModelSettings(native: FakeNative());
+    await settings.save(
+      endpoint: 'https://example.com',
+      model: 'm',
+      key: 'secret',
+    );
+    final host = AgentCoreHost(
+      store: store,
+      settings: settings,
+      clientFactory: FakeModel.new,
+    );
+    addTearDown(host.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: LocalChatPanel(host: host, conversationId: id),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    persistence.gate = Completer<void>();
+    await tester.enterText(find.byType(TextField), 'lost words');
+    await tester.pump();
+    await tester.tap(find.byTooltip('发送'));
+    await tester.pump();
+    persistence.gate!.completeError(StateError('disk unavailable'));
+    await tester.pumpAndSettle();
+    expect(find.byType(FailedSend), findsOneWidget);
+    persistence.gate = null;
+    await tester.enterText(find.byType(TextField), 'hello');
+    await tester.pump();
+    await tester.tap(find.byTooltip('发送'));
+    await tester.pumpAndSettle();
+    expect(find.text('Hello there', findRichText: true), findsOneWidget);
+    // The unsent one sits before what was sent after it, not at the bottom.
+    final failed = tester.getTopLeft(find.byType(FailedSend)).dy;
+    expect(
+      failed,
+      lessThan(tester.getTopLeft(find.text('hello', findRichText: true)).dy),
+    );
+    expect(
+      failed,
+      lessThan(
+        tester.getTopLeft(find.text('Hello there', findRichText: true)).dy,
+      ),
+    );
+  });
   testWidgets(
     'chat interleaves tool status and explanation without raw receipts',
     (tester) async {

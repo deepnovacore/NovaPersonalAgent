@@ -8,6 +8,7 @@ import 'nova_progress_line.dart';
 import 'theme.dart';
 import 'pending_delete.dart';
 import 'profile/recency_group.dart';
+import '../persona/persona.dart' show defaultAssistantName;
 
 export '../personal/local_diary.dart' show DiaryEntry;
 
@@ -32,7 +33,7 @@ String diaryEmptyText(
   String? state,
   String language, {
   bool enabled = true,
-  String assistantName = 'Nova',
+  String assistantName = defaultAssistantName,
 }) {
   final zh = language == 'zh';
   if (!enabled) {
@@ -73,7 +74,7 @@ class DiaryPage extends StatelessWidget {
     required this.emptyText,
     this.onDelete,
     this.language = 'zh',
-    this.assistantName = 'Nova',
+    this.assistantName = defaultAssistantName,
     this.writing,
     this.avatar,
   });
@@ -131,7 +132,7 @@ class DiaryList extends StatelessWidget {
     required this.emptyText,
     this.onDelete,
     this.language = 'zh',
-    this.assistantName = 'Nova',
+    this.assistantName = defaultAssistantName,
     this.writing,
     this.avatar,
     this.padding,
@@ -143,7 +144,7 @@ class DiaryList extends StatelessWidget {
     LocalDiary diary, {
     Key? key,
     String language = 'zh',
-    String assistantName = 'Nova',
+    String assistantName = defaultAssistantName,
     Widget? avatar,
     EdgeInsetsGeometry? padding,
   }) => DiaryList(

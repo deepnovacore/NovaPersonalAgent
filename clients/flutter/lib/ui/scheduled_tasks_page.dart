@@ -10,6 +10,7 @@ import '../protocol/request_id.dart';
 import 'schedule_editor.dart';
 import 'strings.dart';
 import 'motion.dart';
+import '../persona/persona.dart' show named;
 
 String scheduleRuleText(Map<String, dynamic> rule, String language) {
   final days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
@@ -201,7 +202,7 @@ class _ScheduledTasksPageState extends State<ScheduledTasksPage> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Text(
-          t('Let Nova take it from here'),
+          named(t('Let Nova take it from here')),
           style: Theme.of(
             context,
           ).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w600),
@@ -450,8 +451,9 @@ class _ScheduledTasksPageState extends State<ScheduledTasksPage> {
                 });
                 if (mounted) {
                   setState(
-                    () => notice =
-                        'Nova is working. The result will appear here when ready.',
+                    () => notice = named(
+                      'Nova is working. The result will appear here when ready.',
+                    ),
                   );
                 }
               },

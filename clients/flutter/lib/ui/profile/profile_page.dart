@@ -20,6 +20,7 @@ import '../../persona/user_name.dart' show aboutUserTitle;
 import '../motion.dart';
 import '../skeleton.dart';
 import '../date_words.dart';
+import '../../persona/persona.dart' show named, defaultAssistantName;
 
 /// 「关于你」: what Nova knows about the user, in one layout for both modes.
 ///
@@ -31,7 +32,7 @@ class ProfilePage extends StatefulWidget {
     super.key,
     required this.view,
     this.language = 'zh',
-    this.assistantName = 'Nova',
+    this.assistantName = defaultAssistantName,
     this.avatar,
     this.sourcesFor,
     this.onForget,
@@ -622,9 +623,11 @@ class _ProfilePageState extends State<ProfilePage> {
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
               child: Text(
-                t(
-                  '这些内容不会再出现在画像里。恢复后，下次整理时可能重新写回。',
-                  'These stay out of your profile. Restored items may come back the next time Nova updates it.',
+                named(
+                  t(
+                    '这些内容不会再出现在画像里。恢复后，下次整理时可能重新写回。',
+                    'These stay out of your profile. Restored items may come back the next time Nova updates it.',
+                  ),
                 ),
                 style: TextStyle(color: Nova.secondary, fontSize: 13),
               ),
@@ -676,7 +679,7 @@ class _ProfilePageState extends State<ProfilePage> {
   Widget _actionCard(ProfileAction action) {
     final (title, body, label) = switch (action) {
       ProfileAction.authorize => (
-        t('需要你的授权', 'Nova needs your permission'),
+        named(t('需要你的授权', 'Nova needs your permission')),
         t('授权后，工作和兴趣会继续更新', 'Allow it and your profile keeps updating'),
         t('去授权', 'Allow'),
       ),

@@ -24,6 +24,7 @@ import 'speech_player.dart';
 import 'voice_provider_factory.dart' show voiceTtsAvailable;
 import 'auto_read.dart';
 import 'tts_failure_copy.dart';
+import '../persona/persona.dart' show named;
 
 /// A speech service's name as people know it.
 String speechProviderLabel(
@@ -1670,9 +1671,11 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
             Padding(
               padding: const EdgeInsets.only(top: 12),
               child: Text(
-                t(
-                  '自部署服务必须兼容 Nova 的 ASR WebSocket 协议，并可由手机直接访问。',
-                  'Self-hosted services must speak Nova’s ASR WebSocket protocol and be reachable from this phone.',
+                named(
+                  t(
+                    '自部署服务必须兼容 Nova 的 ASR WebSocket 协议，并可由手机直接访问。',
+                    'Self-hosted services must speak Nova’s ASR WebSocket protocol and be reachable from this phone.',
+                  ),
                 ),
                 style: NovaText.caption,
               ),

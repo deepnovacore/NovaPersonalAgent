@@ -9,6 +9,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../agent_core/skill_store.dart';
 import '../agent_core/skills.dart';
+import '../persona/persona.dart';
 import 'components.dart';
 import 'nova_notice.dart';
 import 'theme.dart';
@@ -394,7 +395,7 @@ class SkillsSettingsPage extends StatelessWidget {
             subtitle: Text(
               store.isEnabled(skill.id)
                   ? skill.description
-                  : _t('关闭后 Nova 不会再用它', 'Off: Nova won’t use it'),
+                  : named(_t('关闭后 Nova 不会再用它', 'Off: Nova won’t use it')),
             ),
             trailing: _Switch(
               value: store.isEnabled(skill.id),
@@ -432,13 +433,12 @@ class SkillsSettingsPage extends StatelessWidget {
                 surface: Nova.sheetCell,
                 children: rows,
               ),
-            if (store.custom.isEmpty)
-              _Note(
-                _t(
-                  '技能是 Nova 需要时才翻开的做法说明。',
-                  'A skill is a playbook Nova opens only when it needs it.',
-                ),
+            _Note(
+              _t(
+                '开着的技能才会放进上下文，用不到就关掉。',
+                'Only skills that are on go into the context. Turn off what you don’t use.',
               ),
+            ),
             if (store.full)
               _Note(
                 _t(
@@ -471,8 +471,9 @@ String skillSubtitle(SkillEntry e, String language) {
   final zh = language == 'zh';
   final connector = connectorName(e.connector ?? '', zh);
   return switch (e.state) {
-    SkillState.off =>
+    SkillState.off => named(
       zh ? '关闭后 Nova 不会再用${e.name}' : 'Off: Nova won’t use ${e.name}',
+    ),
     SkillState.needsConnection =>
       zh ? '要先连接「$connector」' : 'Connect $connector first',
     _ => e.sub,
@@ -988,9 +989,11 @@ class _SkillEditorPageState extends State<SkillEditorPage> {
                 fontFamily: 'Menlo',
                 fontFamilyFallback: const ['monospace'],
               ),
-              placeholder: _t(
-                '写给 Nova 的做法，支持 Markdown',
-                'How Nova should do it. Markdown works.',
+              placeholder: named(
+                _t(
+                  '写给 Nova 的做法，支持 Markdown',
+                  'How Nova should do it. Markdown works.',
+                ),
               ),
             ),
           ),

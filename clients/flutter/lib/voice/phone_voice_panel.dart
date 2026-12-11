@@ -9,7 +9,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:nova_audio/channel_audio.dart';
 import '../agent/phone_run.dart';
 import '../persona/persona.dart'
-    show CallClips, activeAssistantName, assistantNameIn;
+    show CallClips, activeAssistantName, assistantNameIn, named;
 import '../ui/home_header.dart' show OnDeviceDot;
 import '../ui/theme.dart';
 import '../ui/pet_avatar.dart';
@@ -379,7 +379,7 @@ class _PhoneVoicePanelState extends State<PhoneVoicePanel>
                 padding: const EdgeInsets.symmetric(vertical: 12),
                 child: _withTopic(
                   (topic) => Text(
-                    _actionError ?? '${topic ?? 'Nova'} · $_status',
+                    _actionError ?? '${topic ?? named('Nova')} · $_status',
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(color: Nova.text, fontSize: 13),
@@ -577,13 +577,15 @@ class _PhoneVoicePanelState extends State<PhoneVoicePanel>
             final shown = await session.minimizeToFloating();
             if (!shown && mounted) {
               setState(
-                () => _actionError = t(
-                  defaultTargetPlatform == TargetPlatform.iOS
-                      ? '画中画暂不可用，通话仍在继续。请稍后重试。'
-                      : '请允许 Nova 显示在其他应用上层，然后返回点击悬浮通话。',
-                  defaultTargetPlatform == TargetPlatform.iOS
-                      ? 'Picture in Picture is unavailable. Your call continues; try again shortly.'
-                      : 'Allow Nova to display over other apps, then return and tap Float call.',
+                () => _actionError = named(
+                  t(
+                    defaultTargetPlatform == TargetPlatform.iOS
+                        ? '画中画暂不可用，通话仍在继续。请稍后重试。'
+                        : '请允许 Nova 显示在其他应用上层，然后返回点击悬浮通话。',
+                    defaultTargetPlatform == TargetPlatform.iOS
+                        ? 'Picture in Picture is unavailable. Your call continues; try again shortly.'
+                        : 'Allow Nova to display over other apps, then return and tap Float call.',
+                  ),
                 ),
               );
             }

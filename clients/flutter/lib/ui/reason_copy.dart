@@ -1,12 +1,12 @@
+import '../persona/persona.dart' show named;
+
 /// Human copy for native/runtime reason codes. Unknown codes never reach UI.
 String reasonCopy(Object? reason, {String language = 'zh', String? fallback}) {
   final copy = _lookup(reason);
   return copy == null
       ? fallback ??
             (language == 'zh' ? '需要你查看任务状态' : 'Please check the task status')
-      : language == 'zh'
-      ? copy.$1
-      : copy.$2;
+      : named(language == 'zh' ? copy.$1 : copy.$2);
 }
 
 /// Whether [reason] is a code with real human copy.

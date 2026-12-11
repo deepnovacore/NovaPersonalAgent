@@ -22,6 +22,7 @@ import 'todo_editor.dart';
 import 'nova_notice.dart';
 import 'goal_card.dart';
 import 'motion.dart';
+import '../persona/persona.dart' show named;
 
 const activePhases = ['running', 'waiting', 'verifying'];
 
@@ -1076,8 +1077,10 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
     if (tab == 'goals' && !hasRows && bare && discuss != null) {
       return [
         EmptyNote(
-          t(
-            'Pick a direction and tell Nova what you’d like to get done. I’ll break it into small steps.',
+          named(
+            t(
+              'Pick a direction and tell Nova what you’d like to get done. I’ll break it into small steps.',
+            ),
           ),
           title: t('No goals yet'),
           glyph: widget.emptyGlyph,
@@ -1174,12 +1177,14 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
               const SizedBox(width: 6),
               Flexible(
                 child: Text(
-                  t(
-                    tab == 'todos'
-                        ? 'Pick up next'
-                        : tab == 'goals'
-                        ? 'Directions to set'
-                        : 'Nova\'s ideas',
+                  named(
+                    t(
+                      tab == 'todos'
+                          ? 'Pick up next'
+                          : tab == 'goals'
+                          ? 'Directions to set'
+                          : 'Nova\'s ideas',
+                    ),
                   ),
                   style: TextStyle(
                     color: Nova.secondary,
@@ -1706,7 +1711,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
     }
     if (interests.isEmpty) {
       return EmptyNote(
-        t('Add a topic and Nova picks a few stories each day.'),
+        named(t('Add a topic and Nova picks a few stories each day.')),
         title: t('What would you like to read?'),
         icon: LucideIcons.rss,
         actions: [

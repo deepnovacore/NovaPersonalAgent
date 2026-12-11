@@ -142,13 +142,17 @@ void main() {
       await tester.pumpWidget(
         _home(host, language: 'en', onOpen: (id) => opened = id),
       );
-      expect(find.text('Running'), findsOneWidget);
+      // The status is the dot on the icon, read out by its word.
+      Finder status(String label) => find.byWidgetPredicate(
+        (w) => w is Semantics && w.properties.label == label,
+      );
+      expect(status('Running'), findsOneWidget);
       await tester.tap(find.text('Build a game').first);
       expect(opened, child);
       await store.delegateStatus(child, 'run', 'cancelled');
       await tester.pump();
-      expect(find.text('Stopped'), findsOneWidget);
-      expect(find.text('Running'), findsNothing);
+      expect(status('Stopped'), findsOneWidget);
+      expect(status('Running'), findsNothing);
       await tester.pumpWidget(const SizedBox());
       host.dispose();
     },
@@ -313,6 +317,48 @@ void main() {
     await tester.pump();
     expect(find.textContaining('Work Mac ·'), findsOneWidget);
     expect(find.text('Done here'), findsOneWidget);
+  });
+
+  testWidgets('each task row shows where it came from, and a status dot', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ConversationHome(
+            changes: ValueNotifier(0),
+            conversations: () => [
+              {
+                'id': 'chat:todo',
+                'title': 'From a to-do',
+                'preview': 'x',
+                'source_todo': {'id': 't1', 'version': 1},
+              },
+              {
+                'id': 'chat:call',
+                'title': 'From a call',
+                'preview': 'x',
+                'delegate_status': 'dispatched',
+              },
+              {'id': 'chat:mac', 'title': 'On the Mac', 'preview': 'x'},
+              {'id': 'chat:here', 'title': 'Plain chat', 'preview': 'x'},
+            ],
+            showSchedules: false,
+            onNew: null,
+            onOpen: (_) {},
+            deviceOf: (c) => c == 'chat:mac' ? 'd1' : null,
+            deviceName: (d) => 'MacBook',
+          ),
+        ),
+      ),
+    );
+    for (final kind in ['todo', 'delegate', 'device', 'chat']) {
+      expect(find.byKey(ValueKey('task.icon.$kind')), findsOneWidget);
+    }
+    // Only the handed-over task has a status: a dot, no chip.
+    expect(find.byKey(const ValueKey('task.status.dot')), findsOneWidget);
+    expect(find.text('进行中'), findsNothing);
+    expect(find.text('Running'), findsNothing);
   });
 
   testWidgets('a Space client still has no phone-only segments', (

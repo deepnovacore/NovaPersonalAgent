@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../apple/alarm_book.dart';
+import '../persona/persona.dart';
 import 'components.dart';
 import 'date_words.dart';
 import 'nova_notice.dart';
@@ -27,6 +28,13 @@ Color get _alarmWash =>
     Nova.dark ? const Color(0xff2a2116) : const Color(0xfffcefdc);
 
 const _tabular = [FontFeature.tabularFigures()];
+
+const _greyscale = <double>[
+  .2126, .7152, .0722, 0, 0, //
+  .2126, .7152, .0722, 0, 0, //
+  .2126, .7152, .0722, 0, 0, //
+  0, 0, 0, 1, 0,
+];
 
 /// 「7:00」, 24-hour.
 String alarmClock(DateTime time) =>
@@ -447,6 +455,23 @@ class AlarmChatCard extends StatelessWidget {
                     padding: const EdgeInsets.fromLTRB(14, 12, 4, 12),
                     child: Row(
                       children: [
+                        // Grey once it has rung or is gone, as its time is.
+                        Opacity(
+                          opacity: gone || rang ? .45 : 1,
+                          child: ColorFiltered(
+                            colorFilter: gone || rang
+                                ? const ColorFilter.matrix(_greyscale)
+                                : const ColorFilter.mode(
+                                    Color(0x00000000),
+                                    BlendMode.dst,
+                                  ),
+                            child: const AlarmGlyph(
+                              key: ValueKey('alarm.card.glyph'),
+                              size: 32,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 12),
                         Expanded(
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
@@ -595,10 +620,13 @@ class AlarmRow extends StatelessWidget {
                   ],
                 ),
               ),
-              Icon(
-                CupertinoIcons.chevron_right,
-                size: 16,
-                color: Nova.tertiary,
+              IconButton(
+                key: ValueKey('alarm.row.delete.${alarm.id}'),
+                tooltip: _t(language, '删除', 'Delete'),
+                onPressed: () => unawaited(
+                  deleteAlarmWithUndo(context, alarm, language, book: alarms),
+                ),
+                icon: Icon(LucideIcons.trash2, size: 19, color: Nova.tertiary),
               ),
             ],
           )
@@ -653,9 +681,11 @@ class AlarmRow extends StatelessWidget {
           child: ConstrainedBox(
             constraints: const BoxConstraints(minHeight: 48),
             child: Padding(
-              padding: EdgeInsets.symmetric(
-                horizontal: 14,
-                vertical: large ? 12 : 11,
+              padding: EdgeInsets.fromLTRB(
+                14,
+                large ? 12 : 11,
+                large ? 4 : 14,
+                large ? 12 : 11,
               ),
               child: body,
             ),
@@ -778,6 +808,15 @@ class AlarmsPage extends StatelessWidget {
     final alarms = book ?? AlarmBook.shared;
     return NovaPage(
       title: _t(language, '闹钟', 'Alarms'),
+      actions: [
+        if (onDisconnect case final disconnect?)
+          IconButton(
+            key: const ValueKey('alarms.disconnect'),
+            tooltip: _t(language, '断开闹钟', 'Disconnect Alarms'),
+            icon: Icon(LucideIcons.unplug, color: Nova.accent),
+            onPressed: () => unawaited(_disconnect(context, disconnect)),
+          ),
+      ],
       body: ListenableBuilder(
         listenable: alarms,
         builder: (context, _) => _EachMinute(
@@ -812,10 +851,12 @@ class AlarmsPage extends StatelessWidget {
                         ),
                         const SizedBox(height: 4),
                         Text(
-                          _t(
-                            language,
-                            '跟诺诺说「明早 7 点叫我」就能设',
-                            'Say “wake me at 7 tomorrow” to set one',
+                          named(
+                            _t(
+                              language,
+                              '跟 Nova 说「明早 7 点叫我」就能设',
+                              'Tell Nova “wake me at 7 tomorrow” to set one',
+                            ),
                           ),
                           textAlign: TextAlign.center,
                           style: TextStyle(fontSize: 14, color: Nova.secondary),
@@ -854,35 +895,50 @@ class AlarmsPage extends StatelessWidget {
                 Padding(
                   padding: const EdgeInsets.fromLTRB(4, 10, 4, 24),
                   child: Text(
-                    _t(
-                      language,
-                      '这里只有诺诺设的闹钟，「时钟」App 里的不在这里。',
-                      'Only alarms Nova set. Alarms from the Clock app aren’t here.',
+                    named(
+                      _t(
+                        language,
+                        '只显示 Nova 设的闹钟，「时钟」App 里的不在这里。',
+                        'Only alarms Nova set. Alarms from the Clock app aren’t here.',
+                      ),
                     ),
                     style: TextStyle(fontSize: 13, color: Nova.tertiary),
                   ),
                 ),
-                if (onDisconnect case final disconnect?)
-                  NovaSection(
-                    margin: EdgeInsets.zero,
-                    children: [
-                      NovaTile(
-                        key: const ValueKey('alarms.disconnect'),
-                        title: _t(language, '断开闹钟', 'Disconnect Alarms'),
-                        destructive: true,
-                        onTap: () {
-                          disconnect();
-                          Navigator.of(context).maybePop();
-                        },
-                      ),
-                    ],
-                  ),
               ],
             );
           },
         ),
       ),
     );
+  }
+
+  /// Asks once, in an action sheet, then disconnects and leaves the page.
+  Future<void> _disconnect(
+    BuildContext context,
+    VoidCallback disconnect,
+  ) async {
+    final choice = await showNovaActions(
+      context,
+      language: language,
+      title: named(
+        _t(
+          language,
+          '断开后 Nova 不能再设、改闹钟；已设的闹钟照常会响。',
+          'Nova won’t set or change alarms once disconnected. Alarms already set still ring.',
+        ),
+      ),
+      actions: [
+        (
+          value: 'disconnect',
+          label: _t(language, '断开闹钟', 'Disconnect Alarms'),
+          destructive: true,
+        ),
+      ],
+    );
+    if (choice != 'disconnect' || !context.mounted) return;
+    disconnect();
+    unawaited(Navigator.of(context).maybePop());
   }
 }
 
