@@ -66,28 +66,35 @@ export class DerivedModel implements LogModel {
     if (results === null) return []
     const {device, budget} = this.options
     const fits = (op: Obj): boolean => Buffer.byteLength(JSON.stringify(op)) <= budget
-    const sent = this.#state.sent, ops: Obj[] = [], cards: Record<string, string> = {}
+    const sent = this.#state.sent, ops: Obj[] = [], fitting = new Map<string, {op: Obj, version: string}>()
     for (const entry of results.cards) {
       const version = derivedVersion({card: entry.card, refs: entry.refs, feishu_refs: entry.feishu_refs, foreign_refs: entry.foreign_refs})
       const op = {type: 'derived.card.set', publisher: device, card_id: entry.card_id, version, card: entry.card, refs: entry.refs, feishu_refs: entry.feishu_refs, foreign_refs: entry.foreign_refs}
-      if (!fits(op) || !valid(op)) continue
-      cards[entry.card_id] = version
-      if (sent.cards[entry.card_id] !== version) ops.push(op)
+      if (fits(op) && valid(op)) fitting.set(entry.card_id, {op, version})
     }
     const {local_date, opening} = results.timeline
-    const card_ids = results.timeline.card_ids.filter(id => id in cards)
-    const timeline = derivedVersion({local_date, opening: opening ?? null, card_ids})
-    if (sent.timeline !== timeline) {
-      const op = {type: 'derived.timeline.set', publisher: device, generation: sent.generation.timeline + 1, local_date, ...(opening === undefined ? {} : {opening}), card_ids}
-      if (fits(op) && valid(op)) {
-        ops.push(op)
+    const timelineOp = (card_ids: string[]): Obj => ({type: 'derived.timeline.set', publisher: device, generation: sent.generation.timeline + 1, local_date, ...(opening === undefined ? {} : {opening}), card_ids})
+    // The cards sent are exactly the ones the timeline lists: a timeline too large for one entry lists fewer (the first
+    // ones kept), and one that cannot be sent at all leaves what was published as it was.
+    let card_ids = results.timeline.card_ids.filter(id => fitting.has(id))
+    while (card_ids.length > 0 && !(fits(timelineOp(card_ids)) && valid(timelineOp(card_ids)))) card_ids = card_ids.slice(0, Math.floor(card_ids.length * 0.9))
+    if (fits(timelineOp(card_ids)) && valid(timelineOp(card_ids))) {
+      const cards: Record<string, string> = {}
+      for (const id of card_ids) {
+        const {op, version} = fitting.get(id)!
+        cards[id] = version
+        if (sent.cards[id] !== version) ops.push(op)
+      }
+      const timeline = derivedVersion({local_date, opening: opening ?? null, card_ids})
+      if (sent.timeline !== timeline) {
+        ops.push(timelineOp(card_ids))
         sent.generation.timeline++
         sent.timeline = timeline
       }
+      // After the timeline that no longer lists them.
+      for (const id of Object.keys(sent.cards)) if (!(id in cards)) ops.push({type: 'derived.card.delete', publisher: device, card_id: id})
+      sent.cards = cards
     }
-    // After the timeline that no longer lists them.
-    for (const id of Object.keys(sent.cards)) if (!(id in cards)) ops.push({type: 'derived.card.delete', publisher: device, card_id: id})
-    sent.cards = cards
     if (results.profile === 'cleared') {
       // Withdrawn only once: what was never published, or is already cleared, needs no op.
       if (sent.profile !== null) {
@@ -142,6 +149,13 @@ export class DerivedModel implements LogModel {
       }
       if (own && replaced) this.#superseding.add(op)
     }
+  }
+
+  /** Publishers that are no longer members of the Space: their results go with them. */
+  forget(members: ReadonlySet<string>): boolean {
+    const gone = Object.keys(this.#state.publishers).filter(device => !members.has(device))
+    for (const device of gone) delete this.#state.publishers[device]
+    return gone.length > 0
   }
 
   snapshot(): Obj { return {publishers: structuredClone(this.#state.publishers)} }

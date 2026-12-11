@@ -125,6 +125,14 @@ void main() {
     );
     final keys = {for (final e in entries) e['key']};
     expect(keys, containsAll(['about', 'work', 'interests', 'keywords']));
+    // A profile item's Feishu citation arrives as this phone's own id, as a
+    // card's does.
+    final interests = entries.firstWhere((e) => e['key'] == 'interests');
+    expect(((interests['items'] as List).single as Map)['refs'], [
+      chatRef,
+      feishuId,
+    ]);
+    expect(interests['evidence_ids'], containsAll([chatRef, feishuId]));
     final keywords = entries.firstWhere((e) => e['key'] == 'keywords');
     // An item citing nothing keeps no empty refs.
     expect(

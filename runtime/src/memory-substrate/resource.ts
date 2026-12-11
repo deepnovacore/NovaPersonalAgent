@@ -14,6 +14,7 @@ import {digestValueSchema,windowMessage,type DigestValue,type MessageWindowPage,
 import {GatewayPersonalWriter} from '../model/personal-writer.js'
 import {type ProfileDraft,type ProfileObservation,type ProfileInput} from '../personal-agent/profile-warmup.js'
 import {processingRequestSchema,SOURCE_PROCESSING_VERSION,type ProcessingRequest} from './source-processing.js'
+import {SPACE_SOURCE_INPUT_PAGE} from './space-source-input.js'
 import {type SourceTag,type ImMetadata} from '../memory/provenance.js'
 import {assertAcceptable,type EvaluatedCandidate} from '../understanding/candidates.js'
 import type {LifeBackend,LifeSnapshot} from '../personal-agent/life.js'
@@ -593,7 +594,13 @@ export class SubstrateMemoryResource implements PersonalMemoryResource {
     this.#ready()
     if(!items.length)return []
     const llm=this.sourceProcessingLlm(),provider=llm?llm.baseUrl+'|'+llm.model:''
-    const results=await this.options.client.memory('space_source_inputs',{prefix:this.prefix,space:scope.space,sender:scope.sender,provider,consumer:this.#extractionFingerprint(),items:items.map(item=>({op_id:item.opId,input:item.input}))}) as {op_id:string;result?:unknown;error?:string}[]
+    // The store takes at most SPACE_SOURCE_INPUT_MAX items a call, so this goes in slices of SPACE_SOURCE_INPUT_PAGE: a phone's backfill or a restored
+    // snapshot may hold more. In order, one transaction per slice. A failure leaves the rest for the retry, and receipts make the replay a no-op.
+    const results:{op_id:string;result?:unknown;error?:string}[]=[]
+    for(let start=0;start<items.length;start+=SPACE_SOURCE_INPUT_PAGE){
+      const slice=items.slice(start,start+SPACE_SOURCE_INPUT_PAGE)
+      results.push(...await this.options.client.memory('space_source_inputs',{prefix:this.prefix,space:scope.space,sender:scope.sender,provider,consumer:this.#extractionFingerprint(),items:slice.map(item=>({op_id:item.opId,input:item.input}))}) as {op_id:string;result?:unknown;error?:string}[])
+    }
     await this.#refresh();this.#wakeSources();return results
   }
   /** A member left the Space: what it sent is deleted as if it had removed each source. */

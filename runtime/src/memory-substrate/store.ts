@@ -283,11 +283,12 @@ export function memoryOperation(db:LedgerDatabase,operation:MemoryOperation,inpu
       }
       case 'timeline_retired':{
         // Read-only: which cited messages are really gone (deleted, replaced generation or expired), as opposed to merely
-        // not processable right now because a source is paused or its authorization changed.
+        // not processable right now because a source is paused or its authorization changed. A body dropped in place
+        // (raw_text null: a phone's deleted or replaced fact, a deleted Feishu message) is gone as well.
         const q=z.object({ids:z.array(id).max(20000)}).strict().parse(input)
         result=q.ids.filter(evidenceId=>{
           const record=evidence(db,evidenceId)
-          return !record||!isCurrentEvidence(db,record.id,record.source_id)||(record.retention_until!==null&&Date.parse(record.retention_until)<=Date.now())
+          return !record||record.raw_text===null||!isCurrentEvidence(db,record.id,record.source_id)||(record.retention_until!==null&&Date.parse(record.retention_until)<=Date.now())
         })
         break
       }

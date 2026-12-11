@@ -25,6 +25,11 @@ export interface LogModel {
   restore(snapshot: Obj): Promise<void>
   /** Whether a confirmed own op removed content that must leave the hub (14 §6). */
   erases(op: Obj): boolean
+  /**
+   * Whether another member's confirmed op removed content that must leave the hub. Only a model that holds the log's
+   * whole state may say so: its snapshot replaces the history it compacts.
+   */
+  erasesForeign?(op: Obj): boolean
   valid(op: Obj): boolean
   /** Own ops a restored snapshot already holds: confirmed, but never read back one by one. */
   settled?(ops: Obj[]): void
@@ -178,7 +183,7 @@ export class OpLog {
     if (ops.length > 0) await this.model.apply(ops)
     this.f.applied = applied
     this.f.outbox = this.f.outbox.filter(r => !readBack.has(r.t))
-    for (const o of ops) if (o.own && this.model.erases(o.op)) this.f.compact = true
+    for (const o of ops) if (o.own ? this.model.erases(o.op) : this.model.erasesForeign?.(o.op) === true) this.f.compact = true
     if (reached !== this.f.cursor || ops.length > 0) {
       this.f.cursor = reached
       this.#save()

@@ -4,7 +4,10 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nova_mobile/context/evidence_source.dart';
 import 'package:nova_mobile/ledger/replay.dart' show Json;
+import 'package:nova_mobile/sync/op_log.dart';
 import 'package:nova_mobile/sync/sources_log.dart';
+
+import '../support/sync_fake_hub.dart';
 
 // space-source-sync §1.3. The fixture is shared with the desktop's reader
 // (runtime/test/sources-log.test.ts): what this model writes is what it reads.
@@ -82,6 +85,7 @@ SourcesSyncModel model(
 }
 
 void main() {
+  hubTests();
   final fixture = [
     for (final op
         in jsonDecode(
@@ -115,10 +119,8 @@ void main() {
     for (final op in fixture) {
       expect(m.valid(op), isTrue, reason: op['type'] as String);
     }
-    expect(fixture.where(m.erases).map((op) => op['type']), [
-      'source.delete_fact',
-      'source.delete_source',
-    ]);
+    // Deletes are compacted by the computer, which holds the state.
+    expect(fixture.where(m.erases), isEmpty);
     expect(m.valid({...fixture[1], 'source_kind': 'mail'}), isFalse);
     expect(m.valid({...fixture[1], 'source_id': 'memory-1'}), isFalse);
   });
@@ -244,5 +246,37 @@ void main() {
     final fact = (await m.changes()).last;
     expect((fact['text'] as String).length, sourceTextMax - 1);
     expect(m.valid(fact), isTrue);
+  });
+}
+
+void hubTests() {
+  test('the phone never compacts the sources log, owner or not: its snapshot '
+      'would be empty and drop the history the computer still needs', () async {
+    final hub = FakeHub('space-1'), keys = Keyring();
+    var read = <String, List<Map<String, dynamic>>?>{
+      'chat': [chatRow],
+      'calendar': [calendarRow],
+    };
+    final m = model(() => read);
+    final log = OpLog.open(
+      name: 'sources',
+      space: 'space-1',
+      model: m,
+      options: OpLogOptions(
+        identity: FakeIdentity('phone', keys),
+        save: (_) {},
+        owner: true,
+        snapshotEvery: 0,
+      ),
+    );
+    await log.sync(hub.as('phone'));
+    read = {
+      'chat': [],
+      'calendar': [calendarRow],
+    };
+    await log.sync(hub.as('phone'));
+    expect(hub.history, hasLength(2));
+    expect(hub.snapshot, isNull);
+    expect(hub.entries, hasLength(2), reason: 'nothing compacted away');
   });
 }

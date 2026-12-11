@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {DatabaseSync} from 'node:sqlite'
 import {initializeMemory,memoryOperation,type EvidenceRecord} from '../src/memory-substrate/store.js'
+import {SPACE_SOURCE_RECEIPT_CAP} from '../src/memory-substrate/space-source-input.js'
 const prefix='personal:fixture:',provider='https://model.invalid|fixture',consumer='model-fingerprint';
 const grant={kind:'grant',source_id:'chat',revision:1,provider,allow_upload:true,allow_processing:true};
 const fact={kind:'source_fact',source_id:'chat',grant_revision:1,resource_id:'message',source_version:'v1',source_kind:'im',group:'nova-chat',text:'I prefer short replies',relation:'self',occurred_at:new Date().toISOString()};
@@ -82,7 +83,10 @@ test('a future time is cut to now and accepted (a future event sends its own tim
   assert.equal(saved.retained,true);
   const record=memoryOperation(db,'evidence',{id:saved.evidence_id}) as EvidenceRecord;
   assert.ok(Date.parse(record.observed_at)>=before&&Date.parse(record.observed_at)<=Date.now());
-  assert.throws(()=>apply('fetched-later',{...fact,resource_id:'late',fetched_at:later}),/INVALID_OPERATION/);
+  // A phone clock ahead of this one: its fetch time counts as now, rather than the fact being rejected and lost.
+  const ahead=apply('fetched-later',{...fact,resource_id:'late',fetched_at:later}) as {evidence_id:string,retained:boolean};
+  assert.equal(ahead.retained,true);
+  assert.ok(Date.parse(String((memoryOperation(db,'evidence',{id:ahead.evidence_id}) as EvidenceRecord).retention_until))<=Date.now()+30*86400000);
  }finally{db.close()}
 });
 test('a new version of a resource retires the old evidence; delete_fact retires the current one',()=>{
@@ -106,7 +110,7 @@ test('receipts older than 31 days are cleared, so the cap counts only live ones'
   db.exec('BEGIN');for(let n=0;n<10000;n++)insert.run(actor,'old-'+n,'h','{}',old);db.exec('COMMIT');
   assert.ok((apply('after-cleanup',fact) as {retained:boolean}).retained);
   assert.equal(count(db,'SELECT count(*) n FROM space_source_receipts'),2);
-  db.exec('BEGIN');for(let n=0;n<10000;n++)insert.run(actor,'live-'+n,'h','{}',Date.now());db.exec('COMMIT');
+  db.exec('BEGIN');for(let n=0;n<SPACE_SOURCE_RECEIPT_CAP;n++)insert.run(actor,'live-'+n,'h','{}',Date.now());db.exec('COMMIT');
   assert.throws(()=>apply('over-cap',{...fact,resource_id:'other'}),/INVALID_OPERATION/);
  }finally{db.close()}
 });
