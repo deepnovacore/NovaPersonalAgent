@@ -602,6 +602,13 @@ export class SubstrateMemoryResource implements PersonalMemoryResource {
     const {forgotten}=await this.options.client.memory('space_source_forget_sender',{prefix:this.prefix,space:scope.space,sender:scope.sender}) as {forgotten:number}
     if(forgotten)await this.#refresh();return forgotten
   }
+  /** Phase 3 (docs/specs/space-source-sync.md): of these evidence ids, the phone evidence id or Feishu message id each one is on another device. */
+  async spaceSourceRefs(ids:readonly string[]):Promise<{phone:Record<string,string>;feishu:Record<string,string>}>{
+    this.#ready()
+    if(!ids.length)return {phone:{},feishu:{}}
+    const ref=z.record(z.string(),z.string())
+    return z.object({phone:ref,feishu:ref}).parse(await this.options.client.memory('space_source_refs',{source_prefix:this.prefix,ids:[...new Set(ids)].slice(0,20000)}))
+  }
   /** All chunks of one document in a single ledger transaction; the source grant is stated once. */
   async recordEvidenceBatch(inputs:readonly {sourceId:string;locator:string;text:string;observedAt:string;kind:'file'|'im';embeddingConsent:boolean;processingConsent?:ProcessingGrant;retentionUntil?:string;im?:ImMetadata}[]):Promise<{evidence_id:string}[]>{
     this.#ready()

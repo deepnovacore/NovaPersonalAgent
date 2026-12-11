@@ -13,6 +13,7 @@ import '../connectors/feishu/auth.dart';
 import 'background_owner.dart';
 import 'conversation_sync.dart';
 import 'credentials_log.dart';
+import 'derived_log.dart';
 import 'device_label.dart';
 import 'op_log.dart';
 import 'owner_prefs.dart';
@@ -27,8 +28,12 @@ import 'work_log.dart';
 // files beside the conversation store, rounds driven by [SpaceSync].
 
 class SpaceLogs {
-  SpaceLogs._(this.sync, this.store, this.logs, this._detach);
+  SpaceLogs._(this.sync, this.store, this.logs, this.derived, this._detach);
   final SpaceSync sync;
+
+  /// space-source-sync §3.3: the owner computer's Timeline and profile, read
+  /// from the `derived` log once the Space is shared.
+  final DerivedResults derived;
   final ConversationStore store;
   final List<OpLog> logs;
   final void Function() _detach;
@@ -51,7 +56,11 @@ class SpaceLogs {
     // space-source-sync §2.2: the Feishu sign-in, whose single-use refresh
     // token the Space's devices share.
     FeishuAuth? feishu,
+    // space-source-sync §3.3: where the `derived` log puts what the owner
+    // computer published; the app keeps one across re-attaches.
+    DerivedResults? derived,
   }) {
+    final results = derived ?? DerivedResults();
     OpLog open(
       String name,
       String file,
@@ -133,8 +142,14 @@ class SpaceLogs {
         (state, _) => SourcesSyncModel(read: readSources, state: state),
       );
       sources = log;
-      logs.add(log);
-      sync.logs.add(log);
+      // §3.3: what the computer made of them comes back in `derived`.
+      final back = open(
+        'derived',
+        'derived-sync.json',
+        (state, _) => DerivedResultsModel(results, state: state),
+      );
+      logs.addAll([log, back]);
+      sync.logs.addAll([log, back]);
       EvidenceHub.changes.addListener(sync.nudge);
       return true;
     }
@@ -192,7 +207,7 @@ class SpaceLogs {
         (await attached.refresher.decide(chatGptId(subject))).name;
     ChatGptAccounts.refreshGate = gate;
     ChatGptAccounts.afterRefresh = sync.roundNow;
-    attached = SpaceLogs._(sync, store, logs, () {
+    attached = SpaceLogs._(sync, store, logs, results, () {
       attached._detached = true;
       if (ChatGptAccounts.refreshGate == gate) {
         ChatGptAccounts.refreshGate = null;
@@ -203,6 +218,11 @@ class SpaceLogs {
       settingsChanges?.removeListener(sync.nudge);
       if (sources != null) EvidenceHub.changes.removeListener(sync.nudge);
       sources?.closed = true;
+      for (final log in logs) {
+        if (log.model is DerivedResultsModel) log.closed = true;
+      }
+      // Another Space's results never show under the next one.
+      results.clear();
       if (sync.afterLogs == adopt) sync.afterLogs = null;
       if (sync.noticeKeyListener == noticeKey) sync.noticeKeyListener = null;
       sync.logs.removeWhere(logs.contains);

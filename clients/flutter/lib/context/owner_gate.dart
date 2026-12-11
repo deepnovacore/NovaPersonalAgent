@@ -11,14 +11,20 @@ class OwnerGate extends ChangeNotifier {
   OwnerGate({
     required this.persistence,
     required this.ownerName,
+    String? Function()? ownerDevice,
     bool Function()? ownsHere,
-  }) : _ownsHere =
+  }) : ownerDevice = ownerDevice ?? (() => null),
+       _ownsHere =
            ownsHere ?? (() => BackgroundGate.allows(BackgroundWork.all));
 
   final LifePersistence persistence;
 
   /// The owning device's own name, null when unknown or nobody owns.
   final String? Function() ownerName;
+
+  /// The owning device's id, null when unknown or nobody owns: whose
+  /// `derived` results this device shows (space-source-sync §3.3).
+  final String? Function() ownerDevice;
   final bool Function() _ownsHere;
 
   bool _runHere = false, _loaded = false, _disposed = false;

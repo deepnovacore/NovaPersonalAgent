@@ -1,0 +1,80 @@
+{
+  "from": "dev-mac",
+  "ops": [
+    {
+      "type": "derived.card.set",
+      "publisher": "dev-mac",
+      "card_id": "c-4f1d2a9b7e3c0815",
+      "version": "9a0c3e5d1b7f2468",
+      "card": {
+        "kind": "deadline",
+        "category": "装修",
+        "status_label": "明天截止",
+        "title": "{user}明天下午要和小林去看房",
+        "facts": [
+          {"text": "{user}约了小林明天下午一起看房。", "label": "约定", "tone": "neutral"},
+          {"text": "日历里明天 17:00 还有装机评审，时间可能冲突。", "label": "冲突", "tone": "warning"}
+        ],
+        "why_now": "看房就在明天，和评审只隔一小时。",
+        "next_steps": [{"title": "确认看房时间", "detail": "和小林确认是否能提前到三点。"}],
+        "uncertainty": "还不清楚评审能否改期。",
+        "people": [{"name": "小林"}],
+        "actions": [{"label": "聊聊安排", "kind": "discuss"}],
+        "time": {
+          "kind": "event",
+          "anchor_date": "2026-12-11",
+          "anchor_basis": "scheduled",
+          "occurred_on": null,
+          "started_on": null,
+          "due_on": null,
+          "scheduled_on": "2026-12-11",
+          "last_reported_on": "2026-12-10",
+          "evidence_from": "2026-12-10",
+          "evidence_to": "2026-12-10",
+          "as_of": "2026-12-10"
+        },
+        "observed_at": "2026-12-10T07:00:00.000Z"
+      },
+      "refs": ["local:chat:c1:2026-12-10T07:00:00.000Z", "local:calendar:event:e1:2026-12-11"],
+      "feishu_refs": ["om_x100b4c2d9e8f7a6b5c4d3e2f1a0b9c8d"],
+      "foreign_refs": 1
+    },
+    {
+      "type": "derived.timeline.set",
+      "publisher": "dev-mac",
+      "generation": 3,
+      "local_date": "2026-12-10",
+      "opening": "{user}明天下午有两件事挤在一起。",
+      "card_ids": ["c-4f1d2a9b7e3c0815"]
+    },
+    {
+      "type": "derived.profile.set",
+      "publisher": "dev-mac",
+      "generation": 2,
+      "profile": {
+        "about": "{user}最近在筹备搬家，也在推进装机评审。",
+        "work": [
+          {"id": "w_6a1f0c2e9b3d", "title": "装机评审", "text": "负责本周的装机评审准备。", "added_at": "2026-12-09T08:00:00.000Z", "refs": ["local:calendar:event:e1:2026-12-11"]}
+        ],
+        "interests": [
+          {"id": "i_2b7e4d9c0a1f", "label": "看房", "detail": "最近常和小林约看房。", "added_at": "2026-12-10T07:05:00.000Z", "refs": ["local:chat:c1:2026-12-10T07:00:00.000Z"]}
+        ],
+        "keywords": [
+          {"id": "k_8c3d5e7f9a1b", "text": "搬家", "added_at": "2026-12-10T07:05:00.000Z", "refs": []}
+        ]
+      }
+    },
+    {
+      "type": "derived.card.delete",
+      "publisher": "dev-mac",
+      "card_id": "c-0e9d8c7b6a5f4e3d"
+    }
+  ],
+  "later": [
+    {
+      "type": "derived.profile.clear",
+      "publisher": "dev-mac",
+      "generation": 3
+    }
+  ]
+}

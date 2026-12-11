@@ -29,7 +29,7 @@ export class SourceProcessingAgent{
  constructor(readonly host:PersonalAgentHost){}
  /** Budget of one batch, and the wait after consecutive failed batches: one minute doubling up to an hour. */
  get job():BackgroundJob{return this.host.jobs.job('source-processing',{maxCalls:8,maxTokens:64000,backoff:failures=>Math.min(3600000,60000*2**Math.min(failures-1,6))})}
- #products=emptyUnderstanding();#history:ProfileHistoryItem[]=[];#refreshPending=false;#revision=0;#error=false;#lastGitCheck=0;#gitOffset=0
+ #products=emptyUnderstanding();#history:ProfileHistoryItem[]=[];#refreshPending=false;#revision=0;#error=false;#loaded=false;#lastGitCheck=0;#gitOffset=0
  get enabled(){return !!this.host.options.memory()?.sourceProcessing}
  #source(item:UnderstandingProducts['suggestions'][number]){const anchor=item.anchor,ref=anchor&&item.refs.find(ref=>ref.entry_id===anchor.entry_id);return anchor?.quote&&ref?{candidate_id:item.id,refs:[{...ref,version:String(ref.version),quote:anchor.quote}]}:undefined}
  #captured(item:UnderstandingProducts['suggestions'][number]){
@@ -41,7 +41,7 @@ export class SourceProcessingAgent{
  #presentationAccount:string|undefined
  #writtenAbout:WrittenAbout|null=null
  #itemSources:ItemSources={}
- setPresentationAccount(account:string|undefined){if(account!==this.#presentationAccount){this.#products=emptyUnderstanding();this.#history=[];this.#writtenAbout=null;this.#itemSources={};this.#refreshPending=false;this.#error=false;this.#revision++;this.#presentationAccount=account}}
+ setPresentationAccount(account:string|undefined){if(account!==this.#presentationAccount){this.#products=emptyUnderstanding();this.#history=[];this.#writtenAbout=null;this.#itemSources={};this.#refreshPending=false;this.#error=false;this.#loaded=false;this.#revision++;this.#presentationAccount=account}}
  async reload(){
   if(!this.enabled)return
   const account=this.#account()
@@ -50,12 +50,14 @@ export class SourceProcessingAgent{
    const {history,refresh_pending,written_about,item_sources,...products}=snapshot
    this.#writtenAbout=written_about??null;this.#itemSources=item_sources??{}
    // Between compactions the stored profile may exceed the caps; presentation shows the newest entries of each kind.
-   this.#products={...products,draft:products.draft?visibleProfile(products.draft):products.draft,...(products.last_success?{last_success:{...products.last_success,draft:visibleProfile(products.last_success.draft)}}:{})};this.#history=Array.isArray(history)?history:[];this.#refreshPending=refresh_pending===true;this.#presentationAccount=typeof account==='string'?account:undefined;this.#error=false
+   this.#products={...products,draft:products.draft?visibleProfile(products.draft):products.draft,...(products.last_success?{last_success:{...products.last_success,draft:visibleProfile(products.last_success.draft)}}:{})};this.#history=Array.isArray(history)?history:[];this.#refreshPending=refresh_pending===true;this.#presentationAccount=typeof account==='string'?account:undefined;this.#error=false;this.#loaded=true
    if(products.news_cleanup_pending)try{await this.host.news.clearSeededInterests();await this.operation({action:'confirm_cleanup'});this.#products.news_cleanup_pending=false}catch{/* Durable marker survives a failed write; retry on the next wake. */}}
-  catch{const current=this.#account();if(revision!==this.#revision)return;const sameAccount=(typeof current==='string'?current:undefined)===this.#presentationAccount,retained=sameAccount?this.#products.last_success:null;this.#products={...emptyUnderstanding(),last_success:retained??null};this.#history=sameAccount?this.#history:[];this.#refreshPending=false;this.#error=true}
+  catch{const current=this.#account();if(revision!==this.#revision)return;const sameAccount=(typeof current==='string'?current:undefined)===this.#presentationAccount,retained=sameAccount?this.#products.last_success:null;this.#products={...emptyUnderstanding(),last_success:retained??null};this.#history=sameAccount?this.#history:[];this.#refreshPending=false;this.#error=true;this.#loaded=false}
  }
  /** Read-only published versions, newest first; compact enough for every state projection. */
  #historyView(){return this.#history.map(item=>({generated_at:item.generated_at,generation_version:item.generation_version,about:item.draft.about?.text.slice(0,240)??null,work:item.draft.work.map(work=>work.title).slice(0,6),interests:item.draft.interests.map(interest=>interest.text).slice(0,8),unavailable_sources:item.unavailable_sources}))}
+ /** The products were read for the current account: only then does an empty draft mean the profile is empty rather than unknown. */
+ get loaded(){return this.#loaded}
  profileSnapshot(){
   const runs=this.job.runs().sort((a,b)=>b.started_at.localeCompare(a.started_at)),active=runs.filter(run=>!run.ended_at),latest=runs.find(run=>run.ended_at&&run.outcome!=='cancelled')
   // A queued refresh is an accepted request that has not started a run yet; last_attempt_at comes from the job ledger.

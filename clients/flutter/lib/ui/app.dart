@@ -202,6 +202,7 @@ import 'pending_delete.dart';
 import '../sync/settings_sync.dart';
 import '../sync/phone_credentials.dart';
 import '../sync/space_logs.dart';
+import '../sync/derived_log.dart' show DerivedResults;
 import '../sync/space_sync.dart' show SpaceSync;
 import '../sync/hub_client.dart' show HubFailure;
 import '../ledger/ledger.dart' show LedgerFailure;
@@ -1831,6 +1832,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         final owner = sync?.ownerOf(BackgroundWork.all);
         return owner == null ? null : sync!.deviceNames[owner];
       },
+      ownerDevice: () => lifeHost.sync?.ownerOf(BackgroundWork.all),
     );
     await gate.load();
     final generation = ProfileGenerationCoordinator(
@@ -2117,6 +2119,10 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   /// 14: the conversation and settings logs ride on the Space's hub link
   /// once both the link and the conversation store are here.
   SpaceLogs? _spaceLogs;
+
+  /// space-source-sync §3.3: the owner computer's Timeline and profile, kept
+  /// across re-attaches so the pages hold one listenable.
+  final _derived = DerivedResults();
 
   /// 15 §P5: approval cards from the Space's work log, on every device.
   late final _approvals = SpaceApprovals(
@@ -2663,6 +2669,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       owners: OwnerPrefsStore.of(sync.directory),
       tools: phonePeerTools(calendar: Platform.isIOS || Platform.isAndroid),
       feishu: feishuHost.auth,
+      derived: _derived,
     );
     // 15 §P3: the other devices' calls run through the chat registry, under
     // its approval rules.
@@ -3716,6 +3723,8 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                   repository: profileAgent?.repository,
                   revision: _profileRevision,
                   changes: profileGeneration,
+                  ownerGate: ownerGate,
+                  derived: _derived,
                   builder: (context, _, value, _, _, _) =>
                       child(_localProfileView(value)),
                 );
@@ -3828,6 +3837,8 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
               repository: profileAgent?.repository,
               revision: _profileRevision,
               changes: profileGeneration,
+              ownerGate: ownerGate,
+              derived: _derived,
               builder: (context, repository, value, loading, failed, retry) =>
                   card(_localProfileView(value)),
             ),
@@ -4215,6 +4226,8 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         repository: profileAgent?.repository,
         revision: _profileRevision,
         changes: profileGeneration,
+        ownerGate: ownerGate,
+        derived: _derived,
         builder: (context, repository, value, loading, failed, retry) =>
             _profileView(value, repository),
       );
@@ -4226,6 +4239,18 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     final connector = feishu;
     final generation = profileGeneration;
     final life = lifeHost.store?.snapshot?.object('life') ?? const {};
+    // The owner computer's results (space-source-sync §3.3): shown as they
+    // are; this device's round state does not apply to them.
+    if (value?['read_only'] == true) {
+      return _withRemark(
+        ProfileView.local(
+          value: value,
+          written: '${(life['profile'] as Map?)?['about'] ?? ''}',
+          memory: _localMemory?.active ?? const [],
+          readOnly: true,
+        ),
+      );
+    }
     final ready =
         connector != null &&
         connector.restored &&
@@ -4320,6 +4345,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                 if (ownerGate case final gate?)
                   OwnerGateNotice(
                     gate: gate,
+                    derived: _derived,
                     language: language,
                     padding: const EdgeInsets.fromLTRB(20, 4, 20, 10),
                   ),
@@ -4347,6 +4373,11 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
           : (item) =>
                 localProfileSources(connector, value, item, language: language),
       onForget: (item) async {
+        // The owner's results are not this device's to forget; what it
+        // remembers itself still is.
+        if (item.memoryId == null && value?['read_only'] == true) {
+          throw StateError('profile_read_only');
+        }
         if (item.memoryId case final id?) {
           final memory = _localMemory;
           if (memory == null) throw StateError('memory_unavailable');
@@ -5701,6 +5732,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                                               generation: profileGeneration,
                                               progress: profileProgress,
                                               ownerGate: ownerGate,
+                                              derived: _derived,
                                               avatar: _progressAvatar,
                                               language: language,
                                               revision: _profileRevision,

@@ -395,4 +395,19 @@ void main() {
       });
     });
   });
+
+  test('withPhotos keeps what the page may do', () {
+    const view = ProfileView(
+      local: true,
+      canSeeSources: true,
+      canForget: true,
+      canEditAbout: true,
+      canForgetMemory: true,
+    );
+    final shown = view.withPhotos(null);
+    expect(shown.canSeeSources, isTrue);
+    expect(shown.canForget, isTrue);
+    expect(shown.canEditAbout, isTrue);
+    expect(shown.canForgetMemory, isTrue);
+  });
 }

@@ -3,7 +3,7 @@ import {createCipheriv, createDecipheriv, randomBytes} from 'node:crypto'
 import {mkdirSync, readFileSync, rmSync} from 'node:fs'
 import {hostname} from 'node:os'
 import {join} from 'node:path'
-import {cachedShared, readOwnerPreferences, writeOwnerPreferences} from '../ledger-v2/background-owner.js'
+import {cachedShared, readOwnerPreferences, timelineProfileAllows, writeOwnerPreferences} from '../ledger-v2/background-owner.js'
 import {logHintChannel} from '../ledger-v2/live-channel.js'
 import {OpLog, OpLogStop, opBudget, type LogModel, type Obj, type OpLogFile, type OpLogOptions} from '../ledger-v2/op-log.js'
 import {writeFileAtomic} from '../ledger-v2/space-ledger.js'
@@ -13,6 +13,8 @@ import {sealNotice, type Notice} from '../ledger-v2/push-notice.js'
 import {FileBindingStore, OPTIONAL_HUB_LOGS, SpaceSync} from '../ledger-v2/space-sync.js'
 import {HubFailure} from '../ledger-v2/hub-client.js'
 import {SourcesLogModel, type SourceInputItem, type SourceScope} from '../ledger-v2/sources-log.js'
+import {DerivedModel} from '../ledger-v2/derived-log.js'
+import type {DerivedResults} from './derived-results.js'
 import type {Hub, SyncIdentity} from '../ledger-v2/sync.js'
 import {ConversationSyncModel, type DesktopConversations} from './conversation-sync.js'
 import {BACKGROUND_OWNER_KEY, EXTRACTION_OWNER_KEY, TASK_MODE_KEY, taskMode, type TaskMode, joinSettingConflicts, personalSettingsView, SettingsSyncModel, type DeviceInfo, type SettingsBinding} from './settings-sync.js'
@@ -51,6 +53,8 @@ export interface SpaceLogsHost {
   receiveSourceInputs(scope: SourceScope, items: readonly SourceInputItem[]): Promise<void>
   /** A member left the Space: what it sent is deleted. */
   forgetSourceSender(scope: SourceScope): Promise<void>
+  /** Phase 3: this desktop's Timeline and profile as the `derived` log publishes them; null when it cannot say now. */
+  derivedResults(): Promise<DerivedResults | null>
 }
 
 
@@ -175,7 +179,7 @@ export interface SpaceLogsOptions {
 }
 
 export class SpaceLogs {
-  #logs: {space: string, device: string, conversations: OpLog, settings: OpLog, work: OpLog, sources: OpLog, credentials: OpLog | null} | null = null
+  #logs: {space: string, device: string, conversations: OpLog, settings: OpLog, work: OpLog, sources: OpLog, derived: OpLog, credentials: OpLog | null} | null = null
   #unsubscribeCredentials: (() => void) | null = null
   /** 17 §4: decides whether this desktop refreshes a rotating token or takes another device's. */
   readonly refresher = new CredentialRefresher({credentials: () => this.credentials, work: () => this.work, members: () => this.#members?.size ?? 1,
@@ -359,7 +363,7 @@ export class SpaceLogs {
     if (keys !== null) settings.pushLocal(keys)
     // One log stopping (capacity, a key not fetched yet) does not hold back the other.
     let failure: unknown = null
-    const each: [string, OpLog][] = [['conversations', logs.conversations], ['settings', logs.settings], ['work', logs.work], ['sources', logs.sources]]
+    const each: [string, OpLog][] = [['conversations', logs.conversations], ['settings', logs.settings], ['work', logs.work], ['sources', logs.sources], ['derived', logs.derived]]
     if (logs.credentials !== null && this.options.credentials?.ready()) each.push(['credentials', logs.credentials])
     for (const [name, log] of each) {
       try {
@@ -410,12 +414,12 @@ export class SpaceLogs {
     useThisDeviceSettings(this.options.directory, keys)
   }
 
-  #open(link: SpaceLogsLink): {conversations: OpLog, settings: OpLog, work: OpLog, sources: OpLog, credentials: OpLog | null} {
+  #open(link: SpaceLogsLink): {conversations: OpLog, settings: OpLog, work: OpLog, sources: OpLog, derived: OpLog, credentials: OpLog | null} {
     // A recover gives this desktop a new device id: the settings model writes `device.<id>` for it, so reopen.
     if (this.#logs?.space === link.hubSpace && this.#logs.device === link.device) {
       // The binding is read again every round: after an add, remove or rekey the identity (epoch, content keys,
       // chain) and the owner are new, and the logs must use them.
-      for (const log of [this.#logs.conversations, this.#logs.settings, this.#logs.work, this.#logs.sources, this.#logs.credentials]) {
+      for (const log of [this.#logs.conversations, this.#logs.settings, this.#logs.work, this.#logs.sources, this.#logs.derived, this.#logs.credentials]) {
         if (log === null) continue
         log.options.identity = link.identity
         log.options.owner = link.isOwner
@@ -453,6 +457,8 @@ export class SpaceLogs {
       work: open('work', 'work-sync.json', state => new WorkModel(link.device, state, opBudget())),
       // A phone's raw inputs (docs/specs/space-source-sync.md); this desktop only reads them.
       sources: open('sources', 'sources-sync.json', state => new SourcesLogModel(host, link.hubSpace, state)),
+      // Phase 3: this desktop's Timeline and profile for phones, published only while it updates them (D14).
+      derived: open('derived', 'derived-sync.json', state => new DerivedModel({device: link.device, results: () => host.derivedResults(), allows: () => timelineProfileAllows(directory), budget: opBudget()}, state)),
       // 17 §5: sealed, since it holds the values themselves.
       credentials: this.options.credentials ? open('credentials', 'credentials-sync.json', state => new CredentialsModel(this.options.credentials!.binding, state), this.options.credentials.key) : null,
     }

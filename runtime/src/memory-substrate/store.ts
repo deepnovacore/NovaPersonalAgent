@@ -169,7 +169,7 @@ function gitHubCaptured(db:LedgerDatabase,record:EvidenceRecord):boolean{
   const scope=readConnection(db,object.connection_id)?.scope as {selection?:{captureAfter?:unknown}|null}|null|undefined,after=scope?.selection?.captureAfter
   return typeof after==='string'&&Date.parse(record.observed_at)>=Date.parse(after)
 }
-export type MemoryOperation = 'engine_outbox'|'space_ledger'|'flush_files'|'space_source_input'|'space_source_inputs'|'space_source_forget_sender'|'space_source_snapshot'|'explicit_begin'|'explicit_write'|'explicit_lookup'|'timeline_evidence'|'timeline_retired'|'message_window'|'source_search'|'source_processing'|'append_evidence_batch'|'invalidate_message'|'profile_evidence'|'purge_index_complete'|'purge'|'purge_status'|'conversation_snapshot'|'enable_files'|'commit_diary'|'diary_evidence'|'diary_withheld'|'diary_closed'|'commit_consolidation'|'life_load'|'life_mutate'|'life_capture_im'|'daily_evidence'|'im_context'|'append_evidence'|'merge'|'list'|'history'|'evidence'|'delete_source'|'expire'|'forget'|'record_extraction'|'record_evidence_batch'|'migrate_legacy'|'pending_evidence'|'extraction_done'|'pending_vectors'|'write_vectors'|'search'|'retrieval_evidence'|'source_connection'|'source_apply_page'|'source_pending'|'source_revision'|'invalidate_evidence'|'source_grant'|'processing_evidence'|'extraction_ticket'|'commit_extraction'|'processing_stamp'|'source_events'
+export type MemoryOperation = 'engine_outbox'|'space_ledger'|'flush_files'|'space_source_input'|'space_source_inputs'|'space_source_forget_sender'|'space_source_snapshot'|'space_source_refs'|'explicit_begin'|'explicit_write'|'explicit_lookup'|'timeline_evidence'|'timeline_retired'|'message_window'|'source_search'|'source_processing'|'append_evidence_batch'|'invalidate_message'|'profile_evidence'|'purge_index_complete'|'purge'|'purge_status'|'conversation_snapshot'|'enable_files'|'commit_diary'|'diary_evidence'|'diary_withheld'|'diary_closed'|'commit_consolidation'|'life_load'|'life_mutate'|'life_capture_im'|'daily_evidence'|'im_context'|'append_evidence'|'merge'|'list'|'history'|'evidence'|'delete_source'|'expire'|'forget'|'record_extraction'|'record_evidence_batch'|'migrate_legacy'|'pending_evidence'|'extraction_done'|'pending_vectors'|'write_vectors'|'search'|'retrieval_evidence'|'source_connection'|'source_apply_page'|'source_pending'|'source_revision'|'invalidate_evidence'|'source_grant'|'processing_evidence'|'extraction_ticket'|'commit_extraction'|'processing_stamp'|'source_events'
 export function memoryOperation(db:LedgerDatabase,operation:MemoryOperation,input:unknown,transaction=true):unknown {
   const value=z.record(z.string(),z.unknown()).parse(input)
   const deferFiles=operation==='explicit_write'&&z.boolean().parse(value.defer_files??false)
@@ -266,6 +266,20 @@ export function memoryOperation(db:LedgerDatabase,operation:MemoryOperation,inpu
           context.push(ref);if(context.length===12)break
         }
         result=context;break
+      }
+      case 'space_source_refs':{
+        // docs/specs/space-source-sync.md Phase 3: what a derived result may cite on a phone. Evidence a member phone sent
+        // maps to its own evidence id (the locator), a Feishu message to its message id; anything else is only counted.
+        const q=z.object({source_prefix:z.string().regex(/^personal:[^:]+:$/u),ids:z.array(id).max(20000)}).strict().parse(input)
+        const phone:Record<string,string>={},feishu:Record<string,string>={}
+        for(const evidenceId of new Set(q.ids)){
+          if(!evidenceId.startsWith(q.source_prefix))continue
+          const record=evidence(db,evidenceId)
+          if(!record)continue
+          if(record.source_id.startsWith(q.source_prefix+'space-source:')&&record.source_metadata?.provider==='nova_phone'&&record.locator)phone[evidenceId]=record.locator
+          else if(record.source_metadata?.provider==='feishu'&&record.source_metadata.message_id)feishu[evidenceId]=record.source_metadata.message_id
+        }
+        result={phone,feishu};break
       }
       case 'timeline_retired':{
         // Read-only: which cited messages are really gone (deleted, replaced generation or expired), as opposed to merely
@@ -506,7 +520,7 @@ export function reconcileMemoryFiles(db:LedgerDatabase):void {
 
 /** Raw admission and permission fences remain usable when editable documents need repair. */
 export function isLedgerOnlyOperation(operation:MemoryOperation,value:Record<string,unknown>):boolean {
- if(['engine_outbox','flush_files','timeline_evidence','timeline_retired','message_window','source_search','source_processing','append_evidence_batch','profile_evidence','append_evidence','evidence','retrieval_evidence','processing_evidence','processing_stamp','diary_evidence','source_grant','expire','source_revision','extraction_ticket','source_pending','source_events'].includes(operation))return true
+ if(['engine_outbox','flush_files','timeline_evidence','timeline_retired','space_source_refs','message_window','source_search','source_processing','append_evidence_batch','profile_evidence','append_evidence','evidence','retrieval_evidence','processing_evidence','processing_stamp','diary_evidence','source_grant','expire','source_revision','extraction_ticket','source_pending','source_events'].includes(operation))return true
  // An extraction marker only records that an attempt ran; it never writes entries.
  if(operation==='record_extraction'||operation==='record_evidence_batch')return true
  return operation==='source_connection'&&['get','list','create','fence','sync_status','reset_sync','scope_detail'].includes(String(value.action))

@@ -117,6 +117,7 @@ import {ScheduledAppContext,type AppContextSection,type AppContextReadOptions} f
 import {canonicalJson} from '../text/canonical-json.js';
 import {goalProgressUpdateSchema,groundGoalCheckins,type GoalCheckinInput,type GoalCheckinWriter,type GoalProgressWriter} from '../model/goal-checkin-writer.js';
 import {addressUser} from './display-contract.js';
+import {derivedResults,type DerivedResults} from './derived-results.js';
 import {dueGoalCheckins,goalCheckinJitterMs,localDateEnd,localDateOf} from './goal-checkin.js';
 import {TodoReminders} from './todo-reminders.js';
 import {goalTopicKey,groundGoalCandidates,type GoalProposer,type GoalProposerInput,type GoalProposerMemory,type GoalProposerMessage} from '../model/goal-writer.js';
@@ -1709,6 +1710,21 @@ export class PersonalAgentHost {
     async forgetSourceSender(scope:{space:string;sender:string}):Promise<void>{
         const memory=this.#productMemory();if(!memory?.forgetSpaceSourceSender)throw Error('personal_memory_unavailable');
         if(await memory.forgetSpaceSourceSender(scope)){this.#timelineInvalidated();void this.refreshTimeline().catch(()=>undefined)}
+    }
+    /**
+     * docs/specs/space-source-sync.md Phase 3: the Timeline and profile as the `derived` log publishes them (D13: display text
+     * and cited ids only, `{user}` kept). Null while there is nothing reliable to say or anything fails; never throws.
+     */
+    async derivedResults():Promise<DerivedResults|null>{
+        const memory=this.#productMemory();if(!memory?.spaceSourceRefs)return null
+        return derivedResults({timeline:()=>this.timeline.snapshotFor(this.#timelineScope()),
+            // Unknown (null) until the store is read; empty only when confirmed, so a slow start never withdraws the phones' copy.
+            profile:()=>{
+                if(this.sourceProcessingAgent.enabled){const agent=this.sourceProcessingAgent;return agent.loaded?agent.profileSnapshot().draft??'empty':null}
+                const warmup=this.profileWarmup;if(!warmup.loaded)return null
+                return warmup.snapshot().draft??(warmup.empty?'empty':null)},
+            localDate:()=>this.#now().toLocaleDateString('en-CA',{timeZone:dailyBriefSettings(this.#state.settings).timezone}),
+            refs:ids=>memory.spaceSourceRefs!(ids)})
     }
     #extraSettings:(SettingsBinding&{keys:ReadonlySet<string>})|undefined;
     /** Synced settings kept outside the personal settings (the phone's Feishu chats); set before the Space's logs open. */

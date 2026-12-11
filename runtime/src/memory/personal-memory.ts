@@ -167,6 +167,8 @@ export interface PersonalMemoryResource extends PersonalMemoryRecallPort {
   readonly receiveSpaceSourceInput?: (scope:{space:string;sender:string;opId:string},input:unknown)=>Promise<unknown>
   readonly receiveSpaceSourceInputs?: (scope:{space:string;sender:string},items:readonly {opId:string;input:unknown}[])=>Promise<{op_id:string;result?:unknown;error?:string}[]>
   readonly forgetSpaceSourceSender?: (scope:{space:string;sender:string})=>Promise<number>
+  /** Where cited evidence lives on another device: a member phone's evidence id, a Feishu message id. Other ids are absent. */
+  readonly spaceSourceRefs?: (ids:readonly string[])=>Promise<{phone:Record<string,string>;feishu:Record<string,string>}>
   readonly recordEvidence?: (input:{sourceId:string;locator:string;text:string;observedAt:string;kind:'file'|'im';embeddingConsent:boolean;processingConsent?:ProcessingGrant}) => Promise<{evidence_id:string}>
   readonly recordEvidenceBatch?: (inputs:readonly {sourceId:string;locator:string;text:string;observedAt:string;kind:'file'|'im';embeddingConsent:boolean;processingConsent?:ProcessingGrant}[]) => Promise<{evidence_id:string}[]>
   readonly evidenceFor?: (id:string,revision:MemoryVersion) => Promise<readonly {id:string;source_kind:string;locator:string;text:string;observed_at:string}[]>

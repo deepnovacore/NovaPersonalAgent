@@ -3,7 +3,9 @@ import 'dart:convert';
 import '../context/local_publication.dart';
 import '../personal/local_life.dart';
 import '../personal/life_reducer.dart';
-import 'display_contract.dart' show profileEntryKey;
+import '../sync/derived_log.dart' show DerivedResults;
+import 'display_contract.dart'
+    show parseProfileContract, parseTimelineCardContract, profileEntryKey;
 import 'evidence_source.dart';
 import 'source_store.dart';
 import 'profile_entries.dart';
@@ -553,6 +555,147 @@ class ProfileRepository {
           entry['key'],
     ];
     return _withoutSuppressed(result, suppressedNames);
+  }
+
+  /// What the Timeline and profile pages show (space-source-sync §3.3): this
+  /// phone's own result while it does the work ([ownsHere], or the user let
+  /// it update too: [runHere]); otherwise the owner computer's `derived`
+  /// results in the same shape, marked `read_only`. Without those, the own
+  /// result again.
+  Map<String, dynamic>? displayValue({
+    DerivedResults? derived,
+    String? ownerDevice,
+    String? ownerName,
+    bool ownsHere = true,
+    bool runHere = false,
+  }) {
+    final own = value;
+    if (own != null && (ownsHere || runHere)) return own;
+    if (derived == null || ownerDevice == null) return own;
+    return _derivedValue(derived, ownerDevice, ownerName) ?? own;
+  }
+
+  Map<String, dynamic>? _derivedValue(
+    DerivedResults derived,
+    String owner,
+    String? ownerName,
+  ) {
+    final timeline = derived.timelineOf(owner);
+    final profile = derived.profileOf(owner);
+    if (timeline == null && profile == null) return null;
+    // Phone ids as given; Feishu messages by the ids this phone stores them
+    // under. Refs the phone cannot open simply show nothing.
+    List<String> refsOf(Map item) => {
+      ...(item['refs'] as List? ?? const []).whereType<String>(),
+      ...sources.evidenceIdsByMessageIds(
+        item['feishu_refs'] as List? ?? const [],
+      ),
+    }.toList();
+    final entries = <Map<String, dynamic>>[];
+    for (final raw in (timeline?['cards'] as List? ?? const [])) {
+      final Map<String, dynamic> card;
+      try {
+        card = parseTimelineCardContract(raw['card']);
+      } on FormatException {
+        continue;
+      }
+      final brief = <String, dynamic>{
+        for (final key in [
+          'kind',
+          'category',
+          'title',
+          'status_label',
+          'why_now',
+          'next_steps',
+          'uncertainty',
+          'people',
+          'actions',
+          'question',
+          'closing',
+        ])
+          if (card.containsKey(key)) key: card[key],
+        // D13: no quote crosses; the source dialog shows what is here.
+        'facts': [
+          for (final fact in card['facts'] as List)
+            {...fact as Map<String, dynamic>}..remove('quote'),
+        ],
+      };
+      entries.add({
+        'key': raw['card_id'],
+        'kind': 'timeline',
+        'policy_revision': 2,
+        'text': timelineBriefText(brief),
+        'evidence_ids': refsOf(raw as Map),
+        'observed_at': card['observed_at'],
+        'time': card['time'],
+        'brief': brief,
+      });
+    }
+    if (profile?['profile'] case final Map about) {
+      try {
+        parseProfileContract(about);
+        final aboutText = '${about['about'] ?? ''}'.trim();
+        if (aboutText.isNotEmpty) {
+          entries.add({
+            'key': 'about',
+            'kind': 'profile',
+            'text': aboutText,
+            'evidence_ids': const <String>[],
+          });
+        }
+        for (final (section, fields) in const [
+          ('work', ['title', 'text']),
+          ('interests', ['label', 'detail']),
+          ('keywords', ['text']),
+        ]) {
+          final rawItems = section == 'interests'
+              ? about['interest_items'] ?? about['interests']
+              : about[section];
+          final items = [
+            for (final item in rawItems is List ? rawItems : const [])
+              if (item is Map)
+                <String, dynamic>{
+                  for (final field in [...fields, 'id', 'added_at'])
+                    if (item[field] != null) field: item[field],
+                  if (item['refs'] case final List refs
+                      when refs.isNotEmpty && refs.every((r) => r is String))
+                    'refs': refs,
+                },
+          ];
+          if (items.isEmpty || !validProfileItems(section, items)) continue;
+          entries.add({
+            'key': section,
+            'kind': 'profile',
+            'text': profileSectionText(section, items),
+            'evidence_ids': {
+              for (final item in items) ...item['refs'] as List? ?? const [],
+            }.toList(),
+            'items': items,
+          });
+        }
+      } on FormatException {
+        // A profile that breaks the contract is not shown; the cards are.
+      }
+    }
+    final refs = {
+      for (final entry in entries) ...entry['evidence_ids'] as List,
+    };
+    final available = [
+      for (final m in hub.byIds(refs))
+        if (m['status'] == 'available') m['evidence_id'],
+    ];
+    final at = derived.updatedAt(owner);
+    return _withoutSuppressed({
+      'read_only': true,
+      'publisher_device_id': owner,
+      'publisher_name': ?ownerName,
+      if (at != null) 'generated_at': at.toUtc().toIso8601String(),
+      if (timeline?['opening'] case final String opening) 'opening': opening,
+      'entries': entries,
+      'available_evidence_ids': available,
+      'historical': false,
+      'historical_keys': const <String>[],
+    }, suppressedNames);
   }
 
   /// Profile text the user asked Nova to forget, as `section|normalized name`

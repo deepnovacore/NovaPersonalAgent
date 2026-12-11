@@ -99,6 +99,10 @@ export class ProfileWarmup{
   try{await this.#persist(this.#cache)}catch{this.#openError=true;this.changed();throw Error('profile_persist_failed')}
   this.changed();return this.#opened
  }
+ /** The store was read: only then does an empty draft mean the profile is empty rather than unknown. */
+ get loaded(){return this.#opened&&!this.#openError}
+ /** Nothing stored (cleared or never generated); snapshot() may also hide a stored draft whose evidence is momentarily absent. */
+ get empty(){const d=this.#cache.draft;return !d||!d.about&&!d.work.length&&!d.interests.length&&!d.keywords?.length}
  startGeneration(){if(!this.#opened)return;this.#deferGeneration=false;this.#schedule()}
  async close(){this.#opened=false;clearTimeout(this.#timer);this.#abort.abort();await this.#run;await this.#writes}
  #persist(cache:z.infer<typeof diskSchema>){const write=this.#writes.then(()=>this.#store.write(cache));this.#writes=write.catch(()=>{/* The caller reports a failed persistence attempt. */});return write}
