@@ -461,9 +461,7 @@ void main() {
       }, external: true);
       await tester.pump();
       expect(find.text('Created a task.'), findsOneWidget);
-      await tester.tap(
-        find.byKey(const ValueKey('delegate.open:run:dispatched')),
-      );
+      await tester.tap(find.byKey(const ValueKey('delegate.open:run')));
       expect(opened, child);
       await store.append(origin, {
         'role': 'assistant',
@@ -474,9 +472,13 @@ void main() {
       }, external: true);
       await tester.pump();
       expect(find.text('Finished the game.'), findsOneWidget);
+      // One banner for the task's run of messages, over the first of them,
+      // saying how it stands now (board task-delegation-1211 c).
+      expect(find.byKey(const ValueKey('delegate.open:run')), findsOneWidget);
+      expect(find.text('View task'), findsNothing);
       expect(
-        find.byKey(const ValueKey('delegate.open:run:returned')),
-        findsOneWidget,
+        tester.getTopLeft(find.byKey(const ValueKey('delegate.open:run'))).dy,
+        lessThan(tester.getTopLeft(find.text('Created a task.')).dy),
       );
       await tester.pumpWidget(const SizedBox());
       host.dispose();

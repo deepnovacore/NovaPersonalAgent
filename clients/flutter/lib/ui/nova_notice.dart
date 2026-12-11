@@ -13,6 +13,8 @@ enum NovaNoticeTone { success, error, warning, info }
 
 /// The one in-app notice: a floating card under the top bar. A new notice
 /// replaces the current one; it dismisses itself, on swipe up, or on action.
+/// A notice about something that can be opened takes [onTap]: a tap
+/// anywhere on the card closes it and opens that thing.
 abstract final class NovaFloatingNotice {
   static const key = ValueKey('nova.notice');
   static const actionKey = ValueKey('nova.notice.action');
@@ -42,6 +44,7 @@ abstract final class NovaFloatingNotice {
     Key? actionButtonKey,
     VoidCallback? onClosed,
     IconData? icon,
+    VoidCallback? onTap,
   }) {
     final overlay = Overlay.maybeOf(context, rootOverlay: true);
     if (overlay == null) return null;
@@ -56,6 +59,7 @@ abstract final class NovaFloatingNotice {
       actionButtonKey: actionButtonKey,
       onClosed: onClosed,
       icon: icon,
+      onTap: onTap,
     );
   }
 
@@ -72,6 +76,7 @@ abstract final class NovaFloatingNotice {
     Key? actionButtonKey,
     VoidCallback? onClosed,
     IconData? icon,
+    VoidCallback? onTap,
   }) {
     _replaceCurrent();
     late final OverlayEntry entry;
@@ -105,6 +110,7 @@ abstract final class NovaFloatingNotice {
         icon: icon,
         actionLabel: actionLabel,
         onAction: onAction,
+        onTap: onTap,
         actionButtonKey: actionButtonKey ?? actionKey,
         duration:
             duration ??
@@ -171,6 +177,7 @@ class _NoticeCard extends StatefulWidget {
     this.icon,
     required this.actionLabel,
     required this.onAction,
+    this.onTap,
     required this.actionButtonKey,
     required this.duration,
     required this.onGone,
@@ -183,6 +190,9 @@ class _NoticeCard extends StatefulWidget {
   /// Replaces the tone's glyph (a bin for a delete, say).
   final IconData? icon;
   final VoidCallback? onAction;
+
+  /// Opens what the notice is about; the whole card is the target.
+  final VoidCallback? onTap;
   final void Function([VoidCallback? between, bool torn])? onGone;
   final Key actionButtonKey;
   final Duration duration;
@@ -292,11 +302,16 @@ class _NoticeCardState extends State<_NoticeCard>
     widget.onGone?.call();
   }
 
-  void _act() {
+  void _act() => _leave(widget.onAction);
+
+  void _open() => _leave(widget.onTap);
+
+  /// Goes at once and runs [then] once it is gone.
+  void _leave(VoidCallback? then) {
     if (_leaving) return;
     _stopTimers();
     _leaving = true;
-    widget.onGone?.call(widget.onAction);
+    widget.onGone?.call(then);
   }
 
   void _dragStart(DragStartDetails _) {
@@ -484,6 +499,15 @@ class _NoticeCardState extends State<_NoticeCard>
                   ],
                 ),
               ),
+              if (widget.onTap != null && widget.actionLabel == null) ...[
+                const SizedBox(width: 6),
+                Icon(
+                  Icons.chevron_right_rounded,
+                  key: const ValueKey('nova.notice.chevron'),
+                  size: 18,
+                  color: Nova.tertiary,
+                ),
+              ],
               if (widget.actionLabel != null) ...[
                 const SizedBox(width: 8),
                 GestureDetector(
@@ -560,9 +584,15 @@ class _NoticeCardState extends State<_NoticeCard>
                 child: Semantics(
                   liveRegion: !_leaving,
                   container: true,
+                  button: widget.onTap != null,
                   // Only the arriving notice is read out.
                   excludeSemantics: _leaving,
                   child: GestureDetector(
+                    key: widget.onTap == null
+                        ? null
+                        : const ValueKey('nova.notice.open'),
+                    behavior: HitTestBehavior.opaque,
+                    onTap: widget.onTap == null ? null : _open,
                     onVerticalDragStart: _dragStart,
                     onVerticalDragUpdate: _dragUpdate,
                     onVerticalDragEnd: _dragEnd,
@@ -577,6 +607,27 @@ class _NoticeCardState extends State<_NoticeCard>
       ),
     );
   }
+}
+
+/// The first line of [text] with its Markdown marks taken off, for a
+/// notice's one-line detail (a heading's `##`, a quote's `>`, a bullet).
+String noticeLine(String text) {
+  final line = text
+      .split('\n')
+      .map((l) => l.trim())
+      .firstWhere(
+        (l) =>
+            l.isNotEmpty &&
+            !l.startsWith('```') &&
+            !RegExp(r'^([-*_]\s*){3,}$').hasMatch(l) &&
+            !RegExp(r'^\|?[\s:|-]+\|?$').hasMatch(l),
+        orElse: () => '',
+      );
+  return line
+      .replaceFirst(RegExp(r'^(#{1,6}\s+|>\s*|[-*+]\s+|\d+\.\s+)'), '')
+      .replaceAllMapped(RegExp(r'\[([^\]]+)\]\([^)]*\)'), (m) => m.group(1)!)
+      .replaceAll(RegExp(r'\*\*|`'), '')
+      .trim();
 }
 
 /// Runs an undo from a notice that may outlive its page. When the item

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import '../ui/home_header.dart' show novaPageBar, novaPageBody;
 import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -153,55 +154,60 @@ class _MemoryPageState extends State<MemoryPage> {
     final available = widget.store.available;
     return Scaffold(
       backgroundColor: Nova.page,
-      appBar: AppBar(
-        title: Text(t('记忆', 'Memory')),
-        actions: [
-          IconButton(
-            key: const ValueKey('memory.add'),
-            tooltip: t('记住一件事', 'Remember something'),
-            icon: const Icon(LucideIcons.plus),
-            onPressed: available ? _add : null,
-          ),
-          Builder(
-            builder: (anchor) => IconButton(
-              key: const ValueKey('memory.more'),
-              tooltip: t('更多', 'More'),
-              icon: const Icon(LucideIcons.ellipsis),
-              onPressed: entries.isEmpty
-                  ? null
-                  : () async {
-                      final value = await showNovaMenu<String>(
-                        anchor,
-                        alignEnd: true,
-                        keyPrefix: 'memory.more',
-                        items: [
-                          NovaMenuItem(
-                            value: 'export',
-                            title: t('导出为 Markdown', 'Export as Markdown'),
-                            icon: LucideIcons.fileText,
-                          ),
-                        ],
-                      );
-                      if (value == 'export' && mounted) unawaited(_export());
-                    },
-            ),
-          ),
-        ],
-      ),
-      body: MemoryList(
-        store: widget.store,
-        pending: _pending,
+      appBar: novaPageBar(
         language: widget.language,
-        assistantName: widget.assistantName,
-        onChanged: _changed,
-        header: Padding(
-          padding: const EdgeInsets.fromLTRB(20, 4, 20, 0),
-          child: Text(
-            t(
-              '${widget.assistantName} 记得的 ${entries.length} 件事，聊天时会参考。',
-              '${entries.length == 1 ? '1 thing' : '${entries.length} things'} ${widget.assistantName} remembers and uses in chats.',
+        AppBar(
+          title: Text(t('记忆', 'Memory')),
+          actions: [
+            IconButton(
+              key: const ValueKey('memory.add'),
+              tooltip: t('记住一件事', 'Remember something'),
+              icon: const Icon(LucideIcons.plus),
+              onPressed: available ? _add : null,
             ),
-            style: TextStyle(color: Nova.secondary, fontSize: 14),
+            Builder(
+              builder: (anchor) => IconButton(
+                key: const ValueKey('memory.more'),
+                tooltip: t('更多', 'More'),
+                icon: const Icon(LucideIcons.ellipsis),
+                onPressed: entries.isEmpty
+                    ? null
+                    : () async {
+                        final value = await showNovaMenu<String>(
+                          anchor,
+                          alignEnd: true,
+                          keyPrefix: 'memory.more',
+                          items: [
+                            NovaMenuItem(
+                              value: 'export',
+                              title: t('导出为 Markdown', 'Export as Markdown'),
+                              icon: LucideIcons.fileText,
+                            ),
+                          ],
+                        );
+                        if (value == 'export' && mounted) unawaited(_export());
+                      },
+              ),
+            ),
+          ],
+        ),
+      ),
+      body: novaPageBody(
+        MemoryList(
+          store: widget.store,
+          pending: _pending,
+          language: widget.language,
+          assistantName: widget.assistantName,
+          onChanged: _changed,
+          header: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 4, 20, 0),
+            child: Text(
+              t(
+                '${widget.assistantName} 记得的 ${entries.length} 件事，聊天时会参考。',
+                '${entries.length == 1 ? '1 thing' : '${entries.length} things'} ${widget.assistantName} remembers and uses in chats.',
+              ),
+              style: TextStyle(color: Nova.secondary, fontSize: 14),
+            ),
           ),
         ),
       ),

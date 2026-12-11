@@ -825,7 +825,7 @@ class VoiceSettings {
     }
     // Like speech: the installed offline pack is enough, nothing to save.
     if (await _localInstalled(iosDefaultAsrId)) {
-      return (draft ?? const VoiceConfiguration()).copyWith(
+      return (draft ?? _fresh).copyWith(
         asrProvider: SpeechProvider.local,
         asr: VoiceConfiguration.speechDefaults(SpeechProvider.local, asr: true),
       );
@@ -876,7 +876,7 @@ class VoiceSettings {
       }
     }
     if (await _localInstalled(iosDefaultTtsId)) {
-      return (draft ?? const VoiceConfiguration()).copyWith(
+      return (draft ?? _fresh).copyWith(
         ttsProvider: SpeechProvider.local,
         tts: VoiceConfiguration.speechDefaults(
           SpeechProvider.local,

@@ -25,7 +25,7 @@ test('the goal carries recent conversation for context and stays within the task
   assert.match(goal,/用户：login 页报错\n助手：是空指针$/u)
   const long=mentionGoal('fix it',Array.from({length:6},()=>({role:'user' as const,text:'x'.repeat(2000)})))
   assert.ok(long.length<=4000)
-  assert.match(mentionReply('跑测试','MacBook'),/已交给 MacBook/u)
+  assert.match(mentionReply('跑测试','MacBook','offline'),/没能交给 MacBook（offline）/u)
   assert.match(mentionReply('run tests','MacBook','device_not_found'),/Couldn't hand this to MacBook \(device_not_found\)/u)
 })
 

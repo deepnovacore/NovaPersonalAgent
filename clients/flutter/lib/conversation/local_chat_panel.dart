@@ -18,6 +18,7 @@ import '../ui/shared_idea_suggestions.dart';
 import 'local_conversation_store.dart';
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 import 'package:file_picker/file_picker.dart';
 import '../agent_core/image_attachments.dart';
 import 'package:image_picker/image_picker.dart';
@@ -3634,6 +3635,9 @@ class LocalChatPanelState extends State<LocalChatPanel>
     }
   }
 
+  /// The narrowest a link card gets under a short reply.
+  static const _linkCardMinWidth = 260.0;
+
   /// [card] under a reply, no wider than a reply bubble may be.
   static Widget _replyWide(Widget card) => LayoutBuilder(
     key: card.key == null ? null : ValueKey(('reply-wide', card.key)),
@@ -3971,6 +3975,95 @@ class LocalChatPanelState extends State<LocalChatPanel>
 
   /// Messages drawn right above one of the same proactive group, in the
   /// build under way.
+  /// The banner over a delegated task's messages in the chat it came from:
+  /// its name and how it stands, the whole row opening the task. Like a
+  /// proactive message's source line, a little louder.
+  Widget _taskBanner(Map message, String context, Map runStatus, String key) {
+    final row = widget.host.store.conversations
+        .where((row) => row['id'] == context)
+        .firstOrNull;
+    final request = message['request'];
+    final title =
+        row?['title'] as String? ??
+        (request is String ? delegateRequestLabel(request) : null) ??
+        t('任务', 'Task');
+    // The run this banner stands over: the task's own status while it is
+    // the task's latest run, else how this chat last saw that run.
+    final status = row != null && row['delegate_id'] == message['delegate_id']
+        ? row['delegate_status']
+        : runStatus[message['delegate_id']] ?? message['delegate_status'];
+    final (label, ink, wash) = switch (status) {
+      'dispatched' => (t('进行中', 'Running'), Nova.accentInk, Nova.wash),
+      'returned' => (t('完成', 'Done'), Nova.ok, Nova.ok.withValues(alpha: .12)),
+      'cancelled' => (t('已停止', 'Stopped'), Nova.tertiary, Nova.inset),
+      _ => (
+        t('没做成', 'Didn’t finish'),
+        Nova.amber,
+        Nova.star.withValues(alpha: .14),
+      ),
+    };
+    void open() => widget.onOpenTask!(context);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: Semantics(
+        key: ValueKey(key),
+        container: true,
+        button: true,
+        label: t('任务：$title，$label', 'Task: $title, $label'),
+        excludeSemantics: true,
+        onTap: open,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: open,
+          child: Container(
+            constraints: const BoxConstraints(minHeight: 40),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+            decoration: BoxDecoration(
+              color: Nova.sheetCell.withValues(alpha: .75),
+              border: Border.all(color: Nova.separator),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Row(
+              children: [
+                Icon(LucideIcons.listChecks, size: 14, color: Nova.tertiary),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: Nova.text,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 7,
+                    vertical: 1,
+                  ),
+                  decoration: BoxDecoration(
+                    color: wash,
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(
+                    label,
+                    style: TextStyle(color: ink, fontSize: 11),
+                  ),
+                ),
+                const SizedBox(width: 4),
+                Icon(LucideIcons.chevronRight, size: 14, color: Nova.tertiary),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   final _groupedWithNext = Set<Map>.identity();
 
   static bool _sameGroup(Map above, Map? below) {
@@ -4212,19 +4305,40 @@ class LocalChatPanelState extends State<LocalChatPanel>
     );
   }
 
-  static List<Widget> _linkCards(String text) {
+  /// Each as wide as the reply card above it, so their edges line up; under
+  /// a reply of a few words they keep a width a card can use.
+  List<Widget> _linkCards(String text) {
+    final words = withoutAppLinks(text);
+    Widget aligned(Widget card) => LayoutBuilder(
+      builder: (context, constraints) {
+        if (!constraints.hasBoundedWidth) return card;
+        final most = constraints.maxWidth * replyWidthShare;
+        final reply = words.trim().isEmpty
+            ? null
+            : ReplyBubble.widthFor(
+                context,
+                words,
+                maxWidth: constraints.maxWidth,
+                style: _chatWords,
+              );
+        final width = reply == null
+            ? most
+            : reply.clamp(math.min(_linkCardMinWidth, most), most).toDouble();
+        return SizedBox(width: width, child: card);
+      },
+    );
     final apps = [
       for (final link in appLinks(text))
         Padding(
           padding: const EdgeInsets.only(top: 8),
-          child: AppLinkCard(link),
+          child: aligned(AppLinkCard(link)),
         ),
     ];
     final docs = docLinks(text);
     if (docs.isEmpty) return apps;
     final card = Padding(
       padding: const EdgeInsets.only(top: 8),
-      child: DocLinksCard(docs),
+      child: aligned(DocLinksCard(docs)),
     );
     final docAt = text.indexOf('https://docs.qq.com/');
     final appAt = [
@@ -4702,6 +4816,15 @@ class LocalChatPanelState extends State<LocalChatPanel>
         below = null;
       }
 
+      // How each delegated run last stood, as this chat recorded it.
+      final runStatus = {
+        for (final m in messages)
+          if (m is Map &&
+              m['delegate_id'] is String &&
+              m['delegate_status'] is String)
+            m['delegate_id']: m['delegate_status'],
+      };
+      final bannerKeys = <String>{};
       // Walk backwards so each file keeps its newest version in the turn.
       for (var index = messages.length - 1; index >= 0; index--) {
         var message = messages[index] as Map;
@@ -4752,22 +4875,25 @@ class LocalChatPanelState extends State<LocalChatPanel>
             revealAt = messageWidgets.length;
           }
           drawn(message);
-          messageWidgets.add(
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                _message(message),
-                TextButton.icon(
-                  key: ValueKey(
-                    'delegate.open:${message['delegate_id']}:${message['delegate_status']}',
-                  ),
-                  onPressed: () => widget.onOpenTask!(child),
-                  icon: const Icon(LucideIcons.squareArrowOutUpRight, size: 17),
-                  label: Text(t('查看任务', 'View task')),
-                ),
-              ],
-            ),
-          );
+          messageWidgets.add(_message(message));
+          // One way into the task for its run of messages (board
+          // task-delegation-1211 c): a banner over the first of them.
+          final older = index > 0 ? messages[index - 1] : null;
+          if (older is! Map ||
+              older['delegate_id'] != message['delegate_id'] ||
+              older['delegate_context'] != child) {
+            // A run seen again further up (or an old one with no id)
+            // keeps its banner apart from the newest one.
+            final base = 'delegate.open:${message['delegate_id']}';
+            messageWidgets.add(
+              _taskBanner(
+                message,
+                child,
+                runStatus,
+                bannerKeys.add(base) ? base : '$base:${message['id']}:$index',
+              ),
+            );
+          }
           continue;
         }
         // A finished call is part of the conversation, not of the process.
@@ -4945,11 +5071,21 @@ class LocalChatPanelState extends State<LocalChatPanel>
               ),
             );
           }
-          messageWidgets.add(_message(message));
+          // The message that handed a task over is its timeline alone
+          // (feedback 12-11): no "已交给 …" words above it.
+          // Only while its timeline stands here: a task ended without
+          // steps seen (or after a restart) keeps its words.
+          final handOver =
+              message['role'] == 'assistant' &&
+              task is String &&
+              timelineTasks.contains(task);
+          if (!handOver) messageWidgets.add(_message(message));
           drawn(message);
           below = message;
           belowAt = messageWidgets.length - 1;
-          final content = (message['content'] as String? ?? '').trim();
+          final content = handOver
+              ? ''
+              : (message['content'] as String? ?? '').trim();
           if (message['role'] == 'assistant' &&
               content.isNotEmpty &&
               message['nova_welcome'] != true) {
@@ -4990,6 +5126,9 @@ class LocalChatPanelState extends State<LocalChatPanel>
                   child: _floatOver(
                     widget.floating,
                     messages.isEmpty &&
+                            // A task handed over elsewhere into this chat
+                            // still shows its timeline (and what it asks).
+                            timelineTasks.isEmpty &&
                             !host.busy &&
                             !_failed.any(
                               (u) => u.conversationId == widget.conversationId,

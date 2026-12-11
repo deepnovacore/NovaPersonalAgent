@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:nova_mobile/ui/usage_page.dart';
 import 'package:nova_mobile/usage/usage_ledger.dart';
 import 'package:nova_mobile/usage/usage_record.dart';
+import 'package:nova_mobile/usage/usage_summary.dart';
 
 UsageRecord _r(
   String provider,
@@ -162,5 +163,141 @@ void main() {
       ),
     );
     expect(await usageSettingsDetail('zh', ledger: ledger), '本月 ¥3.00');
+  });
+
+  test('recognition time counts recognition only, not speech made', () {
+    final t = UsageTotals()
+      ..add(
+        _r(
+          'volcengine',
+          'openspeech.bytedance.com',
+          UsageService.asr,
+          'volc.seedasr.sauc.duration',
+          audioMs: 60000,
+        ),
+      )
+      ..add(
+        _r(
+          'volcengine',
+          'openspeech.bytedance.com',
+          UsageService.tts,
+          'seed-tts-2.0',
+          audioMs: 600000,
+          characters: 10,
+        ),
+      );
+    expect(t.audioMs, 60000);
+    expect(usageMeters(t, 'zh'), contains('1 分钟'));
+  });
+
+  test('nothing spent in dollars reads as dollars', () {
+    final t = UsageTotals()
+      ..add(
+        _r(
+          'openrouter',
+          'openrouter.ai',
+          UsageService.llm,
+          'free/model',
+          input: 1,
+          output: 1,
+          cost: 0,
+        ),
+      );
+    expect(usageAmount(t), r'$0.00');
+    expect(usageAmount(UsageTotals()), '¥0.00');
+  });
+
+  testWidgets('a month of only dollar vendors still shares them out', (
+    tester,
+  ) async {
+    await tester.runAsync(() async {
+      ledger
+        ..record(
+          _r(
+            'openai',
+            'api.openai.com',
+            UsageService.llm,
+            'gpt-4.1',
+            input: 1000000,
+            output: 0,
+          ),
+        )
+        ..record(
+          _r(
+            'siliconflow',
+            'api.siliconflow.cn',
+            UsageService.llm,
+            'Qwen/Qwen3-235B-A22B-Instruct-2507',
+            input: 1000000,
+            output: 0,
+          ),
+        );
+      await ledger.settle();
+    });
+    await show(tester);
+    // $2.00 and $0.09: each its share, and the bar in two.
+    expect(find.text('96%'), findsOneWidget);
+    expect(find.text('4%'), findsOneWidget);
+    expect(
+      find.byWidgetPredicate((w) => w is Expanded && w.child is ColoredBox),
+      findsNWidgets(2),
+    );
+  });
+
+  testWidgets('vendor records follow the vendor they are handed', (
+    tester,
+  ) async {
+    await tester.runAsync(() async {
+      ledger
+        ..record(
+          _r(
+            'openai',
+            'api.openai.com',
+            UsageService.llm,
+            'gpt-4.1',
+            input: 1,
+            output: 1,
+          ),
+        )
+        ..record(
+          _r(
+            'deepseek',
+            'api.deepseek.com',
+            UsageService.llm,
+            'deepseek-flash',
+            input: 1,
+            output: 1,
+          ),
+        );
+      await ledger.settle();
+    });
+    final now = DateTime.now();
+    Future<void> at(String vendor) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: UsageMonthRecords(
+            ledger: ledger,
+            month: DateTime(now.year, now.month),
+            vendor: vendor,
+            language: 'zh',
+            builder: (_, records) =>
+                Text(records.map((r) => r.model).join(',')),
+          ),
+        ),
+      );
+      for (var i = 0; i < 10; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await tester.pump();
+      }
+    }
+
+    await at('openai');
+    expect(find.text('gpt-4.1'), findsOneWidget);
+    await at('deepseek');
+    expect(find.text('deepseek-flash'), findsOneWidget);
+    await at('groq');
+    expect(find.text('这个月没有这家厂商的调用。'), findsOneWidget);
   });
 }

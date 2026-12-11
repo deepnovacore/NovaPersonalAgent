@@ -33,7 +33,10 @@ String usageAmount(UsageTotals t, {bool fine = false}) {
     if (t.cny > 0) usageMoney(t.cny, fine: fine),
     if (t.usd > 0) usageMoney(t.usd, symbol: r'$', fine: fine),
   ];
-  return parts.isEmpty ? usageMoney(0) : parts.join(' + ');
+  if (parts.isNotEmpty) return parts.join(' + ');
+  // Nothing spent: in dollars when every priced call is.
+  final dollars = t.priced && t.dollarCalls == t.pricedCalls;
+  return usageMoney(0, symbol: dollars ? r'$' : '¥');
 }
 
 String _count(int n, String language) {
@@ -256,9 +259,8 @@ class _UsagePageState extends State<UsagePage> {
     final label = current
         ? _t('${month.month} 月', _monthName(month))
         : _t('${month.month} 月 · 已结束', '${_monthName(month)} · ended');
-    final cnyVendors = data.vendorsByCost
-        .where((e) => e.value.cny > 0)
-        .toList();
+    final money = _barMoney(data);
+    final shares = data.vendorsByCost.where((e) => money(e.value) > 0).toList();
     return Container(
       margin: const EdgeInsets.fromLTRB(16, 0, 16, 10),
       padding: const EdgeInsets.fromLTRB(16, 10, 16, 14),
@@ -276,9 +278,13 @@ class _UsagePageState extends State<UsagePage> {
                 i < _months.length - 1 ? () => _step(-1) : null,
                 'usage.prev',
               ),
-              Text(
-                label,
-                style: TextStyle(color: Nova.secondary, fontSize: 13),
+              Flexible(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(color: Nova.secondary, fontSize: 13),
+                ),
               ),
               _arrow(
                 LucideIcons.chevronRight,
@@ -320,7 +326,7 @@ class _UsagePageState extends State<UsagePage> {
                   ),
             style: TextStyle(color: Nova.tertiary, fontSize: 12),
           ),
-          if (cnyVendors.length > 1) ...[
+          if (shares.length > 1) ...[
             const SizedBox(height: 10),
             ClipRRect(
               borderRadius: BorderRadius.circular(99),
@@ -328,9 +334,9 @@ class _UsagePageState extends State<UsagePage> {
                 height: 6,
                 child: Row(
                   children: [
-                    for (var k = 0; k < cnyVendors.length; k++)
+                    for (var k = 0; k < shares.length; k++)
                       Expanded(
-                        flex: (cnyVendors[k].value.cny / t.cny * 1000)
+                        flex: (money(shares[k].value) / money(t) * 1000)
                             .round()
                             .clamp(1, 1000),
                         child: ColoredBox(
@@ -377,8 +383,15 @@ class _UsagePageState extends State<UsagePage> {
         ),
       );
 
+  /// The currency vendors' shares are in: yuan when any was spent, else
+  /// dollars, so a month of only dollar vendors still has its bar. There is
+  /// no exchange rate; the other currency's vendors take no share.
+  static double Function(UsageTotals) _barMoney(UsageMonth data) =>
+      data.total.cny > 0 ? (t) => t.cny : (t) => t.usd;
+
   Widget _vendors(UsageMonth data) {
-    final total = data.total.cny;
+    final money = _barMoney(data);
+    final total = money(data.total);
     final rows = data.vendorsByCost;
     var colored = 0;
     return NovaSection(
@@ -393,7 +406,7 @@ class _UsagePageState extends State<UsagePage> {
               height: 9,
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
-                color: t.cny > 0
+                color: money(t) > 0
                     ? _vendorColors[colored++ % _vendorColors.length]
                     : Nova.separator,
               ),
@@ -409,8 +422,8 @@ class _UsagePageState extends State<UsagePage> {
             trailing: _amount(
               t,
               t.priced
-                  ? (t.cny > 0 && total > 0
-                        ? '${(t.cny / total * 100).round()}%'
+                  ? (money(t) > 0 && total > 0
+                        ? '${(money(t) / total * 100).round()}%'
                         : vendor == 'openrouter'
                         ? _t('厂商返回', 'Reported')
                         : '')
@@ -481,6 +494,94 @@ class _UsagePageState extends State<UsagePage> {
   );
 }
 
+/// [vendor]'s records of [month], read again whenever the ledger saves or
+/// clears; nothing while the first read runs, and a note when there are
+/// none (cleared meanwhile) or they could not be read.
+class UsageMonthRecords extends StatefulWidget {
+  const UsageMonthRecords({
+    super.key,
+    required this.ledger,
+    required this.month,
+    required this.vendor,
+    required this.language,
+    required this.builder,
+  });
+  final UsageLedger ledger;
+  final DateTime month;
+  final String vendor, language;
+  final Widget Function(BuildContext context, List<UsageRecord> records)
+  builder;
+  @override
+  State<UsageMonthRecords> createState() => _UsageMonthRecordsState();
+}
+
+class _UsageMonthRecordsState extends State<UsageMonthRecords> {
+  List<UsageRecord>? _records;
+  bool _failed = false;
+  int _loading = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.ledger.revision.addListener(_load);
+    unawaited(_load());
+  }
+
+  @override
+  void didUpdateWidget(UsageMonthRecords old) {
+    super.didUpdateWidget(old);
+    if (!identical(old.ledger, widget.ledger)) {
+      old.ledger.revision.removeListener(_load);
+      widget.ledger.revision.addListener(_load);
+    } else if (old.month == widget.month && old.vendor == widget.vendor) {
+      return;
+    }
+    // Another month or vendor: nothing of the old one meanwhile.
+    _records = null;
+    unawaited(_load());
+  }
+
+  @override
+  void dispose() {
+    widget.ledger.revision.removeListener(_load);
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    final token = ++_loading;
+    final vendor = widget.vendor;
+    final read = await widget.ledger.monthRead(widget.month);
+    final records = read.records.where((r) => usageVendor(r) == vendor);
+    if (!mounted || token != _loading) return;
+    setState(() {
+      _records = records.toList();
+      _failed = read.failed;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final records = _records;
+    if (records == null) return const SizedBox.shrink();
+    if (records.isNotEmpty) return widget.builder(context, records);
+    final failed = _failed;
+    return EmptyNote(
+      failed
+          ? _tr(
+              widget.language,
+              '用量记录读取失败，稍后再试。',
+              'Usage records could not be read. Try again later.',
+            )
+          : _tr(
+              widget.language,
+              '这个月没有这家厂商的调用。',
+              'No calls to this vendor this month.',
+            ),
+      icon: failed ? LucideIcons.circleAlert : LucideIcons.receipt,
+    );
+  }
+}
+
 /// One vendor's month: each service's models with their own units.
 class UsageVendorPage extends StatelessWidget {
   const UsageVendorPage({
@@ -498,11 +599,12 @@ class UsageVendorPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) => NovaPage(
     title: usageVendorLabel(vendor, language),
-    body: FutureBuilder<List<UsageRecord>>(
-      future: ledger.month(month),
-      builder: (context, snapshot) {
-        final records = snapshot.data;
-        if (records == null) return const SizedBox.shrink();
+    body: UsageMonthRecords(
+      ledger: ledger,
+      month: month,
+      vendor: vendor,
+      language: language,
+      builder: (context, records) {
         final data = UsageMonth(records);
         final t = data.vendors[vendor] ?? UsageTotals();
         final models = data.models(vendor);
@@ -671,15 +773,13 @@ class UsageCallsPage extends StatelessWidget {
         child: Text(_t('导出', 'Export')),
       ),
     ],
-    body: FutureBuilder<List<UsageRecord>>(
-      future: ledger.month(month),
-      builder: (context, snapshot) {
-        final records = (snapshot.data ?? const <UsageRecord>[])
-            .where((r) => usageVendor(r) == vendor)
-            .toList()
-            .reversed
-            .take(300)
-            .toList();
+    body: UsageMonthRecords(
+      ledger: ledger,
+      month: month,
+      vendor: vendor,
+      language: language,
+      builder: (context, all) {
+        final records = all.reversed.take(300).toList();
         final days = <DateTime, List<UsageRecord>>{};
         for (final r in records) {
           (days[DateTime(r.at.year, r.at.month, r.at.day)] ??= []).add(r);
@@ -740,7 +840,9 @@ class UsageCallsPage extends StatelessWidget {
     if (p == null) return '—';
     final t = UsageTotals()
       ..cny = p.cny
-      ..usd = p.usd;
+      ..usd = p.usd
+      ..pricedCalls = 1
+      ..dollarCalls = p.dollars ? 1 : 0;
     return usageAmount(t, fine: true);
   }
 }

@@ -189,8 +189,8 @@ void main() {
       final m = phone.messages.single;
       expect(m.id, resultMessageId(task));
       expect(m.conversation, 'chat:main');
-      expect(m.text, contains('在MacBook Pro上做完了'));
-      expect(m.text, contains('42 个测试全部通过'));
+      // Just the answer (feedback 12-11).
+      expect(m.text, '依赖已升级，42 个测试全部通过。');
       phone.tasks.poke();
       expect(phone.messages, hasLength(1));
     },

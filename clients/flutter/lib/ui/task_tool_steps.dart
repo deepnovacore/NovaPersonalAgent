@@ -37,7 +37,13 @@ ToolStep _toolStep(
   final generic = tool == null || toolLabel(tool) == toolLabel('');
   final status = switch (step.status) {
     'done' => 'completed',
-    'failed' => 'failed',
+    'failed' => switch (step.reason) {
+      'timeout' => 'timed_out',
+      'denied' => 'denied',
+      'cancelled' => 'cancelled',
+      'unknown' => 'outcome_unknown',
+      _ => 'failed',
+    },
     'running' => _unfinished(end),
     // An older executor says nothing of a step's status: each one before
     // the last is over; the last runs while the task does.
@@ -51,7 +57,21 @@ ToolStep _toolStep(
     narration: generic && head.isNotEmpty ? head : null,
     target: generic ? null : _target(tool, detail),
     reasoning: detail,
+    note: _note(step, language),
   );
+}
+
+/// The words a step's reason adds (feedback 12-11): a done step that answered
+/// but met errors on the way, and a failed one that errored, say so; a
+/// timeout, refusal or cancellation reads by its own status.
+String? _note(TaskStep step, String language) {
+  String t(String zh, String en) => language == 'zh' ? zh : en;
+  return switch ((step.status, step.reason)) {
+    ('done', 'no_permission') => t('部分目录无权限', 'some folders not readable'),
+    ('done', 'partial') => t('部分报错', 'some errors'),
+    ('failed', 'error') => t('出错', 'Error'),
+    _ => null,
+  };
 }
 
 String _unfinished(TaskTimelineEnd end) => switch (end) {

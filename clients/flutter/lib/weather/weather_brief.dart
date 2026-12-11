@@ -484,13 +484,24 @@ class WeatherBrief extends ChangeNotifier implements ExtraReminders {
         );
       } catch (_) {}
     }
-    if (store != null) await _deliver(store);
+    if (store != null) await _deliver(store, lastKnown: lastKnown);
+    final early = _now();
+    final mayBeDue =
+        store == null ||
+        early.isBefore(weatherBriefTime(weatherBriefDate(early)));
     final reply = await weather.now(lastKnown: lastKnown);
     if (_disposed || !weather.connected) return;
+    // The lookup may have crossed 9:00, or the chat opened meanwhile (a
+    // cold start): today's message first, before tomorrow replaces it.
+    final later = conversations();
+    if (mayBeDue && later != null) {
+      await _deliver(later, lastKnown: lastKnown, read: reply);
+      if (_disposed || !weather.connected) return;
+    }
     if (reply['available'] != true) {
       // The booked morning stays: it was read earlier and may still hold.
       _fail('${reply['reason'] ?? 'weather_unavailable'}');
-      _armBooked(store);
+      _armBooked();
       return;
     }
     final now = _now();
@@ -501,7 +512,7 @@ class WeatherBrief extends ChangeNotifier implements ExtraReminders {
     );
     if (next == null) {
       _fail('weather_forecast_missing');
-      _armBooked(store);
+      _armBooked();
       return;
     }
     unavailable = null;
@@ -514,24 +525,25 @@ class WeatherBrief extends ChangeNotifier implements ExtraReminders {
     } catch (error) {
       debugPrint('weather_brief: could not save the plan: $error');
     }
-    _arm(store);
+    _arm();
     _changed();
   });
 
   /// A refresh that read no forecast still keeps the booked morning: arm
   /// for 9:00 only while the plan is today's or later.
-  void _armBooked(ConversationStore? store) {
+  void _armBooked() {
     final plan = _plan;
     if (plan == null || plan.date.compareTo(weatherBriefDate(_now())) < 0) {
       return;
     }
-    _arm(store);
+    _arm();
   }
 
-  /// While Nova stays open across 9:00, the brief comes at 9:00.
-  void _arm(ConversationStore? store) {
+  /// While Nova stays open across 9:00, the brief comes at 9:00. Armed
+  /// even before the chat is open (a cold start): the 9:00 refresh looks
+  /// for it again then.
+  void _arm() {
     _morning?.cancel();
-    if (store == null) return;
     final now = _now();
     final today = weatherBriefTime(weatherBriefDate(now));
     final next = today.isAfter(now)
@@ -545,14 +557,25 @@ class WeatherBrief extends ChangeNotifier implements ExtraReminders {
   /// Today's message, once, at or after 9:00: the newest forecast when it
   /// can be read now, else the one booked earlier for today. A morning
   /// whose day has passed is not written.
-  Future<void> _deliver(ConversationStore store) async {
+  Future<void> _deliver(
+    ConversationStore store, {
+    bool lastKnown = false,
+    Map<String, dynamic>? read,
+  }) async {
     final now = _now(), date = weatherBriefDate(now);
     final morning = weatherBriefTime(date);
     if (_delivered == date || now.isBefore(morning)) return;
     if (_since == null || _since!.isAfter(morning)) return;
     final booked = _plan?.date == date ? _plan : null;
     WeatherBriefPlan? use;
-    final fresh = await weather.now();
+    // [read]: a lookup just made, when it already holds today.
+    final fresh =
+        read != null &&
+            read['available'] == true &&
+            read['today'] is Map &&
+            (read['today'] as Map)['date'] == date
+        ? read
+        : await weather.now(lastKnown: lastKnown);
     if (_disposed || !weather.connected) return;
     final today = fresh['today'];
     if (fresh['available'] == true && today is Map && today['date'] == date) {

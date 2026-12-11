@@ -108,7 +108,7 @@ String? connectorPurpose(String id, String language) {
     'music' => zh ? '按心情和场景放你爱听的歌' : 'Plays what you like for the moment',
     'alarms' => zh ? '帮你定闹钟和计时' : 'Sets alarms and timers for you',
     'feishu' =>
-      zh ? '读文档和消息，帮你写周报' : 'Reads docs and chats, drafts your weekly report',
+      zh ? '读消息，帮你写周报' : 'Reads your chats, drafts your weekly report',
     'github' =>
       zh
           ? '盯 PR 和 issue，有变化告诉你'

@@ -5,7 +5,7 @@ import {homedir, tmpdir} from 'node:os'
 import {readFileSync} from 'node:fs'
 import {join} from 'node:path'
 import {inScratch, scratchDirs} from '../src/personal-agent/space-sandbox.js'
-import {fileOutsideProject, spaceCritical, spaceStep, spaceStepFailed} from '../src/personal-agent/workbench-runtime.js'
+import {fileOutsideProject, spaceCritical, spaceStep, spaceStepFailed, spaceStepOutcome} from '../src/personal-agent/workbench-runtime.js'
 
 test('on Windows only the temporary folder is scratch', () => {
   assert.deepEqual(scratchDirs('C:\\Users\\me\\AppData\\Local\\Temp', 'win32'), ['C:\\Users\\me\\AppData\\Local\\Temp'])
@@ -58,6 +58,28 @@ test('a delegated step carries its tool, status, index and the raw command as de
   assert.equal(spaceStepFailed({status: 'denied'}), true)
   assert.equal(spaceStepFailed({code: 'invalid_params'}), true)
   assert.equal(spaceStepFailed({status: 'failed', code: 'x'}), true)
+})
+
+test('a command that answered but exited non-zero is done with a warning; a timeout, refusal or cancellation still fails (feedback 12-11)', () => {
+  // The 12-11 live run: `du` printed the size, met folders it may not read and exited 1 with its errors discarded.
+  const du = {name: 'shell_execute', arguments: {command: "df -h; echo; du -sh ~/Library/Caches 2>/dev/null"}}
+  const shell = (fields: Record<string, unknown>) => ({stdout: '', stderr: '', exit_code: 1, status: 'failed', truncated: false, output_incomplete: false, cleanup_confirmed: true, ...fields})
+  assert.deepEqual(spaceStepOutcome(du, shell({stdout: ' 95G\t/Users/x/Library/Caches\n'})), {status: 'done', reason: 'no_permission'})
+  const npm = {name: 'shell_execute', arguments: {command: 'npm test'}}
+  assert.deepEqual(spaceStepOutcome(npm, shell({stdout: 'ok 1\n', stderr: 'ls: x: Permission denied'})), {status: 'done', reason: 'no_permission'})
+  assert.deepEqual(spaceStepOutcome(npm, shell({stdout: '1 failing\n'})), {status: 'done', reason: 'partial'})
+  assert.deepEqual(spaceStepOutcome(npm, shell({stderr: 'boom'})), {status: 'failed', reason: 'error'})
+  assert.deepEqual(spaceStepOutcome(npm, shell({stdout: 'half', status: 'timed_out', exit_code: null})), {status: 'failed', reason: 'timeout'})
+  assert.deepEqual(spaceStepOutcome(npm, shell({stdout: 'half', output_incomplete: true})), {status: 'failed', reason: 'error'})
+  assert.deepEqual(spaceStepOutcome(npm, shell({stdout: 'half', status: 'cancelled', exit_code: null})), {status: 'failed', reason: 'cancelled'})
+  assert.deepEqual(spaceStepOutcome(npm, {status: 'denied', message: 'x'}), {status: 'failed', reason: 'denied'})
+  assert.deepEqual(spaceStepOutcome(npm, {code: 'tool_not_authorized', state: 'refused'}), {status: 'failed', reason: 'denied'})
+  assert.deepEqual(spaceStepOutcome(npm, shell({exit_code: 0, status: 'completed', stdout: 'x'})), {status: 'done'})
+  // The exit code is the last command's: a du earlier in the line says nothing of it.
+  assert.deepEqual(spaceStepOutcome({name: 'shell_execute', arguments: {command: 'du -sh .; false'}}, shell({stdout: '4K\t.\n'})), {status: 'done', reason: 'partial'})
+  // Another device's tool that timed out (peer-tools).
+  assert.deepEqual(spaceStepOutcome({name: 'peer__mac__x', arguments: {}}, {status: 'failed', code: 'timeout', message: 'x'}), {status: 'failed', reason: 'timeout'})
+  assert.deepEqual(spaceStep(du, 'done', 3, 'no_permission'), {text: '运行命令：df -h; echo; du -sh ~/Library/Caches 2>/dev/null', tool: 'shell_execute', status: 'done', index: 3, detail: 'df -h; echo; du -sh ~/Library/Caches 2>/dev/null', reason: 'no_permission'})
 })
 
 test('a recorded desktop task reports each step as it really ended, with words for the Space\'s tools (feedback 12-10)', () => {
