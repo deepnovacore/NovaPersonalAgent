@@ -1,7 +1,7 @@
 import {z} from 'zod'
 import type {JsonValue} from '../core/events.js'
 import {DeviceCallError} from '../ledger-v2/device-calls.js'
-import type {MessageOrigin, WindowQuery, WindowResult} from '../memory-substrate/message-window.js'
+import type {MessageOrigin, WindowMessage, WindowQuery, WindowResult} from '../memory-substrate/message-window.js'
 import type {MessageFetch} from './host.js'
 import type {DeviceTools, PeerTool} from './settings-sync.js'
 import {conversationLabel} from './message-digest.js'
@@ -19,6 +19,13 @@ const DAY_MS = 86_400_000
 /** Payload budget for one page: well inside a device call frame, and a readable amount for a model. */
 const PAGE_BYTES = 60_000
 const TEXT_CHARS = 1_000
+/**
+ * Rows read per step. One item is at most ~6.6 KB (1,000 characters, each escaped to at most 6 bytes, plus labels), so a
+ * first step of this many always fits a page; every page then ends on a step boundary, which is an exact position.
+ */
+const STEP_ROWS = 8
+/** Rows read per step while short messages leave room: fewer calls to the store for a page of them. */
+const WIDE_ROWS = 64
 /** A served call has 5 s (served-calls.ts); the pull keeps going afterwards and the next page sees more. */
 export const PEER_FETCH_BUDGET_MS = 3_500
 
@@ -42,7 +49,8 @@ const sourceRead: PeerTool = {
 export const desktopPeerTools = (): DeviceTools => ({kind: 'desktop', tools: [sourceRead]})
 
 const position = z.object({at: z.number().finite(), id: z.string().min(1).max(512)}).strict()
-const cursorSchema = z.object({since: z.iso.datetime({offset: true}).optional(), after: position.optional()}).strict()
+/** `partial`: an earlier page already found the window incomplete; `omitted`: unreadable messages counted so far. */
+const cursorSchema = z.object({after: position.optional(), partial: z.literal(true).optional(), omitted: z.number().int().nonnegative().optional()}).strict()
 const paramsSchema = z.object({
   since: z.iso.datetime({offset: true}).optional(),
   before: z.iso.datetime({offset: true}).optional(),
@@ -50,6 +58,11 @@ const paramsSchema = z.object({
   source: z.enum(['feishu', 'phone', 'all']).optional(),
   /** Set by the calling device, not the model: the `endpoint|model` the messages will be sent to. */
   recipient: z.string().min(1).max(512),
+  /**
+   * Set by the calling device: the user asked just now (a chat), not a scheduled run. Only then may a connector with no
+   * chats chosen take the most recently active ones.
+   */
+  interactive: z.boolean().optional(),
 }).strict()
 
 export interface SourceReadDeps {
@@ -57,7 +70,9 @@ export interface SourceReadDeps {
   /** This desktop's conversation consumers by the `endpoint|model` they send to (`configuredMemoryRecipient`). */
   recipients: () => Record<string, string>
   /** Pull what each connector's cache lacks for the window (host.refreshMessages); never throws. */
-  refresh?: (window: {since: string; before: string}, budgetMs: number) => Promise<MessageFetch[]>
+  refresh?: (window: {since: string; before: string}, budgetMs: number, options: {interactive: boolean}) => Promise<MessageFetch[]>
+  /** Chat names by the opaque conversation id messages carry (`sourceAlias` of the chat id). */
+  chatNames?: () => Record<string, string>
   now?: () => number
 }
 
@@ -78,36 +93,50 @@ export async function serveSourceRead(deps: SourceReadDeps, raw: JsonValue): Pro
   if (params.cursor) {
     try { cursor = cursorSchema.parse(JSON.parse(Buffer.from(params.cursor, 'base64url').toString('utf8'))) } catch { throw new DeviceCallError('invalid_params') }
   }
-  const from = cursor.since ? Math.max(since, Date.parse(cursor.since)) : since
-  const window = {since: new Date(from).toISOString(), before: new Date(before).toISOString()}
+  const window = {since: new Date(since).toISOString(), before: new Date(before).toISOString()}
   const origin: MessageOrigin | undefined = params.source === 'all' ? undefined : params.source
   // The first page pulls on demand; later pages read the same cache.
-  const fetched = !params.cursor && origin !== 'phone' && deps.refresh ? await deps.refresh({since: new Date(since).toISOString(), before: window.before}, PEER_FETCH_BUDGET_MS) : []
-  const page = await deps.messageWindow({providers: [consumer], ...window, after: cursor.after ?? null, ...(origin ? {origin} : {})})
+  const fetched = !params.cursor && origin !== 'phone' && deps.refresh ? await deps.refresh(window, PEER_FETCH_BUDGET_MS, {interactive: params.interactive === true}) : []
+  const names = deps.chatNames?.() ?? {}
   const messages: JsonValue[] = []
-  let used = 0, next: z.infer<typeof cursorSchema> | null = page.next ? {after: page.next} : null
-  for (const m of page.messages) {
-    const item = {at: m.observed_at, kind: m.kind, conversation: conversationLabel(m.group), sender: m.sender, from_me: m.self, text: m.text.slice(0, TEXT_CHARS)}
-    const size = Buffer.byteLength(JSON.stringify(item))
-    // Messages are oldest first: the next page starts at the first one left out (one with the same instant may repeat).
-    if (used + size > PAGE_BYTES && messages.length > 0) { next = {since: m.observed_at}; break }
-    messages.push(item)
-    used += size
+  let used = 0, omitted = cursor.omitted ?? 0, after: WindowQuery['after'] = cursor.after ?? null, more = true, limit = WIDE_ROWS
+  // Oldest first, a few rows at a time; a step that does not fit whole is left for the next page, so the cursor is
+  // always an exact (time, id) position and same-instant messages are neither repeated nor skipped.
+  while (more) {
+    const step = await deps.messageWindow({providers: [consumer], ...window, after, limit, ...(origin ? {origin} : {})})
+    const items = step.messages.map(m => ({at: m.observed_at, kind: m.kind, conversation: names[m.group]?.slice(0, 60) ?? conversationLabel(m.group), sender: senderLabel(m), from_me: m.self, text: m.text.slice(0, TEXT_CHARS)}))
+    const size = items.reduce((sum, item) => sum + Buffer.byteLength(JSON.stringify(item)), 0)
+    if (used + size > PAGE_BYTES) {
+      // Too much for what is left: the same rows again in a step that is sure to fit, or the next page.
+      if (limit > STEP_ROWS) { limit = STEP_ROWS; continue }
+      if (messages.length > 0) break
+    }
+    messages.push(...items); used += size; omitted += step.omitted
+    after = step.next; more = step.next !== null
   }
   const retained = now - MESSAGE_RETENTION_DAYS * DAY_MS, pulled = fetched.some(item => item.status === 'fresh')
+  // A pull still running when page one was read may add rows behind the cursor: the window stays incomplete to the end.
+  // So does a window reaching past the retention period that no fresh pull covered.
+  const partial = params.cursor ? cursor.partial === true : fetched.some(item => item.status !== 'fresh' || !!item.chats_left_out) || (since < retained && !pulled)
   return {
     window: {since: new Date(since).toISOString(), before: window.before},
     messages,
-    next_cursor: next ? Buffer.from(JSON.stringify(next)).toString('base64url') : null,
+    next_cursor: more && after ? Buffer.from(JSON.stringify({after, ...(partial ? {partial: true} : {}), ...(omitted ? {omitted} : {})})).toString('base64url') : null,
     coverage: {
       // A connector that could not pull leaves the window partial; without a fresh pull, cached messages older than the
       // retention period are gone.
-      complete: !fetched.some(item => item.status !== 'fresh' || !!item.chats_left_out) && (since >= retained || pulled),
+      complete: !more && omitted === 0 && !partial,
       ...(fetched.length ? {fetch: fetched as unknown as JsonValue} : {}),
       kept_since: new Date(retained).toISOString(),
       retention_days: MESSAGE_RETENTION_DAYS,
-      // Messages in the window this caller's model may not process.
-      omitted: page.omitted,
+      // Messages in the window this caller's model may not process, counted over the pages so far.
+      omitted,
     },
   }
+}
+
+/** The user is `me`; another sender by name when one is known, else an opaque label (never a connector id). */
+function senderLabel(m: WindowMessage): string {
+  if (m.self) return 'me'
+  return /^[a-f0-9]{12}$/u.test(m.sender) || /^(ou|on|oc|cli)_/u.test(m.sender) || m.sender === 'unknown' ? 'p' + conversationLabel(m.sender).slice(1) : m.sender.slice(0, 60)
 }

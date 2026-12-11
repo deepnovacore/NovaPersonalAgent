@@ -559,8 +559,8 @@ void main() {
       await value.wake();
       expect(repo.runs.last['status'], 'completed');
     });
-    test('every task is offered messages.read, read where they are '
-        '(board connector-read-1211)', () async {
+    test('a task with the knowledge scope is offered messages.read, read '
+        'where they are (board connector-read-1211)', () async {
       await create(null, knowledge: true);
       final model = ScheduleModel()
         ..tool = 'messages_read'
@@ -576,13 +576,35 @@ void main() {
       expect(model.advertised, contains('messages_read'));
       expect(provider, 'https://model.invalid|fixture');
       expect(repo.runs.single['status'], 'completed');
-      // 12-11: every task may read them, with or without the scope.
+      // Without the knowledge scope a task does not read them, as on the
+      // computer.
       await create(null);
       final plain = ScheduleModel();
       final other = runner(plain)..readMessages = (_, _) async => {};
       now = DateTime.utc(2026, 10, 18, 9);
       await other.wake();
-      expect(plain.advertised, contains('messages_read'));
+      expect(plain.advertised, isNot(contains('messages_read')));
+    });
+    test('the background engine, which cannot read messages, defers a task '
+        'that needs them; the app resumes it', () async {
+      await create(null, knowledge: true);
+      final background = ScheduleModel();
+      now = DateTime.utc(2026, 10, 17, 9);
+      await runner(background, headless: true).wake();
+      expect(repo.runs.single['status'], 'deferred');
+      expect(repo.runs.single['reason'], 'messages_require_foreground');
+      expect(background.advertised, isEmpty, reason: 'no request was made');
+      final front = ScheduleModel()
+        ..tool = 'messages_read'
+        ..arguments = '{}';
+      final value = runner(front)
+        ..readMessages = (_, _) async => {
+          'available': true,
+          'messages': const [],
+        };
+      await value.wake();
+      expect(front.advertised, contains('messages_read'));
+      expect(repo.runs.single['status'], 'completed');
     });
     test('read-only (the default) advertises no writing tool', () async {
       await create(null);

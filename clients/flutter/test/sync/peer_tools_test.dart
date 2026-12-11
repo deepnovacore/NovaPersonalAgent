@@ -201,6 +201,21 @@ void main() {
       '电脑（Studio）',
       '电脑（Air）',
     ]);
+    // A computer's source_read is read through messages.read, never offered
+    // as a raw peer tool.
+    const reading = DeviceTools(
+      kind: 'desktop',
+      tools: [
+        PeerTool(
+          name: 'source_read',
+          title: '读飞书等消息',
+          description: 'Read connected messages.',
+          parameters: {'type': 'object', 'properties': {}},
+          readonly: true,
+        ),
+      ],
+    );
+    expect(peerToolEntries({'d': reading}, {}, 'me'), isEmpty);
   });
 
   test('a call reports offline at once and maps the callee codes', () async {

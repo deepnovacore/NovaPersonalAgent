@@ -148,7 +148,9 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
 
   /// Answers `messages.read` in runs with the knowledge scope: connected
   /// messages read on this phone or on the computer that syncs them (board
-  /// connector-read-1211). The second argument is the `endpoint|model`.
+  /// connector-read-1211). The second argument is the `endpoint|model`. Set
+  /// by the app, never in the background engine: a run that needs it there
+  /// waits for the foreground.
   Future<Map<String, dynamic>> Function(Map<String, dynamic>, String?)?
   readMessages;
   AgentCoreHost? _active;
@@ -562,6 +564,7 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
         return;
       }
       final scopes = definition['context'] as Map,
+          readsMessages = scopes['knowledge'] == true,
           permission = definition['permission'] ?? 'read_only',
               // Anything but the two known write modes is read-only.
               writes =
@@ -577,9 +580,9 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
         fetch: SafeWebFetch().fetch,
         guardedFetch: SafeWebFetch().fetch,
         search: search,
-        // 12-11: every task may read connected messages; the processing grant
-        // still decides which model receives them.
-        readMessages: readMessages,
+        // Connected messages need the knowledge scope, as on the computer; the
+        // processing grant then decides which model receives them.
+        readMessages: readsMessages ? readMessages : null,
         workspace: workspace,
         // Each host owns cancellation; native execution coordinates the shared root.
         shell: workspace == null ? null : WorkspaceShell(workspace!),
@@ -590,7 +593,7 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
             if (lifeWrites) ...['life.create', 'life.update'],
           ],
           if (scopes['web'] == true) ...['web.search', 'web.fetch'],
-          if (readMessages != null) 'messages.read',
+          if (readsMessages && readMessages != null) 'messages.read',
           if (scopes['workspace'] == true) ...[
             'file.read',
             if (writes) ...['file.write', 'file.edit', 'shell.execute'],
@@ -628,17 +631,36 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
       await repository.checkpoint(id, revision, 'running');
       final language = await savedAppLanguage();
       if (await parkUnstarted()) return;
+      if (readsMessages && readMessages == null && headless) {
+        // The background engine has neither Feishu nor the Space link open:
+        // rather than run without the messages it was made for, the run waits
+        // for the app, like one that needs an approval.
+        await repository.checkpoint(
+          id,
+          revision,
+          'deferred',
+          reason: 'messages_require_foreground',
+        );
+        try {
+          await _nativeWake?.notifyWaiting();
+        } catch (_) {
+          // Picked up on the next foreground wake.
+        }
+        return;
+      }
       // The messages window is the runtime's, not the model's guess (board
       // connector-read-1211): since this task last completed, or one period.
-      final window = readMessages != null
+      final window = readsMessages && readMessages != null
           ? scheduledMessagesWindow(
               definition['rule'] as Map,
               _lastCompleted(run['schedule_id'] as String?),
               DateTime.now(),
             )
           : null;
-      final messagesLine = window == null
+      final messagesLine = !readsMessages
           ? ''
+          : window == null
+          ? '\nConnected messages cannot be read on this device now: say so in the result instead of guessing their content.'
           : '\nConnected messages for this run: call messages.read with since=${window.since.toIso8601String()} and before=${window.before.toIso8601String()} (since this task last completed, or one period), following next_cursor. If coverage is incomplete or the messages are unavailable, say so in the result.';
       await host.send(
         taskId,

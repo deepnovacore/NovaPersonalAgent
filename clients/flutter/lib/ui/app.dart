@@ -2040,7 +2040,9 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       );
       scheduler.search = (query, count) =>
           _webSearch.search(query, count: count);
-      scheduler.readMessages = _readMessages;
+      // Nobody asked just now: a scheduled read never widens a chat scope.
+      scheduler.readMessages = (args, provider) =>
+          _readMessages(args, provider, interactive: false);
       if (!mounted) {
         scheduler.dispose();
         return;
@@ -4056,19 +4058,24 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   /// the connected messages while it collects them, else the computer's.
   Future<Map<String, dynamic>> _readMessages(
     Map<String, dynamic> args,
-    String? provider,
-  ) {
+    String? provider, {
+    bool interactive = true,
+  }) async {
     final target = _messagesComputer(), logs = _spaceLogs;
-    return readConnectedMessages(
+    final read = await readConnectedMessages(
       args: args,
       provider: provider,
       local: _localMessages(),
       pull: _pullFeishuNow,
+      interactive: interactive,
+      onRefused: (_) => _messagesRefusedBy = target,
+      // Names kept by the store survive a restart; the live list is newer.
       chatName: (id) =>
-          feishu?.collection.chats
+          (feishu?.collection.chats
                   .where((c) => c['chat_id'] == id)
                   .firstOrNull?['name']
-              as String?,
+              as String?) ??
+          feishu?.sources.chatName(id),
       remote: target == null || logs == null
           ? null
           : (params) => logs.sync.callDevice(
@@ -4078,11 +4085,20 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
               timeout: peerToolTimeout,
             ),
     );
+    if (read['available'] == true && target != null) {
+      if (_messagesRefusedBy == target) _messagesRefusedBy = null;
+    }
+    return read;
   }
 
+  /// The computer that last refused this phone's model for `source_read`
+  /// (its messages go only to its own model): scheduled tasks that read
+  /// messages are not taken over for it until a read succeeds again.
+  String? _messagesRefusedBy;
+
   /// A read pulls Feishu first (12-11): this phone's collection runs up to
-  /// [_pullBudget] and goes on in the background after that. No chats chosen
-  /// means every chat, as on the computer.
+  /// [_pullBudget] and goes on in the background after that. The chat scope
+  /// stays the user's: with "chosen chats" and none chosen, nothing is read.
   static const _pullBudget = Duration(seconds: 40);
   Future<Map<String, dynamic>> _pullFeishuNow() async {
     const feishuId = 'feishu';
@@ -4094,10 +4110,14 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         'code': 'login_required',
       };
     }
+    if (!host.sources.allAccessible && host.sources.sources.isEmpty) {
+      return {
+        'provider': feishuId,
+        'status': 'unavailable',
+        'code': 'no_chats_chosen',
+      };
+    }
     try {
-      if (!host.sources.allAccessible && host.sources.sources.isEmpty) {
-        await host.sources.setAllAccessible(true);
-      }
       final done = await host.collection
           .start()
           .then((_) => true)
@@ -4111,9 +4131,17 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
           'code': error is FeishuFailure ? error.code : 'failed',
         };
       }
+      final collection = host.collection;
+      // Chats that could not be read, or a scan the system paused, leave the
+      // window partly pulled.
       return {
         'provider': feishuId,
-        'status': host.collection.waitingForOwner ? 'partial' : 'fresh',
+        'status':
+            collection.waitingForOwner ||
+                collection.pausedBySystem ||
+                collection.failures > 0
+            ? 'partial'
+            : 'fresh',
       };
     } catch (_) {
       return {'provider': feishuId, 'status': 'unavailable', 'code': 'failed'};
@@ -4149,6 +4177,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   bool _canReadMessages() {
     if (_localMessages() != null) return true;
     final target = _messagesComputer(), logs = _spaceLogs;
+    if (target != null && target == _messagesRefusedBy) return false;
     final seen = target == null ? null : logs?.sync.seenDevices[target]?.at;
     return seen != null && DateTime.now().difference(seen) <= onlineWithin;
   }

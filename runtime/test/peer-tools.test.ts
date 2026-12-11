@@ -4,6 +4,7 @@ import {OpLog, type OpLogFile} from '../src/ledger-v2/op-log.js'
 import {SettingsSyncModel, deviceKey, extractionOff, type DeviceTools, type SettingsBinding} from '../src/personal-agent/settings-sync.js'
 import {callPeerTool, peerToolEntries, peerToolName, type DeviceCaller} from '../src/personal-agent/peer-tools.js'
 import type {JsonValue} from '../src/core/events.js'
+import {desktopPeerTools} from '../src/personal-agent/source-read-peer.js'
 import {FakeHub, FakeIdentity, Keyring} from './support/sync-fake-hub.js'
 
 // 15 §P3 on the desktop: published tools in the settings log and the model-facing peer tools.
@@ -94,6 +95,8 @@ test('peer tools carry the device prefix and skip this device', () => {
   // A removed device keeps its entry in the log but is no longer offered.
   assert.deepEqual(peerToolEntries(tools, {}, 'me', 'zh-CN', new Set(['me'])), [])
   assert.equal(peerToolEntries(tools, {}, 'me', 'zh-CN', new Set(['me', 'p'])).length, 1)
+  // A desktop's source_read is read through the reader's own messages tool, never as a raw peer tool.
+  assert.deepEqual(peerToolEntries({d: desktopPeerTools()}, {}, 'me', 'zh-CN'), [])
 })
 
 test('a call reports offline at once and maps the callee codes', async () => {

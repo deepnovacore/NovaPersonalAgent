@@ -288,6 +288,7 @@ class FeishuCollection extends ChangeNotifier with WidgetsBindingObserver {
         _notify();
         final found = await ingest.discoverAll(stopped: () => !_valid);
         if (!_valid) return;
+        await ingest.sources.rememberChatNames(found.chats);
         await ingest.selectAccessible(found);
         chats
           ..clear()

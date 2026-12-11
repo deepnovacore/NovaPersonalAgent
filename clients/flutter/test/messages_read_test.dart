@@ -52,15 +52,101 @@ void main() {
     expect(result['message'], contains('电脑不在线'));
   });
 
-  test('a computer that has not granted this model refuses', () async {
+  test('a computer that has not granted this model refuses, and says what '
+      'to do', () async {
+    String? refused;
     final result = await readConnectedMessages(
       args: {},
       provider: 'p|m',
       local: null,
       remote: (_) async => throw const DeviceCallError('not_authorized'),
+      onRefused: (p) => refused = p,
       now: () => now,
     );
     expect(result['reason'], 'not_authorized');
+    expect(result['message'], contains('模型'));
+    expect(refused, 'p|m');
+  });
+
+  test('a scheduled read tells the computer nobody asked just now', () async {
+    final sent = <Map<String, dynamic>>[];
+    Future<Object?> remote(Map<String, dynamic> params) async {
+      sent.add(params);
+      return {'messages': const [], 'next_cursor': null};
+    }
+
+    await readConnectedMessages(
+      args: {},
+      provider: 'p|m',
+      local: null,
+      remote: remote,
+      interactive: false,
+      now: () => now,
+    );
+    await readConnectedMessages(
+      args: {},
+      provider: 'p|m',
+      local: null,
+      remote: remote,
+      now: () => now,
+    );
+    expect(sent.map((p) => p['interactive']), [false, true]);
+  });
+
+  test('every source: this phone\'s Feishu, then the phone chats the computer '
+      'keeps', () async {
+    final store = SourceStore(MemoryLifePersistence(), now: () => now);
+    await store.bind('self', 1);
+    await store.select('c', now.subtract(const Duration(days: 3)));
+    await store.grantProcessing('p|m', 'profile', true);
+    final sent = <Map<String, dynamic>>[];
+    Future<Object?> remote(Map<String, dynamic> params) async {
+      sent.add(params);
+      return params['cursor'] == null
+          ? {
+              'messages': [
+                {'text': '手机对话'},
+              ],
+              'next_cursor': 'k1',
+              'coverage': {'complete': false},
+            }
+          : {
+              'messages': const [],
+              'next_cursor': null,
+              'coverage': {'complete': true},
+            };
+    }
+
+    final local = await readConnectedMessages(
+      args: {},
+      provider: 'p|m',
+      local: store,
+      remote: remote,
+      now: () => now,
+    );
+    expect(sent, isEmpty);
+    expect(local['next_cursor'], 'R:');
+    expect((local['coverage'] as Map)['complete'], isFalse);
+    final phone = await readConnectedMessages(
+      args: {'cursor': local['next_cursor']},
+      provider: 'p|m',
+      local: store,
+      remote: remote,
+      now: () => now,
+    );
+    expect(sent.single['source'], 'phone');
+    expect((phone['messages'] as List).single['text'], '手机对话');
+    expect(phone['next_cursor'], 'R:k1');
+    final last = await readConnectedMessages(
+      args: {'cursor': phone['next_cursor']},
+      provider: 'p|m',
+      local: store,
+      remote: remote,
+      now: () => now,
+    );
+    expect(sent.last['cursor'], 'k1');
+    expect(last['next_cursor'], isNull);
+    expect((last['coverage'] as Map)['complete'], isTrue);
   });
 
   test('no source anywhere, no model, or a window over 31 days', () async {
@@ -162,6 +248,21 @@ void main() {
       now: () => now,
     );
     expect(pulls, 2);
+  });
+
+  test('chat names are kept by the store, bounded, and dropped with the '
+      'account', () async {
+    final store = SourceStore(MemoryLifePersistence(), now: () => now);
+    await store.bind('self', 1);
+    await store.rememberChatNames([
+      {'chat_id': 'oc_1', 'name': '项目群'},
+      {'chat_id': 'oc_2', 'name': ' '},
+      {'chat_id': 3, 'name': 'bad'},
+    ]);
+    expect(store.chatName('oc_1'), '项目群');
+    expect(store.chatName('oc_2'), isNull);
+    await store.bind('other', 1);
+    expect(store.chatName('oc_1'), isNull);
   });
 
   test('a local read names chats as the user sees them, never by id', () async {

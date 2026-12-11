@@ -38,7 +38,7 @@ export function windowMessage(e:EvidenceRecord):WindowMessage{
 }
 /** Where a message came from: a Feishu connection, or a phone's synced chats with Nova. Absent: every source. */
 export type MessageOrigin='feishu'|'phone'
-export interface WindowQuery {providers:readonly string[];since:string;before:string;after:{at:number;id:string}|null;origin?:MessageOrigin}
+export interface WindowQuery {providers:readonly string[];since:string;before:string;after:{at:number;id:string}|null;origin?:MessageOrigin;/** Rows per page (default 500). */limit?:number}
 export interface WindowResult {messages:WindowMessage[];next:{at:number;id:string}|null;omitted:number}
 /** The id of a page set: the digests it holds, in order. */
 export const digestSetKey=(keys:readonly string[])=>createHash('sha256').update(JSON.stringify(keys)).digest('hex')

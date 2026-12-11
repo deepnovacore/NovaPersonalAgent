@@ -33,7 +33,8 @@ Map<String, dynamic> _unavailable(String reason, String message) => {
 const _remoteFailures = {
   'offline': '电脑不在线，暂时读不到飞书消息；电脑上线后再试，或如实告诉用户。',
   'device_offline': '电脑不在线，暂时读不到飞书消息；电脑上线后再试，或如实告诉用户。',
-  'not_authorized': '电脑上的飞书消息没有授权给当前模型处理，请用户在电脑的飞书连接里授权。',
+  'not_authorized':
+      '电脑上的飞书消息只交给电脑自己在用的模型；手机现在用的模型和电脑不同，所以读不到。请如实告诉用户：把手机换成和电脑相同的模型，或让电脑来执行这项任务。',
   'unknown_method': '电脑上的应用版本太旧，还不能提供飞书消息。',
   'unknown_tool': '电脑上的应用版本太旧，还不能提供飞书消息。',
   'too_large': '这一页内容太大，缩小时间范围再试。',
@@ -48,10 +49,18 @@ typedef LocalPull = Future<Map<String, dynamic>> Function();
 /// A chat's display name on this phone (its Feishu name), or null.
 typedef ChatName = String? Function(String chatId);
 
+/// With no source (`all`) and both a local copy and a computer, the cursor
+/// says which part a page is in: `L:<offset>` this phone's Feishu, then
+/// `R:<computer cursor>` the phone chats the computer keeps.
+const _localPart = 'L:', _remotePart = 'R:';
+
 /// Reads one page. [provider] is the `endpoint|model` the result goes to.
 /// [local] is this phone's store while it collects the messages itself, and
 /// [pull] brings it up to date on a read's first page; [remote] reaches a
 /// computer that publishes `source_read`, which pulls on its side.
+/// [interactive]: the user asked just now (a chat), not a scheduled run; only
+/// then may a connector with no chats chosen take the most active ones.
+/// [onRefused] hears that the computer refused this phone's model.
 Future<Map<String, dynamic>> readConnectedMessages({
   required Map<String, dynamic> args,
   required String? provider,
@@ -60,6 +69,8 @@ Future<Map<String, dynamic>> readConnectedMessages({
   LocalPull? pull,
   ChatName? chatName,
   DateTime Function()? now,
+  bool interactive = true,
+  void Function(String provider)? onRefused,
 }) async {
   if (provider == null || provider.isEmpty) {
     return _unavailable('model_settings_required', '没有可用的模型设置。');
@@ -77,16 +88,59 @@ Future<Map<String, dynamic>> readConnectedMessages({
     'phone' => 'phone',
     _ => null,
   };
-  // This phone's own store holds only Feishu; phone chats live on the computer it syncs to.
+  final cursor = args['cursor'] is String ? args['cursor'] as String : null;
+
+  Future<Map<String, dynamic>> readRemote(String? only, String? at) async {
+    if (remote == null) {
+      return _unavailable(
+        'no_source',
+        '这台设备和同一 Space 的电脑都没有同步飞书消息；请用户先在连接器里连接飞书。',
+      );
+    }
+    try {
+      final value = await remote({
+        'since': since.toIso8601String(),
+        'before': before.toIso8601String(),
+        'cursor': ?at,
+        'source': ?only,
+        'recipient': provider,
+        'interactive': interactive,
+      });
+      if (value is Map) {
+        return {'available': true, ...Map<String, dynamic>.from(value)};
+      }
+      return _unavailable('failed', '电脑返回的内容无法读取。');
+    } on DeviceCallError catch (e) {
+      if (e.code == 'not_authorized') onRefused?.call(provider);
+      return _unavailable(
+        e.code == 'offline' ? 'device_offline' : e.code,
+        _remoteFailures[e.code] ?? '读取电脑上的飞书消息失败（${e.code}）。',
+      );
+    }
+  }
+
+  // This phone's own store holds only Feishu; phone chats live on the computer
+  // it syncs to, read after the local part when every source is asked for.
   if (local != null && source != 'phone') {
-    final cursor = args['cursor'];
+    final both = source == null && remote != null;
+    if (both && cursor != null && cursor.startsWith(_remotePart)) {
+      final rest = cursor.substring(_remotePart.length);
+      final read = await readRemote('phone', rest.isEmpty ? null : rest);
+      if (read['next_cursor'] is String) {
+        read['next_cursor'] = '$_remotePart${read['next_cursor']}';
+      }
+      return read;
+    }
+    final localCursor = cursor != null && cursor.startsWith(_localPart)
+        ? cursor.substring(_localPart.length)
+        : cursor;
     final fetched = cursor == null && pull != null ? await pull() : null;
     final read = await _readLocal(
       local,
       provider,
       since,
       before,
-      cursor,
+      localCursor,
       at,
       chatName,
     );
@@ -95,32 +149,17 @@ Future<Map<String, dynamic>> readConnectedMessages({
       coverage['fetch'] = [fetched];
       if (fetched['status'] != 'fresh') coverage['complete'] = false;
     }
+    if (both && read['available'] == true) {
+      final next = read['next_cursor'];
+      // The computer's phone chats follow: the window is not done yet.
+      read['next_cursor'] = next == null ? _remotePart : '$_localPart$next';
+      if (read['coverage'] case final Map coverage) {
+        coverage['complete'] = false;
+      }
+    }
     return read;
   }
-  if (remote == null) {
-    return _unavailable(
-      'no_source',
-      '这台设备和同一 Space 的电脑都没有同步飞书消息；请用户先在连接器里连接飞书。',
-    );
-  }
-  try {
-    final value = await remote({
-      'since': since.toIso8601String(),
-      'before': before.toIso8601String(),
-      if (args['cursor'] is String) 'cursor': args['cursor'],
-      'source': ?source,
-      'recipient': provider,
-    });
-    if (value is Map) {
-      return {'available': true, ...Map<String, dynamic>.from(value)};
-    }
-    return _unavailable('failed', '电脑返回的内容无法读取。');
-  } on DeviceCallError catch (e) {
-    return _unavailable(
-      e.code == 'offline' ? 'device_offline' : e.code,
-      _remoteFailures[e.code] ?? '读取电脑上的飞书消息失败（${e.code}）。',
-    );
-  }
+  return readRemote(source, cursor);
 }
 
 Future<Map<String, dynamic>> _readLocal(
@@ -142,7 +181,8 @@ Future<Map<String, dynamic>> _readLocal(
     if (e.message == 'processing_consent_required') {
       return _unavailable('not_authorized', '飞书消息没有授权给当前模型处理，请用户在飞书连接里授权。');
     }
-    rows = const [];
+    // The store changed under the read (a page landed): not an empty window.
+    return _unavailable('busy', '飞书消息正在更新，稍后再读一次。');
   }
   final from = since.millisecondsSinceEpoch, to = before.millisecondsSinceEpoch;
   final inWindow = [

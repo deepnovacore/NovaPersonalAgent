@@ -56,7 +56,9 @@ List<PeerToolEntry> peerToolEntries(
   }
   return [
     for (final e in others)
-      for (final tool in e.value.tools)
+      // A computer's `source_read` is reached through `messages.read`, which
+      // names the receiving model and stays behind the personal-read fence.
+      for (final tool in e.value.tools.where((t) => t.name != 'source_read'))
         () {
           final base = _kindLabel[e.value.kind]!;
           final name =

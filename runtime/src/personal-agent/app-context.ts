@@ -39,8 +39,9 @@ export class ScheduledAppContext{
  async read(section:AppContextSection,cursor:string|null,grant:ScheduledRunGrant,options:AppContextReadOptions={}):Promise<AppContextPage>{
   section=sectionSchema.parse(section);this.host.scheduledAuthority.assert(grant,grant.fence)
   const context=this.host.schedules.getRun(grant.run_id).definition.context
-  // 12-11: every scheduled task may read connected messages; the processing grant decides which model receives them.
-  if(section!=='messages'&&!context[section==='profile'||section==='projects'?'memory':section])throw Error('context_not_authorized')
+  // Connected messages need the knowledge scope, as recent summaries and memory__evidence do; the processing grant then
+  // decides which model receives them.
+  if(!context[section==='profile'||section==='projects'?'memory':section==='messages'?'knowledge':section])throw Error('context_not_authorized')
   let offset=0,parsed:{section:AppContextSection;version:string;offset:number;window?:{since:string;before:string}|undefined}|undefined
   if(cursor){
    try{
@@ -59,11 +60,18 @@ export class ScheduledAppContext{
    // Even a cursor this host signed is checked: the window is bounded and never reaches past now.
    const since=Date.parse(window.since),before=Date.parse(window.before)
    if(!(since<before)||before-since>MAX_WINDOW_DAYS*DAY_MS||before>now+60000)throw Error('context_cursor_stale')
-   // On demand (12-11): the first page pulls what the cache is missing for this window; later pages read the same cache.
-   if(!parsed&&window.source!=='phone')fetched=await this.host.refreshMessages({since:window.since,before:window.before},FETCH_BUDGET_MS)
-   digest=await this.#messages(grant,window,options)
+   // Later pages read the first page's projection: a pull still running in the background must not shift their offsets.
+   const kept=parsed?this.#pages.get(grant.run_id)?.get(parsed.version):undefined
+   if(parsed&&kept?.version===parsed.version){digest=kept.digest;fetched=kept.fetched}
+   else{
+    // On demand (12-11): the first page pulls what the cache is missing for this window. Nobody is there to choose
+    // chats, so a scheduled run never widens a connector's chat scope (interactive: false).
+    if(!parsed&&window.source!=='phone')fetched=await this.host.refreshMessages({since:window.since,before:window.before},FETCH_BUDGET_MS,{interactive:false})
+    digest=await this.#messages(grant,window,options)
+   }
   }
   const projection=digest?{items:digest.items,omitted:digest.stats.omitted,skipped:digest.skipped}:await this.#project(section as Exclude<AppContextSection,'messages'>,grant.consumer,grant.task_id),version=scheduleHash(projection)
+  if(digest&&!parsed){const pages=this.#pages.get(grant.run_id)??new Map<string,{version:string;digest:MessageDigestWindow;fetched?:MessageFetch[]}>();pages.set(version,{version,digest,...(fetched?{fetched}:{})});this.#pages.set(grant.run_id,pages)}
   if(parsed){if(parsed.version!==version)throw Error('context_cursor_stale');offset=parsed.offset}
   if(offset>projection.items.length)throw Error('context_cursor_stale')
   const items=projection.items.slice(offset,offset+20),truncated=items.some(item=>item.truncated===true)
@@ -83,20 +91,31 @@ export class ScheduledAppContext{
   page.evidence_refs=await refs()
   const next=offset+items.length
   if(next<projection.items.length){const payload=JSON.stringify({section,version,offset:next,...(window?{window}:{})});page.next_cursor=Buffer.from(JSON.stringify({p:payload,m:this.#sign(grant.run_id,payload)})).toString('base64url')}
-  page.coverage.complete=offset===0&&page.next_cursor===null&&page.coverage.omitted===0&&!page.coverage.truncated&&!digest?.skipped.length&&!fetched?.some(item=>item.status!=='fresh'||!!item.chats_left_out)
+  // Messages: the last page speaks for the whole window (its projection is the first page's). Other sections: one page.
+  page.coverage.complete=(digest!==undefined||offset===0)&&page.next_cursor===null&&page.coverage.omitted===0&&!page.coverage.truncated&&!digest?.skipped.length&&!fetched?.some(item=>item.status!=='fresh'||!!item.chats_left_out)
   this.host.scheduledAuthority.assert(grant,grant.fence)
   if(!await this.validateRefs(page.evidence_refs,grant.consumer,grant.task_id))throw Error('context_authorization_changed')
   if(Buffer.byteLength(JSON.stringify(page))>32768)throw Error('context_capacity')
   await this.host.tasks.recordContextEvidence(grant.fence,randomUUID(),JSON.stringify(page),page.evidence_refs)
+  if(digest&&items.length)this.#personalRead.add(grant.run_id)
   return page
  }
+ /** Per run, each first page's projection by its version, so every read the run started pages on unchanged. */
+ readonly #pages=new Map<string,Map<string,{version:string;digest:MessageDigestWindow;fetched?:MessageFetch[]}>>()
+ readonly #personalRead=new Set<string>()
+ /**
+  * Whether this run has read the user's messages or raw evidence. From then on nothing it calls may carry text off this
+  * computer (search, MCP servers): nobody is there to notice a message that tells the model to send itself somewhere.
+  */
+ personalRead(runId:string):boolean{return this.#personalRead.has(runId)}
+ markPersonalRead(runId:string):void{this.#personalRead.add(runId)}
  /** One digest pass at a time per run, so concurrent pages never spend the call budget twice. */
  async #messages(grant:ScheduledRunGrant,window:{since:string;before:string;source?:MessageOrigin},options:AppContextReadOptions):Promise<MessageDigestWindow>{
   const memory=this.host.options.memory()
   if(!grant.consumer||!options.digester||!memory?.messageWindow||!memory.messageDigests||!memory.storeMessageDigest||!memory.storeDigestSet||!memory.digestSetsValid)throw Error('messages_unavailable')
   const source={messageWindow:memory.messageWindow.bind(memory),messageDigests:memory.messageDigests.bind(memory),storeMessageDigest:memory.storeMessageDigest.bind(memory)}
   // Budgets of finished runs are dropped here; a run that is still going keeps its count.
-  for(const runId of this.#budgets.keys()){let finished=true;try{finished=this.host.schedules.getRun(runId).stage==='terminal'}catch{/* unknown run */}if(finished&&runId!==grant.run_id)this.#budgets.delete(runId)}
+  for(const runId of new Set([...this.#budgets.keys(),...this.#pages.keys(),...this.#personalRead])){let finished=true;try{finished=this.host.schedules.getRun(runId).stage==='terminal'}catch{/* unknown run */}if(finished&&runId!==grant.run_id){this.#budgets.delete(runId);this.#pages.delete(runId);this.#personalRead.delete(runId)}}
   let entry=this.#budgets.get(grant.run_id)
   if(!entry){entry={budget:{used:0,limit:MAX_DIGEST_CALLS},queue:Promise.resolve()};this.#budgets.set(grant.run_id,entry)}
   const run=entry.queue.then(()=>digestWindow({source,digester:options.digester!,recipients:[grant.consumer!],since:window.since,before:window.before,...(window.source?{origin:window.source}:{}),budget:entry.budget,...(options.signal?{signal:options.signal}:{})}))

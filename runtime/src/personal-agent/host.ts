@@ -173,7 +173,9 @@ export interface MessageFetch { provider: string; status: 'fresh' | 'partial' | 
 export interface PersonalFeishu {
     workReader?: import('../orchestration/feishu.js').FeishuUserReader;
     /** Pull what the local cache is missing for this window; never throws. */
-    fetchWindow?(window: { since: string; before: string }, budgetMs: number): Promise<({ status: 'fresh' | 'partial' } | { status: 'unavailable'; code: string }) & { chats_left_out?: number }>;
+    fetchWindow?(window: { since: string; before: string }, budgetMs: number, options?: { interactive?: boolean }): Promise<({ status: 'fresh' | 'partial' } | { status: 'unavailable'; code: string }) & { chats_left_out?: number }>;
+    /** Chat names as the user sees them, by chat id; kept across restarts. */
+    chatNames?(): Record<string, string>;
     snapshot(): unknown;
     restore?(): Promise<void>;
     command(method: string, params: unknown): Promise<unknown>;
@@ -1704,12 +1706,14 @@ export class PersonalAgentHost {
      * 12-11 on-demand reads: every connector that can fetch a window pulls what the cache lacks, within the budget. One
      * interface per connector; readers stay provider-neutral and read the cache afterwards. Failures only degrade.
      */
-    async refreshMessages(window: { since: string; before: string }, budgetMs: number): Promise<MessageFetch[]> {
+    async refreshMessages(window: { since: string; before: string }, budgetMs: number, options: { interactive?: boolean } = {}): Promise<MessageFetch[]> {
         const feishu = this.#feishu?.fetchWindow;
         if (!feishu) return [];
-        const outcome = await feishu.call(this.#feishu, window, budgetMs).catch(() => ({ status: 'unavailable' as const, code: 'failed' }));
+        const outcome = await feishu.call(this.#feishu, window, budgetMs, options).catch(() => ({ status: 'unavailable' as const, code: 'failed' }));
         return [{ provider: 'feishu', ...outcome }];
     }
+    /** Feishu chat names by chat id (empty without Feishu). */
+    feishuChatNames(): Record<string, string> { return this.#feishu?.chatNames?.() ?? {}; }
     setSources(sources: PersonalSources): void { this.#sources = sources; }
     subscribe(listener: () => void): () => void { this.#listeners.add(listener); return () => this.#listeners.delete(listener); }
     /** 14: the conversations the Space's `conversations` log keeps in step; edits commit like any other. */

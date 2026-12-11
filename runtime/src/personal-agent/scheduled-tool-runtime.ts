@@ -61,9 +61,13 @@ export class ScheduledToolRuntime{
     if(!await host.appContext.validateRefs(refs,grant.consumer,grant.task_id))throw Error('context_authorization_changed')
     await host.tasks.recordContextEvidence(grant.fence,call.call_id,JSON.stringify({consumer:grant.consumer,projection:result}),refs)
     if(!await this.validateContext())throw Error('context_authorization_changed')
+    // Raw message or file text in the run: the outbound fence below applies from here on.
+    if(result&&('evidence' in result?!!result.evidence:result.snippets.length>0))host.appContext.markPersonalRead(grant.run_id)
     return scheduledToolResult(call,result)
    }
    if(isScheduledLocalTool(call.name)&&binding?.logical_name===`schedule.local.${call.name}`){
+    // The sandboxed shell can reach the network: fenced like search once the run read the user's messages.
+    if(call.name==='shell_execute'&&host.appContext.personalRead(grant.run_id))throw Error('scheduled_tool_fenced_after_personal_read')
     // Its own folder, its own sandbox; whatever would need an approval is refused (nobody is there to give it).
     const workspace=await ensureScheduleWorkspace(host.options.path,run.schedule_id)
     const result=await runScheduledLocalTool(call.name,call.arguments,workspace,host.scheduledAuthority.signal(grant),dirname(host.options.path))
@@ -71,6 +75,9 @@ export class ScheduledToolRuntime{
     return scheduledToolResult(call,result,'ok',true,LOCAL_RESULT_BYTES)
    }
    if(binding&&scheduledDelegateAdmitted(binding,context,this.options.readonlyOperation,this.options.scheduledMcp??new Set())){
+    // As on the phone (agent_core_host.dart `_fencedTool`): once the run read the user's messages, search and MCP
+    // servers, which take free text off this computer, are refused for the rest of the run.
+    if(host.appContext.personalRead(grant.run_id))throw Error('scheduled_tool_fenced_after_personal_read')
     const raw={...call.arguments};delete raw.origin_ref
     const schema=tools.schemas.find(schema=>(schema.function as Record<string,JsonValue>|undefined)?.name===call.name)?.function as {parameters?:Readonly<Record<string,JsonValue>>}|undefined
     const parameters:Record<string,JsonValue>=structuredClone(schema?.parameters??{}),properties=parameters.properties as Record<string,JsonValue>|undefined

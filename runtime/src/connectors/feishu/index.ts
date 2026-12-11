@@ -75,9 +75,16 @@ interface Saved {
   wantedSince?: Record<string, string>;
   /** Chats not read because no chats were chosen and only the most recently active ones were taken. */
   autoChatsLeftOut?: number;
+  /**
+   * The chats were taken by an on-demand read the user asked for, not chosen: they are pulled only when a read asks,
+   * never on the background tick. Choosing chats clears it.
+   */
+  autoScope?: boolean;
+  /** Chat names as listed, by chat id, so a read can name chats after a restart. */
+  chatNames?: Record<string, string>;
 }
 /** Why an on-demand read could not refresh the cache; the reader says so and uses what is cached. */
-export type FeishuFetchCode = 'not_configured'|'paused'|'login_required'|'expired'|'missing_scopes'|'unverified'|'pulled_elsewhere'|'rate_limited'|'offline'|'failed';
+export type FeishuFetchCode = 'not_configured'|'no_chats_chosen'|'paused'|'login_required'|'expired'|'missing_scopes'|'unverified'|'pulled_elsewhere'|'rate_limited'|'offline'|'failed';
 /** `chats_left_out`: with no chats chosen, only the most recently active ones are read; at least this many were not. */
 export type FeishuFetchOutcome = ({status: 'fresh'} | {status: 'partial'} | {status: 'unavailable'; code: FeishuFetchCode}) & {chats_left_out?: number};
 /** With no chats chosen, an on-demand read covers this many of the most recently active chats. */
@@ -198,6 +205,8 @@ function readSaved(value: unknown): Saved {
     const discovery=object(data.chatDiscovery);
     if (!str(discovery.page) || !Array.isArray(discovery.chats) || discovery.chats.some(chat=>!str(object(chat).id)||typeof object(chat).name!=='string')) throw new Error('Invalid Feishu chat discovery');
   }
+  if (data.autoScope !== undefined && typeof data.autoScope !== 'boolean') throw new Error('Invalid Feishu chat scope');
+  if (Object.values(object(data.chatNames ?? {})).some(name => typeof name !== 'string')) throw new Error('Invalid Feishu chat names');
   if (data.autoChatsLeftOut !== undefined && (!Number.isSafeInteger(data.autoChatsLeftOut) || Number(data.autoChatsLeftOut) < 0)) throw new Error('Invalid Feishu chat scope');
   if (data.consentSince !== undefined && !Number.isFinite(Date.parse(str(data.consentSince)))) throw new Error('Invalid Feishu consent state');
   for (const from of [...Object.values(object(data.captureFrom ?? {})), ...Object.values(object(data.coveredSince ?? {})), ...Object.values(object(data.wantedSince ?? {}))]) if (!Number.isFinite(Date.parse(str(from)))) throw new Error('Invalid Feishu capture state');
@@ -287,6 +296,8 @@ export class FeishuConnector {
   private unverified = false;
   private readonly mentionReads=new Set<Promise<Record<string,unknown>>>();
   private pending: Promise<void> | undefined;
+  /** Rounds that pulled every chat in scope; a read tells a round that pulled from one that returned early. */
+  private rounds = 0;
   private listener: Promise<void> | undefined;
   private listenerController: AbortController | undefined;
   private listenerRetry: ReturnType<typeof setTimeout> | undefined;
@@ -304,7 +315,7 @@ export class FeishuConnector {
     if (options.directRun && options.synced?.()) { this.run = options.directRun; this.syncedMode = true; }
   }
   /** Whether this computer pulls Feishu with the phone's login (`feishu: true` in its device entry). */
-  get pullingSynced(): boolean { return this.syncedMode && this.saved.connected && !this.saved.paused && this.view.state === 'ready' && this.saved.selected.length > 0; }
+  get pullingSynced(): boolean { return this.syncedMode && this.saved.connected && !this.saved.paused && this.view.state === 'ready' && this.saved.selected.length > 0 && !this.saved.autoScope; }
   /**
    * The phone's login arrived (or changed) through the Space, or went away (null). Sync is the consent: the chats the
    * phone chose are configured here with consent, processed with this computer's own models. Serialized; a failure
@@ -594,7 +605,7 @@ export class FeishuConnector {
         if (!id) throw new Error('Missing Feishu chat ID');
         if (!chats.some((chat) => chat.id === id)) chats.push({ id, name: str(row.name) || '未命名会话', kind: feishuChatKind(row.chat_mode,row.chat_type), selected: this.saved.selected.includes(id) });
       }
-      if (data.has_more !== true) { this.view.chats = chats; delete this.saved.chatDiscovery; await this.save(); return this.snapshot(); }
+      if (data.has_more !== true) { this.view.chats = chats; delete this.saved.chatDiscovery; this.rememberNames(chats); await this.save(); return this.snapshot(); }
       const next = str(data.page_token);
       if (!next || next === page) throw new Error('Invalid Feishu chat cursor');
       page = next;
@@ -603,6 +614,16 @@ export class FeishuConnector {
       await this.save();
     }
     return this.snapshot();
+  }
+  /** Chat names by chat id: the listed ones, kept across restarts. */
+  chatNames(): Record<string, string> {
+    return {...this.saved.chatNames, ...Object.fromEntries(this.view.chats.filter(chat => chat.name && chat.name !== '飞书会话').map(chat => [chat.id, chat.name]))};
+  }
+  private rememberNames(chats: readonly {id: string; name: string}[]): void {
+    const names = {...this.saved.chatNames};
+    for (const chat of chats) if (chat.name && chat.name !== '飞书会话') names[chat.id] = chat.name.slice(0, 120);
+    // Bounded: the most recently listed win.
+    this.saved.chatNames = Object.fromEntries(Object.entries(names).slice(-2000));
   }
   async configure(chatIds: string[], consent: boolean, allHistory=this.saved.allHistory===true): Promise<void> {
     if (this.saved.chatDiscovery) throw new Error('会话列表尚未完整加载');
@@ -615,6 +636,7 @@ export class FeishuConnector {
     await this.setProcessingConsent(false,true);
     const previous = new Set(this.saved.selected), since = this.now().toISOString(), modeChanged=allHistory!==this.saved.allHistory;
     this.saved.scopeConfigured = true; this.saved.selected = [...new Set(chatIds)]; this.saved.connected = true; this.saved.paused = false;
+    delete this.saved.autoScope; delete this.saved.autoChatsLeftOut;
     this.saved.allHistory=allHistory;
     // A newly authorized scope gets a complete two-week window, including previously selected chats.
     if(modeChanged||chatIds.some(id=>!previous.has(id))){
@@ -659,9 +681,11 @@ export class FeishuConnector {
     catch(error){if(transition)this.saved.processingConsentPending=true;throw error}
     this.publish();
   }
-  async sync(): Promise<void> {
+  /** `onDemand`: a read asked for it; chats taken for on-demand reads only (`autoScope`) are pulled only then. */
+  async sync(onDemand = false): Promise<void> {
     if (this.options.bootstrapOnly) throw new Error('Feishu collection unavailable during setup');
     if (this.pending || this.closed) return;
+    if (this.saved.autoScope && !onDemand) return;
     const pending = this.syncNow(); this.pending = pending;
     try { await pending; } finally { if (this.pending === pending) this.pending = undefined; this.publish(); }
   }
@@ -671,51 +695,66 @@ export class FeishuConnector {
    * the cache as usual. With no chats chosen yet, every chat the user is in is in scope. Waits at most `budgetMs`;
    * collection keeps going on its own tick after that. Never throws: a failure names its reason and the cache stands.
    */
-  async fetchWindow(window: {since: string; before: string}, budgetMs: number): Promise<FeishuFetchOutcome> {
+  async fetchWindow(window: {since: string; before: string}, budgetMs: number, options: {interactive?: boolean} = {}): Promise<FeishuFetchOutcome> {
+    if (this.options.bootstrapOnly || this.closed) return {status: 'unavailable', code: 'not_configured'};
+    if (this.syncedMode && this.options.pullsHere?.() === false) return {status: 'unavailable', code: 'pulled_elsewhere'};
+    // The whole read, checks and chat listing included, answers within the budget (a served call has 5 s); what is
+    // still running goes on and the next read sees it.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<FeishuFetchOutcome>(resolve => { timer = setTimeout(() => resolve({status: 'partial', ...this.leftOut()}), Math.max(0, budgetMs)); timer.unref?.(); });
+    try { return await Promise.race([this.fetchWindowNow(window, Date.now() + budgetMs, options.interactive === true), late]); }
+    finally { clearTimeout(timer); }
+  }
+  private leftOut(): {chats_left_out?: number} { return this.saved.autoChatsLeftOut ? {chats_left_out: this.saved.autoChatsLeftOut} : {}; }
+  private async fetchWindowNow(window: {since: string; before: string}, deadline: number, interactive: boolean): Promise<FeishuFetchOutcome> {
     const unavailable = (code: FeishuFetchCode): FeishuFetchOutcome => ({status: 'unavailable', code});
-    if (this.options.bootstrapOnly || this.closed) return unavailable('not_configured');
-    if (this.syncedMode && this.options.pullsHere?.() === false) return unavailable('pulled_elsewhere');
-    const deadline = Date.now() + budgetMs;
+    const notReady = (): FeishuFetchOutcome => unavailable(this.unverified ? 'unverified' : this.view.state === 'unauthorized' || !this.saved.account
+      ? this.view.auth_issue === 'expired' ? 'expired' : this.view.auth_issue === 'missing_scopes' ? 'missing_scopes' : 'login_required'
+      : this.saved.connected && this.saved.paused && this.saved.scopeConfigured ? 'paused' : 'not_configured');
     try {
       await this.status();
-      if (this.unverified) return unavailable('unverified');
-      if (this.view.state === 'unauthorized' || !this.saved.account) return unavailable(this.view.auth_issue === 'expired' ? 'expired' : this.view.auth_issue === 'missing_scopes' ? 'missing_scopes' : 'login_required');
-      if (this.saved.connected && this.saved.paused) return unavailable('paused');
+      if (this.unverified || this.view.state === 'unauthorized' || !this.saved.account) return notReady();
       if (!this.saved.scopeConfigured && this.saved.selected.length === 0) {
-        // 12-11: no chats chosen means all of them, the most recently active first and capped; connecting Feishu and
-        // asking to read is the consent.
+        // No chats chosen (a fresh desktop login is connected and paused until then). Only a read the user asked for
+        // right now takes the most recently active chats, capped (12-11: connecting Feishu and asking is the consent);
+        // a scheduled or other background read never widens the scope on its own.
+        if (!interactive) return unavailable('no_chats_chosen');
         await this.listChats();
         const chats = this.view.chats.map(chat => chat.id);
         await this.applyConfiguration(chats.slice(0, FEISHU_AUTO_CHATS), false);
+        this.saved.autoScope = true;
         this.saved.autoChatsLeftOut = Math.max(0, chats.length - FEISHU_AUTO_CHATS) + (this.saved.chatDiscovery ? 1 : 0);
         delete this.saved.chatDiscovery;
         await this.setProcessingConsent(true);
       }
-      const leftOut = this.saved.autoChatsLeftOut ? {chats_left_out: this.saved.autoChatsLeftOut} : {};
-      if (!this.saved.connected || this.view.state !== 'ready') return unavailable('not_configured');
+      if (!this.saved.connected || this.saved.paused || this.view.state !== 'ready') return notReady();
+      // Chosen, but none: there is nothing to pull, and an empty read is not a fresh one.
+      if (this.saved.selected.length === 0) return unavailable('no_chats_chosen');
+      // Cached messages are kept 30 days (retention_until): coverage older than that no longer holds its text.
+      const retained = this.now().getTime() - 30 * 86_400_000;
       const backfills = this.saved.backfills ??= {}, wanted = this.saved.wantedSince ??= {};
       for (const chat of this.saved.selected) {
         if (this.saved.allHistory) break;
-        const covered = this.saved.coveredSince?.[chat];
-        if (covered && Date.parse(covered) <= Date.parse(window.since)) continue;
+        const kept = this.saved.coveredSince?.[chat], covered = kept && Date.parse(kept) >= retained ? kept : undefined;
+        if (covered && Date.parse(covered) <= Date.parse(window.since) && Date.parse(window.since) >= retained) continue;
         const end = covered ?? this.now().toISOString();
         if (!backfills[chat]) backfills[chat] = {start: window.since, end, order: 'desc'};
         else if (Date.parse(window.since) < Date.parse(backfills[chat].start) && (!wanted[chat] || Date.parse(window.since) < Date.parse(wanted[chat]))) wanted[chat] = window.since;
       }
       await this.save();
       while (Date.now() < deadline) {
-        const round = this.pending ?? this.sync();
-        const timer = new Promise<'late'>(resolve => setTimeout(() => resolve('late'), Math.max(0, deadline - Date.now())).unref?.());
+        const before = this.rounds;
         let error: unknown;
-        const result = await Promise.race([round.then(() => 'done' as const, (failure: unknown) => { error = failure; return 'done' as const }), timer]);
-        if (result === 'late') return {status: 'partial', ...leftOut};
+        await (this.pending ?? this.sync(true)).catch((failure: unknown) => { error = failure; });
         const caughtUp = this.saved.selected.every(chat => !this.saved.backfills?.[chat] && !this.saved.wantedSince?.[chat] && !this.saved.cursors[chat]?.end);
-        if (caughtUp && this.saved.lastSync && Date.parse(this.saved.lastSync) >= Date.parse(window.before) - 120_000) return {status: 'fresh', ...leftOut};
-        if (error && !/后续页/u.test(error instanceof Error ? error.message : String(error))) return unavailable(fetchFailure(error));
-        if (this.saved.paused || !this.saved.connected) return unavailable('paused');
-        if (!error && caughtUp) return {status: 'fresh', ...leftOut};
+        if (error !== undefined && !(error instanceof Error && error.message.includes('后续页'))) return unavailable(fetchFailure(error));
+        // A round that returned without pulling (verification failed, paused, logged out meanwhile) says why, rather
+        // than asking again until the budget runs out or calling an old cache fresh.
+        if (this.unverified || this.view.state !== 'ready' || this.saved.paused || !this.saved.connected) return notReady();
+        if (!error && this.rounds === before) return {status: 'partial', ...this.leftOut()};
+        if (!error && caughtUp) return {status: 'fresh', ...this.leftOut()};
       }
-      return {status: 'partial', ...leftOut};
+      return {status: 'partial', ...this.leftOut()};
     } catch (error) {
       return unavailable(fetchFailure(error));
     }
@@ -742,7 +781,7 @@ export class FeishuConnector {
       }));
       if (this.active.signal.aborted) return;
       if (errors.length) throw errors[0];
-      this.saved.lastSync = this.now().toISOString(); this.view.last_sync = this.saved.lastSync;
+      this.saved.lastSync = this.now().toISOString(); this.view.last_sync = this.saved.lastSync; this.rounds++;
       const total=Object.keys(this.saved.unsupportedMessageKeys??{}).length;
       if (total) this.view.error = `已读取文字消息，${total} 条消息未提取正文`;
       else delete this.view.error;
@@ -882,7 +921,8 @@ export class FeishuConnector {
     const sources = [...this.saved.sources];
     // Persist the new generation before deletion so a crash cannot resume into a fenced source.
     this.saved.generation++;
-    this.saved.cursors = {}; this.saved.backfills = {}; this.saved.unsupportedMessageKeys = {}; this.saved.outboundReceipts = {}; this.saved.deliveries = {}; this.saved.actions = []; delete this.saved.lastSync; delete this.view.last_sync; delete this.view.error; await this.save();
+    // Nothing is cached any more: a read pulls its window again.
+    this.saved.cursors = {}; this.saved.backfills = {}; delete this.saved.coveredSince; delete this.saved.wantedSince; this.saved.unsupportedMessageKeys = {}; this.saved.outboundReceipts = {}; this.saved.deliveries = {}; this.saved.actions = []; delete this.saved.lastSync; delete this.view.last_sync; delete this.view.error; await this.save();
     for (const source of sources) {
       await this.options.deleteSource!(source);
       this.saved.sources = this.saved.sources.filter((item) => item !== source); await this.save();
@@ -1005,7 +1045,8 @@ export class FeishuConnector {
         if (params.all_history !== undefined && typeof params.all_history !== 'boolean') throw new Error('Invalid history mode');
         await this.configure(params.chat_ids, params.consent === true, params.all_history ?? (this.saved.allHistory===true)); break;
       }
-      case 'feishu.sync': await this.sync(); break;
+      // The user asked: pulls chats taken for on-demand reads too.
+      case 'feishu.sync': await this.sync(true); break;
       case 'feishu.pause': await this.pause(); break;
       case 'feishu.resume': await this.status(); if (this.view.state === 'unauthorized' || !this.saved.connected) throw new Error('请先重新连接飞书'); this.saved.paused = false; this.view.state = 'ready'; await this.save(); break;
       case 'feishu.disconnect': await this.disconnect(); break;

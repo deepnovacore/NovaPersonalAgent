@@ -71,6 +71,10 @@ test('scheduled runs call read-only tools of MCP servers opened to scheduled tas
   assert.equal((await call('mcp__quotes__set',{symbols:['x']})).code,'scheduled_tool_readonly')
   assert.equal((await call('mcp__other__get',{symbols:['x']})).code,'scheduled_tool_readonly')
   assert.deepEqual(dispatched,['mcp__quotes.get'])
+  // Once the run read the user's messages, nothing that takes free text off the computer runs (as on the phone).
+  host.appContext.markPersonalRead(run.run_id)
+  assert.equal((await call('mcp__quotes__get',{symbols:['sh600519']})).code,'scheduled_tool_fenced_after_personal_read')
+  assert.deepEqual(dispatched,['mcp__quotes.get'])
  }finally{await host.close();await rm(dir,{recursive:true,force:true})}
 })
 
@@ -103,5 +107,9 @@ test('one scheduled run uses its own folder tools and a read-only MCP tool toget
   if(shellSandboxAvailable()){const shell=await call('shell_execute',{command:'wc -l watchlist.md'});assert.equal(shell.accepted,true,shell.code);assert.match(shell.host_item.content,/1 watchlist\.md/u)}
   // Neither kind widens the other: a write outside its folder is still refused.
   assert.equal((await call('file_write',{path:'../x',content:'x'})).accepted,false)
+  // After a personal read the shell (which can reach the network) is fenced like MCP; folder files still work.
+  host.appContext.markPersonalRead(run.run_id)
+  if(shellSandboxAvailable())assert.equal((await call('shell_execute',{command:'echo hi'})).code,'scheduled_tool_fenced_after_personal_read')
+  assert.equal((await call('file_read',{path:'watchlist.md'})).accepted,true)
  }finally{await host.close();await rm(dir,{recursive:true,force:true})}
 })

@@ -27,7 +27,7 @@ export function allowsProcessing(db:LedgerDatabase,sourceId:string,purpose:'extr
  const grant=readProcessingGrant(db,sourceId);if(!grant)return false
  // A phone's synced source: syncing it is the consent. While the phone allows processing, whatever model the desktop
  // runs now may extract it and read it in a conversation or scheduled run (12-11).
- if(sourceId.includes(':space-source:')&&purpose!=='embedding'&&grant.extraction_provider!==null)return true
+ if(/^personal:[^:]+:space-source:/u.test(sourceId)&&purpose!=='embedding'&&grant.extraction_provider!==null)return true
  if(!permitted(grant))return false
  const scope=/^(personal:[^:]+:feishu:)/u.exec(sourceId)?.[1]
  if(scope){

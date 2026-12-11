@@ -46,6 +46,9 @@ export function peerToolEntries(tools: Record<string, DeviceTools>, names: Recor
       ? 'Runs on that device. If it is offline the result says so at once: delegate the work or tell the user instead.'
       : '在那台设备上运行。设备不在线时立刻返回“设备不在线”，可改为委派或告诉用户。'
     for (const tool of entry.tools) {
+      // A desktop's `source_read` is reached through the reader's own messages tool, which names the receiving model
+      // and keeps the read behind the personal-data fence; it is never offered as a raw peer tool.
+      if (tool.name === 'source_read') continue
       out.push({name: peerToolName(device, tool.name), description: `${label}${language === 'en' ? ': ' : '：'}${tool.title}. ${hint} ${tool.description}`.slice(0, 1400),
         parameters: tool.parameters as CascadedLlmTool['parameters'], device, tool: tool.name, label, readonly: tool.readonly})
     }

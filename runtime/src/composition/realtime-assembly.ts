@@ -6,6 +6,7 @@ import type {SettingsSyncModel} from '../personal-agent/settings-sync.js'
 import {composeCredentials, credentialSlots, desktopCredentials} from '../desktop/space-credentials.js'
 import {callPeerTool, peerToolEntries} from '../personal-agent/peer-tools.js'
 import {serveSourceRead, SOURCE_READ_TOOL} from '../personal-agent/source-read-peer.js'
+import {sourceAlias} from '../memory-substrate/profile-source-input.js'
 import {approvalNoticeTag} from '../personal-agent/space-schedules.js'
 import {SpaceApprovals} from '../personal-agent/space-approvals.js'
 import {serveForwardedCalls} from '../ledger-v2/served-calls.js'
@@ -898,7 +899,8 @@ export class RealtimeAssembly {
               const memory = this.#personalMemory
               return serveSourceRead({
                 ...(memory?.messageWindow ? {messageWindow: memory.messageWindow.bind(memory)} : {}),
-                refresh: (window, budgetMs) => host.refreshMessages(window, budgetMs),
+                refresh: (window, budgetMs, options) => host.refreshMessages(window, budgetMs, options),
+                chatNames: () => Object.fromEntries(Object.entries(host.feishuChatNames()).map(([chat, name]) => [sourceAlias(chat), name])),
                 recipients: () => Object.fromEntries((['text', 'voice'] as const).flatMap(mode => {
                   const recipient = configuredMemoryRecipient(this.core.settings, mode)
                   return recipient ? [[recipient.provider, recipient.consumer]] : []
