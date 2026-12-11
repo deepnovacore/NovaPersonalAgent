@@ -2,7 +2,7 @@
 
 The blind hub of a unified Space: a signed member chain, encrypted Space logs with snapshots, and signed login. Every member device keeps the full encrypted ledger; the hub only stores ciphertext and public keys. It never runs a model or decrypts content. Node >=22.13 is required. The phase-1 Host/Client control plane, mailbox, live streams and voice media relay were removed in phase 2 (S8).
 
-For a step-by-step setup on your own machine over Tailscale (no public IP or certificate needed), see the self-hosted hub guide ([English](../docs/en/deployment/self-hosted-hub.md), [中文](../docs/zh-CN/deployment/self-hosted-hub.md)).
+`relay/deploy/` has ready Docker Compose files (Tailscale sidecar or public HTTPS with Caddy). For a step-by-step setup on your own machine over Tailscale (no public IP or certificate needed), see the self-hosted hub guide ([English](../docs/en/deployment/self-hosted-hub.md), [中文](../docs/zh-CN/deployment/self-hosted-hub.md)).
 
 Create a deployment JSON file outside the repository:
 

@@ -1,0 +1,44 @@
+# Self-hosted hub on a public HTTPS address (a VPS, or a home server behind a tunnel). From this directory:
+#   cp .env.example .env   # fill in HUB_DOMAIN
+#   docker compose -f compose.public.yml up -d --build
+# Point HUB_DOMAIN's DNS at this machine and open ports 80 and 443; Caddy gets and renews the certificate.
+# The hub holds only ciphertext and public keys, so TLS ending at Caddy exposes nothing readable.
+services:
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports: ["80:80", "443:443"]
+    environment:
+      HUB_DOMAIN: ${HUB_DOMAIN:?set HUB_DOMAIN in .env}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+    networks:
+      hub:
+        ipv4_address: 172.30.77.2
+
+  relay:
+    build:
+      context: ../..
+      dockerfile: relay/Dockerfile
+    image: nova-relay
+    restart: unless-stopped
+    environment:
+      PUBLIC_URL: https://${HUB_DOMAIN:?set HUB_DOMAIN in .env}
+      # The relay trusts forwarded addresses only from Caddy's fixed address on this network.
+      TRUSTED_PROXIES: '["172.30.77.2"]'
+    entrypoint: ["sh", "/entrypoint.sh"]
+    volumes:
+      - hub-data:/data
+      - ./entrypoint.sh:/entrypoint.sh:ro
+    networks: [hub]
+
+networks:
+  hub:
+    ipam:
+      config:
+        - subnet: 172.30.77.0/24
+
+volumes:
+  hub-data:
+  caddy-data:
