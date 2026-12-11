@@ -253,4 +253,207 @@ void main() {
       expect(auth.authorized, false);
     },
   );
+
+  group('space-source-sync §2.2: the Space\'s token family', () {
+    final clock = DateTime.utc(2026, 12, 11);
+    Map<String, dynamic> stored({String access = 'phone-access'}) => {
+      'version': 1,
+      'generation': 4,
+      'binding_generation': 2,
+      'app': {
+        'brand': 'feishu',
+        'app_id': 'cli_fixture',
+        'secret': 'synthetic',
+      },
+      'identity': {'open_id': 'ou_person', 'tenant_key': 'tenant', 'name': ''},
+      'credential': {
+        'access_token': access,
+        'refresh_token': 'phone-refresh',
+        'scope': feishuReadScopes,
+        'expires_at': clock.millisecondsSinceEpoch + 3600000,
+        'refresh_expires_at': clock.millisecondsSinceEpoch + 86400000,
+      },
+    };
+    Map<String, dynamic> synced({
+      String openId = 'ou_person',
+      String access = 'mac-access',
+      int? expires,
+    }) => {
+      'brand': 'feishu',
+      'app_id': 'cli_fixture',
+      'app_secret': 'synthetic',
+      'open_id': openId,
+      'tenant_key': 'tenant',
+      'access_token': access,
+      'expires_at': expires ?? clock.millisecondsSinceEpoch + 7200000,
+      'refresh_token': 'mac-refresh',
+      'refresh_expires_at': clock.millisecondsSinceEpoch + 86400000,
+      'scopes': feishuReadScopes,
+    };
+
+    test('syncedValue carries the family in the log\'s shape', () async {
+      final disk = MemoryLifePersistence()..value = jsonEncode(stored());
+      final auth = FeishuAuth(disk, FeishuApi(), now: () => clock);
+      await auth.open();
+      expect(auth.syncedValue, {
+        'brand': 'feishu',
+        'app_id': 'cli_fixture',
+        'app_secret': 'synthetic',
+        'open_id': 'ou_person',
+        'tenant_key': 'tenant',
+        'access_token': 'phone-access',
+        'expires_at': clock.millisecondsSinceEpoch + 3600000,
+        'refresh_token': 'phone-refresh',
+        'refresh_expires_at': clock.millisecondsSinceEpoch + 86400000,
+        'scopes': feishuReadScopes,
+      });
+      // Nothing to carry without a sign-in.
+      final empty = FeishuAuth(MemoryLifePersistence(), FeishuApi());
+      await empty.open();
+      expect(empty.syncedValue, isNull);
+    });
+
+    test(
+      'the same account keeps its generation; another starts anew',
+      () async {
+        final disk = MemoryLifePersistence()..value = jsonEncode(stored());
+        final auth = FeishuAuth(disk, FeishuApi(), now: () => clock);
+        await auth.open();
+        final key = auth.identityKey,
+            generation = auth.generation,
+            epoch = auth.authorizationEpoch;
+        await auth.adoptSynced(synced());
+        expect(auth.identityKey, key);
+        expect(auth.generation, generation);
+        expect(auth.authorizationEpoch, epoch);
+        expect(await auth.accessToken(), 'mac-access');
+        expect(auth.syncedValue?['refresh_token'], 'mac-refresh');
+        // Written once and read back the same after a restart.
+        final reopened = FeishuAuth(
+          MemoryLifePersistence()..value = disk.value,
+          FeishuApi(),
+          now: () => clock,
+        );
+        await reopened.open();
+        expect(reopened.syncedValue, auth.syncedValue);
+        expect(reopened.generation, generation);
+
+        await auth.adoptSynced(synced(openId: 'ou_other'));
+        expect(auth.identityKey, isNot(key));
+        expect(auth.generation, greaterThan(generation));
+        expect(auth.authorized, isTrue);
+      },
+    );
+
+    test('a due refresh asks the gate; "updated" sends nothing', () async {
+      final disk = MemoryLifePersistence()
+        ..value = jsonEncode(stored()..['credential']['expires_at'] = 0);
+      var requests = 0, after = 0;
+      late final FeishuAuth auth;
+      auth = FeishuAuth(
+        disk,
+        FeishuApi(
+          transport: (m, u, h, b) async {
+            requests++;
+            return const FeishuResponse(500, {});
+          },
+        ),
+        now: () => clock,
+        refreshGate: () async {
+          // The computer's refresh arrived through the credentials log.
+          await auth.adoptSynced(synced());
+          return 'updated';
+        },
+      )..afterRefresh = () => after++;
+      await auth.open();
+      expect(await auth.accessToken(), 'mac-access');
+      expect(requests, 0);
+      expect(after, 0);
+      expect(auth.syncedValue?['refresh_token'], 'mac-refresh');
+    });
+
+    test('"refresh" rotates here and tells the Space', () async {
+      final disk = MemoryLifePersistence()
+        ..value = jsonEncode(stored()..['credential']['expires_at'] = 0);
+      final sent = <Object?>[];
+      var after = 0;
+      final auth = FeishuAuth(
+        disk,
+        FeishuApi(
+          transport: (m, u, h, b) async {
+            sent.add(b);
+            return FeishuResponse(200, {
+              'access_token': 'rotated-access',
+              'refresh_token': 'rotated-refresh',
+              'expires_in': 7200,
+              'refresh_token_expires_in': 86400,
+              'scope': feishuReadScopes.join(' '),
+              'token_type': 'Bearer',
+            });
+          },
+        ),
+        now: () => clock,
+        refreshGate: () async => 'refresh',
+      )..afterRefresh = () => after++;
+      await auth.open();
+      expect(await auth.accessToken(), 'rotated-access');
+      expect(sent, hasLength(1));
+      expect(after, 1);
+      expect(auth.syncedValue?['refresh_token'], 'rotated-refresh');
+    });
+
+    test('a gate that cannot decide keeps the token for later', () async {
+      final disk = MemoryLifePersistence()
+        ..value = jsonEncode(stored()..['credential']['expires_at'] = 0);
+      var requests = 0;
+      final auth = FeishuAuth(
+        disk,
+        FeishuApi(
+          transport: (m, u, h, b) async {
+            requests++;
+            return const FeishuResponse(500, {});
+          },
+        ),
+        now: () => clock,
+        refreshGate: () async => throw StateError('unavailable'),
+      );
+      await auth.open();
+      await expectLater(
+        auth.accessToken(),
+        throwsA(
+          isA<FeishuFailure>().having(
+            (e) => e.code,
+            'code',
+            'refresh_unavailable',
+          ),
+        ),
+      );
+      expect(requests, 0);
+      expect(auth.authorized, isTrue);
+      expect(auth.syncedValue?['refresh_token'], 'phone-refresh');
+    });
+
+    test('forgetSynced signs out here and never revokes', () async {
+      final disk = MemoryLifePersistence()..value = jsonEncode(stored());
+      var requests = 0;
+      final auth = FeishuAuth(
+        disk,
+        FeishuApi(
+          transport: (m, u, h, b) async {
+            requests++;
+            return const FeishuResponse(200, {});
+          },
+        ),
+        now: () => clock,
+      );
+      await auth.open();
+      await auth.forgetSynced();
+      expect(requests, 0);
+      expect(auth.authorized, isFalse);
+      expect(auth.revocationPending, isFalse);
+      expect(auth.syncedValue, isNull);
+      // The app stays bound, ready for a new sign-in.
+      expect(auth.configured, isTrue);
+    });
+  });
 }

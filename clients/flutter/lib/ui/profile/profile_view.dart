@@ -255,6 +255,10 @@ class ProfileView {
     running: running,
     action: action,
     local: local,
+    canSeeSources: canSeeSources,
+    canForget: canForget,
+    canEditAbout: canEditAbout,
+    canForgetMemory: canForgetMemory,
     remark: remark,
     photos: value,
   );
@@ -309,6 +313,8 @@ class ProfileView {
     bool running = false,
     String? code,
     bool reconnect = false,
+    // Another device's results (space-source-sync §3.3): read, not changed.
+    bool readOnly = false,
   }) {
     value = addressUser(value);
     final entries = [
@@ -415,7 +421,7 @@ class ProfileView {
           (reconnect ? ProfileAction.connectors : null),
       local: true,
       canSeeSources: true,
-      canForget: true,
+      canForget: !readOnly,
       canEditAbout: true,
       canForgetMemory: true,
     );

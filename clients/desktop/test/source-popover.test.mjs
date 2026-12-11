@@ -72,7 +72,7 @@ test('a panel rebuild disposes the open layer, and focus never returns to a deta
 
 test('source channels stay in the info dialog; meaningful signals retain safe evidence access',async t=>{
  dom(t);const {attachSourceTags}=await import('../src/renderer/source-popover.mjs'),host=new Node('article')
- const sources=[{type:'mail',evidence_id:'private-id',observed_at:'2026-10-04T00:00:00Z',summary:'邮件摘要',url:'https://example.com/message',mentioned_me:true},{type:'mail',evidence_id:'second'},{type:'im',provider:'feishu',summary:'讨论',url:'javascript:alert(1)'},{type:'calendar',summary:'会议'},{type:'unknown',label:'虚构'}]
+ const sources=[{type:'mail',evidence_id:'private-id',observed_at:'2026-10-04T00:00:00Z',summary:'邮件摘要',url:'https://example.com/message',mentioned_me:true},{type:'mail',evidence_id:'second'},{type:'im',provider:'feishu',summary:'讨论',url:'javascript:alert(1)'},{type:'calendar',summary:'会议'},{type:'photo',summary:'西湖 · 23 张'},{type:'unknown',label:'虚构'}]
  const result=attachSourceTags(host,sources,{autoRecorded:true})
  assert.deepEqual(result.tags.children.map(n=>n.textContent),['@我','自动记录'])
  bubble(result.info,'click');assert.equal(result.popover.hidden,false)
@@ -81,6 +81,7 @@ test('source channels stay in the info dialog; meaningful signals retain safe ev
  assert.equal(nodes.filter(n=>n.tag==='a').length,1)
  assert.equal(nodes.find(n=>n.tag==='a').href,'https://example.com/message')
  assert.ok(nodes.some(n=>n.textContent==='日程'))
+ assert.ok(nodes.some(n=>n.textContent==='相册'),'a synced photo day summary is labelled')
 })
 test('unknown origins get no invented channel and automatic recording is explicit',async t=>{
  dom(t);const {attachSourceTags}=await import('../src/renderer/source-popover.mjs'),host=new Node('article')

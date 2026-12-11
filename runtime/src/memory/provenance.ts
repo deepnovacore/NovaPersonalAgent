@@ -1,7 +1,7 @@
 import {z} from 'zod'
 /** Display projections are host-derived, never a model-authored channel label. */
 export const sourceTagSchema=z.object({
- evidence_id:z.string().min(1).max(600),type:z.enum(['conversation','file','mail','calendar','im','task']),
+ evidence_id:z.string().min(1).max(600),type:z.enum(['conversation','file','mail','calendar','im','photo','task']),
  provider:z.string().max(80).optional(),label:z.string().max(120).optional(),
  observed_at:z.iso.datetime({offset:true}),summary:z.string().max(700).optional(),url:z.string().max(4096).optional(),mentioned_me:z.boolean().optional(),
 }).strict()

@@ -177,10 +177,13 @@ void main() {
           throwsA(isA<FeishuFailure>()),
         );
         await host.synchronizeIdentity();
-        expect(host.auth.authorized, isFalse);
+        // space-source-sync §2.4: only Feishu refusing the token signs out;
+        // a failed request keeps it for the next try.
+        expect(host.auth.authorized, isTrue);
+        expect(host.auth.authIssue, 'transient');
         expect(host.auth.identityKey, _identity);
         expect(host.auth.generation, 1);
-        expect(host.ready, isFalse);
+        expect(host.ready, isTrue);
         expect(jsonEncode(host.sources.messages('chat')), snapshot);
       },
     );

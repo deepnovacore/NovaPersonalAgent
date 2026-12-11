@@ -56,8 +56,13 @@ abstract final class BackgroundGate {
   /// go by the `work` log's claims (15 §3.2).
   static bool Function() shared = _never;
   static bool _never() => false;
+
+  /// Whether the owner of background work is another member that pulls
+  /// Feishu itself (space-source-sync §2.2).
+  static bool Function() feishuElsewhere = _never;
   static void reset() {
     allows = _always;
     shared = _never;
+    feishuElsewhere = _never;
   }
 }

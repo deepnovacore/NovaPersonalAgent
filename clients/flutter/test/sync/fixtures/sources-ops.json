@@ -1,0 +1,74 @@
+[
+  {
+    "id": "00000000-0000-4000-8000-000000000001",
+    "type": "source.grant",
+    "source_id": "calendar-1796889600000",
+    "revision": 1
+  },
+  {
+    "id": "00000000-0000-4000-8000-000000000002",
+    "type": "source.fact",
+    "source_id": "calendar-1796889600000",
+    "grant_revision": 1,
+    "resource_id": "local:calendar:event:e1:2026-12-11",
+    "source_version": "aa3e3b38ac71080f",
+    "source_kind": "calendar",
+    "group": "calendar:calendar",
+    "text": "2026-12-11 17:00–18:00 装机评审",
+    "relation": "self",
+    "occurred_at": "2026-12-10T08:00:00.000Z",
+    "fetched_at": "2026-12-10T08:00:00.000Z",
+    "event_at": "2026-12-11T09:00:00.000Z"
+  },
+  {
+    "id": "00000000-0000-4000-8000-000000000003",
+    "type": "source.grant",
+    "source_id": "chat-1796889600000",
+    "revision": 1
+  },
+  {
+    "id": "00000000-0000-4000-8000-000000000004",
+    "type": "source.fact",
+    "source_id": "chat-1796889600000",
+    "grant_revision": 1,
+    "resource_id": "local:chat:c1:2026-12-10T07:00:00.000Z",
+    "source_version": "3d641d3b7be8131a",
+    "source_kind": "im",
+    "group": "chat:c1",
+    "text": "明天下午和小林去看房",
+    "relation": "self",
+    "occurred_at": "2026-12-10T07:00:00.000Z",
+    "fetched_at": "2026-12-10T08:00:00.000Z"
+  },
+  {
+    "id": "00000000-0000-4000-8000-000000000005",
+    "type": "source.grant",
+    "source_id": "photos-1796889600000",
+    "revision": 1
+  },
+  {
+    "id": "00000000-0000-4000-8000-000000000006",
+    "type": "source.fact",
+    "source_id": "photos-1796889600000",
+    "grant_revision": 1,
+    "resource_id": "local:photos:day:2026-12-09",
+    "source_version": "01da6b88557e941b",
+    "source_kind": "photo",
+    "group": "photos:photos",
+    "text": "2026-12-09 · 西湖 · 23 张 · 湖、日落",
+    "relation": "self",
+    "occurred_at": "2026-12-09T04:00:00.000Z",
+    "fetched_at": "2026-12-10T08:00:00.000Z"
+  },
+  {
+    "id": "00000000-0000-4000-8000-000000000007",
+    "type": "source.delete_fact",
+    "source_id": "chat-1796889600000",
+    "resource_id": "local:chat:c1:2026-12-10T07:00:00.000Z"
+  },
+  {
+    "id": "00000000-0000-4000-8000-000000000008",
+    "type": "source.delete_source",
+    "source_id": "photos-1796889600000"
+  }
+]

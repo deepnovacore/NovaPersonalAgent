@@ -25,7 +25,7 @@ const id = z.string().min(1).max(512)
 const date = z.iso.datetime({offset:true})
 const object = z.record(z.string(), z.json())
 export const EvidenceRecordSchema = z.object({
-  id, source_id:id, source_kind:z.enum(['conversation','file','mail','calendar','im','task_result','user_correction']),
+  id, source_id:id, source_kind:z.enum(['conversation','file','mail','calendar','im','photo','task_result','user_correction']),
   consent:z.object({provider_fingerprint:id}).optional(),
   source_metadata:imMetadataSchema.optional(),
   locator:z.string().max(4096), cursor:z.string().max(4096).nullable().default(null),
@@ -169,7 +169,7 @@ function gitHubCaptured(db:LedgerDatabase,record:EvidenceRecord):boolean{
   const scope=readConnection(db,object.connection_id)?.scope as {selection?:{captureAfter?:unknown}|null}|null|undefined,after=scope?.selection?.captureAfter
   return typeof after==='string'&&Date.parse(record.observed_at)>=Date.parse(after)
 }
-export type MemoryOperation = 'engine_outbox'|'space_ledger'|'flush_files'|'space_source_input'|'space_source_snapshot'|'explicit_begin'|'explicit_write'|'explicit_lookup'|'timeline_evidence'|'timeline_retired'|'message_window'|'source_search'|'source_processing'|'append_evidence_batch'|'invalidate_message'|'profile_evidence'|'purge_index_complete'|'purge'|'purge_status'|'conversation_snapshot'|'enable_files'|'commit_diary'|'diary_evidence'|'diary_withheld'|'diary_closed'|'commit_consolidation'|'life_load'|'life_mutate'|'life_capture_im'|'daily_evidence'|'im_context'|'append_evidence'|'merge'|'list'|'history'|'evidence'|'delete_source'|'expire'|'forget'|'record_extraction'|'record_evidence_batch'|'migrate_legacy'|'pending_evidence'|'extraction_done'|'pending_vectors'|'write_vectors'|'search'|'retrieval_evidence'|'source_connection'|'source_apply_page'|'source_pending'|'source_revision'|'invalidate_evidence'|'source_grant'|'processing_evidence'|'extraction_ticket'|'commit_extraction'|'processing_stamp'|'source_events'
+export type MemoryOperation = 'engine_outbox'|'space_ledger'|'flush_files'|'space_source_input'|'space_source_inputs'|'space_source_forget_sender'|'space_source_snapshot'|'space_source_refs'|'explicit_begin'|'explicit_write'|'explicit_lookup'|'timeline_evidence'|'timeline_retired'|'message_window'|'source_search'|'source_processing'|'append_evidence_batch'|'invalidate_message'|'profile_evidence'|'purge_index_complete'|'purge'|'purge_status'|'conversation_snapshot'|'enable_files'|'commit_diary'|'diary_evidence'|'diary_withheld'|'diary_closed'|'commit_consolidation'|'life_load'|'life_mutate'|'life_capture_im'|'daily_evidence'|'im_context'|'append_evidence'|'merge'|'list'|'history'|'evidence'|'delete_source'|'expire'|'forget'|'record_extraction'|'record_evidence_batch'|'migrate_legacy'|'pending_evidence'|'extraction_done'|'pending_vectors'|'write_vectors'|'search'|'retrieval_evidence'|'source_connection'|'source_apply_page'|'source_pending'|'source_revision'|'invalidate_evidence'|'source_grant'|'processing_evidence'|'extraction_ticket'|'commit_extraction'|'processing_stamp'|'source_events'
 export function memoryOperation(db:LedgerDatabase,operation:MemoryOperation,input:unknown,transaction=true):unknown {
   const value=z.record(z.string(),z.unknown()).parse(input)
   const deferFiles=operation==='explicit_write'&&z.boolean().parse(value.defer_files??false)
@@ -191,7 +191,7 @@ export function memoryOperation(db:LedgerDatabase,operation:MemoryOperation,inpu
       case 'engine_outbox':result=engineOutboxOperation(db,input);break
       case 'space_ledger':result=spaceMirrorOperation(db,input);break
       case 'explicit_begin':case 'explicit_write':case 'explicit_lookup':result=explicitMemoryOperation(db,operation,input,(op,v)=>memoryOperation(db,op,v,false));break
-      case 'space_source_input':case 'space_source_snapshot':result=spaceSourceOperation(db,operation,input,(op,v)=>memoryOperation(db,op,v,false));break
+      case 'space_source_input':case 'space_source_inputs':case 'space_source_forget_sender':case 'space_source_snapshot':result=spaceSourceOperation(db,operation,input,(op,v)=>memoryOperation(db,op,v,false));break
       case 'source_search':result=searchSourceEvidence(db,input);break;
       case 'source_processing':result=sourceProcessingOperation(db,input);break;
       case 'message_window':result=messageWindowOperation(db,input);break;
@@ -267,6 +267,20 @@ export function memoryOperation(db:LedgerDatabase,operation:MemoryOperation,inpu
         }
         result=context;break
       }
+      case 'space_source_refs':{
+        // docs/specs/space-source-sync.md Phase 3: what a derived result may cite on a phone. Evidence a member phone sent
+        // maps to its own evidence id (the locator), a Feishu message to its message id; anything else is only counted.
+        const q=z.object({source_prefix:z.string().regex(/^personal:[^:]+:$/u),ids:z.array(id).max(20000)}).strict().parse(input)
+        const phone:Record<string,string>={},feishu:Record<string,string>={}
+        for(const evidenceId of new Set(q.ids)){
+          if(!evidenceId.startsWith(q.source_prefix))continue
+          const record=evidence(db,evidenceId)
+          if(!record)continue
+          if(record.source_id.startsWith(q.source_prefix+'space-source:')&&record.source_metadata?.provider==='nova_phone'&&record.locator)phone[evidenceId]=record.locator
+          else if(record.source_metadata?.provider==='feishu'&&record.source_metadata.message_id)feishu[evidenceId]=record.source_metadata.message_id
+        }
+        result={phone,feishu};break
+      }
       case 'timeline_retired':{
         // Read-only: which cited messages are really gone (deleted, replaced generation or expired), as opposed to merely
         // not processable right now because a source is paused or its authorization changed.
@@ -283,7 +297,7 @@ export function memoryOperation(db:LedgerDatabase,operation:MemoryOperation,inpu
         const since=q.since??new Date(Date.now()-14*86400000).toISOString()
         const candidates=db.prepare(`SELECT id FROM (SELECT id,json_extract(payload_json,'$.observed_at') at,
           row_number() OVER (PARTITION BY coalesce(json_extract(payload_json,'$.source_metadata.chat_id'),source_id) ORDER BY json_extract(payload_json,'$.observed_at') DESC,rowid DESC) rank
-          FROM memory_evidence WHERE substr(source_id,1,?)=? AND json_extract(payload_json,'$.source_kind') IN ('calendar','im','mail') AND json_extract(payload_json,'$.observed_at')>=?
+          FROM memory_evidence WHERE substr(source_id,1,?)=? AND json_extract(payload_json,'$.source_kind') IN ('calendar','im','mail','photo') AND json_extract(payload_json,'$.observed_at')>=?
           AND (coalesce(json_extract(payload_json,'$.source_metadata.provider'),'')<>'github' OR json_extract(payload_json,'$.source_metadata.auto_capture')=1))
           ORDER BY rank,at DESC`).all(q.source_prefix.length,q.source_prefix,since)
         const retained=new Set(q.retained_ids),seen=new Set<string>();let recentCount=0
@@ -293,7 +307,7 @@ export function memoryOperation(db:LedgerDatabase,operation:MemoryOperation,inpu
           // The two-week window bounds the pool; an explicit limit is only for callers that ask for one.
           if(q.limit!==undefined&&recentCount>=q.limit&&!retained.has(String(candidate.id)))continue
           const record=effectiveEvidence(db,String(candidate.id),{purpose:'extraction',provider:q.provider})
-          if(!record?.raw_text||!record.source_id.startsWith(q.source_prefix)||!['calendar','im','mail'].includes(record.source_kind)||Date.parse(record.observed_at)>Date.now()||!gitHubCaptured(db,record))continue
+          if(!record?.raw_text||!record.source_id.startsWith(q.source_prefix)||!['calendar','im','mail','photo'].includes(record.source_kind)||Date.parse(record.observed_at)>Date.now()||!gitHubCaptured(db,record))continue
           const head=db.prepare('SELECT evidence_id FROM memory_message_heads WHERE key=?').get(sha256(canonicalJson([record.source_id,record.locator])))
           if(head&&head.evidence_id!==record.id)continue
           if(!head&&db.prepare("SELECT 1 FROM memory_evidence WHERE source_id=? AND json_extract(payload_json,'$.locator')=? AND rowid>(SELECT rowid FROM memory_evidence WHERE id=?) LIMIT 1").get(record.source_id,record.locator,record.id))continue
@@ -344,7 +358,7 @@ export function memoryOperation(db:LedgerDatabase,operation:MemoryOperation,inpu
         const parsed=EvidenceRecordSchema.parse(value)
         if(isPermanentlyPurged(db,parsed.id))throw Error('STORE_PURGED_ID')
         if(db.prepare('SELECT source_id FROM memory_deleted_sources WHERE source_id=?').get(parsed.source_id))throw new Error('STORE_INVALID_OPERATION')
-        if (['file','mail','calendar','im'].includes(parsed.source_kind) && parsed.trust!=='untrusted_external')throw new Error('STORE_INVALID_OPERATION')
+        if (['file','mail','calendar','im','photo'].includes(parsed.source_kind) && parsed.trust!=='untrusted_external')throw new Error('STORE_INVALID_OPERATION')
         const redactions=[...parsed.sensitivity.redactions]
         const safe=EvidenceRecordSchema.parse({...parsed,raw_text:scrub(parsed.raw_text,redactions,'raw_text'),locator:scrub(parsed.locator,redactions,'locator')??'[redacted]',extracted:scrub(parsed.extracted,redactions,'extracted'),sensitivity:{policy_version:'1',redactions},retention_until:parsed.retention_until??(parsed.source_kind==='im'?new Date(Date.parse(parsed.recorded_at)+30*86400000).toISOString():null)})
         const existing=evidence(db,safe.id)
@@ -506,7 +520,7 @@ export function reconcileMemoryFiles(db:LedgerDatabase):void {
 
 /** Raw admission and permission fences remain usable when editable documents need repair. */
 export function isLedgerOnlyOperation(operation:MemoryOperation,value:Record<string,unknown>):boolean {
- if(['engine_outbox','flush_files','timeline_evidence','timeline_retired','message_window','source_search','source_processing','append_evidence_batch','profile_evidence','append_evidence','evidence','retrieval_evidence','processing_evidence','processing_stamp','diary_evidence','source_grant','expire','source_revision','extraction_ticket','source_pending','source_events'].includes(operation))return true
+ if(['engine_outbox','flush_files','timeline_evidence','timeline_retired','space_source_refs','message_window','source_search','source_processing','append_evidence_batch','profile_evidence','append_evidence','evidence','retrieval_evidence','processing_evidence','processing_stamp','diary_evidence','source_grant','expire','source_revision','extraction_ticket','source_pending','source_events'].includes(operation))return true
  // An extraction marker only records that an attempt ran; it never writes entries.
  if(operation==='record_extraction'||operation==='record_evidence_batch')return true
  return operation==='source_connection'&&['get','list','create','fence','sync_status','reset_sync','scope_detail'].includes(String(value.action))

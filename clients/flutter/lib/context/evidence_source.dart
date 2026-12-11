@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart';
+
 import 'source_store.dart';
 
 /// One place the profile and timeline may read from. A source hands out
@@ -29,6 +31,13 @@ abstract class EvidenceSource {
 
   /// The records with these evidence ids that are still readable.
   List<Map<String, dynamic>> byIds(Iterable<Object?> ids);
+}
+
+/// A source whose plain [read] answers a failure with no records (so the
+/// profile reads on) but that can also report it: [readStrict] throws then.
+/// The `sources` log reads strictly, as an empty answer there deletes.
+abstract interface class StrictEvidenceSource implements EvidenceSource {
+  Future<List<Map<String, dynamic>>> readStrict(DateTime from, DateTime to);
 }
 
 /// Evidence ids of every source but Feishu start with this.
@@ -127,6 +136,11 @@ class EvidenceHub {
   /// built without its own list reads these.
   static List<EvidenceSource> localSources = const [];
 
+  /// Rings when a phone source's records may have changed (the calendar read
+  /// differently, the photo index moved); the `sources` log then asks for a
+  /// round. Conversations ring through their store.
+  static final changes = EvidenceChanges();
+
   /// Makes [sources] the phone sources hubs read.
   static void register(List<EvidenceSource> sources) => localSources = sources;
 
@@ -159,37 +173,76 @@ class EvidenceHub {
   /// Records of the ready sources on this phone: the last 30 days and what
   /// is already planned for the next 30.
   Future<List<Map<String, dynamic>>> readLocal() async {
-    final at = now();
-    final from = at.subtract(const Duration(days: 30)),
-        to = at.add(const Duration(days: 30));
     final seen = <String>{};
-    final records = <Map<String, dynamic>>[];
-    for (final source in local) {
-      if (!source.ready) continue;
-      final List<Map<String, dynamic>> rows;
-      try {
-        rows = await source.read(from, to);
-      } catch (_) {
-        // One unreadable source never hides the others.
-        continue;
-      }
-      for (final row in rows) {
-        final id = row['evidence_id'];
-        final text = row['text'];
-        if (!isLocalEvidence(id) ||
-            text is! String ||
-            text.trim().isEmpty ||
-            row['created_at'] is! int ||
-            !seen.add(id as String)) {
-          continue;
-        }
-        records.add(row);
-      }
-    }
+    final records = <Map<String, dynamic>>[
+      for (final rows in (await readSources(
+        local,
+        now(),
+        strict: false,
+      )).values)
+        for (final row in rows ?? const <Map<String, dynamic>>[])
+          if (seen.add(row['evidence_id'] as String)) row,
+    ];
     return records..sort(
       (a, b) => (a['created_at'] as int).compareTo(b['created_at'] as int),
     );
   }
+
+  /// [readLocal] per source, for the `sources` log (space-source-sync §1.3):
+  /// a source that is not ready, fails or outlasts [timeout] reads as null,
+  /// never as an empty list, so its records are not taken for deleted (a
+  /// [StrictEvidenceSource] is read strictly). Sources outside [only] are
+  /// not read.
+  Future<Map<String, List<Map<String, dynamic>>?>> readLocalBySource({
+    Set<String>? only,
+    Duration? timeout,
+  }) => readSources(local, now(), only: only, timeout: timeout);
+
+  /// The same over [sources] at [at], without a hub (the `sources` log reads
+  /// the registered phone sources). [strict] false reads as the profile does:
+  /// what a source could read of itself counts.
+  static Future<Map<String, List<Map<String, dynamic>>?>> readSources(
+    Iterable<EvidenceSource> sources,
+    DateTime at, {
+    Set<String>? only,
+    Duration? timeout,
+    bool strict = true,
+  }) async {
+    final from = at.subtract(localWindow), to = at.add(localWindow);
+    final out = <String, List<Map<String, dynamic>>?>{};
+    for (final source in sources) {
+      if (only != null && !only.contains(source.id)) continue;
+      if (!source.ready) {
+        out[source.id] = null;
+        continue;
+      }
+      final List<Map<String, dynamic>> rows;
+      try {
+        final read = strict && source is StrictEvidenceSource
+            ? source.readStrict(from, to)
+            : source.read(from, to);
+        rows = await (timeout == null ? read : read.timeout(timeout));
+      } catch (_) {
+        // One unreadable source never hides the others.
+        out[source.id] = null;
+        continue;
+      }
+      final seen = <String>{};
+      out[source.id] = [
+        for (final row in rows)
+          if (isLocalEvidence(row['evidence_id']) &&
+              row['text'] is String &&
+              (row['text'] as String).trim().isNotEmpty &&
+              row['created_at'] is int &&
+              seen.add(row['evidence_id'] as String))
+            row,
+      ];
+    }
+    return out;
+  }
+
+  /// How far back and ahead [readLocal] reads.
+  static const localWindow = Duration(days: 30);
 
   /// What a run may read. Feishu messages keep exactly their stored fields:
   /// the fingerprints of earlier results are computed over them.
@@ -253,4 +306,8 @@ class EvidenceHub {
   /// Names of the sources that currently hold records, for progress text.
   List<String> sourceNames(Iterable<Map> records, String language) =>
       {for (final record in records) sourceName(record, language)}.toList();
+}
+
+class EvidenceChanges extends ChangeNotifier {
+  void changed() => notifyListeners();
 }

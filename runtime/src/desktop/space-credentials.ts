@@ -1,6 +1,6 @@
 import {randomUUID} from 'node:crypto'
 import type {Obj} from '../ledger-v2/op-log.js'
-import {credentialKind, type LocalCredentials} from '../ledger-v2/credentials-log.js'
+import {credentialKind, type CredentialBinding, type LocalCredentials} from '../ledger-v2/credentials-log.js'
 import type {SpaceCredentials} from '../personal-agent/space-logs.js'
 
 // 17 §5 on the desktop: the main process owns the settings file and the ChatGPT accounts, so the credentials log's
@@ -86,6 +86,61 @@ let bridge: SpaceCredentials | undefined
  */
 export function installDesktopCredentials(value: SpaceCredentials): void { bridge = value }
 export function desktopCredentials(): SpaceCredentials | undefined { return bridge }
+
+/**
+ * One credential this runtime keeps itself instead of main (the phone's Feishu login, docs/specs/space-source-sync.md
+ * Phase 2). `stored()` is what the log reconciles; its absence is never sent as a removal (`retained`).
+ */
+export interface CredentialSlot {
+  kind: string
+  stored(): Obj | null
+  write(value: Obj | null): void | Promise<void>
+  subscribe(listener: () => void): () => void
+}
+
+const slots = new Map<string, CredentialSlot>()
+/** Set by the composition before the assembly opens the Space's logs. */
+export function installCredentialSlot(id: string, slot: CredentialSlot): void {
+  if (credentialKind(id) !== slot.kind) throw Error('invalid_credential_slot')
+  slots.set(id, slot)
+}
+export function credentialSlots(): ReadonlyMap<string, CredentialSlot> { return slots }
+
+/** Main's bridge with `owned` routed by id: main never sees a slot's id, and a slot's value never reaches main. */
+export function composeCredentials(bridge: SpaceCredentials, owned: ReadonlyMap<string, CredentialSlot>): SpaceCredentials {
+  if (owned.size === 0) return bridge
+  const ids: ReadonlySet<string> = new Set(owned.keys())
+  const binding: CredentialBinding = {
+    read: async () => {
+      const values: LocalCredentials = Object.fromEntries(Object.entries(await bridge.binding.read()).filter(([id]) => !ids.has(id)))
+      for (const [id, slot] of owned) {
+        const value = slot.stored()
+        if (value !== null) values[id] = {kind: slot.kind, value: structuredClone(value)}
+      }
+      return values
+    },
+    write: async values => {
+      const main: Record<string, {kind: string, value: Obj} | null> = {}
+      for (const [id, value] of Object.entries(values)) {
+        const slot = owned.get(id)
+        if (slot === undefined) main[id] = value
+        else await slot.write(value === null ? null : value.value)
+      }
+      if (Object.keys(main).length > 0) await bridge.binding.write(main)
+    },
+    unmanaged: () => new Set([...bridge.binding.unmanaged?.() ?? []].filter(id => !ids.has(id))),
+    retained: () => ids,
+  }
+  return {
+    key: bridge.key,
+    binding,
+    ready: () => bridge.ready(),
+    subscribe: listener => {
+      const off = [bridge.subscribe(listener), ...[...owned.values()].map(slot => slot.subscribe(listener))]
+      return () => { for (const f of off) f() }
+    },
+  }
+}
 
 /** The sealing key main passes at spawn (17 §5), or undefined when it gave none. */
 export function credentialsKeyFromEnvironment(environment: NodeJS.ProcessEnv): Buffer | undefined {

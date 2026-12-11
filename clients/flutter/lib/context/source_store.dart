@@ -720,6 +720,21 @@ class SourceStore extends ChangeNotifier {
     return result;
   }
 
+  /// Evidence ids of the stored messages with these Feishu message ids:
+  /// another device's results cite Feishu by message id (space-source-sync
+  /// §3.1). Access is checked when the originals are read.
+  List<String> evidenceIdsByMessageIds(Iterable<Object?> messageIds) {
+    final wanted = messageIds.whereType<String>().toSet();
+    if (wanted.isEmpty) return const [];
+    return [
+      for (final message in (_data['messages'] as Map).values)
+        if (message is Map &&
+            wanted.contains(message['message_id']) &&
+            message['evidence_id'] is String)
+          message['evidence_id'] as String,
+    ];
+  }
+
   Future<void> grantProcessing(String provider, String purpose, bool enabled) =>
       _write((data) {
         if (provider.isEmpty ||

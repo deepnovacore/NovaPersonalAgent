@@ -3,16 +3,20 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../context/owner_gate.dart';
+import '../sync/derived_log.dart' show DerivedResults;
 import 'theme.dart';
 
 /// D14: the one line a device that does not own background work shows on the
 /// Timeline and profile pages. It scrolls with the list and never interrupts.
 /// Paused, it names the owner and offers to update here too; once on, it
-/// turns quiet, says the cost in one line, and offers to pause again.
+/// turns quiet, says the cost in one line, and offers to pause again. Once
+/// the owner's results reached this device ([derived]), it says when the
+/// owner last updated them instead of promising a wait.
 class OwnerGateNotice extends StatelessWidget {
   const OwnerGateNotice({
     super.key,
     required this.gate,
+    this.derived,
     this.language = 'zh',
     this.padding = const EdgeInsets.only(bottom: 14),
   });
@@ -20,6 +24,7 @@ class OwnerGateNotice extends StatelessWidget {
   static const actionKey = ValueKey('owner-gate-notice.action');
 
   final OwnerGate gate;
+  final DerivedResults? derived;
   final String language;
   final EdgeInsetsGeometry padding;
 
@@ -27,13 +32,21 @@ class OwnerGateNotice extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: gate,
+    listenable: Listenable.merge([gate, ?derived]),
     builder: (context, _) {
       if (!gate.noticeShown) return const SizedBox.shrink();
       final on = gate.runHere;
       final name = gate.ownerName();
+      final owner = gate.ownerDevice();
+      final at = owner == null ? null : derived?.updatedAt(owner)?.toLocal();
+      String two(int n) => n.toString().padLeft(2, '0');
+      final clock = at == null ? null : '${two(at.hour)}:${two(at.minute)}';
       final title = on
           ? _t('本机也在更新', 'This device is updating too')
+          : clock != null
+          ? name == null
+                ? _t('由另一台设备更新 · $clock', 'Updated by another device · $clock')
+                : _t('由 $name 更新 · $clock', 'Updated by $name · $clock')
           : name == null
           ? _t('由另一台设备负责更新', 'Another device keeps this updated')
           : _t('由 $name 负责更新', '$name keeps this updated');

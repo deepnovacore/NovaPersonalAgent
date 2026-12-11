@@ -1,7 +1,9 @@
 import '../context/owner_gate.dart';
+import '../sync/derived_log.dart' show DerivedResults;
 import 'owner_gate_notice.dart';
 import 'dart:async';
 import '../persona/persona.dart' show named;
+import '../persona/user_name.dart' show addressUser;
 
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:flutter/cupertino.dart';
@@ -125,10 +127,20 @@ class LocalProfileResults extends StatelessWidget
     this.progress,
     this.avatar,
     this.ownerGate,
+    this.derived,
   });
 
   /// D14: names the device that owns the work while this one is paused.
   final OwnerGate? ownerGate;
+
+  /// space-source-sync §3.3: the owner computer's results, shown read-only
+  /// while this device does not do the work itself.
+  final DerivedResults? derived;
+
+  /// What the page shows: this device's result or the owner's.
+  Map<String, dynamic>? _shown() => repository == null
+      ? null
+      : shownProfileValue(repository!, ownerGate, derived);
 
   /// What the run under way last said; with [generation] it puts Nova's
   /// progress line under the Timeline header.
@@ -176,7 +188,7 @@ class LocalProfileResults extends StatelessWidget
     // Before the host has opened local state, any stored value is not yet
     // trustworthy for this Space/device; report nothing rather than a guess.
     if (!host.restored) return 0;
-    final value = repository?.value;
+    final value = _shown();
     final entries = value?['entries'];
     if (entries is! List) return 0;
     final day = DateTime(now.year, now.month, now.day);
@@ -196,7 +208,7 @@ class LocalProfileResults extends StatelessWidget
   @override
   String? timelineOpening() {
     if (!host.restored || kind != 'timeline') return null;
-    final opening = repository?.value?['opening'];
+    final opening = addressUser(_shown()?['opening']);
     return opening is String && opening.trim().isNotEmpty
         ? opening.trim()
         : null;
@@ -214,7 +226,9 @@ class LocalProfileResults extends StatelessWidget
 
   @override
   Widget? timelineProgress() {
-    final line = _lineShown
+    // The owner's results on show: the notice says who updated them and
+    // when, and this device's paused round has nothing to add.
+    final line = _lineShown && _shown()?['read_only'] != true
         ? NovaProgressLine(
             generation: generation!,
             progress: progress!,
@@ -229,7 +243,7 @@ class LocalProfileResults extends StatelessWidget
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        OwnerGateNotice(gate: gate, language: language),
+        OwnerGateNotice(gate: gate, derived: derived, language: language),
         ?line,
       ],
     );
@@ -264,6 +278,8 @@ class LocalProfileResults extends StatelessWidget
     repository: repository,
     revision: revision,
     changes: generation,
+    ownerGate: ownerGate,
+    derived: derived,
     builder: (context, profile, value, loading, failed, retry) =>
         NovaAppearScope(
           // Unknown only until the first read settles; a Space with nothing
@@ -310,6 +326,8 @@ class LocalProfileResults extends StatelessWidget
       }
       return _emptyHintState(context);
     }
+    // The owner's results are read here, never acted on.
+    final readOnly = value['read_only'] == true;
     final entries = (value['entries'] as List)
         .cast<Map>()
         .where((e) => kind == 'all' || (e['kind'] ?? 'profile') == kind)
@@ -349,7 +367,7 @@ class LocalProfileResults extends StatelessWidget
               ),
             ),
           ),
-        if (generation != null)
+        if (generation != null && !readOnly)
           ProfileGenerationStatus(
             generation: generation!,
             language: language,
@@ -371,7 +389,7 @@ class LocalProfileResults extends StatelessWidget
                 availableEvidenceIds:
                     value['available_evidence_ids'] as List? ?? [],
                 onOpenSources: (entry) => _showSources(context, profile, entry),
-                onAction: onAction,
+                onAction: readOnly ? null : onAction,
                 historicalKeys: value['historical_keys'] is List
                     ? value['historical_keys'] as List
                     : const [],
@@ -404,7 +422,7 @@ class LocalProfileResults extends StatelessWidget
                         '${b['observed_at'] ?? ''}',
                       ),
                     ))
-                _entry(context, profile, entry, section, value),
+                _entry(context, profile, entry, section, value, readOnly),
               if (section == 'profile') _tags(context, profile, entries),
             ],
           ],
@@ -760,6 +778,7 @@ class LocalProfileResults extends StatelessWidget
     Map entry,
     String section,
     Map<String, dynamic> value,
+    bool readOnly,
   ) => ListTile(
     contentPadding: section == 'timeline'
         ? const EdgeInsets.symmetric(vertical: 10)
@@ -828,7 +847,7 @@ class LocalProfileResults extends StatelessWidget
                     'From ${(entry['evidence_ids'] as List).length} messages',
                   ),
           ),
-    trailing: section == 'todo_candidate' && adoptTodo != null
+    trailing: section == 'todo_candidate' && adoptTodo != null && !readOnly
         ? ListenableBuilder(
             listenable: todoAdoptions,
             builder: (context, _) {
@@ -904,6 +923,8 @@ class LocalProfileResults extends StatelessWidget
       publication: publication,
       repository: profile,
       revision: revision,
+      ownerGate: ownerGate,
+      derived: derived,
       builder: (dialogContext, _, current, loading, failed, retry) {
         final available =
             current != null &&
@@ -979,8 +1000,15 @@ class LocalProfileScope extends StatefulWidget {
     this.repository,
     required this.revision,
     this.changes,
+    this.ownerGate,
+    this.derived,
   });
   final FeishuHost host;
+
+  /// With [derived]: while this device does not do the work, the owner's
+  /// results stand in for its own (space-source-sync §3.3).
+  final OwnerGate? ownerGate;
+  final DerivedResults? derived;
   final LocalPublicationContext publication;
   final ProfileRepository? repository;
   final int revision;
@@ -1031,6 +1059,8 @@ class _LocalProfileScopeState extends State<LocalProfileScope> {
     widget.host.addListener(_changed);
     widget.publication.addListener(_changed);
     widget.changes?.addListener(_changed);
+    widget.ownerGate?.addListener(_expired);
+    widget.derived?.addListener(_expired);
     unawaited(_open());
   }
 
@@ -1065,6 +1095,14 @@ class _LocalProfileScopeState extends State<LocalProfileScope> {
       oldWidget.changes?.removeListener(_changed);
       widget.changes?.addListener(_changed);
     }
+    if (widget.ownerGate != oldWidget.ownerGate) {
+      oldWidget.ownerGate?.removeListener(_expired);
+      widget.ownerGate?.addListener(_expired);
+    }
+    if (widget.derived != oldWidget.derived) {
+      oldWidget.derived?.removeListener(_expired);
+      widget.derived?.addListener(_expired);
+    }
     if (widget.repository != oldWidget.repository) {
       profile = _repository();
       unawaited(_open());
@@ -1087,7 +1125,9 @@ class _LocalProfileScopeState extends State<LocalProfileScope> {
     _lastScope = _scope;
     // Saved results are readable once local state is opened, even while the
     // Feishu connector itself is unconfigured or unauthorized.
-    final value = widget.host.restored ? profile.value : null;
+    final value = widget.host.restored
+        ? shownProfileValue(profile, widget.ownerGate, widget.derived)
+        : null;
     expiry?.cancel();
     if (value != null) {
       final now = widget.host.sources.now();
@@ -1124,6 +1164,24 @@ class _LocalProfileScopeState extends State<LocalProfileScope> {
     widget.host.removeListener(_changed);
     widget.publication.removeListener(_changed);
     widget.changes?.removeListener(_changed);
+    widget.ownerGate?.removeListener(_expired);
+    widget.derived?.removeListener(_expired);
     super.dispose();
   }
 }
+
+/// [ProfileRepository.displayValue] for this device as [gate] sees it;
+/// without a gate the device is alone and shows its own result.
+Map<String, dynamic>? shownProfileValue(
+  ProfileRepository profile,
+  OwnerGate? gate,
+  DerivedResults? derived,
+) => gate == null
+    ? profile.value
+    : profile.displayValue(
+        derived: derived,
+        ownerDevice: gate.ownerDevice(),
+        ownerName: gate.ownerName(),
+        ownsHere: gate.ownsHere,
+        runHere: gate.runHere,
+      );

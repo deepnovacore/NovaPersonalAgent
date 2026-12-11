@@ -1917,6 +1917,7 @@ export const ENGLISH_MESSAGES = Object.freeze({
   "文件": "File",
   "邮件": "Mail",
   "日程": "Calendar",
+  "相册": "Photos",
   "任务": "Tasks",
   "查看原文": "Open original",
   "@我": "Mentioned you",

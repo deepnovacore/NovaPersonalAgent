@@ -190,7 +190,12 @@ test('logs of a Space are independent, and unknown log names are refused', () =>
     assert.deepEqual(f.store.read(phone, 'conversations').entries.map(e => e.seq), [1]);
     assert.equal(f.store.getSnapshot(phone, 'conversations'), null);
     assert.equal(f.store.status(phone, 'settings').lastSeq, 0);
+    for (const log of ['sources', 'derived']) {
+      assert.deepEqual(f.store.append(phone, log, entry(1)), {status: 'ok', seq: 1});
+      assert.deepEqual(f.store.read(phone, log).entries.map(e => e.seq), [1]);
+    }
     assert.throws(() => f.store.append(phone, 'mail', entry(3)), /invalid_log/);
+    assert.throws(() => f.store.append(phone, 'source', entry(3)), /invalid_log/);
     assert.throws(() => f.store.read(phone, '../ledger'), /invalid_log/);
   } finally {
     f.close();

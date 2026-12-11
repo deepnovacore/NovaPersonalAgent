@@ -138,7 +138,7 @@ String _short(String text, int limit) =>
 
 /// System Calendar events and Reminders, read without ever prompting: while
 /// access is not granted the source is simply not ready.
-class CalendarEvidenceSource implements EvidenceSource {
+class CalendarEvidenceSource implements StrictEvidenceSource {
   CalendarEvidenceSource(this.query, {this.language = 'en', this.getLanguage});
 
   /// The native read (`scope`: `calendar` or `reminders`). It throws or
@@ -147,6 +147,7 @@ class CalendarEvidenceSource implements EvidenceSource {
   final String language;
   final String Function()? getLanguage;
   List<Map<String, dynamic>> _latest = const [];
+  String? _signature;
 
   String get _language => getLanguage?.call() ?? language;
   String _t(String zh, String en) => _language == 'zh' ? zh : en;
@@ -164,7 +165,8 @@ class CalendarEvidenceSource implements EvidenceSource {
   @override
   Duration? get retention => null;
 
-  Future<List<Map>> _rows(String scope, Map<String, dynamic> input) async {
+  /// Null when the native call threw (not for missing access).
+  Future<List<Map>?> _rows(String scope, Map<String, dynamic> input) async {
     try {
       // Never prompts: only an explicit chat ask may.
       final result = await query(
@@ -175,7 +177,7 @@ class CalendarEvidenceSource implements EvidenceSource {
       }
       return (result['items'] as List).whereType<Map>().toList();
     } catch (_) {
-      return const [];
+      return null;
     }
   }
 
@@ -253,8 +255,26 @@ class CalendarEvidenceSource implements EvidenceSource {
     );
   }
 
+  /// A failed native call reads as nothing, as without access.
   @override
-  Future<List<Map<String, dynamic>>> read(DateTime from, DateTime to) async {
+  Future<List<Map<String, dynamic>>> read(DateTime from, DateTime to) async =>
+      await _read(from, to, strict: false) ?? const [];
+
+  /// A failed native call throws, so the `sources` log does not take the
+  /// calendar for emptied; the last good read is kept.
+  @override
+  Future<List<Map<String, dynamic>>> readStrict(
+    DateTime from,
+    DateTime to,
+  ) async =>
+      await _read(from, to, strict: true) ??
+      (throw StateError('calendar_read_failed'));
+
+  Future<List<Map<String, dynamic>>?> _read(
+    DateTime from,
+    DateTime to, {
+    required bool strict,
+  }) async {
     final events = await _rows('calendar', {
       'start': _wholeSecond(from),
       'end': _wholeSecond(to),
@@ -264,15 +284,25 @@ class CalendarEvidenceSource implements EvidenceSource {
       'skip_holidays': true,
     });
     final reminders = await _rows('reminders', {'limit': 200});
+    if (strict && (events == null || reminders == null)) return null;
     final seen = <String>{};
+    final previous = _signature;
     _latest = _within(
       [
-        for (final row in events) ?_event(row),
-        for (final row in reminders) ?_reminder(row),
+        for (final row in events ?? const <Map>[]) ?_event(row),
+        for (final row in reminders ?? const <Map>[]) ?_reminder(row),
       ].where((row) => seen.add(row['evidence_id'] as String)),
       from,
       to,
     );
+    _signature = [
+      for (final row in _latest) '${row['evidence_id']}\n${row['text']}',
+    ].join('\n\n');
+    // The calendar has no change feed: a read that differs from the last one
+    // is the change (the first read after launch is not).
+    if (previous != null && previous != _signature) {
+      EvidenceHub.changes.changed();
+    }
     return _latest;
   }
 

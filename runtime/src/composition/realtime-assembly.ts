@@ -3,7 +3,7 @@ import {OwnerGateCache} from '../personal-agent/owner-gate.js'
 import {readTaskMode, SpaceLogs, thisDesktop} from '../personal-agent/space-logs.js'
 import {distinctNames} from '../personal-agent/device-mention.js'
 import type {SettingsSyncModel} from '../personal-agent/settings-sync.js'
-import {desktopCredentials} from '../desktop/space-credentials.js'
+import {composeCredentials, credentialSlots, desktopCredentials} from '../desktop/space-credentials.js'
 import {callPeerTool, peerToolEntries} from '../personal-agent/peer-tools.js'
 import {approvalNoticeTag} from '../personal-agent/space-schedules.js'
 import {SpaceApprovals} from '../personal-agent/space-approvals.js'
@@ -848,7 +848,8 @@ export class RealtimeAssembly {
       }
       if (!this.#sharedPersonal) await this.personalAgent.open({deferBackground:true})
       if (!this.#sharedPersonal && this.#spaceDirectory !== undefined) {
-        const credentials = desktopCredentials()
+        // The phone's Feishu login is kept here, not by main (docs/specs/space-source-sync.md Phase 2).
+        const bridge = desktopCredentials(), credentials = bridge ? composeCredentials(bridge, credentialSlots()) : undefined
         // A desktop that learns no memories says so in its device entry: no device then makes it the extraction owner (S7).
         if (this.#spaceLogs) this.#spaceLogs.setSelf(this.#thisDevice())
         else this.#spaceLogs = new SpaceLogs({directory: this.#spaceDirectory, host: this.personalAgent, self: this.#thisDevice(), ...(credentials ? {credentials} : {})})
@@ -1171,7 +1172,15 @@ export class RealtimeAssembly {
   /** This desktop's `device.<id>` entry for the memory open now: `extraction: false` with the reason when it learns none. */
   #thisDevice(): DeviceInfo {
     const reason = extractionOffReason(this.#personalMemory, this.core.settings)
-    return {...thisDesktop(), ...(reason === null ? {} : {extraction: false as const, extractionReason: reason})}
+    return {...thisDesktop(), ...(reason === null ? {} : {extraction: false as const, extractionReason: reason}), ...(this.#feishuPulling ? {feishu: true as const} : {})}
+  }
+
+  #feishuPulling = false
+  /** This desktop pulls Feishu with the phone's synced login: its device entry says so, and the phone stops pulling. */
+  setFeishuPulling(pulling: boolean): void {
+    if (this.#feishuPulling === pulling) return
+    this.#feishuPulling = pulling
+    this.#spaceLogs?.setSelf(this.#thisDevice())
   }
 
   async #openPersonalMemory(): Promise<void> {

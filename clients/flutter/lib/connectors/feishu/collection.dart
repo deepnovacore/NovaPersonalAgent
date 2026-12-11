@@ -4,16 +4,38 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter/services.dart';
 import '../../personal/local_life.dart';
 import '../../agent_core/background_execution.dart';
+import '../../sync/background_owner.dart';
 import 'api.dart';
 import 'ingest.dart';
 
 /// App-owned collection; routes only observe it. Every page commits its cursor.
 class FeishuCollection extends ChangeNotifier with WidgetsBindingObserver {
-  FeishuCollection(this.ingest, {BackgroundExecution? execution, this.intent})
-    : execution = execution ?? BackgroundExecution();
+  FeishuCollection(
+    this.ingest, {
+    BackgroundExecution? execution,
+    this.intent,
+    bool Function()? pullsHere,
+  }) : execution = execution ?? BackgroundExecution(),
+       _pullsHere = pullsHere ?? _ownerAllows;
   final FeishuIngest ingest;
   final BackgroundExecution execution;
   final LifePersistence? intent;
+  final bool Function() _pullsHere;
+
+  /// space-source-sync §2.2: this phone pulls Feishu unless the owner of
+  /// background work is a computer that pulls it with the Space's token
+  /// family (its `device.<id>` says `feishu: true`).
+  static bool _ownerAllows() =>
+      BackgroundGate.allows(BackgroundWork.all) ||
+      !BackgroundGate.feishuElsewhere();
+
+  /// Whether this phone pulls Feishu now.
+  bool pullsHere() => _pullsHere();
+
+  /// A scan stopped, or not begun, because another device pulls: its queue
+  /// and every chat's cursor stay, and it goes on from there once this phone
+  /// pulls again ([ownerChanged]).
+  bool waitingForOwner = false;
   Future<void> _intentTail = Future.value();
   Future<void> _saveIntent(Object? value) {
     final result = _intentTail.then(
@@ -123,6 +145,14 @@ class FeishuCollection extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> start({String? chat}) {
     if (_disposed) return Future.value();
     if (_flight != null) return _flight!;
+    if (!pullsHere()) {
+      // Nothing is reset: the cursors and a saved queue wait for this phone.
+      _waitingChat = chat;
+      waitingForOwner = true;
+      pausedBySystem = false;
+      _notify();
+      return Future.value();
+    }
     if (!_sameAuthorization || _single != chat) {
       _pending = null;
       _headPending = null;
@@ -150,14 +180,39 @@ class FeishuCollection extends ChangeNotifier with WidgetsBindingObserver {
     });
   }
 
+  /// The background owner may have changed: a scan waiting for this phone
+  /// goes on where it stopped.
+  void ownerChanged() {
+    if (!waitingForOwner ||
+        _disposed ||
+        _flight != null ||
+        !pullsHere() ||
+        (WidgetsBinding.instance.lifecycleState != null &&
+            WidgetsBinding.instance.lifecycleState !=
+                AppLifecycleState.resumed)) {
+      return;
+    }
+    unawaited(start(chat: _waitingChat));
+  }
+
+  String? _waitingChat;
+
   void pause() {
     _stop = true;
+    waitingForOwner = false;
     pausedBySystem = false;
     unawaited(_saveIntent(null).catchError((Object _) {}));
     _notify();
   }
 
-  bool get _valid => !_disposed && !_stop && _sameAuthorization;
+  bool get _valid {
+    if (_disposed || _stop || !_sameAuthorization) return false;
+    if (pullsHere()) return true;
+    // The computer took Feishu over: stop between pages, keeping the queue.
+    waitingForOwner = true;
+    _waitingChat = _single;
+    return false;
+  }
 
   Future<void> _readHeads(String? chat, {bool resume = false}) async {
     final due =
@@ -203,6 +258,7 @@ class FeishuCollection extends ChangeNotifier with WidgetsBindingObserver {
 
   Future<void> _run(String? chat) async {
     _resumeQueued = false;
+    waitingForOwner = false;
     running = true;
     _stop = false;
     pausedBySystem = false;
@@ -324,6 +380,7 @@ class FeishuCollection extends ChangeNotifier with WidgetsBindingObserver {
       );
       running = false;
       if (!pausedBySystem &&
+          !waitingForOwner &&
           !_disposed &&
           (error == null || !_sameAuthorization)) {
         await _saveIntent(null).catchError((Object _) {});
@@ -334,6 +391,7 @@ class FeishuCollection extends ChangeNotifier with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) ownerChanged();
     if (state == AppLifecycleState.resumed &&
         pausedBySystem &&
         !_disposed &&

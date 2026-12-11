@@ -6,8 +6,18 @@ import {personaScopesSchema, personaStrengthSchema} from '../persona/persona.js'
 // one in hub order wins. Mirrors clients/flutter/lib/sync/settings_sync.dart.
 
 /** 14 §3.1. Everything else stays on the device (§3.2). */
+/**
+ * docs/specs/space-source-sync.md Phase 2: the Feishu chats the phone chose, `{chats: [chat_id…], all_history}`. The
+ * computer that pulls with the phone's synced login reads them; only the phone writes them.
+ */
+export const FEISHU_CHATS_KEY = 'feishu.chats'
+const feishuChats = (v: unknown): boolean => {
+  const o = v as Record<string, unknown> | null
+  return o !== null && typeof o === 'object' && !Array.isArray(o) && Array.isArray(o.chats) && o.chats.every(id => typeof id === 'string') && typeof o.all_history === 'boolean'
+}
 export const SYNCED_SETTINGS = new Set(['user_name', 'assistant_name', 'persona', 'quiet_hours', 'briefing', 'proactive_daily_cap',
-  'voice_message_frequency', 'diary_enabled', 'discovery', 'news_rank_fallback', 'background.owner', 'background.owner.extraction', 'task.mode'])
+  'voice_message_frequency', 'diary_enabled', 'discovery', 'news_rank_fallback', 'background.owner', 'background.owner.extraction', 'task.mode',
+  FEISHU_CHATS_KEY])
 /** S7 owner chooser: `auto` or a member device id. This one covers the diary, schedules, news and profile. */
 export const BACKGROUND_OWNER_KEY = 'background.owner'
 /** The same for memory extraction alone. */
@@ -30,11 +40,13 @@ export const DEVICE_KEY_PREFIX = 'device.'
  */
 export type ExtractionOffReason = 'no_memory_key' | 'memory_off' | 'memory_remote' | 'memory_config' | 'memory_unavailable'
 /** `extraction: false`: this device learns no memories (no memory models), so it never owns extraction (S7). */
-export interface DeviceInfo {name: string, model: string, joinedAt?: string, extraction?: false, extractionReason?: string}
+export interface DeviceInfo {name: string, model: string, joinedAt?: string, extraction?: false, extractionReason?: string,
+  /** This device pulls Feishu with the phone's synced login: the phone stops pulling while it owns background work. */
+  feishu?: true}
 const deviceInfo = (v: unknown): DeviceInfo | null => {
   const o = v as Record<string, unknown> | null
   return o && typeof o === 'object' && typeof o.name === 'string' && typeof o.model === 'string' && (o.joinedAt === undefined || typeof o.joinedAt === 'string') && (o.extraction === undefined || o.extraction === false)
-    && (o.extractionReason === undefined || typeof o.extractionReason === 'string') ? o as unknown as DeviceInfo : null
+    && (o.extractionReason === undefined || typeof o.extractionReason === 'string') && (o.feishu === undefined || o.feishu === true) ? o as unknown as DeviceInfo : null
 }
 /** The members that said they learn no memories, from a settings log model's saved state (`settings-sync.json`). */
 export function extractionOff(state: unknown): Set<string> {
@@ -97,7 +109,8 @@ export const devicePushKey = (key: string): string | null => {
 /** The device that alone may write [key], for per-device entries. */
 export const keyOwner = (key: string): string | null => deviceKey(key)?.device ?? devicePushKey(key)
 // The Space's own choices (owners, task mode) are not one device's settings: joining never pushes them.
-const pushedKey = (key: string): boolean => !ownerKey(key) && key !== TASK_MODE_KEY && !key.startsWith(DEVICE_KEY_PREFIX)
+// Nor the phone's Feishu chats: a computer never chooses them.
+const pushedKey = (key: string): boolean => !ownerKey(key) && key !== TASK_MODE_KEY && key !== FEISHU_CHATS_KEY && !key.startsWith(DEVICE_KEY_PREFIX)
 const pushes = (push: boolean | string[] | undefined, key: string): boolean => pushedKey(key) && (push === true || (Array.isArray(push) && push.includes(key)))
 
 /** 14 §3.3: the persona's portable part, which both kinds of device keep. */
@@ -125,6 +138,19 @@ export interface SettingsBinding {
   read(): Record<string, unknown>
   /** Takes formal values; keys this device has no place for are ignored. */
   write(values: Record<string, unknown>): Promise<void>
+}
+
+/** `inner` with `extra` keeping the keys it names (the Feishu chats beside the personal settings). */
+export function withSettings(inner: SettingsBinding, extra: SettingsBinding & {keys: ReadonlySet<string>}): SettingsBinding {
+  return {
+    read: () => ({...inner.read(), ...extra.read()}),
+    write: async values => {
+      const own = Object.fromEntries(Object.entries(values).filter(([key]) => extra.keys.has(key)))
+      const rest = Object.fromEntries(Object.entries(values).filter(([key]) => !extra.keys.has(key)))
+      if (Object.keys(own).length > 0) await extra.write(own)
+      if (Object.keys(rest).length > 0) await inner.write(rest)
+    },
+  }
 }
 
 /** Key order does not matter: both ends compare sorted JSON. */
@@ -182,7 +208,8 @@ export class SettingsSyncModel implements LogModel {
     const entry = deviceKey(op.key)
     return (entry === null || op.value === null || (entry.tools ? deviceTools(op.value) : deviceInfo(op.value)) !== null) &&
       (!ownerKey(op.key) || op.value === null || typeof op.value === 'string') &&
-      (op.key !== TASK_MODE_KEY || op.value === null || taskMode(op.value) !== null)
+      (op.key !== TASK_MODE_KEY || op.value === null || taskMode(op.value) !== null) &&
+      (op.key !== FEISHU_CHATS_KEY || op.value === null || feishuChats(op.value))
   }
   /** Every member's name and model, by device id. */
   get deviceNames(): Record<string, DeviceInfo> {

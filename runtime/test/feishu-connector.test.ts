@@ -18,7 +18,7 @@ test('unsupported CLI stays unavailable on subsequent status requests without ac
   } finally {await connector.close();await rm(directory,{recursive:true,force:true});}
 });
 import {abortable} from '../src/core/camera-session.js';
-import { structuredMention, FEISHU_SCOPES, FeishuConnector, type FeishuMessage } from '../src/connectors/feishu/index.js';
+import { structuredMention, FEISHU_DIRECT_SCOPES, FEISHU_SCOPES, FeishuConnector, type FeishuMessage } from '../src/connectors/feishu/index.js';
 
 test('saved account identity is restored without CLI or network initialization',async()=>{
  const directory=await mkdtemp(join(tmpdir(),'nova-feishu-restore-')),statePath=join(directory,'state.json');
@@ -889,4 +889,100 @@ test('verified Feishu status is bounded and a failed check without a login retur
     const recovered=await connector.command('feishu.status');
     assert.equal(recovered.unverified,undefined);assert.equal(recovered.error,undefined);
   } finally {await connector.close();await rm(directory,{recursive:true,force:true});}
+});
+
+// docs/specs/space-source-sync.md Phase 2: the phone's synced login.
+function syncedFixture(directory:string,options:{owner?:()=>boolean,direct?:(args:string[])=>Promise<string>|string}={}){
+  const cli:string[][]=[],direct:string[][]=[],ingested:FeishuMessage[]=[];
+  const connector=new FeishuConnector({executable:'unused',credentialRoot:directory,statePath:join(directory,'state.json'),
+    ingestBatch:async messages=>{ingested.push(...messages)},deleteSource:()=>Promise.resolve(),onAction:()=>Promise.resolve(),
+    processingGrant:(allowed,revision,scope_revision)=>({revision,scope_revision,extraction_provider:allowed?'mac-model':null,embedding_provider:null,conversation_providers:[]}),
+    pullsHere:options.owner??(()=>true),
+    // This computer's own CLI has no Feishu login.
+    run:async args=>{cli.push(args);if(args[0]==='--version')return '1.0.97';if(args[1]==='status')return JSON.stringify({appId:'cli_mac',identities:{}});if(args[1]==='logout')return '{}';throw Error('cli must not be used: '+args.join(' '))},
+    directRun:async args=>{direct.push(args);if(options.direct)return options.direct(args);
+      if(args[0]==='--version')return '1.0.69 (direct)';
+      if(args[1]==='status')return JSON.stringify({code:0,data:{appId:'cli_phone',identities:{user:{openId:'ou_self',tenantKey:'t1',name:'Me',scopes:FEISHU_DIRECT_SCOPES,status:'authenticated',tokenStatus:'valid',verified:true}}}});
+      if(args[1]==='logout')return JSON.stringify({ok:true});
+      if(args[1]==='+chat-list')return JSON.stringify({code:0,data:{items:[{chat_id:'oc_a',name:'A'},{chat_id:'oc_b',name:'B'}],has_more:false}});
+      if(args[1]==='+chat-messages-list'){const chat=args[args.indexOf('--chat-id')+1]!;return JSON.stringify({code:0,data:{items:[{message_id:'om_'+chat,msg_type:'text',body:{content:JSON.stringify({text:'hi'})},create_time:String(Date.now()),sender:{id:'ou_other',id_type:'open_id',sender_type:'user'},chat_id:chat}],has_more:false}});}
+      throw Error('unexpected '+args.join(' '));
+    }});
+  return {connector,cli,direct,ingested};
+}
+
+test('adoptSynced switches to the direct runner with its scopes and configures the chats with consent', async () => {
+  const directory=await mkdtemp(join(tmpdir(),'nova-feishu-synced-'));
+  const {connector,cli,direct,ingested}=syncedFixture(directory);
+  try{
+    await connector.open();
+    assert.equal(connector.snapshot().state,'unauthorized');
+    await connector.adoptSynced({chats:['oc_a'],all_history:false});
+    const view=connector.snapshot();
+    // Without reactions:read the CLI's scope list would refuse this login.
+    assert.equal(view.state,'ready');assert.equal(view.signed_in,true);assert.equal(view.processing_consent_required,false);
+    assert.deepEqual(view.chats.filter(chat=>chat.selected).map(chat=>chat.id),['oc_a']);
+    assert.equal(connector.pullingSynced,true);
+    await connector.sync();
+    assert.ok(ingested.length>0&&ingested.every(message=>message.chat_id==='oc_a'));
+    assert.equal(ingested[0]!.processing_consent?.extraction_provider,'mac-model');
+    assert.ok(direct.some(args=>args[1]==='+chat-messages-list'));
+    assert.ok(cli.every(args=>args[0]==='--version'||args[1]==='status'),'the CLI is only probed before the synced login arrives');
+    // The same selection again (a refreshed token) changes nothing.
+    const before=direct.length;await connector.adoptSynced({chats:['oc_a'],all_history:false});
+    assert.ok(direct.slice(before).every(args=>args[1]==='status'));
+  }finally{await connector.close();await rm(directory,{recursive:true,force:true});}
+});
+
+test('a synced login pulls only while this computer owns background work', async () => {
+  const directory=await mkdtemp(join(tmpdir(),'nova-feishu-synced-owner-'));
+  let owner=false;
+  const {connector,direct,ingested}=syncedFixture(directory,{owner:()=>owner});
+  try{
+    await connector.open();await connector.adoptSynced({chats:['oc_a','oc_b'],all_history:false});
+    const before=direct.length;
+    await connector.sync();
+    assert.equal(direct.length,before,'a computer that does not own background work calls nothing');
+    assert.equal(ingested.length,0);
+    owner=true;await connector.sync();
+    assert.ok(ingested.length>0);
+  }finally{await connector.close();await rm(directory,{recursive:true,force:true});}
+});
+
+test('a removed synced login disconnects locally and the CLI runner is back', async () => {
+  const directory=await mkdtemp(join(tmpdir(),'nova-feishu-synced-null-'));
+  const {connector,cli,direct}=syncedFixture(directory);
+  try{
+    await connector.open();await connector.adoptSynced({chats:['oc_a'],all_history:false});
+    await connector.adoptSynced(null);
+    const view=connector.snapshot();
+    assert.equal(view.state,'disconnected');assert.equal(view.signed_in,false);assert.equal(connector.pullingSynced,false);
+    assert.ok(direct.some(args=>args[1]==='logout'),'forgetting is the direct runner\'s local logout, never a revoke');
+    assert.ok(!cli.some(args=>args[1]==='logout'),'the computer\'s own CLI login is not touched');
+    const count=cli.length;await connector.status();
+    assert.equal(cli.length,count+1);assert.equal(cli.at(-1)![1],'status');
+  }finally{await connector.close();await rm(directory,{recursive:true,force:true});}
+});
+
+test('a synced login Feishu refused reads as expired; a network failure only fences', async () => {
+  const directory=await mkdtemp(join(tmpdir(),'nova-feishu-synced-reject-'));
+  let mode:'ok'|'offline'|'expired'='ok';
+  const {connector}=syncedFixture(directory,{direct:args=>{
+    if(args[0]==='--version')return '1.0.69 (direct)';
+    if(args[1]==='status'){
+      if(mode==='offline')throw Error('feishu_network_unavailable');
+      if(mode==='expired')return JSON.stringify({appId:'cli_phone',identities:{user:{openId:'',status:'expired',tokenStatus:'expired',verified:false}}});
+      return JSON.stringify({appId:'cli_phone',identities:{user:{openId:'ou_self',scopes:FEISHU_DIRECT_SCOPES,status:'authenticated',tokenStatus:'valid',verified:true}}});
+    }
+    if(args[1]==='+chat-list')return JSON.stringify({items:[{chat_id:'oc_a'}],has_more:false});
+    return '{}';
+  }});
+  try{
+    await connector.open();await connector.adoptSynced({chats:['oc_a'],all_history:false});
+    mode='offline';await connector.status();
+    assert.equal(connector.snapshot().unverified,true);assert.equal(connector.snapshot().signed_in,true);
+    mode='expired';await connector.status();
+    const view=connector.snapshot();
+    assert.equal(view.state,'unauthorized');assert.equal(view.auth_issue,'expired');assert.equal(connector.pullingSynced,false);
+  }finally{await connector.close();await rm(directory,{recursive:true,force:true});}
 });

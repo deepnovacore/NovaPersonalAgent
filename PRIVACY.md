@@ -20,7 +20,7 @@ NearSide 的设计原则是**数据留在你的设备上**：只用一台设备�
 - 照片的标签（由 Apple Vision 在本机生成，照片像素不会离开手机）；
 - 你填写的 API Key 和账号登录凭据（保存在系统钥匙串）。
 
-下面这些始终只在本机，不参与同步：你和 Agent 生成的文件、本机 Linux 工作区、内置浏览器的登录状态和 Cookie、照片和照片标签，以及系统权限本身（相册、日历、定位等授权）。
+下面这些始终只在本机，不参与同步：你和 Agent 生成的文件、本机 Linux 工作区、内置浏览器的登录状态和 Cookie、照片本身和单张照片的标签，以及系统权限本身（相册、日历、定位等授权）。
 
 日历、提醒事项、照片、麦克风、位置等权限都由 iOS 系统授权，只在你允许后读取，用于在本机完成你要求的任务。
 
@@ -29,9 +29,10 @@ NearSide 的设计原则是**数据留在你的设备上**：只用一台设备�
 在「设置 › 设备」里添加另一台手机或电脑后，这些设备组成一个 Space，经同步服务器保持一致。默认使用我们运营的加密服务器（`api.deepnovacore.com`），也可以在设备页的「同步服务器」里换成你自己部署的服务器。
 
 - **同步什么**：对话、长期记忆和画像、日记、时间线、待办、定时任务和执行记录、同步类设置，以及模型 API Key、ChatGPT 账号令牌和连接器令牌。
+- **手机交给电脑整理的原文**：Space 里有电脑时，手机还会把最近 30 天里你在对话中说的话、日历事件和提醒事项、相册的每日摘要（只有文字，不含照片）加密同步过去，由负责后台工作的电脑用它自己的模型整理成记忆、时间线和画像，再把整理结果同步回来。电脑上的这些原文在取得 30 天后清除；手机上删掉一条或关掉这个来源，电脑上也会删掉；移除这台手机后，电脑删掉它发来的全部原文。
 - **怎么保护**：内容密钥在你的设备上生成，只交给这个 Space 里的设备，服务器拿不到。每条内容先在设备上加密（AES-256-GCM）、用这台设备的密钥签名，再上传。服务器只做验签、排序和存储，读不到内容，也不能冒充你的设备写入。
 - **服务器保存什么**：上面这些内容的密文和快照（让新加入的设备、以及用恢复码找回的设备能取回内容），以及每台设备的公钥和成员记录。
-- **服务器能看到什么**：一个 Space 有几台设备、它们何时加入或被移除，每台是手机还是电脑、最后一次在线的时间、此刻是否在线；每条记录属于哪一类（账本、对话、设置、任务、凭据）、大小和上传时间；连接时的 IP 地址（访问日志约两周后删除）。它看不到对话、记忆、密钥或任何内容。
+- **服务器能看到什么**：一个 Space 有几台设备、它们何时加入或被移除，每台是手机还是电脑、最后一次在线的时间、此刻是否在线；每条记录属于哪一类（账本、对话、设置、任务、凭据、来源、派生结果）、大小和上传时间；连接时的 IP 地址（访问日志约两周后删除）。它看不到对话、记忆、密钥或任何内容。
 - **通知**：开启同步的手机会经我们的推送网关接收"有新数据"的唤醒和加密通知。网关拿到的是推送令牌（Apple 或 Google）、推送环境、一次性的注册凭证、通知密文和一个用来替换同一件事旧通知的标签，以及连接时的 IP 地址；它不知道你是谁、属于哪个 Space，通知内容在手机上解密。
 - **移除设备**：被移除的设备收不到之后的新内容，但它之前已经拿到的内容和密钥仍在它那里，所以移除后建议更换模型密钥和连接器授权。
 
@@ -96,7 +97,7 @@ These are stored on the device. Until you add another device they never leave it
 - photo labels (made on the device by Apple Vision; photo pixels never leave the phone);
 - API keys and account sign-ins you enter (kept in the system Keychain).
 
-These always stay on the device and are never synced: files you and the agent create, the on-device Linux workspace, in-app browser logins and cookies, photos and photo labels, and system permissions themselves (Photos, Calendar, location and so on).
+These always stay on the device and are never synced: files you and the agent create, the on-device Linux workspace, in-app browser logins and cookies, the photos themselves and per-photo labels, and system permissions themselves (Photos, Calendar, location and so on).
 
 Calendar, Reminders, Photos, microphone and location are granted through iOS permissions and read only after you allow them, to carry out what you asked on the device.
 
@@ -105,9 +106,10 @@ Calendar, Reminders, Photos, microphone and location are granted through iOS per
 When you add another phone or computer in Settings › Devices, your devices form a Space and stay in step through a sync server. By default this is the encrypted server we run (`api.deepnovacore.com`); on the Devices page, **Sync server** lets you use a server you host yourself.
 
 - **What syncs**: chats, long-term memory and profile, diary, timeline, to-dos, schedules and activity, synced settings, and model API keys, ChatGPT account tokens and connector tokens.
+- **What a phone hands to a computer to process**: when the Space has a computer, the phone also syncs, encrypted, what you said in chats, calendar events and reminders, and the daily photo summaries (text only, no photos) from the last 30 days. The computer that does the background work turns them into memories, the timeline and the profile with its own model, and the results sync back. The computer clears this text 30 days after it got it; deleting an item or turning the source off on the phone deletes it on the computer too; removing the phone deletes everything it sent.
 - **How it is protected**: content keys are created on your devices and shared only with devices in the Space; the server never gets them. Each item is encrypted on the device (AES-256-GCM) and signed with that device's key before upload. The server checks signatures, orders and stores items; it cannot read them or write as one of your devices.
 - **What the server keeps**: the ciphertext of the items above and snapshots of it (so a newly added device, or one restored with the recovery code, can catch up), plus each device's public key and membership records.
-- **What the server can see**: how many devices a Space has, when they joined or were removed, whether each is a phone or a computer, when each was last online and whether it is online now; which kind of log each item belongs to (ledger, chats, settings, tasks, credentials), its size and upload time; the IP address you connect from (access logs are deleted after about two weeks). It cannot see chats, memories, keys or any content.
+- **What the server can see**: how many devices a Space has, when they joined or were removed, whether each is a phone or a computer, when each was last online and whether it is online now; which kind of log each item belongs to (ledger, chats, settings, tasks, credentials, sources, derived results), its size and upload time; the IP address you connect from (access logs are deleted after about two weeks). It cannot see chats, memories, keys or any content.
 - **Notifications**: a phone that syncs receives "new data" wake-ups and encrypted notifications through our push gateway. The gateway gets the push token (Apple or Google), the push environment, a short-lived registration grant, the notification ciphertext, a tag that lets a newer notice replace an older one about the same thing, and the IP address it connects from. It does not know who you are or which Space you are in; the notification is decrypted on the phone.
 - **Removing a device**: a removed device gets nothing new, but it keeps what it already had, including keys, so change your model keys and connector authorizations afterwards.
 
