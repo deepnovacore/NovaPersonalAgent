@@ -23,7 +23,7 @@ cp .env.example .env
 **Tailscale variant:** create an auth key under **Settings › Keys** in the Tailscale admin console, make sure **MagicDNS** and **HTTPS Certificates** are on under **DNS**, then edit `.env` and set `TS_AUTHKEY`, `TS_HOSTNAME` and `PUBLIC_URL` (that is, `https://<TS_HOSTNAME>.<tailnet>.ts.net`):
 
 ```bash
-docker compose -f compose.tailscale.yml up -d --build
+docker compose -f compose.tailscale.yml up -d
 ```
 
 Tailscale runs as a container that joins your tailnet and publishes the HTTPS address itself, so the host needs no Tailscale install and no open port. Phones and computers still install Tailscale and join the same tailnet (step 4).
@@ -31,12 +31,14 @@ Tailscale runs as a container that joins your tailnet and publishes the HTTPS ad
 **Public variant:** for a VPS with a domain name, or if you already run a reverse tunnel. Point `HUB_DOMAIN` at the machine, open ports 80 and 443, and set `HUB_DOMAIN` in `.env`:
 
 ```bash
-docker compose -f compose.public.yml up -d --build
+docker compose -f compose.public.yml up -d
 ```
 
 Caddy gets and renews the certificate. Phones and computers need nothing installed. The hub stores only ciphertext and accepts only signed device requests, but it is reachable from the internet, so keep the image updated.
 
 Then enter the address in the app and add devices as in steps 5 and 6. The config file and bootstrap token are generated on first start and kept in the `hub-data` volume; see Backup below.
+
+The image is `fishwowater/nearside-relay` on Docker Hub; to build from source instead, add `--build` to the command.
 
 To see what each step does, or to run without Docker, continue with the manual steps below.
 

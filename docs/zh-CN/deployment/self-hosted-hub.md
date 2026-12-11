@@ -23,7 +23,7 @@ cp .env.example .env
 **Tailscale 版**：在 Tailscale 管理后台的 **Settings › Keys** 生成一个 auth key，确认 **DNS** 页的 **MagicDNS** 和 **HTTPS Certificates** 已开启，然后编辑 `.env`，填 `TS_AUTHKEY`、`TS_HOSTNAME` 和 `PUBLIC_URL`（即 `https://<TS_HOSTNAME>.<tailnet>.ts.net`）：
 
 ```bash
-docker compose -f compose.tailscale.yml up -d --build
+docker compose -f compose.tailscale.yml up -d
 ```
 
 Tailscale 会以容器的形式加入你的 tailnet 并自己发布 HTTPS 地址，主机上不用装 Tailscale，也不开任何端口。手机和电脑仍要装 Tailscale 并登录同一个 tailnet（第 4 步）。
@@ -31,12 +31,14 @@ Tailscale 会以容器的形式加入你的 tailnet 并自己发布 HTTPS 地址
 **公网版**：适合有公网域名的 VPS，或者自己已经有反向隧道的人。让 `HUB_DOMAIN` 指向这台机器，开放 80 和 443 端口，在 `.env` 里填 `HUB_DOMAIN`：
 
 ```bash
-docker compose -f compose.public.yml up -d --build
+docker compose -f compose.public.yml up -d
 ```
 
 Caddy 自动申请和续期证书。手机和电脑不用装任何东西。hub 只保存密文，公网暴露的是一个只认设备签名的盲中继；但它会暴露在公网上，请保持镜像更新。
 
 启动后按第 5、6 步在 App 里填地址并添加设备。配置文件和 bootstrap 令牌由容器第一次启动时自动生成，放在 `hub-data` 数据卷里，备份见下文。
+
+镜像是 Docker Hub 上的 `fishwowater/nearside-relay`；想从源码构建，在命令里加 `--build`。
 
 想了解每一步在做什么，或者不用 Docker，继续看下面的手动步骤。
 
