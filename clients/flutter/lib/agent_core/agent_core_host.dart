@@ -112,10 +112,11 @@ const _experienceRequestBytes = 120 * 1024, _experienceMessages = 128;
 const experienceToolLimit = 64;
 
 /// The skills whose tools an experience request leaves out so it offers at
-/// most [experienceToolLimit] tools: those loaded in earlier turns, the
-/// longest unused first ([loaded] iterates oldest first). Skills loaded in
-/// this turn ([earlier] does not hold them) always stay. A left-out skill is
-/// still loaded: `skill_read` brings it back.
+/// most [experienceToolLimit] tools: first those loaded in earlier turns, the
+/// longest unused first ([loaded] iterates oldest first). If the request is
+/// still over, skills loaded in this turn ([earlier] does not hold them) go
+/// the same way, oldest first, but the most recently loaded skill always
+/// stays. A left-out skill is still loaded: `skill_read` brings it back.
 @visibleForTesting
 Set<String> experienceShedSkills(
   Set<String> loaded,
@@ -126,6 +127,11 @@ Set<String> experienceShedSkills(
   for (final id in loaded) {
     if (offered(loaded.difference(shed)) <= experienceToolLimit) break;
     if (earlier.contains(id)) shed.add(id);
+  }
+  final last = loaded.isEmpty ? null : loaded.last;
+  for (final id in loaded) {
+    if (offered(loaded.difference(shed)) <= experienceToolLimit) break;
+    if (id != last) shed.add(id);
   }
   return shed;
 }

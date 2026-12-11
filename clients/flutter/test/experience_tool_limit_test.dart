@@ -170,6 +170,22 @@ void main() {
     expect(model.offered[3], isNot(contains('mcp_didi_t0')));
   });
 
+  test('experienceShedSkills sheds this turn\'s oldest skills when one turn '
+      'loads too many, keeping the newest', () {
+    const counts = {'map': 25, 'didi': 20, 'qqdocs': 20};
+    int offered(Set<String> s) => s.fold(0, (n, id) => n + counts[id]!);
+    final loaded = {'map', 'didi', 'qqdocs'};
+    // All three loaded in this turn: 65 tools, one over.
+    expect(experienceShedSkills(loaded, const {}, offered), {'map'});
+    // Earlier skills still go first.
+    expect(experienceShedSkills(loaded, {'didi'}, offered), {'didi'});
+    // Under the limit: nothing is shed.
+    expect(
+      experienceShedSkills({'didi', 'qqdocs'}, const {}, offered),
+      isEmpty,
+    );
+  });
+
   test('loadedSkills lists the most recently read skill last', () {
     expect(
       loadedSkills([
