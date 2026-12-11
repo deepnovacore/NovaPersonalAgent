@@ -201,6 +201,8 @@ cp -a ~/nova-hub/data ~/nova-hub-backup-$(date +%F)
 docker start nova-relay
 ```
 
+With Compose the data lives in the `hub-data` volume: `docker compose -f compose.<variant>.yml stop relay`, archive it with `docker run --rm -v <project>_hub-data:/data -v "$PWD":/backup alpine tar czf /backup/hub-data.tgz -C /data .` (find the volume name with `docker volume ls`), then `start relay`.
+
 With Option B, stop the node process before copying. Back up the bootstrap token and the config file as well.
 
 Even if the hub data is lost, every device still holds the whole Space and keeps working offline; connecting to an empty hub means setting sync up again.
