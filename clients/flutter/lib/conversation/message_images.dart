@@ -115,11 +115,14 @@ class MessageImages extends StatelessWidget {
                     language: language,
                   ),
                   transitionDuration: NovaMotion.page,
-                  reverseTransitionDuration: NovaMotion.base,
+                  // Leaving is faster than arriving, as everywhere.
+                  reverseTransitionDuration: NovaMotion.exit(NovaMotion.page),
                   transitionsBuilder: (_, animation, _, child) =>
                       FadeTransition(
+                        // A tween, not a CurvedAnimation: this builder runs
+                        // every tick and must not add listeners.
                         opacity: animation.drive(
-                          CurveTween(curve: NovaMotion.standard),
+                          CurveTween(curve: NovaMotion.enter),
                         ),
                         child: child,
                       ),

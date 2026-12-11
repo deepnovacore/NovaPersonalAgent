@@ -113,7 +113,8 @@ class GoalCard extends StatelessWidget {
                     child: Center(
                       child: AnimatedOpacity(
                         opacity: checkBusy ? .4 : 1,
-                        duration: const Duration(milliseconds: 150),
+                        duration: NovaMotion.quick,
+                        curve: NovaMotion.standard,
                         child: Container(
                           width: 26,
                           height: 26,

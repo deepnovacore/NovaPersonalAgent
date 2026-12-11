@@ -9,6 +9,7 @@ import '../persona/persona.dart';
 import 'components.dart';
 import 'date_words.dart';
 import 'nova_notice.dart';
+import 'motion.dart';
 import 'theme.dart';
 
 // Nova's alarms in the three places that show them (board alarm-board v2):
@@ -477,8 +478,11 @@ class AlarmChatCard extends StatelessWidget {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              Text(
-                                alarmClock(at),
+                              // Moved: the new time rises in over the old;
+                              // rung or deleted: it greys in place.
+                              AnimatedDefaultTextStyle(
+                                duration: NovaMotion.quick,
+                                curve: NovaMotion.standard,
                                 style: TextStyle(
                                   fontSize: 28,
                                   height: 1.1,
@@ -491,26 +495,47 @@ class AlarmChatCard extends StatelessWidget {
                                       ? TextDecoration.lineThrough
                                       : null,
                                 ),
+                                child: NovaSwitcher(
+                                  alignment: Alignment.centerLeft,
+                                  child: Text(
+                                    alarmClock(at),
+                                    key: ValueKey(alarmClock(at)),
+                                  ),
+                                ),
                               ),
                               const SizedBox(height: 4),
-                              Text.rich(
-                                TextSpan(
-                                  text: meta,
-                                  children: [
-                                    if (!gone && !rang)
-                                      TextSpan(
-                                        text: alarmCountdown(at, now, language),
-                                        style: TextStyle(
-                                          color: alarmInk,
-                                          fontWeight: FontWeight.w600,
-                                        ),
-                                      ),
-                                  ],
-                                ),
-                                key: const ValueKey('alarm.card.meta'),
-                                style: TextStyle(
-                                  fontSize: 13,
-                                  color: Nova.secondary,
+                              NovaSwitcher(
+                                duration: NovaMotion.quick,
+                                style: NovaSwitch.fade,
+                                alignment: Alignment.centerLeft,
+                                child: KeyedSubtree(
+                                  key: ValueKey(
+                                    '$meta${gone || rang ? '' : alarmCountdown(at, now, language)}',
+                                  ),
+                                  child: Text.rich(
+                                    TextSpan(
+                                      text: meta,
+                                      children: [
+                                        if (!gone && !rang)
+                                          TextSpan(
+                                            text: alarmCountdown(
+                                              at,
+                                              now,
+                                              language,
+                                            ),
+                                            style: TextStyle(
+                                              color: alarmInk,
+                                              fontWeight: FontWeight.w600,
+                                            ),
+                                          ),
+                                      ],
+                                    ),
+                                    key: const ValueKey('alarm.card.meta'),
+                                    style: TextStyle(
+                                      fontSize: 13,
+                                      color: Nova.secondary,
+                                    ),
+                                  ),
                                 ),
                               ),
                             ],

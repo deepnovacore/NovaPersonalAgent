@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../ui/glass.dart';
+import '../ui/motion.dart';
 import '../ui/theme.dart';
 import 'phone_dictation.dart';
 
@@ -180,8 +181,8 @@ class DictationCollapse extends StatelessWidget {
           alignment: Alignment.center,
           widthFactor: collapsed ? 0 : 1,
           heightFactor: 1,
-          duration: _motion(context, 160),
-          curve: Curves.easeOutCubic,
+          duration: _motion(context, NovaMotion.quick),
+          curve: NovaMotion.standard,
           child: child,
         ),
       ),
@@ -189,10 +190,8 @@ class DictationCollapse extends StatelessWidget {
   );
 }
 
-Duration _motion(BuildContext context, int ms) =>
-    MediaQuery.maybeDisableAnimationsOf(context) == true
-    ? Duration.zero
-    : Duration(milliseconds: ms);
+Duration _motion(BuildContext context, Duration d) =>
+    NovaMotion.of(context).reduced ? Duration.zero : d;
 
 /// Press-and-hold surface in place of the text field. Release transcribes,
 /// sliding up off it first discards. Screen readers activate it to start and
@@ -415,7 +414,8 @@ class _DictationPadState extends State<DictationPad> {
                 ),
           },
           child: AnimatedContainer(
-            duration: _motion(context, 120),
+            duration: _motion(context, NovaMotion.press),
+            curve: NovaMotion.standard,
             height: DictationPad.height,
             alignment: Alignment.center,
             padding: EdgeInsets.symmetric(horizontal: live ? 14 : 6),
@@ -558,9 +558,9 @@ class DictationStatus extends StatelessWidget {
     return '${seconds ~/ 60}:${(seconds % 60).toString().padLeft(2, '0')}';
   }
 
-  @override
-  Widget build(BuildContext context) {
-    if (!mode.pad) return const SizedBox.shrink();
+  /// What the line says now; null when it has nothing to say.
+  Widget? _content() {
+    if (!mode.pad) return null;
     final style = TextStyle(color: Nova.secondary, fontSize: 13, height: 1.35);
     final Widget content;
     if (dictation.starting || dictation.recording) {
@@ -598,7 +598,7 @@ class DictationStatus extends StatelessWidget {
         ],
       );
     } else if (dictation.transcribing) {
-      if (dictation.partial.isEmpty) return const SizedBox.shrink();
+      if (dictation.partial.isEmpty) return null;
       content = Text(
         dictation.partial,
         maxLines: 3,
@@ -638,7 +638,7 @@ class DictationStatus extends StatelessWidget {
         style: style,
       );
     } else {
-      return const SizedBox.shrink();
+      return null;
     }
     return Semantics(
       liveRegion: true,
@@ -648,6 +648,18 @@ class DictationStatus extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 6),
         child: content,
       ),
+    );
+  }
+
+  /// The line opens above the composer when it has something to say and
+  /// closes when it is done, rather than pushing the list in one frame.
+  @override
+  Widget build(BuildContext context) {
+    final content = _content();
+    return NovaPresence(
+      visible: content != null,
+      axisAlignment: 1,
+      child: content ?? const SizedBox.shrink(),
     );
   }
 }

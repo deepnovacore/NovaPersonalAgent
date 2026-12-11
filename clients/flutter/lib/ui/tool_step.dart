@@ -147,9 +147,13 @@ class ToolStepGroup extends StatelessWidget {
     this.canConfirmChecked,
     this.onConfirmChecked,
     this.onCard = false,
+    this.fromLive,
   });
   final List<ToolStep> steps;
   final bool running;
+
+  /// Done now, but seen running a moment ago: see [ToolTimeline.fromLive].
+  final bool Function()? fromLive;
 
   /// On top of a reply card the group sits tight against what follows;
   /// alone on the ground it keeps the process gap below it.
@@ -198,7 +202,11 @@ class ToolStepGroup extends StatelessWidget {
     if (steps.length > 1 || !steps.first.isPlain) {
       return Padding(
         padding: EdgeInsets.only(bottom: onCard ? 0 : 8),
-        child: ToolTimeline(steps: steps, running: running),
+        child: ToolTimeline(
+          steps: steps,
+          running: running,
+          fromLive: fromLive,
+        ),
       );
     }
     return Padding(

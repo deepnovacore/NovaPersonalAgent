@@ -127,14 +127,14 @@ class _ThinkingBlockState extends State<ThinkingBlock> {
                         const SizedBox(width: 12),
                         Text(
                           _duration(widget.elapsed!),
-                          style: novaProcessText(color: Nova.tertiary),
+                          style: novaProcessText(color: Nova.tertiary).copyWith(
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
                         ),
                       ],
                       const SizedBox(width: 6),
-                      Icon(
-                        expanded
-                            ? LucideIcons.chevronUp
-                            : LucideIcons.chevronDown,
+                      NovaChevron(
+                        open: expanded,
                         size: 12,
                         color: Nova.tertiary,
                       ),
@@ -150,7 +150,8 @@ class _ThinkingBlockState extends State<ThinkingBlock> {
             body
           else
             AnimatedSize(
-              duration: NovaMotion.quick,
+              duration: NovaMotion.base,
+              curve: NovaMotion.enter,
               alignment: Alignment.topLeft,
               child: body,
             ),

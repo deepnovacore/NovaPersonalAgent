@@ -332,10 +332,7 @@ class _ApprovalCardState extends State<ApprovalCard> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              AnimatedSize(
-                duration: NovaMotion.base,
-                curve: NovaMotion.standard,
-                alignment: Alignment.topCenter,
+              _NovaSize(
                 child: _full || !long
                     ? SelectableText(text, style: style)
                     : ShaderMask(
@@ -408,23 +405,12 @@ class _ApprovalCardState extends State<ApprovalCard> {
                 ),
               ),
               const SizedBox(width: 2),
-              AnimatedRotation(
-                turns: _details ? .5 : 0,
-                duration: NovaMotion.quick,
-                child: Icon(
-                  LucideIcons.chevronDown,
-                  size: 14,
-                  color: Nova.secondary,
-                ),
-              ),
+              NovaChevron(open: _details, size: 14, color: Nova.secondary),
             ],
           ),
         ),
       ),
-      AnimatedSize(
-        duration: NovaMotion.base,
-        curve: NovaMotion.standard,
-        alignment: Alignment.topCenter,
+      _NovaSize(
         child: !_details
             ? const SizedBox(width: double.infinity)
             : Container(
@@ -610,4 +596,21 @@ class ApprovalRecord extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Opening and closing on the content band; under Reduce Motion the size
+/// simply changes (a zero-length AnimatedSize asserts).
+class _NovaSize extends StatelessWidget {
+  const _NovaSize({required this.child});
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => NovaMotion.of(context).reduced
+      ? child
+      : AnimatedSize(
+          duration: NovaMotion.base,
+          curve: NovaMotion.enter,
+          alignment: Alignment.topCenter,
+          child: child,
+        );
 }

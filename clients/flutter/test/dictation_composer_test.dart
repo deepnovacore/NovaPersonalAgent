@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:nova_mobile/ui/motion.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:nova_mobile/conversation/dictation_composer.dart';
 import 'package:nova_mobile/conversation/phone_dictation.dart';
@@ -547,11 +548,16 @@ void main() {
       await tester.pump();
       expect(find.text(message), findsOneWidget, reason: code);
     }
+    // The line opens in above the pad before its key is in reach.
+    await tester.pump(NovaMotion.base);
     await tester.tap(find.text('设置'));
     expect(settings, 1);
     // Typing is not interrupted by a voice failure.
     mode.close();
     await tester.pump();
+    // The line fades and closes rather than vanishing.
+    await tester.pump(NovaMotion.base);
+    await tester.pump(NovaMotion.quick);
     expect(find.text('请先配置语音识别服务'), findsNothing);
   });
 

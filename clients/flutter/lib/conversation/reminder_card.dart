@@ -10,6 +10,7 @@ import '../personal/life_reducer.dart' show lifeRow;
 import '../protocol/request_id.dart';
 import '../sync/schedule_reminders.dart' show reminderMoment;
 import '../ui/reminder_time.dart';
+import '../ui/motion.dart';
 import '../ui/theme.dart';
 
 /// A reminder set from the chat (`life_create` with `remind_at`): the todo
@@ -180,17 +181,25 @@ class _ReminderCardState extends State<ReminderCard>
                 padding: const EdgeInsets.fromLTRB(12, 8, 4, 8),
                 child: Row(
                   children: [
-                    Container(
+                    // Done, undone or moved: the card eases into its new
+                    // state in place, nothing swapped.
+                    AnimatedContainer(
+                      duration: NovaMotion.quick,
+                      curve: NovaMotion.standard,
                       width: 28,
                       height: 28,
                       decoration: BoxDecoration(
                         color: open ? Nova.wash : Nova.inset,
                         borderRadius: BorderRadius.circular(NovaRadius.control),
                       ),
-                      child: Icon(
-                        LucideIcons.bell,
-                        size: 16,
-                        color: open ? Nova.accentInk : Nova.tertiary,
+                      child: TweenAnimationBuilder<Color?>(
+                        tween: ColorTween(
+                          end: open ? Nova.accentInk : Nova.tertiary,
+                        ),
+                        duration: NovaMotion.quick,
+                        curve: NovaMotion.standard,
+                        builder: (context, color, _) =>
+                            Icon(LucideIcons.bell, size: 16, color: color),
                       ),
                     ),
                     const SizedBox(width: 10),
@@ -199,10 +208,9 @@ class _ReminderCardState extends State<ReminderCard>
                         crossAxisAlignment: CrossAxisAlignment.start,
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          Text(
-                            title,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
+                          AnimatedDefaultTextStyle(
+                            duration: NovaMotion.quick,
+                            curve: NovaMotion.standard,
                             style: TextStyle(
                               fontSize: 15,
                               fontWeight: FontWeight.w600,
@@ -211,14 +219,27 @@ class _ReminderCardState extends State<ReminderCard>
                                   ? TextDecoration.lineThrough
                                   : null,
                             ),
+                            child: Text(
+                              title,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                            ),
                           ),
                           const SizedBox(height: 2),
-                          Text(
-                            status,
-                            key: const ValueKey('reminder.card.status'),
-                            style: TextStyle(
-                              fontSize: 13,
-                              color: Nova.secondary,
+                          NovaSwitcher(
+                            duration: NovaMotion.quick,
+                            style: NovaSwitch.fade,
+                            alignment: Alignment.centerLeft,
+                            child: KeyedSubtree(
+                              key: ValueKey(status),
+                              child: Text(
+                                status,
+                                key: const ValueKey('reminder.card.status'),
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  color: Nova.secondary,
+                                ),
+                              ),
                             ),
                           ),
                         ],
@@ -241,8 +262,10 @@ class _ReminderCardState extends State<ReminderCard>
                   ],
                 ),
               ),
-              if (off || late)
-                ColoredBox(
+              NovaPresence(
+                visible: off || late,
+                animateIn: false,
+                child: ColoredBox(
                   color: off ? Nova.groundWarm : Nova.inset,
                   child: Padding(
                     padding: const EdgeInsets.fromLTRB(12, 2, 4, 2),
@@ -279,6 +302,7 @@ class _ReminderCardState extends State<ReminderCard>
                     ),
                   ),
                 ),
+              ),
             ],
           ),
         ),

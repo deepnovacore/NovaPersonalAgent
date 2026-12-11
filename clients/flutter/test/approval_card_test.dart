@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:nova_mobile/ui/motion.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:nova_mobile/ui/approval_card.dart';
 import 'package:nova_mobile/ui/connector_approval.dart';
@@ -91,6 +92,37 @@ void main() {
     expect(find.text('没发出去'), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('failed.resend')));
     expect(resent, 1);
+  });
+
+  testWidgets('a send that just failed turns into the failed bubble in place', (
+    tester,
+  ) async {
+    Widget build({bool sending = false, bool arrive = true}) => _host(
+      FailedSend(
+        key: const ValueKey('unsent'),
+        text: '把周报模板发我一份',
+        language: 'zh',
+        arrive: () => arrive,
+        sending: sending,
+        onResend: () {},
+        onCopy: () {},
+      ),
+    );
+    await tester.pumpWidget(build());
+    final sent = tester.getSize(find.byKey(const ValueKey('unsent'))).height;
+    await tester.pump();
+    await tester.pump(NovaMotion.base ~/ 2);
+    // The row is opening under the same bubble.
+    final mid = tester.getSize(find.byKey(const ValueKey('unsent'))).height;
+    expect(mid, greaterThan(sent));
+    await tester.pumpAndSettle();
+    expect(find.text('没发出去'), findsOneWidget);
+    // Resending, the row says so in its place.
+    await tester.pumpWidget(build(sending: true, arrive: false));
+    // The spinner keeps going: wait out the crossfade, not the spinner.
+    await tester.pump(NovaMotion.base);
+    expect(find.text('发送中'), findsOneWidget);
+    expect(find.text('没发出去'), findsNothing);
   });
 
   testWidgets('a cleared container shows again once the clear is written', (

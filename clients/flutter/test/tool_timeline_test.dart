@@ -467,10 +467,8 @@ void main() {
         matching: find.byType(AnimatedSize),
       );
       await _pumpGroup(tester, _shells(3));
-      expect(
-        tester.widget<AnimatedSize>(size).duration,
-        NovaMotion.quick,
-      );
+      // One size animation for the whole timeline, on the content band.
+      expect(tester.widget<AnimatedSize>(size).duration, NovaMotion.base);
       await tester.tap(find.textContaining('3 次工具调用'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 100));
@@ -484,6 +482,8 @@ void main() {
       await tester.tap(find.textContaining('3 次工具调用'));
       await tester.pump();
       expect(find.text('执行命令 · step0'), findsOneWidget);
+      // Rows only fade under Reduce Motion: nothing moves or resizes.
+      await tester.pumpAndSettle();
       expect(tester.hasRunningAnimations, isFalse);
       await tester.tap(find.textContaining('3 次工具调用'));
       await tester.pump();
@@ -576,5 +576,41 @@ void main() {
       expect(painters.map((painter) => painter.first), [true, false, false]);
       expect(painters.map((painter) => painter.last), [false, false, true]);
     });
+  });
+
+  testWidgets('a rail that ends folds into its line in place', (
+    tester,
+  ) async {
+    Widget build(bool running) => MaterialApp(
+      home: Scaffold(
+        body: ToolTimeline(steps: _shells(3), running: running),
+      ),
+    );
+    await tester.pumpWidget(build(true));
+    final live = tester.getSize(find.byType(ToolTimeline)).height;
+    await tester.pumpWidget(build(false));
+    await tester.pump(NovaMotion.base ~/ 3);
+    // Both on screen for a moment, the height on its way down.
+    expect(find.textContaining('3 次工具调用'), findsOneWidget);
+    expect(tester.getSize(find.byType(ToolTimeline)).height, live);
+    await tester.pumpAndSettle();
+    expect(tester.getSize(find.byType(ToolTimeline)).height, lessThan(live));
+    expect(find.text('执行命令 · step0'), findsNothing);
+  });
+
+  testWidgets('steps moved into the card open live and fold there', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ToolTimeline(steps: _shells(3), fromLive: () => true),
+        ),
+      ),
+    );
+    expect(find.text('执行命令 · step2'), findsOneWidget);
+    await tester.pumpAndSettle();
+    expect(find.text('执行命令 · step2'), findsNothing);
+    expect(find.textContaining('3 次工具调用'), findsOneWidget);
   });
 }

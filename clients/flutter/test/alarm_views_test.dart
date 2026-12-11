@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:nova_mobile/ui/motion.dart';
 import 'package:nova_mobile/agent/local_agent.dart';
 import 'package:nova_mobile/agent_core/agent_core_host.dart';
 import 'package:nova_mobile/agent_core/model_settings.dart';
@@ -240,10 +241,12 @@ void main() {
 
       await tester.runAsync(() => book.cancel('A'));
       await tester.pump();
+      // It greys and strikes through in place.
+      await tester.pump(NovaMotion.base);
       expect(find.textContaining('已删除', findRichText: true), findsOneWidget);
       expect(find.byKey(const ValueKey('alarm.card.adjust')), findsNothing);
-      final time = tester.widget<Text>(find.text('7:00'));
-      expect(time.style!.decoration, TextDecoration.lineThrough);
+      final time = DefaultTextStyle.of(tester.element(find.text('7:00')));
+      expect(time.style.decoration, TextDecoration.lineThrough);
     });
 
     testWidgets('an alarm whose time passed says it rang', (tester) async {

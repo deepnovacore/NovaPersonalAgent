@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:nova_mobile/ui/motion.dart';
 import 'package:nova_mobile/agent_core/schedule_wake.dart';
 import 'package:nova_mobile/conversation/reminder_card.dart';
 
@@ -105,6 +106,8 @@ void main() {
       opened: () => opened++,
     );
     expect(find.text('通知关着，到点不会响'), findsOneWidget);
+    // The line opens in once the phone's settings are read.
+    await tester.pump(NovaMotion.base);
     await tester.tap(find.byKey(const ValueKey('reminder.card.settings')));
     expect(opened, 1);
   });

@@ -321,9 +321,21 @@ List<ToolTimelineRow> buildToolSteps(
 
 /// A run's steps: the live rail while running, one expandable line when done.
 class ToolTimeline extends StatefulWidget {
-  const ToolTimeline({super.key, required this.steps, this.running = false});
+  const ToolTimeline({
+    super.key,
+    required this.steps,
+    this.running = false,
+    this.fromLive,
+  });
   final List<ToolStep> steps;
   final bool running;
+
+  /// Asked once: true when, built done, the steps were just now seen
+  /// running elsewhere (they moved into the reply's card as the run ended),
+  /// so it opens as the live rail and folds into its line in place and the
+  /// reader sees where the rail went. A timeline that ran here asks it too
+  /// as it folds, so the claim never outlives the run.
+  final bool Function()? fromLive;
 
   @override
   State<ToolTimeline> createState() => _ToolTimelineState();
@@ -332,29 +344,78 @@ class ToolTimeline extends StatefulWidget {
 class _ToolTimelineState extends State<ToolTimeline> {
   bool open = false, showAll = false;
 
+  /// Shown as the live rail: while running, and for the first frame of a
+  /// rail that just finished elsewhere.
+  late bool _live = widget.running || (widget.fromLive?.call() ?? false);
+
+  /// Rows already on screen: only a row that lands later rises in.
+  final _arrived = <String>{};
+  bool _settled = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _settled = true;
+      if (_live && !widget.running) setState(() => _live = false);
+    });
+  }
+
+  @override
+  void didUpdateWidget(covariant ToolTimeline oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.running) {
+      _live = true;
+    } else if (oldWidget.running) {
+      _live = false;
+      widget.fromLive?.call();
+    }
+  }
+
+  bool _claim(String key) => _arrived.add(key) && _settled;
+
   @override
   Widget build(BuildContext context) {
     if (widget.steps.isEmpty) return const SizedBox.shrink();
-    final language = widget.steps.first.language;
-    String t(String zh, String en) => language == 'zh' ? zh : en;
-    final rows = buildToolSteps(widget.steps, running: widget.running);
+    final live = _live;
+    final rows = buildToolSteps(widget.steps, running: live);
     final rail = StepRail(
       rows: rows,
-      language: language,
+      language: widget.steps.first.language,
       hiddenCount: hiddenEarlierSteps(
         rows.length,
-        running: widget.running,
+        running: live,
         showAll: showAll,
       ),
       onShowEarlier: () => setState(() => showAll = true),
+      claim: live ? _claim : null,
     );
-    if (widget.running) {
-      // The rail shows each step as it lands, straight on the ground.
-      return Padding(
-        padding: const EdgeInsets.symmetric(vertical: 4),
-        child: rail,
-      );
-    }
+    // The live rail folds into its line in place: one fades as the other
+    // comes, and the height follows. This one size animation also carries
+    // every change inside (a row landing, the line opening), so nothing
+    // nested animates height against it.
+    return NovaSwitcher(
+      sized: true,
+      style: NovaSwitch.fade,
+      alignment: Alignment.topLeft,
+      child: live
+          ? Padding(
+              key: const ValueKey('tool-timeline.live'),
+              // The rail shows each step as it lands, straight on the ground.
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              child: rail,
+            )
+          : KeyedSubtree(
+              key: const ValueKey('tool-timeline.done'),
+              child: _done(context, rail),
+            ),
+    );
+  }
+
+  Widget _done(BuildContext context, Widget rail) {
+    final language = widget.steps.first.language;
+    String t(String zh, String en) => language == 'zh' ? zh : en;
     final incomplete = !widget.steps.every((step) => step.completed);
     final body = open
         ? Padding(padding: const EdgeInsets.fromLTRB(8, 8, 8, 2), child: rail)
@@ -407,35 +468,15 @@ class _ToolTimelineState extends State<ToolTimeline> {
                       ),
                     ),
                     const SizedBox(width: 4),
-                    AnimatedRotation(
-                      // The one arrow turns rather than swapping for another.
-                      turns: open ? .5 : 0,
-                      duration: NovaMotion.of(context).reduced
-                          ? Duration.zero
-                          : NovaMotion.quick,
-                      curve: NovaMotion.standard,
-                      child: Icon(
-                        LucideIcons.chevronDown,
-                        size: 12,
-                        color: Nova.tertiary,
-                      ),
-                    ),
+                    NovaChevron(open: open, size: 12, color: Nova.tertiary),
                   ],
                 ),
               ),
             ),
           ),
         ),
-        // A zero-length AnimatedSize asserts when its size changes, so reduced
-        // motion drops the animation instead of shortening it.
-        if (MediaQuery.disableAnimationsOf(context))
-          body
-        else
-          AnimatedSize(
-            duration: NovaMotion.quick,
-            alignment: Alignment.topLeft,
-            child: body,
-          ),
+        // The timeline's switcher animates the height.
+        body,
       ],
     );
     // The whole line toggles.
@@ -461,11 +502,15 @@ class StepRail extends StatelessWidget {
     this.hiddenCount = 0,
     this.onShowEarlier,
     this.language = 'zh',
+    this.claim,
   });
   final List<ToolTimelineRow> rows;
   final int hiddenCount;
   final VoidCallback? onShowEarlier;
   final String language;
+
+  /// Asked once per row key: true lets a row that just landed open in.
+  final bool Function(String key)? claim;
 
   @override
   Widget build(BuildContext context) {
@@ -487,13 +532,22 @@ class StepRail extends StatelessWidget {
             ),
           ),
         for (var i = 0; i < shown.length; i++)
-          _StepTile(
-            key: ValueKey('tool-step:${shown[i].step}:${i + hiddenCount}'),
-            row: shown[i],
-            first: i == 0 && !link,
-            last: i == shown.length - 1,
-            language: language,
-          ),
+          () {
+            final key = 'tool-step:${shown[i].step}:${i + hiddenCount}';
+            // The timeline's own size follows the new row; the row itself
+            // only rises and fades in.
+            return NovaEnter(
+              key: ValueKey('$key.in'),
+              animate: claim?.call(key) ?? false,
+              child: _StepTile(
+                key: ValueKey(key),
+                row: shown[i],
+                first: i == 0 && !link,
+                last: i == shown.length - 1,
+                language: language,
+              ),
+            );
+          }(),
       ],
     );
   }
@@ -559,16 +613,16 @@ class _StepTileState extends State<_StepTile> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            row.text,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
+          AnimatedDefaultTextStyle(
+            duration: NovaMotion.quick,
+            curve: NovaMotion.standard,
             style: TextStyle(
               fontSize: 13,
               height: 1.35,
               fontWeight: current ? FontWeight.w600 : FontWeight.w400,
               color: current ? Nova.text : Nova.secondary,
             ),
+            child: Text(row.text, maxLines: 2, overflow: TextOverflow.ellipsis),
           ),
           if (row.subtitle.isNotEmpty || row.refLabel != null)
             Text(
@@ -581,14 +635,17 @@ class _StepTileState extends State<_StepTile> {
               style: TextStyle(fontSize: 12, color: Nova.tertiary),
             ),
           if (detail != null)
-            Padding(
-              padding: const EdgeInsets.only(top: 2),
-              child: Text(
-                detail,
-                style: TextStyle(
-                  fontSize: 12,
-                  height: 1.4,
-                  color: Nova.tertiary,
+            NovaEnter(
+              animate: true,
+              child: Padding(
+                padding: const EdgeInsets.only(top: 2),
+                child: Text(
+                  detail,
+                  style: TextStyle(
+                    fontSize: 12,
+                    height: 1.4,
+                    color: Nova.tertiary,
+                  ),
                 ),
               ),
             ),
@@ -656,29 +713,35 @@ class _FramePreview extends StatelessWidget {
       future: bytes,
       builder: (context, snapshot) {
         final data = snapshot.data;
-        if (snapshot.connectionState != ConnectionState.done) {
-          return const SizedBox(
-            height: 24,
-            width: 24,
-            child: CircularProgressIndicator(strokeWidth: 2),
-          );
-        }
-        if (data == null || data.isEmpty) {
-          return Text(
-            language == 'zh' ? '画面已不可用' : 'Screen no longer available',
-            style: TextStyle(fontSize: 12, color: Nova.tertiary),
-          );
-        }
-        return ConstrainedBox(
-          constraints: const BoxConstraints(maxHeight: 220),
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(8),
-            child: Image.memory(
-              data,
-              fit: BoxFit.contain,
-              gaplessPlayback: true,
-            ),
-          ),
+        // Loading becomes the picture by crossfade; the timeline's size
+        // follows the height.
+        return NovaSwitcher(
+          style: NovaSwitch.fade,
+          alignment: Alignment.topLeft,
+          child: snapshot.connectionState != ConnectionState.done
+              ? NovaSpinner(
+                  key: const ValueKey('frame.loading'),
+                  size: 24,
+                  semanticLabel: language == 'zh' ? '正在载入画面' : 'Loading',
+                )
+              : data == null || data.isEmpty
+              ? Text(
+                  language == 'zh' ? '画面已不可用' : 'Screen no longer available',
+                  key: const ValueKey('frame.gone'),
+                  style: TextStyle(fontSize: 12, color: Nova.tertiary),
+                )
+              : ConstrainedBox(
+                  key: const ValueKey('frame.image'),
+                  constraints: const BoxConstraints(maxHeight: 220),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(8),
+                    child: Image.memory(
+                      data,
+                      fit: BoxFit.contain,
+                      gaplessPlayback: true,
+                    ),
+                  ),
+                ),
         );
       },
     ),
@@ -742,11 +805,29 @@ class _RailRow extends StatelessWidget {
           children: [
             SizedBox(
               width: _railLeading,
-              child: CustomPaint(
-                painter: StepRailPainter(
-                  state: state,
-                  first: first,
-                  last: last,
+              // A step finishing eases its dot to the new colour and lets its
+              // halo go, rather than snapping.
+              child: TweenAnimationBuilder<double>(
+                tween: Tween(end: StepRailPainter.haloOf(state)),
+                duration: NovaMotion.of(context).reduced
+                    ? Duration.zero
+                    : NovaMotion.quick,
+                curve: NovaMotion.standard,
+                builder: (context, halo, _) => TweenAnimationBuilder<Color?>(
+                  tween: ColorTween(end: StepRailPainter.dotColor(state)),
+                  duration: NovaMotion.of(context).reduced
+                      ? Duration.zero
+                      : NovaMotion.quick,
+                  curve: NovaMotion.standard,
+                  builder: (context, color, _) => CustomPaint(
+                    painter: StepRailPainter(
+                      state: state,
+                      first: first,
+                      last: last,
+                      color: color,
+                      halo: halo,
+                    ),
+                  ),
                 ),
               ),
             ),
@@ -778,9 +859,19 @@ class StepRailPainter extends CustomPainter {
     required this.state,
     required this.first,
     required this.last,
+    this.color,
+    this.halo,
   });
   final ToolStepState state;
   final bool first, last;
+
+  /// The dot's colour and halo (0 none, 1 full) while easing between states;
+  /// at rest they are [dotColor] and [haloOf] of [state].
+  final Color? color;
+  final double? halo;
+
+  static double haloOf(ToolStepState state) =>
+      state == ToolStepState.run || state == ToolStepState.wait ? 1 : 0;
 
   static Color dotColor(ToolStepState state) => switch (state) {
     ToolStepState.run => Nova.accent,
@@ -797,14 +888,19 @@ class StepRailPainter extends CustomPainter {
       ..strokeWidth = 1.5;
     if (!first) canvas.drawLine(Offset(center.dx, 0), center, line);
     if (!last) canvas.drawLine(center, Offset(center.dx, size.height), line);
-    final color = dotColor(state);
-    if (state == ToolStepState.run || state == ToolStepState.wait) {
+    final color = this.color ?? dotColor(state);
+    final halo = this.halo ?? haloOf(state);
+    if (halo > 0) {
       // Cover the line first so the translucent halo stays clean.
-      canvas.drawCircle(center, 7, Paint()..color = Nova.page);
       canvas.drawCircle(
         center,
         7,
-        Paint()..color = color.withValues(alpha: .18),
+        Paint()..color = Nova.page.withValues(alpha: halo),
+      );
+      canvas.drawCircle(
+        center,
+        7,
+        Paint()..color = color.withValues(alpha: .18 * halo),
       );
     }
     canvas.drawCircle(center, 4, Paint()..color = color);
@@ -812,5 +908,9 @@ class StepRailPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(StepRailPainter old) =>
-      old.state != state || old.first != first || old.last != last;
+      old.state != state ||
+      old.first != first ||
+      old.last != last ||
+      old.color != color ||
+      old.halo != halo;
 }

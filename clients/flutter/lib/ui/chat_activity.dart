@@ -97,9 +97,16 @@ class _ChatActivityState extends State<ChatActivity>
     final summary = widget.summary?.trim();
     final note = widget.note;
     final showNote = note != null && noteShown;
-    final label = Text(
-      widget.label,
-      style: TextStyle(color: Nova.secondary, fontSize: 13),
+    // A new phase ("thinking" → "writing files") crossfades in place.
+    final label = NovaSwitcher(
+      duration: NovaMotion.quick,
+      style: NovaSwitch.fade,
+      alignment: Alignment.centerLeft,
+      child: Text(
+        widget.label,
+        key: ValueKey(widget.label),
+        style: TextStyle(color: Nova.secondary, fontSize: 13),
+      ),
     );
     final animate = !MediaQuery.disableAnimationsOf(context);
     void toggle() => setState(() => expanded = !expanded);
@@ -221,10 +228,8 @@ class _ChatActivityState extends State<ChatActivity>
                       if (widget.details != null)
                         Padding(
                           padding: EdgeInsets.only(left: 8),
-                          child: Icon(
-                            expanded
-                                ? LucideIcons.chevronUp
-                                : LucideIcons.chevronDown,
+                          child: NovaChevron(
+                            open: expanded,
                             size: 12,
                             color: Nova.tertiary,
                           ),
@@ -232,17 +237,23 @@ class _ChatActivityState extends State<ChatActivity>
                       const SizedBox(width: 12),
                       Text(
                         elapsed,
-                        style: TextStyle(color: Nova.tertiary, fontSize: 12),
+                        // Even figures: 9s to 10s never nudges the line.
+                        style: TextStyle(
+                          color: Nova.tertiary,
+                          fontSize: 12,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
                       ),
                     ],
                   ),
                 ),
               ),
-              if (showNote)
-                Padding(
+              NovaPresence(
+                visible: showNote,
+                child: Padding(
                   padding: const EdgeInsets.only(top: 4),
                   child: Text(
-                    note,
+                    note ?? '',
                     style: TextStyle(
                       color: Nova.tertiary,
                       fontSize: 13,
@@ -250,11 +261,13 @@ class _ChatActivityState extends State<ChatActivity>
                     ),
                   ),
                 ),
+              ),
               // A zero-length AnimatedSize asserts when its size changes, so
               // reduced motion drops the animation instead of shortening it.
               if (animate)
                 AnimatedSize(
-                  duration: NovaMotion.quick,
+                  duration: NovaMotion.base,
+                  curve: NovaMotion.enter,
                   alignment: Alignment.topLeft,
                   child: details,
                 )

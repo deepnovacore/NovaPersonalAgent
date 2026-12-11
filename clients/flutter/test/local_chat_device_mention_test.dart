@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:nova_mobile/ui/motion.dart';
 import 'package:nova_mobile/agent_core/agent_workspace.dart';
 import 'package:nova_mobile/agent_core/tool_registry.dart';
 import 'package:nova_mobile/conversation/local_chat_panel.dart';
@@ -72,9 +73,14 @@ void main() {
     await tester.enterText(find.byType(TextField), '@mac');
     await tester.pump();
     expect(find.text('iPad'), findsNothing, reason: 'filtered by the prefix');
+    // The menu opens in above the composer.
+    await tester.pump(NovaMotion.base);
     await tester.tap(find.byKey(const ValueKey('device-mention:d-mac')));
     await tester.pump();
     expect(key.currentState!.input.text, '@MacBook Pro ');
+    // It closes once picked, fading and giving its height back.
+    await tester.pump(NovaMotion.base);
+    await tester.pump(NovaMotion.quick);
     expect(find.byKey(const ValueKey('device-mention-menu')), findsNothing);
 
     await tester.enterText(find.byType(TextField), '@MacBook Pro 跑测试');

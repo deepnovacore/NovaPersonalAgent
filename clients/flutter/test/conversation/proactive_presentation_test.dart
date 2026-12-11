@@ -154,8 +154,10 @@ Future<ConversationStore> _pump(
 /// The cut text of the first folding message: the box the fade masks.
 Finder get _cut => find
     .descendant(
-      of: find.byType(ProactiveFold),
-      matching: find.byType(ShaderMask),
+      of: find
+          .ancestor(of: find.byKey(_fold), matching: find.byType(ProactiveFold))
+          .first,
+      matching: find.byKey(const ValueKey('message.proactive.cut')),
     )
     .first;
 
