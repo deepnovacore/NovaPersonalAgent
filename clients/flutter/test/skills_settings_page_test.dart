@@ -307,7 +307,7 @@ void main() {
     });
 
     testWidgets('a skill waiting for its connector is greyed with Connect, '
-        'always-on has no switch, and only usable ones count', (tester) async {
+        'always-on is not listed, and only usable ones count', (tester) async {
       final from = sources();
       await open(tester, sources: from);
       final github = find.byKey(const ValueKey('skill.github'));
@@ -326,20 +326,14 @@ void main() {
           tester.getTopLeft(find.byKey(const ValueKey('skill.notion'))).dy,
         ),
       );
-      final photos = find.byKey(const ValueKey('skill.photos'));
-      expect(
-        find.descendant(of: photos, matching: find.text('常开')),
-        findsOneWidget,
-      );
-      expect(
-        find.descendant(of: photos, matching: find.byType(CupertinoSwitch)),
-        findsNothing,
-      );
+      // Always-on skills have no switch and are not listed.
+      expect(find.byKey(const ValueKey('skill.photos')), findsNothing);
+      expect(find.text('常开'), findsNothing);
       // The user's MCP server has a section of its own, by its name.
       expect(find.text('MCP 服务'), findsOneWidget);
       expect(find.textContaining('My tools'), findsOneWidget);
-      // Workspace, browser, photos, Notion and the server; not GitHub.
-      expect(enabledSkillCount(store, from), 5);
+      // Workspace, browser, Notion and the server; not GitHub.
+      expect(enabledSkillCount(store, from), 4);
 
       await tester.tap(find.byKey(const ValueKey('skill.connect.github')));
       await tester.pumpAndSettle();
@@ -348,7 +342,7 @@ void main() {
         find.descendant(of: github, matching: find.byType(CupertinoSwitch)),
         findsOneWidget,
       );
-      expect(enabledSkillCount(store, from), 6);
+      expect(enabledSkillCount(store, from), 5);
     });
 
     testWidgets('the detail page of a waiting skill offers Connect, not a '

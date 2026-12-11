@@ -1,3 +1,4 @@
+import '../ui/alarm_views.dart';
 import 'reminder_card.dart';
 import '../ui/goal_card.dart';
 import '../personal/life_reducer.dart' show lifeRow;
@@ -3299,9 +3300,16 @@ class LocalChatPanelState extends State<LocalChatPanel>
     return out;
   }
 
-  /// The card under a reply for a reminder its turn set (`life_create`
-  /// with `remind_at` that completed).
+  /// The card under a reply for a reminder its turn set: `life_create`
+  /// with `remind_at`, or on the iPhone `reminders_save` creating one in
+  /// the Reminders app, that completed.
   Widget? _reminderCard(Map message, Map? arguments) {
+    if (message['tool_name'] == 'reminders_save' && arguments != null) {
+      return _systemReminderCard(message, arguments);
+    }
+    if (message['tool_name'] == 'alarms_create' && arguments != null) {
+      return _alarmCard(message, arguments);
+    }
     if (message['tool_name'] != 'life_create' || arguments == null) return null;
     final at = arguments['remind_at'], title = arguments['title'];
     if (at is! String || title is! String) return null;
@@ -3384,6 +3392,54 @@ class LocalChatPanelState extends State<LocalChatPanel>
                   ),
                 ),
               ),
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// A completed `alarms_create`: the alarm, followed live in [AlarmBook].
+  Widget? _alarmCard(Map message, Map arguments) {
+    try {
+      final result = jsonDecode(message['content'] as String) as Map;
+      final data = result['data'] is Map ? result['data'] as Map : result;
+      final status = data['status'] ?? result['status'];
+      final id = data['alarm_id'];
+      final fire = DateTime.tryParse(
+        '${data['fire_date'] ?? arguments['fire_date']}',
+      );
+      final title = arguments['title'];
+      if (status != 'completed' && status != 'already_done') return null;
+      if (id is! String || fire == null || title is! String) return null;
+      return AlarmChatCard(
+        key: ValueKey('alarm:$id'),
+        alarmId: id,
+        title: title,
+        fire: fire.toLocal(),
+        language: widget.language,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Widget? _systemReminderCard(Map message, Map arguments) {
+    if (arguments['op'] != 'create') return null;
+    try {
+      final result = jsonDecode(message['content'] as String) as Map;
+      final data = result['data'];
+      final reminder = data is Map ? data['reminder'] : null;
+      if (result['status'] != 'completed' || reminder is! Map) return null;
+      final id = reminder['id'], title = reminder['title'];
+      if (id is! String || title is! String) return null;
+      final due = reminder['due'];
+      return SystemReminderCard(
+        key: ValueKey('system_reminder:$id'),
+        title: title,
+        due: due is String && due.isNotEmpty
+            ? DateTime.tryParse(due)?.toLocal()
+            : null,
+        language: widget.language,
       );
     } catch (_) {
       return null;

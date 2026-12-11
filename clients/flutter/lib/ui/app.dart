@@ -107,6 +107,7 @@ import 'glass.dart';
 import 'home_tab_bar.dart';
 import 'home_widgets.dart';
 import '../permissions/system_permissions.dart';
+import '../apple/alarm_book.dart';
 import '../apple/apple_connector.dart';
 import '../weather/weather_connector.dart';
 import '../location/location_connector.dart';
@@ -138,6 +139,7 @@ import 'package:nova_audio/nova_audio.dart';
 import 'devices_page.dart';
 import 'workbench_page.dart';
 import 'components.dart';
+import 'alarm_views.dart';
 import 'connectors_page.dart';
 import 'photo_settings_page.dart';
 import 'progress_phrases.dart';
@@ -4569,6 +4571,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     _weather?.dispose();
     _location?.removeListener(_weatherChanged);
     _location?.dispose();
+    if (_apple.isNotEmpty) AlarmBook.shared.attach(null);
     for (final connector in _apple.values) {
       connector.removeListener(_weatherChanged);
       connector.dispose();

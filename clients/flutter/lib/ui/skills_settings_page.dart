@@ -40,7 +40,7 @@ class SkillSources {
   final Listenable? changes;
 }
 
-enum SkillState { on, off, alwaysOn, needsConnection }
+enum SkillState { on, off, needsConnection }
 
 /// One built-in or MCP skill as Settings shows it.
 class SkillEntry {
@@ -63,7 +63,7 @@ class SkillEntry {
   /// A skill from an MCP server the user added.
   final bool userServer;
 
-  bool get counts => state == SkillState.on || state == SkillState.alwaysOn;
+  bool get counts => state == SkillState.on;
 }
 
 ({String name, String sub, IconData icon})? _builtInText(String id, bool zh) =>
@@ -158,7 +158,8 @@ List<SkillEntry> skillEntries(
   }
   final entries = <SkillEntry>[];
   for (final (:skill, :access) in phone) {
-    if (skill.custom) continue;
+    // Always-on skills have nothing to switch: they are not listed.
+    if (skill.custom || skill.alwaysOn) continue;
     final mcp = skill.id.startsWith('mcp-');
     final server = mcp ? sources?.mcpServer?.call(skill.id.substring(4)) : null;
     final text = _builtInText(skill.id, zh);
@@ -170,9 +171,7 @@ List<SkillEntry> skillEntries(
         icon: text?.icon ?? LucideIcons.plug,
         userServer: mcp && server?.builtin != true,
         connector: access.ready ? null : access.connector,
-        state: skill.alwaysOn
-            ? SkillState.alwaysOn
-            : !access.ready
+        state: !access.ready
             ? SkillState.needsConnection
             : store.isEnabled(skill.id)
             ? SkillState.on
@@ -357,7 +356,6 @@ class SkillsSettingsPage extends StatelessWidget {
     muted: !e.counts,
     subtitle: Text(skillSubtitle(e, language)),
     trailing: switch (e.state) {
-      SkillState.alwaysOn => _AlwaysOn(_t('常开', 'Always on')),
       SkillState.needsConnection => _ConnectButton(
         id: e.id,
         label: _t('去连接', 'Connect'),
@@ -485,14 +483,6 @@ VoidCallback? _connectOf(SkillSources? sources, SkillEntry e) {
   final connect = sources?.connect, connector = e.connector;
   if (connect == null || connector == null) return null;
   return () => unawaited(connect(connector));
-}
-
-class _AlwaysOn extends StatelessWidget {
-  const _AlwaysOn(this.label);
-  final String label;
-  @override
-  Widget build(BuildContext context) =>
-      Text(label, style: TextStyle(color: Nova.tertiary, fontSize: 15));
 }
 
 /// Connect, as on the Connectors page: the accent word, no frame.
@@ -655,19 +645,7 @@ class _SkillDetailPageState extends State<SkillDetailPage> {
                         : null,
                     subtitle: Text(custom?.description ?? builtIn!.sub),
                   ),
-                  if (state == SkillState.alwaysOn)
-                    NovaTile(
-                      key: const ValueKey('skill.alwaysOn'),
-                      surface: Nova.sheetCell,
-                      title: t('常开', 'Always on'),
-                      subtitle: Text(
-                        t(
-                          '没有开关：Nova 用到时才翻开它',
-                          'No switch: Nova opens it only when needed',
-                        ),
-                      ),
-                    )
-                  else if (state == SkillState.needsConnection)
+                  if (state == SkillState.needsConnection)
                     NovaTile(
                       key: const ValueKey('skill.needsConnection'),
                       surface: Nova.sheetCell,

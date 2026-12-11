@@ -3,6 +3,7 @@ import 'reminder_marks.dart';
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../personal/personal_store.dart';
+import 'alarm_views.dart';
 import 'components.dart';
 import 'home_tab_icons.dart';
 import 'theme.dart';
@@ -157,6 +158,8 @@ class TimelinePage extends StatelessWidget {
         ),
         children: [
           _todayHeader(context, current, life, briefs),
+          // Alarms still to ring, by day; nothing when there are none.
+          TimelineAlarms(language: language),
           ?progress,
           if (source != null) ...[
             if (source is TimelineOpeningSource &&
