@@ -129,6 +129,25 @@ void main() {
     return bridge;
   }
 
+  test('a delegated task is told to return navigation as a link', () async {
+    final primary = AgentCoreHost(
+      store: store,
+      settings: _LocalChat(),
+      additionalContext: (_) async => 'personal context',
+    );
+    addTearDown(primary.dispose);
+    final worker = VoiceDelegateBridge.workerFor(primary);
+    addTearDown(worker.dispose);
+    final note = await worker.additionalContext!(
+      ModelConfiguration(endpoint: 'https://x.test', model: 'm', key: 'k'),
+    );
+    expect(note, startsWith('personal context'));
+    expect(note, contains(delegateTaskNote));
+    expect(delegateTaskNote, contains('Never call maps_open'));
+    expect(delegateTaskNote, contains('https://maps.apple.com/?daddr='));
+    expect(delegateTaskNote, contains('https://uri.amap.com/navigation'));
+  });
+
   test('the task lane can never run the on-device model', () {
     final bridge = bridgeFor(_LocalChat());
     expect(bridge.worker.clientFactory(), same(cloud));

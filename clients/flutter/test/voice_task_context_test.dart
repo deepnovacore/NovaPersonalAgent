@@ -152,7 +152,11 @@ void main() {
       final bridge = await VoiceDelegateBridge.open(primary);
       addTearDown(bridge.dispose);
       expect(bridge.worker.experienceModel, same(primary.experienceModel));
-      expect(bridge.worker.additionalContext, same(primary.additionalContext));
+      final context = await bridge.worker.additionalContext!(
+        (await _Settings().read())!,
+      );
+      expect(context, startsWith('Fixture persona context'));
+      expect(context, endsWith(delegateTaskNote));
       expect(
         bridge.worker.backgroundExecution,
         isNot(same(primary.backgroundExecution)),
@@ -168,7 +172,9 @@ void main() {
       expect(store.conversation(child)['delegate_status'], 'returned');
       expect(store.conversation(child)['delegate_language'], 'en');
       expect(
-        rounds.single.any((m) => m['content'] == 'Fixture persona context'),
+        rounds.single.any(
+          (m) => m['content'] == 'Fixture persona context\n\n$delegateTaskNote',
+        ),
         true,
       );
       expect(

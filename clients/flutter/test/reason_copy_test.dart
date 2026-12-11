@@ -84,6 +84,21 @@ void main() {
     },
   );
 
+  test('model HTTP failures say what kind of trouble it is', () {
+    expect(reasonCopy('model_http_401'), contains('密钥'));
+    expect(reasonCopy('model_http_403', language: 'en'), contains('key'));
+    expect(reasonCopy('model_http_402'), contains('余额'));
+    expect(reasonCopy('model_http_429'), contains('太频繁'));
+    for (final code in ['model_http_500', 'model_http_503', 'model_http_504']) {
+      expect(reasonCopy(code), contains('繁忙'));
+      expect(reasonCopy(code, language: 'en'), contains('busy'));
+    }
+    expect(reasonCopy('model_http_400'), contains('HTTP 400'));
+    expect(reasonCopy('model_http_418', language: 'en'), contains('HTTP 418'));
+    // Not a status: still the family's generic line, never the raw code.
+    expect(reasonCopy('model_http_x'), '执行模型服务暂时不可用');
+  });
+
   test(
     'model failure with accounted-for actions is stopped, not uncertain',
     () {

@@ -16,6 +16,8 @@ bool hasReasonCopy(Object? reason) => _lookup(reason) != null;
   final text = reason is String ? reason.trim() : '';
   final exact = _reasons[text];
   if (exact != null) return exact;
+  final http = RegExp(r'^model_http_(\d{3})$').firstMatch(text);
+  if (http != null) return _modelHttp(int.parse(http.group(1)!));
   for (final entry in _prefixes.entries) {
     if (text.startsWith(entry.key)) return entry.value;
   }
@@ -59,6 +61,30 @@ String toolResultCopy(Object? data, {String language = 'zh'}) {
   }
   return '';
 }
+
+/// A model's HTTP failure by what the user can do about it.
+(String, String) _modelHttp(int status) => switch (status) {
+  401 || 403 => (
+    '执行模型的密钥或登录失效了，请到模型设置里检查',
+    'The execution model rejected the key or sign-in; check the model settings',
+  ),
+  402 => (
+    '执行模型的账户余额不足，充值后再试',
+    'The execution model account is out of credit; top it up and try again',
+  ),
+  429 => (
+    '执行模型请求太频繁或额度用完了，稍后再试',
+    'The execution model is rate limited or out of quota; try again later',
+  ),
+  >= 500 && < 600 => (
+    '执行模型服务繁忙或出了故障，稍后再试',
+    'The execution model service is busy or failing; try again later',
+  ),
+  _ => (
+    '执行模型拒绝了这次请求（HTTP $status）',
+    'The execution model refused the request (HTTP $status)',
+  ),
+};
 
 const _prefixes = <String, (String, String)>{
   'model_http_': ('执行模型服务暂时不可用', 'The execution model service is unavailable'),
