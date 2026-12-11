@@ -71,7 +71,8 @@ export class ScheduledAppContext{
    }
   }
   const projection=digest?{items:digest.items,omitted:digest.stats.omitted,skipped:digest.skipped}:await this.#project(section as Exclude<AppContextSection,'messages'>,grant.consumer,grant.task_id),version=scheduleHash(projection)
-  if(digest&&!parsed){const pages=this.#pages.get(grant.run_id)??new Map<string,{version:string;digest:MessageDigestWindow;fetched?:MessageFetch[]}>();pages.set(version,{version,digest,...(fetched?{fetched}:{})});this.#pages.set(grant.run_id,pages)}
+  if(digest&&!parsed){const pages=this.#pages.get(grant.run_id)??new Map<string,{version:string;digest:MessageDigestWindow;fetched?:MessageFetch[]}>();// A second read with the same digests keeps the first one's pull outcome: its cursors still point here.
+   if(!pages.has(version))pages.set(version,{version,digest,...(fetched?{fetched}:{})});this.#pages.set(grant.run_id,pages)}
   if(parsed){if(parsed.version!==version)throw Error('context_cursor_stale');offset=parsed.offset}
   if(offset>projection.items.length)throw Error('context_cursor_stale')
   const items=projection.items.slice(offset,offset+20),truncated=items.some(item=>item.truncated===true)
@@ -93,6 +94,8 @@ export class ScheduledAppContext{
   if(next<projection.items.length){const payload=JSON.stringify({section,version,offset:next,...(window?{window}:{})});page.next_cursor=Buffer.from(JSON.stringify({p:payload,m:this.#sign(grant.run_id,payload)})).toString('base64url')}
   // Messages: the last page speaks for the whole window (its projection is the first page's). Other sections: one page.
   page.coverage.complete=(digest!==undefined||offset===0)&&page.next_cursor===null&&page.coverage.omitted===0&&!page.coverage.truncated&&!digest?.skipped.length&&!fetched?.some(item=>item.status!=='fresh'||!!item.chats_left_out)
+   // Connected messages are kept 30 days: a window reaching past that is missing what expired.
+   &&!(window&&Date.parse(window.since)<(this.host.options.now?.()??new Date()).getTime()-30*DAY_MS)
   this.host.scheduledAuthority.assert(grant,grant.fence)
   if(!await this.validateRefs(page.evidence_refs,grant.consumer,grant.task_id))throw Error('context_authorization_changed')
   if(Buffer.byteLength(JSON.stringify(page))>32768)throw Error('context_capacity')

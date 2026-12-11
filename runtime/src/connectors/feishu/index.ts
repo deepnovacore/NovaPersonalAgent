@@ -720,6 +720,8 @@ export class FeishuConnector {
         // a scheduled or other background read never widens the scope on its own.
         if (!interactive) return unavailable('no_chats_chosen');
         await this.listChats();
+        // The listing may outlive the read's budget: a choice the user made meanwhile wins.
+        if (this.saved.scopeConfigured || this.saved.selected.length > 0) return {status: 'partial', ...this.leftOut()};
         const chats = this.view.chats.map(chat => chat.id);
         await this.applyConfiguration(chats.slice(0, FEISHU_AUTO_CHATS), false);
         this.saved.autoScope = true;
@@ -730,16 +732,18 @@ export class FeishuConnector {
       if (!this.saved.connected || this.saved.paused || this.view.state !== 'ready') return notReady();
       // Chosen, but none: there is nothing to pull, and an empty read is not a fresh one.
       if (this.saved.selected.length === 0) return unavailable('no_chats_chosen');
-      // Cached messages are kept 30 days (retention_until): coverage older than that no longer holds its text.
-      const retained = this.now().getTime() - 30 * 86_400_000;
+      // Cached messages are kept 30 days (retention_until) and expired text does not come back: a window reaching
+      // past that is pulled from the retention edge on and can only be partial.
+      const retained = this.now().getTime() - 30 * 86_400_000, expired = Date.parse(window.since) < retained;
+      const since = expired ? new Date(retained).toISOString() : window.since;
       const backfills = this.saved.backfills ??= {}, wanted = this.saved.wantedSince ??= {};
       for (const chat of this.saved.selected) {
         if (this.saved.allHistory) break;
-        const kept = this.saved.coveredSince?.[chat], covered = kept && Date.parse(kept) >= retained ? kept : undefined;
-        if (covered && Date.parse(covered) <= Date.parse(window.since) && Date.parse(window.since) >= retained) continue;
+        const covered = this.saved.coveredSince?.[chat];
+        if (covered && Date.parse(covered) <= Date.parse(since)) continue;
         const end = covered ?? this.now().toISOString();
-        if (!backfills[chat]) backfills[chat] = {start: window.since, end, order: 'desc'};
-        else if (Date.parse(window.since) < Date.parse(backfills[chat].start) && (!wanted[chat] || Date.parse(window.since) < Date.parse(wanted[chat]))) wanted[chat] = window.since;
+        if (!backfills[chat]) backfills[chat] = {start: since, end, order: 'desc'};
+        else if (Date.parse(since) < Date.parse(backfills[chat].start) && (!wanted[chat] || Date.parse(since) < Date.parse(wanted[chat]))) wanted[chat] = since;
       }
       await this.save();
       while (Date.now() < deadline) {
@@ -752,7 +756,7 @@ export class FeishuConnector {
         // than asking again until the budget runs out or calling an old cache fresh.
         if (this.unverified || this.view.state !== 'ready' || this.saved.paused || !this.saved.connected) return notReady();
         if (!error && this.rounds === before) return {status: 'partial', ...this.leftOut()};
-        if (!error && caughtUp) return {status: 'fresh', ...this.leftOut()};
+        if (!error && caughtUp) return {status: expired ? 'partial' : 'fresh', ...this.leftOut()};
       }
       return {status: 'partial', ...this.leftOut()};
     } catch (error) {

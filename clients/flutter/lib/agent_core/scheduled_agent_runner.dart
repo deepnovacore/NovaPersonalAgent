@@ -153,6 +153,10 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
   /// waits for the foreground.
   Future<Map<String, dynamic>> Function(Map<String, dynamic>, String?)?
   readMessages;
+
+  /// Pulses when message consent changes; a run holding messages it read is
+  /// then cut off, as in chat. Set with [readMessages].
+  Listenable? messagesAccessChanged;
   AgentCoreHost? _active;
   String? activeRun;
   ApprovalOffer? pendingApproval;
@@ -618,6 +622,7 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
                   await experienceModel!() ??
                   (throw const AgentFailure('model_settings_required')),
         experienceForUnattended: true,
+        profileAccessChanged: readsMessages ? messagesAccessChanged : null,
         beforeModel: (config) async {
           if ('${config.endpoint}|${config.model}' != bound ||
               repository.run(id)['control_revision'] != revision) {

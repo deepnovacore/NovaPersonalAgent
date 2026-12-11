@@ -708,6 +708,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   /// The Bailian key the remote lookups last loaded with: a key saved from
   /// any screen (models, voice, settings) reconnects search and maps.
   StreamSubscription<void>? _credentialChanges;
+  StreamSubscription<void>? _modelChangesForMessages;
   StreamSubscription<LocalModelEvent>? _modelPackChanges;
 
   /// Conversation selection changes from anywhere (an Undo after the sheet
@@ -1098,6 +1099,10 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       ProviderCredentials()
           .resolve(McpHub.bailianEndpoint)
           .then((c) => _mcpKey = c?.key, onError: (Object _) => null),
+    );
+    // A computer's refusal names one model: another model may be allowed.
+    _modelChangesForMessages = ModelSettings().changes.listen(
+      (_) => _messagesRefusedBy = null,
     );
     _credentialChanges = ProviderCredentials.changes.listen((_) {
       unawaited(_mcpKeyChanged().catchError((Object _) {}));
@@ -2049,6 +2054,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       // Nobody asked just now: a scheduled read never widens a chat scope.
       scheduler.readMessages = (args, provider) =>
           _readMessages(args, provider, interactive: false);
+      scheduler.messagesAccessChanged = _profileAccessChanged;
       if (!mounted) {
         scheduler.dispose();
         return;
@@ -4077,6 +4083,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     bool interactive = true,
   }) async {
     final target = _messagesComputer(), logs = _spaceLogs;
+    var computerAnswered = false;
     final read = await readConnectedMessages(
       args: args,
       provider: provider,
@@ -4093,15 +4100,21 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
           feishu?.sources.chatName(id),
       remote: target == null || logs == null
           ? null
-          : (params) => logs.sync.callDevice(
-              target,
-              'tool.source_read',
-              params,
-              timeout: peerToolTimeout,
-            ),
+          : (params) async {
+              final value = await logs.sync.callDevice(
+                target,
+                'tool.source_read',
+                params,
+                timeout: peerToolTimeout,
+              );
+              computerAnswered = true;
+              return value;
+            },
     );
-    if (read['available'] == true && target != null) {
-      if (_messagesRefusedBy == target) _messagesRefusedBy = null;
+    // Only the computer itself answering lifts its refusal; a read of this
+    // phone's own Feishu says nothing about what the computer allows.
+    if (computerAnswered && _messagesRefusedBy == target) {
+      _messagesRefusedBy = null;
     }
     return read;
   }
@@ -4774,6 +4787,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     _speechUsable.dispose();
     OnDeviceDot.openModels = null;
     unawaited(_credentialChanges?.cancel());
+    unawaited(_modelChangesForMessages?.cancel());
     unawaited(_modelPackChanges?.cancel());
     unawaited(_selectionChanges?.cancel());
     unawaited(_accountChanges?.cancel());

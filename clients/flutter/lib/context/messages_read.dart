@@ -54,6 +54,20 @@ typedef ChatName = String? Function(String chatId);
 /// `R:<computer cursor>` the phone chats the computer keeps.
 const _localPart = 'L:', _remotePart = 'R:';
 
+/// A cursor starting with this mark comes from a read whose first-page pull
+/// was not fresh: every later page stays incomplete.
+const _partialMark = '~';
+
+/// Carries an incomplete pull to the read's later pages.
+Map<String, dynamic> _carryPartial(Map<String, dynamic> read, bool partial) {
+  if (!partial) return read;
+  if (read['coverage'] case final Map coverage) coverage['complete'] = false;
+  if (read['next_cursor'] case final String next) {
+    read['next_cursor'] = '$_partialMark$next';
+  }
+  return read;
+}
+
 /// Reads one page. [provider] is the `endpoint|model` the result goes to.
 /// [local] is this phone's store while it collects the messages itself, and
 /// [pull] brings it up to date on a read's first page; [remote] reaches a
@@ -88,7 +102,9 @@ Future<Map<String, dynamic>> readConnectedMessages({
     'phone' => 'phone',
     _ => null,
   };
-  final cursor = args['cursor'] is String ? args['cursor'] as String : null;
+  final given = args['cursor'] is String ? args['cursor'] as String : null;
+  var partial = given?.startsWith(_partialMark) ?? false;
+  final cursor = partial ? given!.substring(_partialMark.length) : given;
 
   Future<Map<String, dynamic>> readRemote(String? only, String? at) async {
     if (remote == null) {
@@ -129,7 +145,7 @@ Future<Map<String, dynamic>> readConnectedMessages({
       if (read['next_cursor'] is String) {
         read['next_cursor'] = '$_remotePart${read['next_cursor']}';
       }
-      return read;
+      return _carryPartial(read, partial);
     }
     final localCursor = cursor != null && cursor.startsWith(_localPart)
         ? cursor.substring(_localPart.length)
@@ -149,6 +165,7 @@ Future<Map<String, dynamic>> readConnectedMessages({
       coverage['fetch'] = [fetched];
       if (fetched['status'] != 'fresh') coverage['complete'] = false;
     }
+    if (fetched != null && fetched['status'] != 'fresh') partial = true;
     if (both && read['available'] == true) {
       final next = read['next_cursor'];
       // The computer's phone chats follow: the window is not done yet.
@@ -157,9 +174,20 @@ Future<Map<String, dynamic>> readConnectedMessages({
         coverage['complete'] = false;
       }
     }
-    return read;
+    return _carryPartial(read, partial);
   }
-  return readRemote(source, cursor);
+  // Feishu collection moved to the computer in the middle of a merged read:
+  // the computer's part goes on; a local position means nothing there.
+  if (cursor != null && cursor.startsWith(_localPart)) {
+    return _unavailable('cursor_stale', '读取中途飞书改由电脑同步，请从头再读一次。');
+  }
+  final rest = cursor != null && cursor.startsWith(_remotePart)
+      ? cursor.substring(_remotePart.length)
+      : cursor;
+  return _carryPartial(
+    await readRemote(source, rest == null || rest.isEmpty ? null : rest),
+    partial,
+  );
 }
 
 Future<Map<String, dynamic>> _readLocal(
@@ -217,7 +245,7 @@ Future<Map<String, dynamic>> _readLocal(
     ],
     'next_cursor': next < inWindow.length ? '$next' : null,
     'coverage': {
-      'complete': !since.isBefore(kept),
+      'complete': next >= inWindow.length && !since.isBefore(kept),
       'kept_since': kept.toIso8601String(),
       'retention_days': messageRetention.inDays,
       'omitted': 0,

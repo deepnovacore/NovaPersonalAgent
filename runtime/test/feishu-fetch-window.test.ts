@@ -155,7 +155,11 @@ test('a read answers within its budget even while listing chats hangs, and a ver
     const started = Date.now()
     assert.deepEqual(await connector.fetchWindow({since: new Date(NOW.getTime() - 86_400_000).toISOString(), before: NOW.toISOString()}, 200, ASKED), {status: 'partial'})
     assert.ok(Date.now() - started < 2_000)
-    release(JSON.stringify({chats: [], has_more: false}))
+    // The user chooses meanwhile (here: no chats); the listing finishing late must not take chats over that choice.
+    await connector.configure([], true)
+    release(JSON.stringify({chats: [{chat_id: 'oc_late', name: 'late'}], has_more: false}))
+    await new Promise(resolve => setTimeout(resolve, 50))
+    assert.ok(connector.snapshot().chats.every(chat => !chat.selected), 'the user\'s empty choice stands')
   } finally { await connector.close(); await rm(directory, {recursive: true, force: true, maxRetries: 5, retryDelay: 50}) }
   const second = await mkdtemp(join(tmpdir(), 'nova-feishu-fetch-'))
   let statuses = 0

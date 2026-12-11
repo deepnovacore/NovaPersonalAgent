@@ -114,10 +114,10 @@ export async function serveSourceRead(deps: SourceReadDeps, raw: JsonValue): Pro
     messages.push(...items); used += size; omitted += step.omitted
     after = step.next; more = step.next !== null
   }
-  const retained = now - MESSAGE_RETENTION_DAYS * DAY_MS, pulled = fetched.some(item => item.status === 'fresh')
+  const retained = now - MESSAGE_RETENTION_DAYS * DAY_MS
   // A pull still running when page one was read may add rows behind the cursor: the window stays incomplete to the end.
-  // So does a window reaching past the retention period that no fresh pull covered.
-  const partial = params.cursor ? cursor.partial === true : fetched.some(item => item.status !== 'fresh' || !!item.chats_left_out) || (since < retained && !pulled)
+  // So does a window reaching past the retention period: expired text is gone for every source.
+  const partial = params.cursor ? cursor.partial === true : fetched.some(item => item.status !== 'fresh' || !!item.chats_left_out) || since < retained
   return {
     window: {since: new Date(since).toISOString(), before: window.before},
     messages,
