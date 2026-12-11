@@ -39,6 +39,11 @@ abstract interface class LogModel {
   bool valid(Json op);
 }
 
+/// A model that holds none of its log's state (it only writes ops others
+/// read): its snapshot would replace the hub's history with nothing, so this
+/// device never writes one, owner or not.
+abstract interface class WritesNoSnapshot {}
+
 /// A model told of own ops a restored snapshot already holds: confirmed, but
 /// never read back one by one.
 abstract interface class SettlesOwnOps {
@@ -449,6 +454,7 @@ class OpLog {
   // ---- snapshots (14 §6) ----
 
   Future<void> _maybeSnapshot(Hub hub) async {
+    if (model is WritesNoSnapshot) return;
     if (_outbox.isNotEmpty || _pending.isNotEmpty) return;
     final compact = _file['compact'] == true;
     final owner = options.ownerNow?.call() ?? options.owner;

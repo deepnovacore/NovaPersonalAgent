@@ -48,8 +48,10 @@ test('deletes leave the state, and are what a compaction must erase',async()=>{
  await model.apply([logged({id:'d1',type:'source.delete_fact',source_id:'chat-1',resource_id:'m1'}),logged({id:'d2',type:'source.delete_source',source_id:'calendar-1'})])
  const sources=(model.state.senders as Obj).phone
  assert.deepEqual(Object.keys(sources),['chat-1']);assert.deepEqual(Object.keys(sources['chat-1'].facts),['m2'])
- for(const type of ['source.delete_fact','source.delete_source'])assert.equal(model.erases({type}),true)
- for(const type of ['source.grant','source.fact'])assert.equal(model.erases({type}),false)
+ // The phone's deletes, compacted by this desktop: it holds the whole state, the phone none of it.
+ for(const type of ['source.delete_fact','source.delete_source'])assert.equal(model.erasesForeign({type}),true)
+ for(const type of ['source.grant','source.fact'])assert.equal(model.erasesForeign({type}),false)
+ assert.equal(model.erases(),false)
 })
 
 test('only well-formed ops of the four types are valid',()=>{

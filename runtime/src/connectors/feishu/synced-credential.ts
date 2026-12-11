@@ -37,7 +37,7 @@ export function feishuSyncedValue(v: unknown): FeishuSyncedValue | null {
   if (v === null || typeof v !== 'object' || Array.isArray(v)) return null
   const o = v as Record<string, unknown>
   if (o.brand !== 'feishu' && o.brand !== 'lark') return null
-  if (typeof o.app_id !== 'string' || !/^cli_[A-Za-z0-9]{1,128}$/u.test(o.app_id)) return null
+  if (typeof o.app_id !== 'string' || !/^cli_[A-Za-z0-9_-]{1,196}$/u.test(o.app_id)) return null
   if (!text(o.app_secret) || !text(o.access_token) || !text(o.refresh_token)) return null
   if (typeof o.open_id !== 'string' || !/^ou_[A-Za-z0-9_-]{1,128}$/u.test(o.open_id)) return null
   if (o.tenant_key !== undefined && o.tenant_key !== null && !text(o.tenant_key, 256)) return null

@@ -63,6 +63,7 @@ Future<PhoneSettingsBinding> _binding(FeishuCollection feishu) async {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  reviewTests();
 
   test('the op carries a chat list and a history mode', () {
     bool ok(Object? value) => validSettingOp({
@@ -199,5 +200,139 @@ void main() {
     expect(feishu.ingest.sources.sources, ['oc_a']);
     expect(binding.read()[feishuChatsKey], value);
     expect(await model.changes(), isEmpty);
+  });
+}
+
+void reviewTests() {
+  test('a read while the Space\'s choice is being applied reads that choice, '
+      'never the half-changed chats', () async {
+    final feishu = await _collection(signedIn: false);
+    final binding = await _binding(feishu);
+    final model = SettingsSyncModel(binding, device: 'phone');
+    final value = {
+      'chats': ['oc_a', 'oc_b', 'oc_c'],
+      'all_history': true,
+    };
+    await model.apply([
+      (
+        op: {'type': 'setting.set', 'key': feishuChatsKey, 'value': value},
+        from: 'mac',
+        own: false,
+      ),
+    ]);
+    final auth = feishu.ingest.auth;
+    await auth.adoptSynced({
+      'brand': 'feishu',
+      'app_id': 'cli_fixture',
+      'app_secret': 'synthetic',
+      'open_id': 'person',
+      'access_token': 'synthetic',
+      'expires_at': _now.add(const Duration(hours: 2)).millisecondsSinceEpoch,
+      'refresh_token': 'synthetic',
+      'refresh_expires_at': _now
+          .add(const Duration(days: 7))
+          .millisecondsSinceEpoch,
+      'scopes': feishuReadScopes,
+    });
+    await feishu.ingest.sources.bind(auth.identityKey, auth.generation);
+    // The first read starts applying; reads and a round meanwhile see the
+    // Space's choice, so nothing goes out.
+    expect(binding.read()[feishuChatsKey], value);
+    for (var i = 0; i < 20; i++) {
+      expect(binding.read()[feishuChatsKey], value);
+      expect(await model.changes(), isEmpty);
+    }
+    await pumpEventQueue();
+    expect(feishu.ingest.sources.sources.toSet(), {'oc_a', 'oc_b', 'oc_c'});
+    expect(await model.changes(), isEmpty);
+  });
+
+  test('the computer clearing the last chat reads back as cleared, so the '
+      'same chat chosen again later goes out', () async {
+    final feishu = await _collection();
+    final binding = await _binding(feishu);
+    final sources = feishu.ingest.sources;
+    final model = SettingsSyncModel(binding, device: 'phone');
+    await sources.setAllAccessible(false);
+    await sources.select('oc_a', DateTime.utc(1970));
+    final sent = await model.changes();
+    expect(sent.single['value'], {
+      'chats': ['oc_a'],
+      'all_history': true,
+    });
+    final cleared = {'chats': <String>[], 'all_history': true};
+    await model.apply([
+      (
+        op: {'type': 'setting.set', 'key': feishuChatsKey, 'value': cleared},
+        from: 'mac',
+        own: false,
+      ),
+    ]);
+    expect(sources.sources, isEmpty);
+    expect(binding.read()[feishuChatsKey], cleared);
+    expect(await model.changes(), isEmpty);
+    await sources.select('oc_a', DateTime.utc(1970));
+    final again = await model.changes();
+    expect(again.single['value'], {
+      'chats': ['oc_a'],
+      'all_history': true,
+    });
+  });
+
+  test('an older waiting choice never lands after a newer one', () async {
+    final feishu = await _collection(signedIn: false);
+    final binding = await _binding(feishu);
+    final model = SettingsSyncModel(binding, device: 'phone');
+    Future<void> set(Object value) => model.apply([
+      (
+        op: {'type': 'setting.set', 'key': feishuChatsKey, 'value': value},
+        from: 'mac',
+        own: false,
+      ),
+    ]);
+    await set({
+      'chats': ['oc_a', 'oc_b'],
+      'all_history': true,
+    });
+    final auth = feishu.ingest.auth;
+    await auth.adoptSynced({
+      'brand': 'feishu',
+      'app_id': 'cli_fixture',
+      'app_secret': 'synthetic',
+      'open_id': 'person',
+      'access_token': 'synthetic',
+      'expires_at': _now.add(const Duration(hours: 2)).millisecondsSinceEpoch,
+      'refresh_token': 'synthetic',
+      'refresh_expires_at': _now
+          .add(const Duration(days: 7))
+          .millisecondsSinceEpoch,
+      'scopes': feishuReadScopes,
+    });
+    await feishu.ingest.sources.bind(auth.identityKey, auth.generation);
+    // The next value's apply reads first (starting the waiting one), then
+    // writes the newer one.
+    final cleared = {'chats': <String>[], 'all_history': true};
+    await set(cleared);
+    await pumpEventQueue();
+    expect(feishu.ingest.sources.sources, isEmpty);
+    expect(binding.read()[feishuChatsKey], cleared);
+    expect(await model.changes(), isEmpty);
+  });
+
+  test('chat ids take the desktop\'s shape', () {
+    expect(
+      feishuChatsFrom({
+        'chats': ['oc_a-1_B'],
+        'all_history': true,
+      }),
+      isNotNull,
+    );
+    expect(
+      feishuChatsFrom({
+        'chats': ['chat-1'],
+        'all_history': true,
+      }),
+      isNull,
+    );
   });
 }

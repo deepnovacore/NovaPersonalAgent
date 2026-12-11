@@ -74,6 +74,8 @@ test('derivedResults publishes contract cards without quotes, with phone, Feishu
   assert.equal(profile.about, '{user}在筹备搬家。')
   assert.deepEqual(profile.work[0]!.refs, ['local:chat:c1:2026-12-10T07:00:00.000Z'])
   assert.deepEqual(profile.interests[0]!.refs, [], 'Feishu and other ids are not phone evidence')
+  assert.deepEqual(profile.interests[0]!.feishu_refs, ['om_1'], 'a profile entry cites Feishu messages as a card does')
+  assert.deepEqual(profile.work[0]!.feishu_refs, [])
   assert.match(profile.keywords[0]!.id, /^k_/u, 'an entry without an id gets the shared derived one')
 })
 

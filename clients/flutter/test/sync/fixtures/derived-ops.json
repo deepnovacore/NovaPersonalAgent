@@ -54,13 +54,16 @@
       "profile": {
         "about": "{user}最近在筹备搬家，也在推进装机评审。",
         "work": [
-          {"id": "w_6a1f0c2e9b3d", "title": "装机评审", "text": "负责本周的装机评审准备。", "added_at": "2026-12-09T08:00:00.000Z", "refs": ["local:calendar:event:e1:2026-12-11"]}
+          {"id": "w_6a1f0c2e9b3d", "title": "装机评审", "text": "负责本周的装机评审准备。", "added_at": "2026-12-09T08:00:00.000Z", "refs": ["local:calendar:event:e1:2026-12-11"],
+          "feishu_refs": []}
         ],
         "interests": [
-          {"id": "i_2b7e4d9c0a1f", "label": "看房", "detail": "最近常和小林约看房。", "added_at": "2026-12-10T07:05:00.000Z", "refs": ["local:chat:c1:2026-12-10T07:00:00.000Z"]}
+          {"id": "i_2b7e4d9c0a1f", "label": "看房", "detail": "最近常和小林约看房。", "added_at": "2026-12-10T07:05:00.000Z", "refs": ["local:chat:c1:2026-12-10T07:00:00.000Z"],
+          "feishu_refs": ["om_x100b4c2d9e8f7a6b5c4d3e2f1a0b9c8d"]}
         ],
         "keywords": [
-          {"id": "k_8c3d5e7f9a1b", "text": "搬家", "added_at": "2026-12-10T07:05:00.000Z", "refs": []}
+          {"id": "k_8c3d5e7f9a1b", "text": "搬家", "added_at": "2026-12-10T07:05:00.000Z", "refs": [],
+          "feishu_refs": []}
         ]
       }
     },

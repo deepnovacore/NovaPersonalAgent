@@ -4387,7 +4387,10 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       onOpenPhotos: photos == null
           ? null
           : () => unawaited(photos.native.openPhotos()),
-      progress: generation == null || progress == null
+      // The owner computer's results are shown read-only: this phone's own
+      // round says nothing about them.
+      progress:
+          generation == null || progress == null || value?['read_only'] == true
           ? null
           : NovaProgressLine(
               generation: generation,

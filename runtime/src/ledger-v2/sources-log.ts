@@ -1,3 +1,4 @@
+import {createHash} from 'node:crypto'
 import type {LogModel, LoggedOp, Obj} from './op-log.js'
 
 // docs/specs/space-source-sync.md: the `sources` log on the desktop. A member phone writes its raw inputs (chat,
@@ -6,6 +7,8 @@ import type {LogModel, LoggedOp, Obj} from './op-log.js'
 
 /** What the desktop keeps of a fact; the phone resends nothing older, and the ledger drops the text after it. */
 export const SOURCE_RETENTION_MS = 30 * 86_400_000
+/** How much longer than retention a delete is remembered (SourceState.deleted). */
+const TOMBSTONE_EXTRA_MS = 86_400_000
 
 const KINDS: Readonly<Record<string, string>> = {'source.grant': 'grant', 'source.fact': 'source_fact', 'source.delete_fact': 'delete_fact', 'source.delete_source': 'delete_source'}
 const FACT_KINDS = new Set(['im', 'calendar', 'photo'])
@@ -18,7 +21,11 @@ export interface SourcesHost {
 }
 
 /** Per sender, per source: its grant and its current facts, as the ops that stated them (with their ids). */
-interface SourceState {grant: Obj | null, facts: Record<string, Obj>}
+/**
+ * `deleted`: resources the phone deleted, with when this desktop took the delete (ms). Kept past retention by a day, so a
+ * desktop restoring a snapshot after the delete was compacted away tells a deleted fact from one that merely expired.
+ */
+interface SourceState {grant: Obj | null, facts: Record<string, Obj>, deleted?: Record<string, number>}
 interface State {senders: Record<string, Record<string, SourceState>>}
 
 const text = (value: unknown, max = 200): value is string => typeof value === 'string' && value.length > 0 && value.length <= max
@@ -68,8 +75,14 @@ export class SourcesLogModel implements LogModel {
     }
   }
 
-  /** Every delete leaves the deleted text behind on the hub until a snapshot compacts it. */
-  erases(op: Obj): boolean { return op.type === 'source.delete_fact' || op.type === 'source.delete_source' }
+  /** This side never writes the log. */
+  erases(): boolean { return false }
+
+  /**
+   * A phone's delete leaves the deleted text behind on the hub until a snapshot compacts it. The phone holds none of the
+   * log's state, so the desktop, which holds all of it, writes that snapshot.
+   */
+  erasesForeign(op: Obj): boolean { return op.type === 'source.delete_fact' || op.type === 'source.delete_source' }
 
   async apply(ops: LoggedOp[]): Promise<void> {
     const bySender = new Map<string, Obj[]>()
@@ -98,10 +111,15 @@ export class SourcesLogModel implements LogModel {
       const source = sources[op.source_id] ??= {grant: null, facts: {}}
       if (!source.grant || source.grant.revision < op.revision) source.grant = op
     } else if (op.type === 'source.delete_fact') {
-      delete sources[op.source_id]?.facts[op.resource_id]
+      const source = sources[op.source_id]
+      if (source) {
+        delete source.facts[op.resource_id]
+        ;(source.deleted ??= {})[op.resource_id] = this.now()
+      }
     } else {
       const source = sources[op.source_id] ??= {grant: null, facts: {}}
       source.facts[op.resource_id] = op
+      if (source.deleted) delete source.deleted[op.resource_id]
     }
     if (Object.keys(sources).length === 0) delete state.senders[sender]
   }
@@ -111,6 +129,7 @@ export class SourcesLogModel implements LogModel {
     for (const sources of Object.values(state.senders)) {
       for (const source of Object.values(sources)) {
         for (const [id, op] of Object.entries(source.facts)) if (!(factTime(op) > cutoff)) delete source.facts[id]
+        for (const [id, at] of Object.entries(source.deleted ?? {})) if (typeof at !== 'number' || !(at > cutoff - TOMBSTONE_EXTRA_MS)) delete source.deleted![id]
       }
     }
   }
@@ -122,10 +141,29 @@ export class SourcesLogModel implements LogModel {
     return state
   }
 
-  /** Feeds the snapshot's inputs to memory again; its receipts make what it already holds a no-op. */
+  /**
+   * Feeds the snapshot's inputs to memory again; its receipts make what it already holds a no-op. What this desktop held
+   * that the snapshot says was deleted meanwhile (the hub compacted those deletes away) is deleted here too: a source the
+   * snapshot no longer has, a fact it lists as deleted. A fact that only expired is left to expire here as well.
+   */
   async restore(snapshot: Obj): Promise<void> {
     const state: State = {senders: structuredClone((snapshot as Partial<State>).senders ?? {})}
     this.#prune(state)
+    const gone = (...parts: string[]): string => 'gone-' + createHash('sha256').update(JSON.stringify(parts)).digest('hex').slice(0, 40)
+    for (const [sender, held] of Object.entries(this.#state.senders)) {
+      const items: SourceInputItem[] = []
+      for (const [sourceId, source] of Object.entries(held)) {
+        const now = state.senders[sender]?.[sourceId]
+        if (!now) {
+          items.push({opId: gone(sender, sourceId), input: {kind: 'delete_source', source_id: sourceId}})
+          continue
+        }
+        for (const [resource, op] of Object.entries(source.facts)) {
+          if (!(resource in now.facts) && Number.isFinite(now.deleted?.[resource])) items.push({opId: gone(sender, sourceId, resource, String(op.id)), input: {kind: 'delete_fact', source_id: sourceId, resource_id: resource}})
+        }
+      }
+      if (items.length > 0) await this.host.receiveSourceInputs({space: this.space, sender}, items)
+    }
     for (const [sender, sources] of Object.entries(state.senders)) {
       const items: SourceInputItem[] = []
       for (const source of Object.values(sources)) {

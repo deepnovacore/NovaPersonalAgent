@@ -657,8 +657,8 @@ class ProfileRepository {
                 <String, dynamic>{
                   for (final field in [...fields, 'id', 'added_at'])
                     if (item[field] != null) field: item[field],
-                  if (item['refs'] case final List refs
-                      when refs.isNotEmpty && refs.every((r) => r is String))
+                  // Phone ids and Feishu messages, as a card's refs are.
+                  if (refsOf(item) case final refs when refs.isNotEmpty)
                     'refs': refs,
                 },
           ];

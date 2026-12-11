@@ -389,6 +389,7 @@ export class SpaceLogs {
     // After the sync: inputs a removed member sent before it left were read in by now.
     try {
       await this.#forgetRemoved(link, logs.sources)
+      if (link.members !== undefined && (logs.derived.model as DerivedModel).forget(link.members)) await logs.derived.persist()
     } catch (error) {
       failure ??= error
     }
