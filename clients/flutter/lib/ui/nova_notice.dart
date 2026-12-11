@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/physics.dart';
 
 import 'glass.dart';
 import 'motion.dart';
@@ -15,9 +16,17 @@ abstract final class NovaFloatingNotice {
   static const key = ValueKey('nova.notice');
   static const actionKey = ValueKey('nova.notice.action');
 
+  /// The notice on its way out (replaced, dismissed): still drawn while it
+  /// fades, but no longer "the" notice.
+  static const leavingKey = ValueKey('nova.notice.leaving');
+
   static OverlayEntry? _entry;
   static _NoticeCardState? _card;
-  static void Function([VoidCallback?])? _finish;
+  static void Function([VoidCallback?, bool])? _finish;
+
+  /// Notices replaced and still fading out. A third notice in quick
+  /// succession takes the oldest away at once, so at most two overlap.
+  static final _retiring = <void Function([VoidCallback?, bool])>[];
 
   /// Shows a notice on the root overlay, so it works from any route or sheet.
   /// Returns a handle for [dismissIf], or null when there is no overlay.
@@ -63,12 +72,13 @@ abstract final class NovaFloatingNotice {
     VoidCallback? onClosed,
     IconData? icon,
   }) {
-    _removeNow();
+    _replaceCurrent();
     late final OverlayEntry entry;
     var gone = false, inserted = false;
-    void finish([VoidCallback? between]) {
+    void finish([VoidCallback? between, bool torn = false]) {
       if (gone) return;
       gone = true;
+      _retiring.remove(finish);
       if (_entry == entry) {
         _entry = null;
         _card = null;
@@ -76,7 +86,8 @@ abstract final class NovaFloatingNotice {
       }
       // Inserted is enough: an entry replaced in the frame it was shown has
       // not mounted yet and still has to come out.
-      if (inserted) {
+      // Torn down with its overlay: nothing left to take out.
+      if (inserted && !torn) {
         inserted = false;
         entry.remove();
         entry.dispose();
@@ -87,7 +98,6 @@ abstract final class NovaFloatingNotice {
 
     entry = OverlayEntry(
       builder: (_) => _NoticeCard(
-        key: key,
         title: title,
         detail: detail,
         tone: tone,
@@ -124,6 +134,25 @@ abstract final class NovaFloatingNotice {
     }
   }
 
+  /// The current notice makes way for a new one: it fades out upward while
+  /// the new one arrives in the same place, with no gap and no stack.
+  static void _replaceCurrent() {
+    for (final old in List.of(_retiring)) {
+      old();
+    }
+    final card = _card, finish = _finish;
+    // Not drawn yet (shown this frame): nothing to see leave.
+    if (card == null || finish == null || !card.mounted) {
+      _removeNow();
+      return;
+    }
+    _entry = null;
+    _card = null;
+    _finish = null;
+    _retiring.add(finish);
+    card._dismiss();
+  }
+
   static void _removeNow() {
     final finish = _finish;
     _entry = null;
@@ -135,7 +164,6 @@ abstract final class NovaFloatingNotice {
 
 class _NoticeCard extends StatefulWidget {
   const _NoticeCard({
-    super.key,
     required this.title,
     required this.detail,
     required this.tone,
@@ -154,7 +182,7 @@ class _NoticeCard extends StatefulWidget {
   /// Replaces the tone's glyph (a bin for a delete, say).
   final IconData? icon;
   final VoidCallback? onAction;
-  final void Function([VoidCallback? between])? onGone;
+  final void Function([VoidCallback? between, bool torn])? onGone;
   final Key actionButtonKey;
   final Duration duration;
 
@@ -163,14 +191,32 @@ class _NoticeCard extends StatefulWidget {
 }
 
 class _NoticeCardState extends State<_NoticeCard>
-    with SingleTickerProviderStateMixin {
+    with TickerProviderStateMixin {
+  /// Arrival (forward) and leaving (reverse). Under Reduce Motion the fade
+  /// is the whole cue, so it keeps its length.
   late final AnimationController _anim = AnimationController(
     vsync: this,
     duration: NovaMotion.base,
     reverseDuration: NovaMotion.exit(NovaMotion.base),
+    animationBehavior: AnimationBehavior.preserve,
   );
+  late final Animation<double> _shown = CurvedAnimation(
+    parent: _anim,
+    curve: NovaMotion.enter,
+    // Leaving starts slowly and speeds away.
+    reverseCurve: NovaMotion.leave.flipped,
+  );
+
+  /// The vertical drag offset: follows the finger, then springs back (or
+  /// flies off) with the release velocity.
+  late final AnimationController _drag = AnimationController.unbounded(
+    vsync: this,
+  );
+
+  /// Where a flung notice flies to: clear of the top of the screen.
+  static const _flyTo = -160.0;
+  final _content = GlobalKey();
   Timer? _timer;
-  double _drag = 0;
   bool _leaving = false;
   bool _reduce = false;
 
@@ -180,6 +226,35 @@ class _NoticeCardState extends State<_NoticeCard>
     NovaFloatingNotice._card = this;
     _anim.forward();
     _timer = Timer(widget.duration, _dismiss);
+    if (widget.actionLabel != null) {
+      _tick = Timer.periodic(const Duration(seconds: 1), (timer) {
+        if (!mounted || _leaving) return timer.cancel();
+        final total = widget.duration.inMilliseconds;
+        final gone = (timer.tick * 1000).clamp(0, total);
+        setState(() => _left = total == 0 ? 0 : 1 - gone / total);
+      });
+    }
+    if (widget.tone == NovaNoticeTone.error) NovaHaptics.error();
+  }
+
+  /// A notice with an action (an undo) keeps to the deadline of the work
+  /// behind it, which a held finger does not move; a plain one waits.
+  bool get _pausable => widget.actionLabel == null;
+
+  /// Restarts the time until a plain notice goes by itself.
+  void _startTimer() {
+    if (!_pausable) return;
+    _timer?.cancel();
+    _timer = Timer(widget.duration, _dismiss);
+  }
+
+  void _pauseTimer() {
+    if (_pausable) _timer?.cancel();
+  }
+
+  void _stopTimers() {
+    _timer?.cancel();
+    _tick?.cancel();
   }
 
   @override
@@ -190,30 +265,72 @@ class _NoticeCardState extends State<_NoticeCard>
       NovaFloatingNotice._card = null;
       NovaFloatingNotice._finish = null;
     }
-    _timer?.cancel();
-    _tick?.cancel();
+    // Still owes its close (no-op when it already went the usual way).
+    widget.onGone?.call(null, true);
+    _stopTimers();
     _anim.dispose();
+    _drag.dispose();
     super.dispose();
   }
 
   Future<void> _dismiss() async {
     if (_leaving) return;
-    _leaving = true;
-    _timer?.cancel();
+    _stopTimers();
     if (!mounted) return;
-    if (_reduce) {
-      widget.onGone?.call();
-      return;
-    }
+    setState(() => _leaving = true);
     await _anim.reverse().orCancel.catchError((Object _) {});
     if (!mounted) return;
     widget.onGone?.call();
   }
 
   void _act() {
-    _timer?.cancel();
+    if (_leaving) return;
+    _stopTimers();
     _leaving = true;
     widget.onGone?.call(widget.onAction);
+  }
+
+  void _dragStart(DragStartDetails _) {
+    if (_leaving) return;
+    _drag.stop();
+    _pauseTimer();
+  }
+
+  void _dragUpdate(DragUpdateDetails d) {
+    if (_leaving) return;
+    _drag.value = (_drag.value + d.delta.dy).clamp(-80.0, 0.0);
+  }
+
+  void _dragEnd(DragEndDetails d) {
+    if (_leaving) return;
+    final velocity = d.velocity.pixelsPerSecond.dy;
+    final away = _drag.value < -24 || velocity < -300;
+    if (_reduce) {
+      // No travel under Reduce Motion: back in place, or a plain fade.
+      _drag.value = 0;
+    } else {
+      _drag.animateWith(
+        SpringSimulation(
+          NovaMotion.release,
+          _drag.value,
+          away ? _flyTo : 0,
+          // Thrown up, it keeps at least an upward push; let go, it keeps
+          // whatever the finger had.
+          away ? velocity.clamp(-4000.0, -600.0) : velocity,
+        ),
+      );
+    }
+    if (away) {
+      _dismiss();
+    } else {
+      _startTimer();
+    }
+  }
+
+  void _dragCancel() {
+    if (_leaving) return;
+    _drag.value = 0;
+    _startTimer();
   }
 
   (IconData, Color, Color) get _look => switch (widget.tone) {
@@ -241,15 +358,9 @@ class _NoticeCardState extends State<_NoticeCard>
 
   /// An undo notice shows the time left as a hairline along its foot. It
   /// steps once a second rather than running every frame, so the page is
-  /// idle between steps.
+  /// idle between steps; under Reduce Motion each step is a plain cut.
   Widget _countdown(bool reduce, Widget child) {
-    if (widget.actionLabel == null || reduce) return child;
-    _tick ??= Timer.periodic(const Duration(seconds: 1), (timer) {
-      if (!mounted) return timer.cancel();
-      final total = widget.duration.inMilliseconds;
-      final gone = (timer.tick * 1000).clamp(0, total);
-      setState(() => _left = total == 0 ? 0 : 1 - gone / total);
-    });
+    if (widget.actionLabel == null) return child;
     return Stack(
       children: [
         child,
@@ -260,7 +371,8 @@ class _NoticeCardState extends State<_NoticeCard>
           child: Align(
             alignment: AlignmentDirectional.centerStart,
             child: AnimatedFractionallySizedBox(
-              duration: const Duration(milliseconds: 400),
+              key: const ValueKey('nova.notice.countdown'),
+              duration: reduce ? Duration.zero : NovaMotion.page,
               curve: NovaMotion.standard,
               widthFactor: _left,
               child: Container(
@@ -408,38 +520,48 @@ class _NoticeCardState extends State<_NoticeCard>
         ),
       ),
     );
-    return Positioned(
-      top: media.padding.top + 52,
-      left: 12,
-      right: 12,
-      child: AnimatedBuilder(
-        animation: _anim,
-        builder: (context, child) {
-          final t = reduce ? 1.0 : NovaMotion.enter.transform(_anim.value);
-          return Opacity(
-            opacity: t,
-            child: Transform.translate(
-              offset: Offset(0, (reduce ? 0 : (1 - t) * -24) + _drag),
-              child: child,
-            ),
-          );
-        },
-        child: Material(
-          type: MaterialType.transparency,
-          child: Semantics(
-            liveRegion: true,
-            container: true,
-            child: GestureDetector(
-              onVerticalDragUpdate: (d) =>
-                  setState(() => _drag = (_drag + d.delta.dy).clamp(-80, 0)),
-              onVerticalDragEnd: (d) {
-                if (_drag < -24 || d.velocity.pixelsPerSecond.dy < -300) {
-                  _dismiss();
-                } else {
-                  setState(() => _drag = 0);
-                }
+    // Leaving, it hands the notice's key to whatever replaced it; the
+    // global key keeps this card's state through the swap.
+    return KeyedSubtree(
+      key: _leaving ? NovaFloatingNotice.leavingKey : NovaFloatingNotice.key,
+      child: Positioned(
+        top: media.padding.top + 52,
+        left: 12,
+        right: 12,
+        child: KeyedSubtree(
+          key: _content,
+          child: IgnorePointer(
+            ignoring: _leaving,
+            child: AnimatedBuilder(
+              animation: Listenable.merge([_shown, _drag]),
+              builder: (context, child) {
+                final t = _shown.value;
+                // Reduce Motion: a fade, never a move.
+                final dy = reduce ? 0.0 : (1 - t) * -24 + _drag.value;
+                return Opacity(
+                  opacity: t.clamp(0.0, 1.0),
+                  child: Transform.translate(
+                    offset: Offset(0, dy),
+                    child: child,
+                  ),
+                );
               },
-              child: card,
+              child: Material(
+                type: MaterialType.transparency,
+                child: Semantics(
+                  liveRegion: !_leaving,
+                  container: true,
+                  // Only the arriving notice is read out.
+                  excludeSemantics: _leaving,
+                  child: GestureDetector(
+                    onVerticalDragStart: _dragStart,
+                    onVerticalDragUpdate: _dragUpdate,
+                    onVerticalDragEnd: _dragEnd,
+                    onVerticalDragCancel: _dragCancel,
+                    child: card,
+                  ),
+                ),
+              ),
             ),
           ),
         ),

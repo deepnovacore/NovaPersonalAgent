@@ -7,6 +7,7 @@ import 'motion.dart';
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
+import 'package:flutter/physics.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../agent/phone_run.dart';
 import 'theme.dart';
@@ -84,6 +85,205 @@ Widget _previewFrame(Uint8List frame, String? prompt) => Stack(
 
 enum PipCorner { topLeft, topRight, bottomLeft, bottomRight }
 
+/// Time for two springs at once: done when both are.
+class _SnapClock extends Simulation {
+  _SnapClock(this.x0, this.y0);
+  final Simulation x0, y0;
+  @override
+  double x(double time) => time;
+  @override
+  double dx(double time) => 1;
+  @override
+  bool isDone(double time) => x0.isDone(time) && y0.isDone(time);
+}
+
+/// The motion both floating pictures share: a window thrown into a corner on
+/// a spring that keeps the release velocity, picked up again wherever it is
+/// drawn, and arriving or leaving by a scale and a fade.
+///
+/// Wrap the window's [Stack] in [pipStackKey] and its positioned child in
+/// [pipBodyKey]; feed [pipShow] the window's visibility outside of build.
+mixin PipMotion<T extends StatefulWidget> on State<T>, TickerProvider {
+  /// Runs the snap: its value is the time into the two springs.
+  late final AnimationController _snap = AnimationController.unbounded(
+    vsync: this,
+  );
+  late final AnimationController _presence = AnimationController(
+    vsync: this,
+    duration: NovaMotion.base,
+    reverseDuration: NovaMotion.exit(NovaMotion.base),
+    // The fade is the cue under Reduce Motion, so it keeps its length.
+    animationBehavior: AnimationBehavior.preserve,
+  )..addStatusListener(_presenceSettled);
+  late final Animation<double> _shown = CurvedAnimation(
+    parent: _presence,
+    curve: NovaMotion.enter,
+    reverseCurve: NovaMotion.leave.flipped,
+  );
+  SpringSimulation? _sx, _sy;
+  final pipStackKey = GlobalKey();
+  final pipBodyKey = GlobalKey();
+
+  /// Keeps the window's content (its controls mid-animation, its picture)
+  /// through a change of the glow's state key.
+  final pipContentKey = GlobalKey();
+
+  /// Listens to the snap, for whatever positions the window.
+  Listenable get pipSnapping => _snap;
+
+  /// Fully gone: nothing to draw.
+  bool get pipGone => _presence.isDismissed;
+
+  /// On its way out (or gone): a gesture begun before cannot move it.
+  bool get pipLeaving =>
+      _presence.status == AnimationStatus.reverse || _presence.isDismissed;
+
+  void _presenceSettled(AnimationStatus status) {
+    if (status == AnimationStatus.dismissed && mounted) {
+      setState(pipDidLeave);
+    }
+  }
+
+  /// The window finished leaving; drop what was kept to draw it.
+  void pipDidLeave() {}
+
+  void pipShow(bool visible) {
+    if (visible) {
+      if (_presence.status != AnimationStatus.forward &&
+          !_presence.isCompleted) {
+        _presence.forward();
+      }
+    } else if (_presence.status != AnimationStatus.reverse &&
+        !_presence.isDismissed) {
+      _stopSnap();
+      _presence.reverse();
+    }
+  }
+
+  /// Where the snap has the window now, kept inside [area] for [size] (the
+  /// spring may overshoot; the edge stops it).
+  Offset? pipSnapTopLeft(Rect area, Size size) {
+    final sx = _sx, sy = _sy;
+    if (sx == null || sy == null) return null;
+    final t = _snap.value;
+    return Offset(
+      sx.x(t).clamp(area.left, math.max(area.left, area.right - size.width)),
+      sy.x(t).clamp(area.top, math.max(area.top, area.bottom - size.height)),
+    );
+  }
+
+  /// Picks the window up where it is drawn now (mid-snap, mid-resize), not
+  /// where it is headed; [fallback] when it has no layout yet.
+  Offset pipGrab(Offset fallback) {
+    Offset? here;
+    final body = pipBodyKey.currentContext?.findRenderObject();
+    final stack = pipStackKey.currentContext?.findRenderObject();
+    if (body is RenderBox &&
+        stack is RenderBox &&
+        body.hasSize &&
+        body.attached &&
+        stack.attached) {
+      here = body.localToGlobal(Offset.zero, ancestor: stack);
+    }
+    _stopSnap();
+    return here ?? fallback;
+  }
+
+  void _stopSnap() {
+    _snap.stop();
+    _sx = _sy = null;
+  }
+
+  /// Lets go of the window: it springs from [from] into [to], x and y each
+  /// keeping the release [velocity], and taps once as it lands.
+  void pipSnapTo(Offset from, Offset to, Offset velocity, bool reduced) {
+    _stopSnap();
+    if (pipLeaving) return;
+    if (reduced || from == to) {
+      NovaHaptics.snap();
+      return;
+    }
+    // A hard flick would carry it far past the corner; the edge clamp
+    // flattens what is left.
+    const cap = 2500.0;
+    final sx = _sx = SpringSimulation(
+      NovaMotion.release,
+      from.dx,
+      to.dx,
+      velocity.dx.clamp(-cap, cap),
+    );
+    final sy = _sy = SpringSimulation(
+      NovaMotion.release,
+      from.dy,
+      to.dy,
+      velocity.dy.clamp(-cap, cap),
+    );
+    _snap.value = 0;
+    _snap.animateWith(_SnapClock(sx, sy)).then((_) {
+      // Only a snap that ran its course lands; a grab or a resize stops it
+      // without completing this future.
+      if (!mounted || _sx != sx) return;
+      setState(() => _sx = _sy = null);
+      NovaHaptics.snap();
+    });
+  }
+
+  /// Forgets a snap in flight (the window was resized in Settings).
+  void pipCancelSnap() => _stopSnap();
+
+  /// The window arriving (scale from [NovaMotion.settleScale] and a fade) or
+  /// leaving (faster, accelerating away); a fade alone under Reduce Motion.
+  /// While leaving it takes no touches and says nothing.
+  Widget pipPresence({required bool reduced, required Widget child}) =>
+      AnimatedBuilder(
+        animation: _shown,
+        builder: (context, child) {
+          final t = _shown.value.clamp(0.0, 1.0);
+          final leaving = _presence.status == AnimationStatus.reverse;
+          final scale = reduced
+              ? 1.0
+              : NovaMotion.settleScale + (1 - NovaMotion.settleScale) * t;
+          return IgnorePointer(
+            ignoring: leaving,
+            child: ExcludeSemantics(
+              excluding: leaving,
+              child: ExcludeFocus(
+                excluding: leaving,
+                child: Opacity(
+                  opacity: t,
+                  alwaysIncludeSemantics: true,
+                  child: Transform.scale(scale: scale, child: child),
+                ),
+              ),
+            ),
+          );
+        },
+        child: child,
+      );
+
+  @override
+  void dispose() {
+    _snap.dispose();
+    _presence.dispose();
+    super.dispose();
+  }
+}
+
+/// Fades the collapse button in as the window opens, so it never pops in
+/// over a picture that is still growing.
+class PipFadeIn extends StatelessWidget {
+  const PipFadeIn({super.key, required this.child});
+  final Widget child;
+  @override
+  Widget build(BuildContext context) => TweenAnimationBuilder<double>(
+    tween: Tween(begin: 0, end: 1),
+    duration: NovaMotion.base,
+    curve: NovaMotion.enter,
+    builder: (context, t, child) => Opacity(opacity: t, child: child),
+    child: child,
+  );
+}
+
 /// Holds [PhonePreview] open while something on screen wants the frames and
 /// the app is in the foreground; otherwise frames and `setPreview` stop.
 class PreviewLease with WidgetsBindingObserver {
@@ -155,7 +355,7 @@ class VirtualScreenPip extends StatefulWidget {
 }
 
 class _VirtualScreenPipState extends State<VirtualScreenPip>
-    with SingleTickerProviderStateMixin {
+    with TickerProviderStateMixin, PipMotion {
   late final AnimationController _breath = AnimationController(
     vsync: this,
     duration: NovaMotion.loopCalm,
@@ -169,6 +369,9 @@ class _VirtualScreenPipState extends State<VirtualScreenPip>
   // hides this page.
   bool _onScreen = false;
   String? _taskId;
+
+  /// The run last shown, kept to draw the window while it leaves.
+  PhoneRun? _lastRun;
 
   String t(String zh, String en) => widget.language == 'zh' ? zh : en;
   PhoneRunTracker get tracker => widget.tracker;
@@ -185,6 +388,8 @@ class _VirtualScreenPipState extends State<VirtualScreenPip>
   void didChangeDependencies() {
     super.didChangeDependencies();
     _reduced = MediaQuery.disableAnimationsOf(context);
+    // Turned on mid-snap: it lands at once.
+    if (_reduced) pipCancelSnap();
     _onScreen = TickerMode.valuesOf(context).enabled;
     _lease.wanted = _leaseWanted(tracker.activeVirtual);
     _syncBreath();
@@ -225,7 +430,19 @@ class _VirtualScreenPipState extends State<VirtualScreenPip>
     }
     _needsUser = needs;
     _syncBreath();
+    if (run != null) _lastRun = run;
+    pipShow(run != null && widget.visible);
   }
+
+  @override
+  void pipDidLeave() {
+    _lastRun = null;
+    _lastFrame = null;
+  }
+
+  /// The last frame shown, kept for the fade out: the preview stops (and
+  /// clears its frame) as soon as the run ends.
+  Uint8List? _lastFrame;
 
   void _syncBreath() {
     if (_needsUser && !_reduced && !_breath.isAnimating) {
@@ -279,16 +496,26 @@ class _VirtualScreenPipState extends State<VirtualScreenPip>
   );
 
   void _dragEnd(DragEndDetails details, Rect area, Size size) {
+    if (pipLeaving) {
+      setState(() {
+        dragging = false;
+        dragTopLeft = null;
+      });
+      return;
+    }
     final start = dragTopLeft ?? _cornerTopLeft(corner, area, size);
     // Follow the finger 1:1, then let the release velocity decide the corner.
-    final end = start + details.velocity.pixelsPerSecond * .12;
+    final velocity = details.velocity.pixelsPerSecond;
+    final end = start + velocity * .12;
     final center = end + Offset(size.width / 2, size.height / 2);
     final right = center.dx > area.center.dx;
     final bottom = center.dy > area.center.dy;
+    final next = bottom
+        ? (right ? PipCorner.bottomRight : PipCorner.bottomLeft)
+        : (right ? PipCorner.topRight : PipCorner.topLeft);
+    pipSnapTo(start, _cornerTopLeft(next, area, size), velocity, _reduced);
     setState(() {
-      corner = bottom
-          ? (right ? PipCorner.bottomRight : PipCorner.bottomLeft)
-          : (right ? PipCorner.topRight : PipCorner.topLeft);
+      corner = next;
       dragging = false;
       dragTopLeft = null;
     });
@@ -308,8 +535,8 @@ class _VirtualScreenPipState extends State<VirtualScreenPip>
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: tracker,
     builder: (context, _) {
-      final run = tracker.activeVirtual;
-      if (run == null || !widget.visible) return const SizedBox.shrink();
+      final run = tracker.activeVirtual ?? _lastRun;
+      if (run == null || pipGone) return const SizedBox.shrink();
       return LayoutBuilder(
         builder: (context, constraints) {
           final area = Rect.fromLTRB(
@@ -325,18 +552,37 @@ class _VirtualScreenPipState extends State<VirtualScreenPip>
             ),
           );
           final size = _size(context, area, _aspect(context));
-          final topLeft = dragTopLeft ?? _cornerTopLeft(corner, area, size);
-          final instant = dragging || _reduced;
           return Stack(
+            key: pipStackKey,
             children: [
-              AnimatedPositioned(
-                duration: instant ? Duration.zero : NovaMotion.base,
-                curve: NovaMotion.enter,
-                left: topLeft.dx,
-                top: topLeft.dy,
-                width: size.width,
-                height: size.height,
-                child: _body(context, run, size, area),
+              AnimatedBuilder(
+                animation: pipSnapping,
+                builder: (context, child) {
+                  final snapped = pipSnapTopLeft(area, size);
+                  final topLeft =
+                      dragTopLeft ??
+                      snapped ??
+                      _cornerTopLeft(corner, area, size);
+                  // The finger and the snap spring place it themselves; a
+                  // new size or corner glides.
+                  final instant = dragging || snapped != null || _reduced;
+                  return AnimatedPositioned(
+                    duration: instant ? Duration.zero : NovaMotion.base,
+                    curve: NovaMotion.enter,
+                    left: topLeft.dx,
+                    top: topLeft.dy,
+                    width: size.width,
+                    height: size.height,
+                    child: child!,
+                  );
+                },
+                child: KeyedSubtree(
+                  key: pipBodyKey,
+                  child: pipPresence(
+                    reduced: _reduced,
+                    child: _body(context, run, size, area),
+                  ),
+                ),
               ),
             ],
           );
@@ -359,7 +605,7 @@ class _VirtualScreenPipState extends State<VirtualScreenPip>
       onTap: expanded ? null : () => setState(() => expanded = true),
       onPanStart: (_) => setState(() {
         dragging = true;
-        dragTopLeft = _cornerTopLeft(corner, area, size);
+        dragTopLeft = pipGrab(_cornerTopLeft(corner, area, size));
       }),
       onPanUpdate: (details) => setState(() {
         final next = (dragTopLeft ?? Offset.zero) + details.delta;
@@ -375,10 +621,21 @@ class _VirtualScreenPipState extends State<VirtualScreenPip>
         );
       }),
       onPanEnd: (details) => _dragEnd(details, area, size),
-      onPanCancel: () => setState(() {
-        dragging = false;
-        dragTopLeft = null;
-      }),
+      onPanCancel: () {
+        final from = dragTopLeft;
+        if (from != null) {
+          pipSnapTo(
+            from,
+            _cornerTopLeft(corner, area, size),
+            Offset.zero,
+            _reduced,
+          );
+        }
+        setState(() {
+          dragging = false;
+          dragTopLeft = null;
+        });
+      },
       child: Semantics(
         container: true,
         explicitChildNodes: true,
@@ -418,11 +675,14 @@ class _VirtualScreenPipState extends State<VirtualScreenPip>
               );
             },
             child: ClipRRect(
+              key: pipContentKey,
               borderRadius: BorderRadius.circular(_pipRadius - 1.5),
               child: Column(
                 children: [
                   Expanded(child: _picture(run)),
-                  if (expanded) _controls(run),
+                  // Opens with the window, so the picture is never
+                  // squeezed by a row that is already full height.
+                  NovaPresence(visible: expanded, child: _controls(run)),
                 ],
               ),
             ),
@@ -439,14 +699,18 @@ class _VirtualScreenPipState extends State<VirtualScreenPip>
         valueListenable: tracker.preview.frame,
         // A requested takeover leaves the app on its virtual display: keep
         // showing it, so the user sees what they are asked to handle.
-        builder: (context, frame, _) => frame == null || run.takeoverActive
-            ? _placeholder(run)
-            : _previewFrame(
-                frame,
-                expanded && run.needsUser
-                    ? _takeoverPrompt(run, widget.language)
-                    : null,
-              ),
+        builder: (context, live, _) {
+          if (live != null) _lastFrame = live;
+          final frame = live ?? (pipLeaving ? _lastFrame : null);
+          return frame == null || run.takeoverActive
+              ? _placeholder(run)
+              : _previewFrame(
+                  frame,
+                  expanded && run.needsUser
+                      ? _takeoverPrompt(run, widget.language)
+                      : null,
+                );
+        },
       ),
       if (expanded)
         Positioned(
@@ -461,25 +725,27 @@ class _VirtualScreenPipState extends State<VirtualScreenPip>
             child: GestureDetector(
               behavior: HitTestBehavior.opaque,
               onTap: () => setState(() => expanded = false),
-              child: const SizedBox(
-                width: 44,
-                height: 44,
-                child: Align(
-                  alignment: Alignment.topRight,
-                  child: Padding(
-                    padding: EdgeInsets.all(6),
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        color: Color(0x99000000),
-                        shape: BoxShape.circle,
-                      ),
-                      child: SizedBox(
-                        width: 24,
-                        height: 24,
-                        child: Icon(
-                          LucideIcons.x,
-                          size: 13,
-                          color: Colors.white,
+              child: const PipFadeIn(
+                child: SizedBox(
+                  width: 44,
+                  height: 44,
+                  child: Align(
+                    alignment: Alignment.topRight,
+                    child: Padding(
+                      padding: EdgeInsets.all(6),
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: Color(0x99000000),
+                          shape: BoxShape.circle,
+                        ),
+                        child: SizedBox(
+                          width: 24,
+                          height: 24,
+                          child: Icon(
+                            LucideIcons.x,
+                            size: 13,
+                            color: Colors.white,
+                          ),
                         ),
                       ),
                     ),
