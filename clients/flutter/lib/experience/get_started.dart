@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../local_models/local_model_catalog.dart';
 import '../persona/persona.dart';
 import '../space/space_storage.dart';
+import '../ui/motion.dart';
 import '../ui/theme.dart';
 import 'meet_assistant.dart';
 
@@ -225,6 +226,16 @@ class _GetStartedFlowState extends State<GetStartedFlow> {
   @override
   Widget build(BuildContext context) => Scaffold(
     backgroundColor: Nova.sheet,
-    body: SafeArea(child: step == 1 ? _pick() : _model()),
+    // The two steps crossfade in place (board ios-motion-1211, moment 10).
+    body: SafeArea(
+      child: NovaSwitcher(
+        style: NovaSwitch.fade,
+        duration: NovaMotion.page,
+        child: KeyedSubtree(
+          key: ValueKey(step == 1),
+          child: step == 1 ? _pick() : _model(),
+        ),
+      ),
+    ),
   );
 }

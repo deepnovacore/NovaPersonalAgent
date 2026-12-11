@@ -37,9 +37,10 @@ double _below(double safe) => math.max(10, safe - 14);
 /// middle. The pet lives in the chat header instead. Use it with
 /// `Scaffold.extendBody`, so pages scroll beneath it and find its height in
 /// their bottom padding.
-/// [BottomAppBarTabs] that steps aside for the keyboard. The inset changes on
-/// every frame of the keyboard's slide and whoever reads it is rebuilt each
-/// time, so this small widget reads it instead of the page that owns the bar.
+/// [BottomAppBarTabs] that steps aside for the keyboard, sinking and fading
+/// as it rises. The inset changes on every frame of the keyboard's slide and
+/// whoever reads it is rebuilt each time, so this small widget reads it
+/// instead of the page that owns the bar.
 class HomeTabBarSlot extends StatelessWidget {
   const HomeTabBarSlot({
     super.key,
@@ -56,19 +57,58 @@ class HomeTabBarSlot extends StatelessWidget {
   final PetAvatarStore? avatar;
 
   @override
-  Widget build(BuildContext context) =>
-      MediaQuery.viewInsetsOf(context).bottom > 0
-      ? const SizedBox.shrink()
-      // Its own layer: a page scrolling beneath does not repaint the bar,
-      // and the bar's key animation does not repaint the page.
-      : RepaintBoundary(
-          child: BottomAppBarTabs(
-            tab: tab,
-            onTap: onTap,
-            language: language,
-            avatar: avatar,
+  Widget build(BuildContext context) {
+    final media = MediaQuery.of(context);
+    // The keyboard eats the bottom safe area as it rises: the bar keeps the
+    // one it had, or its height would fall (and the composer with it)
+    // before the keyboard even reaches it.
+    final safe = math.max(media.padding.bottom, media.viewPadding.bottom);
+    final bar = MediaQuery(
+      data: media.copyWith(padding: media.padding.copyWith(bottom: safe)),
+      child: BottomAppBarTabs(
+        tab: tab,
+        onTap: onTap,
+        language: language,
+        avatar: avatar,
+      ),
+    );
+    final extent = homeTabBarExtent(safe);
+    final reduced = NovaMotion.of(context).reduced;
+    // How far the keyboard has risen over the bar: the bar sinks and fades
+    // by as much, frame by frame with the keyboard. It keeps its height,
+    // so what stands on it (the composer) only ever moves up: the page's
+    // bottom is the higher of the keyboard and the bar.
+    final covered = (MediaQuery.viewInsetsOf(context).bottom / extent).clamp(
+      0.0,
+      1.0,
+    );
+    // One tree whether the keyboard is up or not, so the bar never
+    // remounts; at rest an opacity of one and a zero offset add no layer.
+    return SizedBox(
+      height: extent,
+      child: IgnorePointer(
+        ignoring: covered > 0,
+        child: ExcludeFocus(
+          excluding: covered > 0,
+          child: ExcludeSemantics(
+            excluding: covered > 0,
+            child: Opacity(
+              key: const ValueKey('home-tabs.keyboard'),
+              opacity: 1 - covered,
+              // Under Reduce Motion it only fades.
+              child: Transform.translate(
+                offset: Offset(0, reduced ? 0 : extent * covered),
+                // Its own layer: a page scrolling beneath does not repaint
+                // the bar, and the bar's key animation does not repaint
+                // the page.
+                child: RepaintBoundary(child: bar),
+              ),
+            ),
           ),
-        );
+        ),
+      ),
+    );
+  }
 }
 
 class BottomAppBarTabs extends StatelessWidget {

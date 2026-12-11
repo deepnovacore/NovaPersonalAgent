@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 import 'package:flutter/services.dart';
+import 'package:nova_mobile/ui/motion.dart';
 import 'package:nova_mobile/personal/life_host.dart';
 import 'dart:convert';
 
@@ -361,6 +362,8 @@ void main() {
         });
         await tester.tap(find.byTooltip('End'));
         await tester.pump();
+        // The call folds back into its bar; the audio is still stopping.
+        await tester.pump(NovaMotion.page);
         expect(find.byKey(const ValueKey('voice-fullscreen')), findsNothing);
         expect(find.byKey(const ValueKey('voice-compact-bar')), findsNothing);
         expect(find.byType(NovaHomeHeader), findsOneWidget);
@@ -406,6 +409,8 @@ void main() {
       });
       final stopping = call.stop();
       await tester.pump();
+      // The call folds back into its bar; the audio is still stopping.
+      await tester.pump(NovaMotion.page);
       expect(find.byKey(const ValueKey('voice-fullscreen')), findsNothing);
       expect(find.byKey(const ValueKey('voice-compact-bar')), findsNothing);
       expect(
@@ -446,6 +451,8 @@ void main() {
       audio.failStop = true;
       await tester.tap(find.byTooltip('End'));
       await tester.pump();
+      // The call folds back into its bar; the audio is still stopping.
+      await tester.pump(NovaMotion.page);
       expect(find.byKey(const ValueKey('voice-fullscreen')), findsNothing);
       expect(find.byType(LocalChatPanel), findsOneWidget);
       const message =

@@ -207,12 +207,13 @@ class NovaHomeHeader extends StatelessWidget implements PreferredSizeWidget {
                             persona ?? avatar,
                             onDevice,
                           ]),
+                          // The fold is a fade, quick in and quicker out,
+                          // and stays a fade under Reduce Motion.
                           builder: (context, _) => AnimatedSwitcher(
-                            duration: MediaQuery.disableAnimationsOf(context)
-                                ? Duration.zero
-                                : NovaMotion.quick,
-                            switchInCurve: NovaMotion.standard,
-                            switchOutCurve: NovaMotion.standard,
+                            duration: NovaMotion.quick,
+                            reverseDuration: NovaMotion.exit(NovaMotion.quick),
+                            switchInCurve: NovaMotion.enter,
+                            switchOutCurve: NovaMotion.leave,
                             // On glass the pill buds from the middle on the
                             // glass spring as the pet fades out.
                             transitionBuilder: (child, animation) {
@@ -221,6 +222,7 @@ class NovaHomeHeader extends StatelessWidget implements PreferredSizeWidget {
                                 child: child,
                               );
                               if (!novaGlassAvailable ||
+                                  MediaQuery.disableAnimationsOf(context) ||
                                   child.key != const ValueKey('home.pill')) {
                                 return fade;
                               }
@@ -408,32 +410,12 @@ class IdeasPill extends StatelessWidget {
                       Icon(LucideIcons.lightbulb, size: 17, color: Nova.amber),
                       if (count > 0) const SizedBox(width: 5),
                       if (count > 0)
-                        AnimatedSwitcher(
-                          duration: MediaQuery.disableAnimationsOf(context)
-                              ? Duration.zero
-                              : NovaMotion.quick,
-                          transitionBuilder: (child, animation) =>
-                              FadeTransition(
-                                opacity: animation,
-                                child: SlideTransition(
-                                  position: Tween(
-                                    begin: const Offset(0, .4),
-                                    end: Offset.zero,
-                                  ).animate(animation),
-                                  child: child,
-                                ),
-                              ),
-                          child: Text(
-                            '$count',
-                            key: ValueKey(count),
-                            style: TextStyle(
-                              color: Nova.amber,
-                              fontSize: 15,
-                              fontWeight: FontWeight.w600,
-                              fontFeatures: const [
-                                FontFeature.tabularFigures(),
-                              ],
-                            ),
+                        NovaCount(
+                          count,
+                          style: TextStyle(
+                            color: Nova.amber,
+                            fontSize: 15,
+                            fontWeight: FontWeight.w600,
                           ),
                         ),
                     ],
@@ -804,6 +786,7 @@ class _PresenceState extends State<_Presence> {
                   duration: MediaQuery.disableAnimationsOf(context)
                       ? Duration.zero
                       : NovaMotion.base,
+                  curve: NovaMotion.standard,
                   // The ring sits around the pet, not inside its size.
                   width: size + 10,
                   height: size + 10,
