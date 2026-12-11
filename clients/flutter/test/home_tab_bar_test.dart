@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:nova_mobile/services/preferences.dart';
+import 'package:nova_mobile/ui/appearance.dart';
 import 'package:nova_mobile/ui/glass.dart';
 import 'package:nova_mobile/ui/home_tab_bar.dart';
 import 'package:nova_mobile/ui/theme.dart';
@@ -79,6 +82,8 @@ void main() {
           isSelected: true,
           hasSelectedState: true,
           hasTapAction: true,
+          // The glyphs-only easter egg; see the test below.
+          hasLongPressAction: true,
           isFocusable: true,
           hasFocusAction: true,
         ),
@@ -319,5 +324,123 @@ void main() {
     await tester.pumpAndSettle();
     expect(tab, HomeTab.goals);
     expect((updates.last! as Map)['selected'], HomeTab.goals.index);
+  });
+
+  group('long-pressing Nova hides the names', () {
+    setUp(() => SharedPreferences.setMockInitialValues({}));
+    tearDown(() => NovaAppearance.tabLabels.value = true);
+
+    Future<List<HomeTab>> pumpBar(WidgetTester tester) async {
+      final opened = <HomeTab>[];
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: novaTheme(),
+          home: Scaffold(
+            extendBody: true,
+            bottomNavigationBar: BottomAppBarTabs(
+              tab: HomeTab.chat,
+              language: 'zh',
+              onTap: opened.add,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      return opened;
+    }
+
+    double capsule(WidgetTester tester) =>
+        tester.getSize(find.byKey(const ValueKey('home-capsule'))).height;
+
+    Finder key(HomeTab item) => find.bySemanticsLabel(item.label('zh'));
+
+    testWidgets('and again shows them, saved, with every key still named', (
+      tester,
+    ) async {
+      final handle = tester.ensureSemantics();
+      final haptics = <String>[];
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        (call) async {
+          if (call.method == 'HapticFeedback.vibrate') {
+            haptics.add(call.arguments as String);
+          }
+          return null;
+        },
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          SystemChannels.platform,
+          null,
+        ),
+      );
+      final opened = await pumpBar(tester);
+      expect(find.text('朝暮'), findsOneWidget);
+      expect(capsule(tester), 62);
+
+      await tester.longPress(key(HomeTab.chat));
+      // Midway the names fold away rather than vanish.
+      await tester.pump(const Duration(milliseconds: 60));
+      expect(capsule(tester), inExclusiveRange(52, 62));
+      await tester.pumpAndSettle();
+      expect(NovaAppearance.tabLabels.value, isFalse);
+      expect(haptics, ['HapticFeedbackType.lightImpact']);
+      for (final item in HomeTab.values) {
+        expect(find.text(item.label('zh')), findsNothing);
+        // A screen reader still hears each key's name.
+        expect(
+          tester.getSemantics(key(item)),
+          matchesSemantics(
+            label: item.label('zh'),
+            isButton: true,
+            hasSelectedState: true,
+            isSelected: item == HomeTab.chat,
+            hasTapAction: true,
+            hasLongPressAction: item == HomeTab.chat,
+            isFocusable: true,
+            hasFocusAction: true,
+          ),
+        );
+      }
+      expect(capsule(tester), 52);
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getBool('home_tab_labels'), isFalse);
+      // The glyphs still answer, a full key each.
+      await tester.tap(key(HomeTab.goals));
+      expect(opened, [HomeTab.goals]);
+      expect(
+        tester.getSize(key(HomeTab.goals)).height,
+        greaterThanOrEqualTo(44),
+      );
+
+      await tester.longPress(key(HomeTab.chat));
+      await tester.pumpAndSettle();
+      expect(find.text('朝暮'), findsOneWidget);
+      expect(capsule(tester), 62);
+      expect(prefs.getBool('home_tab_labels'), isTrue);
+      expect(haptics, hasLength(2));
+      // A long press is not a tap: Nova's key never opened.
+      expect(opened, [HomeTab.goals]);
+      handle.dispose();
+    });
+
+    testWidgets('only Nova\'s key answers a long press', (tester) async {
+      await pumpBar(tester);
+      for (final item in HomeTab.values) {
+        if (item == HomeTab.chat) continue;
+        await tester.longPress(find.text(item.label('zh')));
+        await tester.pumpAndSettle();
+      }
+      expect(NovaAppearance.tabLabels.value, isTrue);
+      expect(find.text('朝暮'), findsOneWidget);
+    });
+
+    testWidgets('a relaunch keeps the glyphs-only bar', (tester) async {
+      SharedPreferences.setMockInitialValues({'home_tab_labels': false});
+      NovaAppearance.load(Preferences(await SharedPreferences.getInstance()));
+      await pumpBar(tester);
+      expect(find.text('朝暮'), findsNothing);
+      expect(capsule(tester), 52);
+    });
   });
 }

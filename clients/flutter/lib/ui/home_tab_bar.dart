@@ -1,10 +1,15 @@
 import 'motion.dart';
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../persona/persona.dart' show activeAssistantName, assistantNameIn;
 import '../persona/user_name.dart' show activeUserName, tabUserName;
+import '../services/preferences.dart';
+import 'appearance.dart' show NovaAppearance;
 import 'glass.dart';
 import 'home_tab_icons.dart';
 import 'pet_avatar.dart';
@@ -27,9 +32,26 @@ extension HomeTabLabel on HomeTab {
 
 const _capsule = 62.0, _side = 16.0;
 
+/// The capsule without the keys' names: the glyphs alone, still a full
+/// thumb's height.
+const _iconsOnlyCapsule = 52.0;
+
 /// Height of the whole bar for a bottom safe area of [safe]: the capsule sits
-/// beside the home indicator rather than on top of its strip.
+/// beside the home indicator rather than on top of its strip. The named
+/// (taller) bar, so what clears it also clears the glyphs-only one.
 double homeTabBarExtent(double safe) => _capsule + _below(safe);
+
+/// Long-pressing Nova's key turns the keys' names off and on. Applies at
+/// once; a failed save only means the next launch shows the old choice.
+Future<void> toggleHomeTabLabels({Preferences? preferences}) async {
+  final shown = !NovaAppearance.tabLabels.value;
+  NovaAppearance.tabLabels.value = shown;
+  unawaited(HapticFeedback.lightImpact());
+  try {
+    await (preferences ?? Preferences(await SharedPreferences.getInstance()))
+        .saveHomeTabLabels(shown);
+  } catch (_) {}
+}
 
 double _below(double safe) => math.max(10, safe - 14);
 
@@ -87,24 +109,38 @@ class BottomAppBarTabs extends StatelessWidget {
   final PetAvatarStore? avatar;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => ValueListenableBuilder<bool>(
+    valueListenable: NovaAppearance.tabLabels,
+    builder: (context, shown, _) => TweenAnimationBuilder<double>(
+      tween: Tween(end: shown ? 1 : 0),
+      duration: MediaQuery.disableAnimationsOf(context)
+          ? Duration.zero
+          : NovaMotion.quick,
+      curve: NovaMotion.enter,
+      builder: (context, labels, _) => _bar(context, labels),
+    ),
+  );
+
+  /// The bar with its keys' names shown by [labels], 0 (glyphs alone) to 1.
+  Widget _bar(BuildContext context, double labels) {
     final padding = MediaQuery.paddingOf(context);
     final contrast = MediaQuery.highContrastOf(context);
-    const shape = BorderRadius.all(Radius.circular(_capsule / 2));
+    final capsule = _iconsOnlyCapsule + (_capsule - _iconsOnlyCapsule) * labels;
+    final shape = BorderRadius.all(Radius.circular(capsule / 2));
     final keys = Padding(
       padding: const EdgeInsets.symmetric(horizontal: 6),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           for (final item in HomeTab.values)
-            Expanded(child: _destination(context, item)),
+            Expanded(child: _destination(context, item, labels)),
         ],
       ),
     );
     // iOS tab bar labels keep a fixed size; Dynamic Type applies to content.
     return MediaQuery.withNoTextScaling(
       child: SizedBox(
-        height: homeTabBarExtent(padding.bottom),
+        height: capsule + _below(padding.bottom),
         child: Padding(
           padding: EdgeInsets.fromLTRB(
             math.max(_side, padding.left),
@@ -224,44 +260,64 @@ class BottomAppBarTabs extends StatelessWidget {
     );
   }
 
-  Widget _destination(BuildContext context, HomeTab item) {
+  Widget _destination(BuildContext context, HomeTab item, double labels) {
     final selected = item == tab;
     return Semantics(
       selected: selected,
       button: true,
+      // Named here rather than by the text, which the glyphs-only bar hides.
+      label: item.label(language),
       child: _TabKey(
         onTap: () => onTap(item),
-        child: TweenAnimationBuilder<double>(
-          tween: Tween(end: selected ? 1 : 0),
-          duration: MediaQuery.disableAnimationsOf(context)
-              ? Duration.zero
-              : NovaMotion.quick,
-          curve: NovaMotion.enter,
-          builder: (_, value, _) {
-            final color = Color.lerp(Nova.tertiary, Nova.accent, value)!;
-            return Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                item == HomeTab.chat
-                    ? _novaFace(value)
-                    : HomeTabIcon(item, color: color, fill: value),
-                // Glyph and label read as one key (board ui-polish-1209).
-                const SizedBox(height: 3),
-                Text(
-                  item.label(language),
-                  maxLines: 1,
-                  softWrap: false,
-                  overflow: TextOverflow.fade,
-                  style: TextStyle(
-                    fontSize: 10.5,
-                    height: 1.2,
-                    fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-                    color: color,
-                  ),
-                ),
-              ],
-            );
-          },
+        onLongPress: item == HomeTab.chat ? toggleHomeTabLabels : null,
+        child: ExcludeSemantics(
+          child: TweenAnimationBuilder<double>(
+            tween: Tween(end: selected ? 1 : 0),
+            duration: MediaQuery.disableAnimationsOf(context)
+                ? Duration.zero
+                : NovaMotion.quick,
+            curve: NovaMotion.enter,
+            builder: (_, value, _) {
+              final color = Color.lerp(Nova.tertiary, Nova.accent, value)!;
+              return Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  item == HomeTab.chat
+                      ? _novaFace(value)
+                      : HomeTabIcon(item, color: color, fill: value),
+                  // Glyph and label read as one key (board ui-polish-1209).
+                  // The name folds away under the glyph as [labels] goes to 0.
+                  if (labels > 0)
+                    ClipRect(
+                      child: Align(
+                        alignment: Alignment.topCenter,
+                        heightFactor: labels,
+                        child: Opacity(
+                          opacity: labels,
+                          child: Padding(
+                            padding: const EdgeInsets.only(top: 3),
+                            child: Text(
+                              item.label(language),
+                              maxLines: 1,
+                              softWrap: false,
+                              overflow: TextOverflow.fade,
+                              style: TextStyle(
+                                fontSize: 10.5,
+                                height: 1.2,
+                                fontWeight: selected
+                                    ? FontWeight.w600
+                                    : FontWeight.w500,
+                                color: color,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              );
+            },
+          ),
         ),
       ),
     );
@@ -271,8 +327,9 @@ class BottomAppBarTabs extends StatelessWidget {
 /// One key of the bar: the whole cell answers a touch, and a hardware keyboard
 /// can reach it.
 class _TabKey extends StatefulWidget {
-  const _TabKey({required this.onTap, required this.child});
+  const _TabKey({required this.onTap, this.onLongPress, required this.child});
   final VoidCallback onTap;
+  final VoidCallback? onLongPress;
   final Widget child;
 
   @override
@@ -297,6 +354,7 @@ class _TabKeyState extends State<_TabKey> {
     child: GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: widget.onTap,
+      onLongPress: widget.onLongPress,
       child: DecoratedBox(
         position: DecorationPosition.foreground,
         decoration: BoxDecoration(

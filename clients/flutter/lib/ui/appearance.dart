@@ -45,6 +45,10 @@ abstract final class NovaAppearance {
   /// The app's language (`zh` or `en`) as the locale of system widgets: text
   /// selection menus, date pickers, tooltips. Null follows the system.
   static final locale = ValueNotifier<Locale?>(null);
+
+  /// Whether the home tab bar shows its keys' names. Long-pressing Nova's
+  /// key toggles it (see [BottomAppBarTabs]); no setting lists it.
+  static final tabLabels = ValueNotifier<bool>(true);
   static void setLanguage(String language) {
     final value = Locale(language == 'zh' ? 'zh' : 'en');
     // MaterialApp listens: a change made while widgets build waits for the frame.
@@ -60,6 +64,7 @@ abstract final class NovaAppearance {
     theme.value = parseThemeMode(saved.themeMode);
     pip.value = PipSize.parse(saved.pipSize);
     accent.value = NovaTint.parse(saved.accentChoice) ?? NovaTint.nova;
+    tabLabels.value = saved.homeTabLabels;
   }
 
   /// The palette [NovaBrightness] should force; null follows the system.
