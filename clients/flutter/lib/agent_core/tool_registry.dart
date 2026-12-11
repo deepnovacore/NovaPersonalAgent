@@ -1414,6 +1414,7 @@ class ToolRegistry {
       case 'music.play':
       case 'music.pause':
       case 'music.seek':
+      case 'music.open':
         return appleMusic!(tool.name.split('.').last, args);
       case 'alarms.create':
       case 'alarms.list':

@@ -91,8 +91,9 @@ const _libraryKind = {
   'enum': ['songs', 'albums', 'playlists'],
 };
 
-/// Apple Music. Starting a track is confirmed on screen; pausing and seeking
-/// are the user's own plain commands and run at once.
+/// Apple Music. Starting a track and opening the Music app are confirmed on
+/// screen; pausing and seeking are the user's own plain commands and run at
+/// once.
 final musicToolDefinitions = [
   ToolDefinition(
     'music.library',
@@ -131,6 +132,13 @@ final musicToolDefinitions = [
     alwaysConfirm: true,
   ),
   ToolDefinition('music.pause', 'write', false, _object({})),
+  ToolDefinition(
+    'music.open',
+    'write',
+    false,
+    _object({}),
+    alwaysConfirm: true,
+  ),
   ToolDefinition(
     'music.seek',
     'write',
@@ -204,12 +212,14 @@ final appleToolDescriptions = {
   'music.library':
       'List or search the music in the user\'s own library (songs, albums or playlists; kind defaults to songs). Returns ids like library:song:123 for music_play. ${_tail('music')}',
   'music.catalog_search':
-      'Search songs in the Apple Music catalog. Playing them needs an Apple Music subscription. Returns ids like catalog:song:123 for music_play. A catalog id and a library id are different things; never convert one into the other. ${_tail('music')}',
+      'Search songs in the Apple Music catalog. Playing them needs an Apple Music subscription. Returns ids like catalog:song:123 for music_play. A catalog id and a library id are different things; never convert one into the other. status no_subscription means this Apple ID has no Apple Music subscription, so catalogue songs cannot play: say so, and offer the user\'s own library (music_library) instead; can_become_subscriber says whether they could subscribe. status failed carries reason and detail, Apple\'s own error: tell the user what it says in one short sentence instead of a vague failure. ${_tail('music')}',
   'music.state':
       'What the system music player is doing now: playing or paused, the current track and position. ${_tail('music')}',
   'music.play':
       'Play one item by the id music_library or music_catalog_search returned (a song, album or playlist). The user confirms on screen first. started false means the request was sent but nothing is playing yet (for example no subscription); say so rather than claiming it plays. ${_tail('music')}',
   'music.pause': 'Pause the system music player. ${_tail('music')}',
+  'music.open':
+      'Open the Apple Music app. Use only when the user asked to open it or to continue there. This leaves Nova, and the user confirms on screen first, so do not ask in chat. The result says the hand-off was requested, not that Music is showing. ${_tail('music')}',
   'music.seek':
       'Move the current track to a position in seconds. ${_tail('music')}',
   'alarms.create':
