@@ -1,6 +1,6 @@
 # Self-hosted hub over Tailscale. From this directory:
 #   cp .env.example .env   # fill in TS_AUTHKEY and PUBLIC_URL
-#   docker compose -f compose.tailscale.yml up -d --build
+#   docker compose -f compose.tailscale.yml up -d
 # The Tailscale sidecar joins your tailnet and publishes https://<TS_HOSTNAME>.<tailnet>.ts.net
 # itself (certificate included); the relay shares its network and publishes no host port.
 services:
@@ -21,7 +21,7 @@ services:
     build:
       context: ../..
       dockerfile: relay/Dockerfile
-    image: nova-relay
+    image: fishwowater/nearside-relay:1.2.0
     restart: unless-stopped
     network_mode: service:tailscale
     depends_on: [tailscale]

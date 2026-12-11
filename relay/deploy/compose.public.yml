@@ -1,6 +1,6 @@
 # Self-hosted hub on a public HTTPS address (a VPS, or a home server behind a tunnel). From this directory:
 #   cp .env.example .env   # fill in HUB_DOMAIN
-#   docker compose -f compose.public.yml up -d --build
+#   docker compose -f compose.public.yml up -d
 # Point HUB_DOMAIN's DNS at this machine and open ports 80 and 443; Caddy gets and renews the certificate.
 # The hub holds only ciphertext and public keys, so TLS ending at Caddy exposes nothing readable.
 services:
@@ -21,17 +21,20 @@ services:
     build:
       context: ../..
       dockerfile: relay/Dockerfile
-    image: nova-relay
+    image: fishwowater/nearside-relay:1.2.0
     restart: unless-stopped
     environment:
       PUBLIC_URL: https://${HUB_DOMAIN:?set HUB_DOMAIN in .env}
-      # The relay trusts forwarded addresses only from Caddy's fixed address on this network.
+      # Both containers get fixed addresses, so nothing can take Caddy's address first. The relay trusts
+      # forwarded addresses only from it.
       TRUSTED_PROXIES: '["172.30.77.2"]'
     entrypoint: ["sh", "/entrypoint.sh"]
     volumes:
       - hub-data:/data
       - ./entrypoint.sh:/entrypoint.sh:ro
-    networks: [hub]
+    networks:
+      hub:
+        ipv4_address: 172.30.77.3
 
 networks:
   hub:
