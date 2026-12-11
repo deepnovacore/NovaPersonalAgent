@@ -65,6 +65,8 @@ import type {SourceChange} from '../memory-substrate/source-state.js'
 import {runInMemoryBackground} from '../memory-ledger/store-client.js'
 
 // Account, key, rate-limit and connectivity failures are shown in every mode; workbench modes also show model detail.
+/** A message the provider marked addressed to the user (a direct @, a review request) once processing was allowed: someone is waiting. */
+const addressedNow=(row:{kind:string;relation?:string;auto_capture?:true;history_only?:boolean}):boolean=>row.kind==='im'&&row.relation==='addressed'&&row.auto_capture===true&&row.history_only!==true
 const DEFAULT_DISCOVERY_WINDOW={quietMs:3*60_000,maxMs:15*60_000}
 const ACTIONABLE_FAILURE=/^model_(?:http_(?:auth|quota|rate_limited)|network|timeout|output_limit(?:_[a-z_]+)?|protocol_output_limit)$/u
 function conversationFailureReason(error:unknown,workbench:boolean):{reason?:string}{
@@ -147,6 +149,8 @@ export interface DiscoverySnapshot {
     recent_delivery: FeedItem[];
     /** Proactive deliveries still allowed today, so the model can keep only what cannot wait. */
     daily_budget_remaining?: number;
+    /** Evidence in this window addressed to the user (a direct @ or a review request): someone is waiting on them. */
+    addressed_refs?: string[];
 }
 export interface PersonalSources {
     acceptanceCounts?():Record<string,number>;
@@ -856,6 +860,8 @@ export class PersonalAgentHost {
             return eligibility==='pending'||isQuietTime(this.#state.settings,this.#now())||this.notifications.deliveredToday(['news'],dailyBriefSettings(this.#state.settings).timezone,this.#now().getTime())>=NEWS_DAILY_CAP?'defer':'valid';
         }
         if(isQuietTime(this.#state.settings,this.#now()))return 'defer';
+        // Someone addressed the user directly and the model judged it cannot wait: the daily allowance does not hold it back.
+        if(feedId!==undefined&&this.#state.feed.find(f=>f.id===feedId)?.addressed)return 'valid';
         const proactive=['brief','suggestion'] as const;
         // A digest slot's group counts once: a message of a group already counted does not count again.
         return proactive.some(kind=>kind===message.kind)&&!(message.group!==undefined&&this.notifications.groupAccepted(message.group,proactive))&&this.notifications.deliveredToday(proactive,dailyBriefSettings(this.#state.settings).timezone,this.#now().getTime(),true)>=(this.#state.settings.proactive_daily_cap??5)?'defer':'valid';
@@ -1591,6 +1597,8 @@ export class PersonalAgentHost {
     #lifecycle:Promise<void> = Promise.resolve();
     #sourceSignature = '';
     #discoveryWindow!: DiscoveryWindow;
+    /** Addressed evidence already seen; undefined until the first drain sets the baseline. */
+    #addressedSeen:Set<string>|undefined;
     #connectorsOpening:Promise<void>|undefined;
     #sourcePending={invalidated:0,ready:new Set<number>(),legacy:false};
     #sourceSeen={invalidated:0,ready:new Set<number>()};
@@ -2968,7 +2976,8 @@ export class PersonalAgentHost {
         if(this.#productMemory()||!this.options.memory())await this.refreshMemory();const now=this.#now(),timezone=dailyBriefSettings(this.#state.settings).timezone,memory=this.#productMemory(),rawContext=this.options.context?.(),context=rawContext?await this.authorizeModelContext(rawContext,this.options.discoveryMemoryConsumer?.()??null,AbortSignal.any([this.#abort.signal,AbortSignal.timeout(5000)])):undefined;let relevant=memory?this.#memory.entries:[]
         const consumer=this.options.discoveryMemoryConsumer?.()??undefined
         const recent=memory&&this.#retrieval?(await memory.timelineEvidence?.()??[]).filter(row=>!row.history_only).sort((a,b)=>b.observed_at.localeCompare(a.observed_at)):[]
-        const arrivals=interleave(['mail','calendar','im'].map(kind=>recent.filter(row=>row.kind===kind).map(row=>row.id)),8)
+        // Messages addressed to the user always fit: they are why an immediate discovery runs.
+        const arrivals=[...new Set([...recent.filter(addressedNow).map(row=>row.id).slice(0,4),...interleave(['mail','calendar','im'].map(kind=>recent.filter(row=>row.kind===kind).map(row=>row.id)),8)])]
         const originals=this.#retrieval?await Promise.all(arrivals.map(id=>this.#retrieval!.evidence(id,{signal:this.#abort.signal,...(consumer?{consumer}:{})}))):[]
         const newest=recent.find(row=>originals.some(result=>result.evidence?.evidence_id===row.id))
         const query=(newest?originals.find(result=>result.evidence?.evidence_id===newest.id)?.evidence?.text.slice(0,200):undefined)??context?.channels.find(c=>c.name==='conversation')?.recent.map(i=>typeof i.content.text==='string'?i.content.text:'').filter(Boolean).slice(-1)[0]??now.toLocaleDateString('en-CA')
@@ -2991,7 +3000,8 @@ export class PersonalAgentHost {
         if(memory?.canReadConversationEvidence&&consumer){const allowed=await Promise.all(relevant.map(entry=>entry.evidence_refs?.length?Promise.all(entry.evidence_refs.map(id=>memory.canReadConversationEvidence!(id,consumer))).then(values=>values.every(Boolean)):Promise.resolve(false)));relevant=relevant.filter((_,index)=>allowed[index])}
         const preferences=relevant.filter(entry=>entry.kind==='preference').slice(0,4),reserved=new Set(preferences.map(entry=>entry.id))
         const selected=[...relevant.filter(entry=>!reserved.has(entry.id)).slice(0,16-preferences.length),...preferences]
-        return {...(context?{context}:{}),...(retrieval?{retrieval}:{}),user_scope:this.options.userScope,local_date:now.toLocaleDateString('en-CA',{timeZone:timezone}),weekday:now.toLocaleDateString('en-US',{weekday:'long',timeZone:timezone}),timezone,local_time:now.toLocaleTimeString('en-GB',{timeZone:timezone,hour:'2-digit',minute:'2-digit',hourCycle:'h23'}),daily_budget_remaining:Math.max(0,(this.#state.settings.proactive_daily_cap??5)-this.notifications.deliveredToday(['brief','suggestion'],timezone,now.getTime(),true)),memory:selected,evidence_refs:[...new Set(interleave([(this.#sources?.evidenceSnapshot?.()??[]).map(item=>item.ref),this.options.evidenceRefs?.()??[],(retrieval?.snippets??[]).map(item=>item.evidence_id)],48))].filter(ref=>!ref.startsWith('app:')&&this.#productMemoryDependencies({memory_refs:[],evidence_refs:[ref]})).slice(0,16),recent_delivery:(await this.#discoveryDelivery(this.#state.feed.filter(f=>f.lifecycle!=='invalidated'&&Object.values(f.delivery).some(Boolean)))).sort((a,b)=>b.updated_at.localeCompare(a.updated_at)).slice(0,8)}
+        const addressed_refs=recent.filter(addressedNow).map(row=>row.id).filter(id=>retrieval?.snippets.some(snippet=>snippet.evidence_id===id))
+        return {...(addressed_refs.length?{addressed_refs}:{}),...(context?{context}:{}),...(retrieval?{retrieval}:{}),user_scope:this.options.userScope,local_date:now.toLocaleDateString('en-CA',{timeZone:timezone}),weekday:now.toLocaleDateString('en-US',{weekday:'long',timeZone:timezone}),timezone,local_time:now.toLocaleTimeString('en-GB',{timeZone:timezone,hour:'2-digit',minute:'2-digit',hourCycle:'h23'}),daily_budget_remaining:Math.max(0,(this.#state.settings.proactive_daily_cap??5)-this.notifications.deliveredToday(['brief','suggestion'],timezone,now.getTime(),true)),memory:selected,evidence_refs:[...new Set(interleave([(this.#sources?.evidenceSnapshot?.()??[]).map(item=>item.ref),this.options.evidenceRefs?.()??[],(retrieval?.snippets??[]).map(item=>item.evidence_id)],48))].filter(ref=>!ref.startsWith('app:')&&this.#productMemoryDependencies({memory_refs:[],evidence_refs:[ref]})).slice(0,16),recent_delivery:(await this.#discoveryDelivery(this.#state.feed.filter(f=>f.lifecycle!=='invalidated'&&Object.values(f.delivery).some(Boolean)))).sort((a,b)=>b.updated_at.localeCompare(a.updated_at)).slice(0,8)}
     }
     /** Judges everything that has arrived: a run already in flight started from an older snapshot, so one more follows it. */
     async discoverLatest(): Promise<void> {
@@ -3037,7 +3047,7 @@ export class PersonalAgentHost {
         const key=keyFor(subject);
         if([subject,...(briefKey?[]:entities.length>0?entities.map(e=>e.subject_key):memorySubjects)].some(candidate=>this.#state.dedupe.includes(keyFor(candidate)))) return 'suppressed_duplicate';
         // A memory-only proposal about todos the deadline triage named in the last 24 hours says nothing new.
-        if(!briefKey&&!p.evidence_refs.length&&p.memory_refs.length){const said=recentlySaidTodoIds(saidOrWaiting(this.#state.feed,this.#state.proactive_said,this.#now()),this.#now());if(p.memory_refs.every(r=>{const id=snapshot.memory.find(m=>m.id===r.entry_id&&m.version===r.version)?.life?.id;return id!==undefined&&said.has(id)}))return 'suppressed_duplicate'} const now = this.#now(); const item: FeedItem = { ...(prepared?{prepared:prepared.prepared,action_label:prepared.action_label}:{}), id: randomUUID(), kind: p.kind, title: p.summary.slice(0, 120), why_now: p.why_now, evidence_refs: p.evidence_refs, memory_refs: p.memory_refs, ...(p.timing?{timing:p.timing}:{}), ...(p.memory_refs.length?{memory_basis:Object.fromEntries(p.memory_refs.map(ref=>[ref.entry_id,reminderBasis(snapshot.memory.find(entry=>entry.id===ref.entry_id&&entry.version===ref.version)!)]))}:{}), source: primary.source, subject_key: subject, task_ref: entities[0]?.task_ref ?? null, suggestion_id: null, priority: 40, created_at: now.toISOString(), updated_at: now.toISOString(), expires_at: new Date(now.getTime() + 86400000).toISOString(), user_state: 'new', snooze_until: null, lifecycle: 'active', delivery: { presented_at: null, notified_at: null, spoken_at: null } }; const next = structuredClone(this.#state);
+        if(!briefKey&&!p.evidence_refs.length&&p.memory_refs.length){const said=recentlySaidTodoIds(saidOrWaiting(this.#state.feed,this.#state.proactive_said,this.#now()),this.#now());if(p.memory_refs.every(r=>{const id=snapshot.memory.find(m=>m.id===r.entry_id&&m.version===r.version)?.life?.id;return id!==undefined&&said.has(id)}))return 'suppressed_duplicate'} const now = this.#now(); const item: FeedItem = { ...(prepared?{prepared:prepared.prepared,action_label:prepared.action_label}:{}), id: randomUUID(), kind: p.kind, title: p.summary.slice(0, 120), why_now: p.why_now, evidence_refs: p.evidence_refs, memory_refs: p.memory_refs, ...(p.timing?{timing:p.timing}:{}), ...(p.timing==='now'&&p.evidence_refs.some(r=>snapshot.addressed_refs?.includes(r))?{addressed:true as const}:{}), ...(p.memory_refs.length?{memory_basis:Object.fromEntries(p.memory_refs.map(ref=>[ref.entry_id,reminderBasis(snapshot.memory.find(entry=>entry.id===ref.entry_id&&entry.version===ref.version)!)]))}:{}), source: primary.source, subject_key: subject, task_ref: entities[0]?.task_ref ?? null, suggestion_id: null, priority: 40, created_at: now.toISOString(), updated_at: now.toISOString(), expires_at: new Date(now.getTime() + 86400000).toISOString(), user_state: 'new', snooze_until: null, lifecycle: 'active', delivery: { presented_at: null, notified_at: null, spoken_at: null } }; const next = structuredClone(this.#state);
         if(brief){
             const named={...(brief.timeline_cards.length?{timeline_cards:brief.timeline_cards}:{}),...(brief.deadline_todos.length?{deadline_todos:brief.deadline_todos}:{})};
             if((named.timeline_cards||named.deadline_todos)&&!await this.#valid({evidence_refs:[],memory_refs:[],subject_key:brief.key,...named}))return 'rejected';
@@ -3127,7 +3137,9 @@ export class PersonalAgentHost {
                     if(next.legacy||next.ready.length||rawChanged){
                         // Empty connector polls must not keep moving the quiet-window deadline.
                         const signature=hash({refs:[...(this.#sources?.evidenceSnapshot?.()??[]).map(item=>item.ref),...(rawEvidence??[]).map(item=>item.id)].sort(),revision:rawEvidence?this.#memory.entries.map(item=>[item.id,item.version]):next.ready});
-                        if(signature!==this.#sourceSignature){this.#sourceSignature=signature;if(this.#opened)await this.#discoveryWindow.touch();}
+                        // A message addressed to the user (a direct @ or a review request, as the provider marked it) means someone is waiting: judge now. The first drain only learns what is already there.
+                        const addressed=(rawEvidence??[]).filter(addressedNow).map(row=>row.id),fresh=this.#addressedSeen?addressed.some(id=>!this.#addressedSeen!.has(id)):false;this.#addressedSeen=new Set(addressed);
+                        if(signature!==this.#sourceSignature){this.#sourceSignature=signature;if(this.#opened){if(fresh)void Promise.resolve(this.#discoveryWindow.flush()).catch(()=>{/* the next arrival or periodic discovery retries */});else await this.#discoveryWindow.touch();}}
                     }
                     this.#sourceSeen.invalidated=Math.max(this.#sourceSeen.invalidated,next.invalidated);
                     for(const revision of next.ready){this.#sourceSeen.ready.add(revision);this.#sourcePending.ready.delete(revision);}

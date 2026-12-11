@@ -28,6 +28,8 @@ export type GitHubEvent=z.infer<typeof eventSchema>
 const searchSchema=z.object({total_count:z.number().int().nonnegative(),incomplete_results:z.boolean(),items:z.array(issueSchema).max(100)})
 export type GitHubSearch=z.infer<typeof searchSchema>
 export interface GitHubUser {id:string;login:string}
+const threadSchema=z.object({reason:z.string().max(100),updated_at:z.iso.datetime(),repository:z.object({full_name:z.string().max(300)})})
+export interface GitHubThread {reason:string;repo:string;updated_at:string}
 export const SEARCH_PAGE=30
 /** Fixed-origin, GET-only client that never follows a redirect. The token never leaves this class, and no path is built from remote URLs. */
 export class GitHubClient {
@@ -35,16 +37,17 @@ export class GitHubClient {
  constructor(token:string,readonly fetcher:typeof fetch=fetch){if(!token||token.length>4096)throw failure('key_required');this.#token=token}
  async #get(path:string,budget:GitHubBudget):Promise<unknown>{return (await this.#read(path,budget)).value}
  /** `last` is the last page GitHub announces, or 1 when everything fitted on this one. */
- async #read(path:string,budget:GitHubBudget):Promise<{value:unknown;last:number}>{
+ async #read(path:string,budget:GitHubBudget,extra:Record<string,string>={}):Promise<{value:unknown;last:number;headers:Headers;notModified:boolean}>{
   budget.signal.throwIfAborted()
   if(budget.requests>=REQUESTS||budget.bytes>=BYTES||Date.now()>=budget.deadline)throw failure('budget_exhausted')
   budget.requests++
   const signal=AbortSignal.any([budget.signal,AbortSignal.timeout(15000)])
   try{
-   const response=await abortable(this.fetcher('https://api.github.com'+path,{method:'GET',redirect:'manual',signal,headers:{authorization:'Bearer '+this.#token,accept:'application/vnd.github+json','x-github-api-version':'2022-11-28','user-agent':'nova-personal-agent'}}),signal)
+   const response=await abortable(this.fetcher('https://api.github.com'+path,{method:'GET',redirect:'manual',signal,headers:{authorization:'Bearer '+this.#token,accept:'application/vnd.github+json','x-github-api-version':'2022-11-28','user-agent':'nova-personal-agent',...extra}}),signal)
+   if(response.status===304){void response.body?.cancel().catch(()=>{ /* empty */ });return {value:null,last:1,headers:response.headers,notModified:true}}
    if(!response.ok)throw await this.#statusFailure(response,signal)
    const bytes=await readBoundedResponse(response,{limit:RESPONSE,signal,failure,consume:n=>{budget.bytes+=n;if(budget.bytes>BYTES||Date.now()>=budget.deadline)throw failure('budget_exhausted')}})
-   return {value:JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes)) as unknown,last:Number(/[?&]page=(\d{1,6})[^>]*>;\s*rel="last"/u.exec(response.headers.get('link')??'')?.[1]??1)}
+   return {value:JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes)) as unknown,last:Number(/[?&]page=(\d{1,6})[^>]*>;\s*rel="last"/u.exec(response.headers.get('link')??'')?.[1]??1),headers:response.headers,notModified:false}
   }catch(error){if(error instanceof ComposioFailure)throw error;throw failure(signal.aborted?'cancelled':'transport_failed')}
  }
  async #statusFailure(response:Response,signal:AbortSignal):Promise<ComposioFailure>{
@@ -74,6 +77,17 @@ export class GitHubClient {
   if(query.length>5000||!Number.isInteger(page)||page<1||page>33)throw failure('scope_denied')
   return parse(searchSchema,await this.#get(`/search/issues?q=${encodeURIComponent(query)}&sort=created&order=desc&per_page=${SEARCH_PAGE}&page=${page}`,budget))
  }
+ /**
+  * The user's participating notifications since `since` (the previous answer's Last-Modified). GitHub answers 304, at no
+  * rate-limit cost, when nothing changed; `interval` is the X-Poll-Interval it asks clients to keep.
+  */
+ async notifications(since:string|null,budget=createGitHubBudget()):Promise<{changed:false;interval:number}|{changed:true;since:string|null;interval:number;threads:GitHubThread[]}>{
+  const answer=await this.#read('/notifications?participating=true&all=false&per_page=50',budget,since?{'if-modified-since':since}:{})
+  const interval=Math.min(Math.max(Number(answer.headers.get('x-poll-interval'))||60,60),3600)
+  if(answer.notModified)return {changed:false,interval}
+  const rows=parse(z.array(threadSchema).max(50),answer.value)
+  return {changed:true,since:answer.headers.get('last-modified'),interval,threads:rows.flatMap(row=>repoSchema.safeParse(row.repository.full_name).success?[{reason:row.reason,repo:row.repository.full_name,updated_at:row.updated_at}]:[])}
+ }
  /** Who assigned or asked whom. Listed oldest first, so a long history is read at its start and at its end. */
  async events(repo:string,number:number,budget:GitHubBudget):Promise<GitHubEvent[]>{
   const path=`/repos/${parse(repoSchema,repo)}/issues/${parse(z.number().int().positive(),number)}/events?per_page=100&page=`,rows=(value:unknown)=>parse(z.array(eventSchema).max(100),value)
@@ -90,4 +104,4 @@ export class GitHubClient {
   return last>1&&tail.length<20?[...await read(last-1),...tail].slice(-20):tail
  }
 }
-export type GitHubReader=Pick<GitHubClient,'user'|'repos'|'search'|'comments'|'events'>
+export type GitHubReader=Pick<GitHubClient,'user'|'repos'|'search'|'comments'|'events'>&Partial<Pick<GitHubClient,'notifications'>>
