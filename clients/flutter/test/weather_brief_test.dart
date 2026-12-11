@@ -344,6 +344,30 @@ void main() {
       expect(brief.unavailable, 'weather_unavailable');
     });
 
+    test('offline, the booked morning still arrives at 9:00 while Nova stays '
+        'open', () async {
+      await weather.connect();
+      await brief.refresh();
+      expect(brief.plan?.date, '2026-12-11');
+      native.reply = null;
+      // The clock runs for real, starting 300 ms before 9:00.
+      final start = DateTime(2026, 12, 11, 8, 59, 59, 700);
+      final watch = Stopwatch()..start();
+      final reopened = WeatherBrief(
+        weather: weather,
+        language: () => 'zh',
+        conversations: () => store,
+        now: () => start.add(watch.elapsed),
+      );
+      addTearDown(reopened.dispose);
+      // Opened just before 9:00 with no network: the booking must hold.
+      await reopened.refresh();
+      expect(reopened.unavailable, 'weather_unavailable');
+      expect(messages(), isEmpty);
+      await Future<void>.delayed(const Duration(milliseconds: 800));
+      expect(messages().single['id'], 'weather-brief:2026-12-11');
+    });
+
     test('a morning whose day has passed is not written', () async {
       await weather.connect();
       await brief.refresh();

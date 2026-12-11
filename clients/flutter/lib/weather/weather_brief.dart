@@ -490,6 +490,7 @@ class WeatherBrief extends ChangeNotifier implements ExtraReminders {
     if (reply['available'] != true) {
       // The booked morning stays: it was read earlier and may still hold.
       _fail('${reply['reason'] ?? 'weather_unavailable'}');
+      _armBooked(store);
       return;
     }
     final now = _now();
@@ -500,6 +501,7 @@ class WeatherBrief extends ChangeNotifier implements ExtraReminders {
     );
     if (next == null) {
       _fail('weather_forecast_missing');
+      _armBooked(store);
       return;
     }
     unavailable = null;
@@ -515,6 +517,16 @@ class WeatherBrief extends ChangeNotifier implements ExtraReminders {
     _arm(store);
     _changed();
   });
+
+  /// A refresh that read no forecast still keeps the booked morning: arm
+  /// for 9:00 only while the plan is today's or later.
+  void _armBooked(ConversationStore? store) {
+    final plan = _plan;
+    if (plan == null || plan.date.compareTo(weatherBriefDate(_now())) < 0) {
+      return;
+    }
+    _arm(store);
+  }
 
   /// While Nova stays open across 9:00, the brief comes at 9:00.
   void _arm(ConversationStore? store) {
