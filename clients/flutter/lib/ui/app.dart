@@ -4052,6 +4052,11 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       provider: provider,
       local: _localMessages(),
       pull: _pullFeishuNow,
+      chatName: (id) =>
+          feishu?.collection.chats
+                  .where((c) => c['chat_id'] == id)
+                  .firstOrNull?['name']
+              as String?,
       remote: target == null || logs == null
           ? null
           : (params) => logs.sync.callDevice(

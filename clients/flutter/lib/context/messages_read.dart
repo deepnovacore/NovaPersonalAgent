@@ -45,6 +45,9 @@ const _remoteFailures = {
 /// `{provider, status: fresh|partial|unavailable, code?}`; never throws.
 typedef LocalPull = Future<Map<String, dynamic>> Function();
 
+/// A chat's display name on this phone (its Feishu name), or null.
+typedef ChatName = String? Function(String chatId);
+
 /// Reads one page. [provider] is the `endpoint|model` the result goes to.
 /// [local] is this phone's store while it collects the messages itself, and
 /// [pull] brings it up to date on a read's first page; [remote] reaches a
@@ -55,6 +58,7 @@ Future<Map<String, dynamic>> readConnectedMessages({
   required SourceStore? local,
   required RemoteSourceRead? remote,
   LocalPull? pull,
+  ChatName? chatName,
   DateTime Function()? now,
 }) async {
   if (provider == null || provider.isEmpty) {
@@ -77,7 +81,15 @@ Future<Map<String, dynamic>> readConnectedMessages({
   if (local != null && source != 'phone') {
     final cursor = args['cursor'];
     final fetched = cursor == null && pull != null ? await pull() : null;
-    final read = await _readLocal(local, provider, since, before, cursor, at);
+    final read = await _readLocal(
+      local,
+      provider,
+      since,
+      before,
+      cursor,
+      at,
+      chatName,
+    );
     if (fetched != null && read['coverage'] is Map) {
       final coverage = read['coverage'] as Map;
       coverage['fetch'] = [fetched];
@@ -118,6 +130,7 @@ Future<Map<String, dynamic>> _readLocal(
   DateTime before,
   Object? cursor,
   DateTime now,
+  ChatName? chatName,
 ) async {
   List<Map<String, dynamic>> rows;
   try {
@@ -154,8 +167,10 @@ Future<Map<String, dynamic>> _readLocal(
             isUtc: true,
           ).toIso8601String(),
           'kind': 'im',
-          'conversation': _label(m['chat_id'] as String),
-          'sender': m['sender_id'] ?? 'unknown',
+          'conversation': _conversation(m['chat_id'] as String, chatName),
+          'sender': m['relation'] == 'self'
+              ? 'me'
+              : _label('${m['sender_id'] ?? 'unknown'}', 'p'),
           'from_me': m['relation'] == 'self',
           'text': _clip(m['text'] as String? ?? ''),
         },
@@ -175,8 +190,17 @@ String _clip(String text) =>
 
 /// The model never sees the connector's identifiers: a stable opaque label,
 /// as the computer gives it.
-String _label(String chat) =>
-    'c${sha256.convert(utf8.encode(chat)).toString().substring(0, 8)}';
+String _label(String id, [String prefix = 'c']) =>
+    '$prefix${sha256.convert(utf8.encode(id)).toString().substring(0, 8)}';
+
+/// What the model calls a chat: its name as the user sees it in Feishu, or
+/// the opaque label when this phone has not seen the name.
+String _conversation(String chat, ChatName? chatName) {
+  final name = chatName?.call(chat)?.trim();
+  return name == null || name.isEmpty
+      ? _label(chat)
+      : (name.length <= 60 ? name : name.substring(0, 60));
+}
 
 /// The window a scheduled run reads: since this task last completed, or one
 /// period of its rule the first time (a day, a week). At most 31 days; the

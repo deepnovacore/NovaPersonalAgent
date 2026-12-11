@@ -163,4 +163,53 @@ void main() {
     );
     expect(pulls, 2);
   });
+
+  test('a local read names chats as the user sees them, never by id', () async {
+    final store = SourceStore(MemoryLifePersistence(), now: () => now);
+    await store.bind('self', 1);
+    for (final chat in ['oc_named', 'oc_unnamed']) {
+      await store.select(chat, now.subtract(const Duration(days: 3)));
+      await store.ingestPage(
+        store.fence(chat),
+        [
+          for (final (id, sender) in [
+            ('${chat}_1', 'self'),
+            ('${chat}_2', 'ou_peer'),
+          ])
+            {
+              'message_id': id,
+              'sender': {'id_type': 'open_id', 'id': sender},
+              'create_time':
+                  '${now.subtract(const Duration(days: 1)).millisecondsSinceEpoch}',
+              'msg_type': 'text',
+              'body': {'content': '{"text":"hi"}'},
+            },
+        ],
+        nextPage: null,
+        windowEnd: now,
+      );
+    }
+    await store.grantProcessing('p|m', 'profile', true);
+    final read = await readConnectedMessages(
+      args: {},
+      provider: 'p|m',
+      local: store,
+      remote: null,
+      chatName: (id) => id == 'oc_named' ? '  直播项目群 ' : null,
+      now: () => now,
+    );
+    final messages = (read['messages'] as List).cast<Map>();
+    expect(messages, hasLength(4));
+    final named = messages.where((m) => m['conversation'] == '直播项目群');
+    expect(named, hasLength(2));
+    final other = messages.where((m) => m['conversation'] != '直播项目群');
+    expect(
+      other.map((m) => m['conversation']).toSet().single,
+      matches(RegExp(r'^c[0-9a-f]{8}$')),
+    );
+    for (final m in messages) {
+      expect('${m['sender']}', isNot(contains('ou_')));
+      expect(m['sender'] == 'me', m['from_me']);
+    }
+  });
 }
