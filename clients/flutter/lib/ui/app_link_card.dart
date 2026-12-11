@@ -1,42 +1,171 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../mcp/didi_trips.dart';
 import 'components.dart';
 import 'doc_link_card.dart';
+import 'map_apps.dart';
 import 'nova_notice.dart';
 import 'theme.dart';
 
-enum AppLinkKind { amap, didi }
+enum AppLinkKind { amap, appleMaps, didi }
 
 /// One link in a reply that opens another app, shown as a card (board
 /// app-link-card v2) instead of as a raw address.
 final class AppLink {
-  const AppLink(this.kind, this.uri, {this.from, this.to, this.car});
+  const AppLink(
+    this.kind,
+    this.uri, {
+    this.from,
+    this.to,
+    this.car,
+    this.place,
+  });
 
   final AppLinkKind kind;
 
   /// What is opened: the link as written, without Nova's own `#` notes.
   final Uri uri;
 
-  /// DiDi: the place names and car type Nova noted after `#`; Amap: the
-  /// destination ([to]) and travel mode ([car]) read from the link.
+  /// DiDi: the place names and car type Nova noted after `#`; maps: the start
+  /// and destination names read from the link.
   final String? from, to, car;
 
-  bool get amapNavigation =>
-      kind == AppLinkKind.amap &&
-      (uri.path == '/navigation' || uri.host == 'navi' || uri.host == 'route');
+  /// Maps: where the card leads, handed to the default map app.
+  final MapPlace? place;
+
+  bool get map => kind != AppLinkKind.didi;
+
+  bool get amapNavigation => kind == AppLinkKind.amap && place?.route == true;
 }
 
 const _stop = r'''[^\s`<>"\[\]，。；！？、（）)]''';
 
 /// Amap's map actions (its web links fall back to a page without the app)
-/// and the `amapuri://` links its navigation tool returns; DiDi's app links.
-/// DiDi's mini program links (`/p/…`) are matched only to be hidden.
+/// and the `amapuri://` links its navigation tool returns; Apple Maps
+/// links; DiDi's app links. DiDi's mini program links (`/p/…`) are matched
+/// only to be hidden.
 final _appLink = RegExp(
-  '(?:https://uri\\.amap\\.com/(?:navigation|marker)|amapuri://(?:route/plan|route|navi|poi/detail|viewMap)/?)\\?$_stop+'
+  '(?:https://uri\\.amap\\.com/(?:navigation|marker)|amapuri://(?:route/plan|route|navi|poi/detail|viewMap)/?|https://maps\\.apple\\.com/?)\\?$_stop+'
   '|https://v\\.didi\\.cn/$_stop+',
 );
+
+String? _text(String? value) {
+  final text = value?.trim();
+  return text == null || text.isEmpty ? null : text;
+}
+
+double? _number(String? value) => double.tryParse(value?.trim() ?? '');
+
+/// `lng,lat[,name]`, Amap's order.
+({double? lat, double? lng, String? name}) _lngLat(String? value) {
+  final parts = (value ?? '').split(',');
+  final lng = _number(parts[0]);
+  final lat = parts.length >= 2 ? _number(parts[1]) : null;
+  return (
+    lat: lng == null ? null : lat,
+    lng: lat == null ? null : lng,
+    name: parts.length >= 3 ? _text(parts.sublist(2).join(',')) : null,
+  );
+}
+
+/// `lat,lng`, Apple's order; null when the value is an address instead.
+({double lat, double lng})? _latLng(String? value) {
+  final parts = (value ?? '').split(',');
+  if (parts.length != 2) return null;
+  final lat = _number(parts[0]), lng = _number(parts[1]);
+  return lat == null || lng == null ? null : (lat: lat, lng: lng);
+}
+
+AppLink _amap(Uri uri) {
+  final q = uri.queryParameters;
+  final web = uri.scheme == 'https';
+  final route = web
+      ? uri.path == '/navigation'
+      : uri.host == 'navi' || uri.host == 'route';
+  // Destination: `to=lng,lat,name` (web), `dlat/dlon/dname` (route plan),
+  // `position` + `name` (web marker), `lat/lon` + `poiname` (app).
+  final to = _lngLat(q['to'] ?? q['position']);
+  final toLat = to.lat ?? _number(q['dlat']) ?? _number(q['lat']);
+  final toLng = to.lat != null
+      ? to.lng
+      : _number(q['dlon']) ?? _number(q['lon']);
+  final toName =
+      to.name ?? _text(q['dname']) ?? _text(q['name']) ?? _text(q['poiname']);
+  // Start: `from=lng,lat,name`, `slat/slon/sname`, or `sname` alone.
+  final from = _lngLat(q['from']);
+  final fromLat = from.lat ?? _number(q['slat']);
+  final fromLng = from.lat != null ? from.lng : _number(q['slon']);
+  final fromName = from.name ?? _text(q['sname']);
+  final mode = web
+      ? switch (q['mode']) {
+          'car' => TravelMode.drive,
+          'walk' => TravelMode.walk,
+          'bus' => TravelMode.transit,
+          'ride' => TravelMode.ride,
+          _ => null,
+        }
+      : uri.host == 'navi'
+      ? TravelMode.drive
+      : switch (q['t']) {
+          '0' => TravelMode.drive,
+          '1' => TravelMode.transit,
+          '2' => TravelMode.walk,
+          '3' => TravelMode.ride,
+          _ => null,
+        };
+  return AppLink(
+    AppLinkKind.amap,
+    uri,
+    from: fromName,
+    to: toName,
+    place: MapPlace(
+      lat: toLat,
+      lng: toLng,
+      name: toName,
+      fromLat: fromLat,
+      fromLng: fromLng,
+      fromName: fromName,
+      mode: mode,
+      route: route,
+    ),
+  );
+}
+
+AppLink _apple(Uri uri) {
+  final q = uri.queryParameters;
+  final to = _latLng(q['daddr'] ?? q['ll']);
+  final from = _latLng(q['saddr']);
+  // An address in place of coordinates still names the place.
+  final toName =
+      _text(q['q']) ?? (to == null ? _text(q['daddr'] ?? q['address']) : null);
+  final fromName =
+      _text(q['sname']) ?? (from == null ? _text(q['saddr']) : null);
+  return AppLink(
+    AppLinkKind.appleMaps,
+    uri,
+    from: fromName,
+    to: toName,
+    place: MapPlace(
+      lat: to?.lat,
+      lng: to?.lng,
+      name: toName,
+      fromLat: from?.lat,
+      fromLng: from?.lng,
+      fromName: fromName,
+      mode: switch (q['dirflg']) {
+        'd' => TravelMode.drive,
+        'w' => TravelMode.walk,
+        'r' => TravelMode.transit,
+        _ => null,
+      },
+      route: q.containsKey('daddr'),
+    ),
+  );
+}
 
 AppLink? _parse(String raw) {
   final url = raw.replaceFirst(RegExp(r"[.,;:!?'*_~]+$"), '');
@@ -70,20 +199,14 @@ AppLink? _parse(String raw) {
       car: note('car') ?? (code == null ? null : DidiTrips.carFor(code)),
     );
   }
-  String? to;
+  // A malformed escape in a name throws on reading the query.
   try {
-    final parts = (uri.queryParameters['to'] ?? '').split(',');
-    to = parts.length >= 3
-        ? parts.sublist(2).join(',')
-        : uri.queryParameters['name'] ?? uri.queryParameters['dname'];
-  } catch (_) {}
-  final mode = uri.queryParameters['mode'];
-  return AppLink(
-    AppLinkKind.amap,
-    uri,
-    to: to == null || to.trim().isEmpty ? null : to.trim(),
-    car: mode,
-  );
+    return uri.host == 'maps.apple.com' ? _apple(uri) : _amap(uri);
+  } on FormatException {
+    return null;
+  } on ArgumentError {
+    return null;
+  }
 }
 
 /// The app links in [text], in order, each once, at most three.
@@ -107,7 +230,7 @@ bool _labelOnly(String line) {
       .toLowerCase();
   return bare.isNotEmpty &&
       RegExp(
-        r'^(didi|滴滴|出行|app|应用|小程序|微信|miniprogram|mini|program|link|links|链接|amap|高德|地图|导航|打开|open|腾讯文档|tencentdocs|tencent|docs|doc|文档|url)+$',
+        r'^(didi|滴滴|出行|app|应用|小程序|微信|miniprogram|mini|program|link|links|链接|amap|高德|apple|maps|苹果|地图|导航|打开|open|腾讯文档|tencentdocs|tencent|docs|doc|文档|url)+$',
       ).hasMatch(bare);
 }
 
@@ -154,8 +277,9 @@ String withoutAppLinks(String text) {
   return lines.join('\n').replaceAll(RegExp(r'\n{3,}'), '\n\n').trim();
 }
 
-/// The card: the app's icon, what one tap does, what the link already
-/// holds, and an Open capsule. The whole card is one button.
+/// The card. DiDi: the app's icon, what one tap does, what the link already
+/// holds, and an Open capsule. Maps: the icon of the map app a tap opens, the
+/// place, the trip and ↗. The whole card is one button.
 class AppLinkCard extends StatefulWidget {
   const AppLinkCard(this.link, {super.key});
   final AppLink link;
@@ -170,14 +294,31 @@ class _AppLinkCardState extends State<AppLinkCard> {
   bool get _zh => Localizations.localeOf(context).languageCode == 'zh';
   String t(String zh, String en) => _zh ? zh : en;
 
-  String get _title => switch (widget.link.kind) {
-    AppLinkKind.didi => t('在滴滴里叫车', 'Ride with DiDi'),
-    AppLinkKind.amap when widget.link.amapNavigation => t(
-      '用高德导航',
-      'Navigate with Amap',
-    ),
-    AppLinkKind.amap => t('在高德地图中查看', 'Open in Amap'),
-  };
+  @override
+  void initState() {
+    super.initState();
+    if (widget.link.map) unawaited(DefaultMap.ensureLoaded());
+  }
+
+  /// The map app a tap opens: the default one when this phone can choose
+  /// and the link holds coordinates to hand over, else the link's own.
+  MapApp get _mapApp {
+    final link = widget.link;
+    if (DefaultMap.supported && link.place?.located == true) {
+      return DefaultMap.effective;
+    }
+    return link.kind == AppLinkKind.amap ? MapApp.amap : MapApp.apple;
+  }
+
+  String get _title {
+    final link = widget.link;
+    return switch (link.kind) {
+      AppLinkKind.didi => t('在滴滴里叫车', 'Ride with DiDi'),
+      _ when link.to != null => link.to!,
+      _ when link.place?.route == true => t('开始导航', 'Get directions'),
+      _ => t('在地图中查看', 'Open in Maps'),
+    };
+  }
 
   String? get _subtitle {
     final link = widget.link;
@@ -187,38 +328,46 @@ class _AppLinkCardState extends State<AppLinkCard> {
           ? t('起终点已填好', 'Trip filled in')
           : '${link.car} · ${t('起终点已填好', 'trip filled in')}';
     }
-    final mode = switch (link.car) {
-      'car' => t('驾车', 'driving'),
-      'walk' => t('步行', 'walking'),
-      'bus' => t('公交', 'transit'),
-      'ride' => t('骑行', 'cycling'),
-      _ => null,
+    final mode = switch (link.place?.mode) {
+      TravelMode.drive => t('驾车', 'Driving'),
+      TravelMode.walk => t('步行', 'Walking'),
+      TravelMode.transit => t('公交', 'Transit'),
+      TravelMode.ride => t('骑行', 'Cycling'),
+      null => null,
     };
-    final to = link.to == null
-        ? null
-        : (link.amapNavigation ? t('到 ${link.to}', 'To ${link.to}') : link.to);
-    final parts = [?to, ?mode];
+    // Only what the link holds: a start without a named end shows no route.
+    final route = link.from != null && link.to != null
+        ? '${link.from} → ${link.to}'
+        : null;
+    final parts = [?route, ?mode];
     return parts.isEmpty ? null : parts.join(' · ');
   }
 
   String get _app => widget.link.kind == AppLinkKind.didi
       ? t('滴滴', 'DiDi')
-      : t('高德地图', 'Amap');
+      : mapAppName(_mapApp, _zh ? 'zh' : 'en');
 
   Future<void> _open() async {
+    final link = widget.link;
     var opened = false;
     try {
-      // DiDi's link redirects straight into its app (onetravel://), with no
-      // web page to fall back on: without the app, say so here instead of
-      // leaving the user on a browser error.
-      if (widget.link.kind == AppLinkKind.didi &&
-          !await canLaunchUrl(Uri.parse('onetravel://'))) {
-        throw StateError('didi_missing');
+      if (link.place case final place?) {
+        opened = await openMapPlace(
+          place,
+          original: link.kind == AppLinkKind.amap ? link.uri : null,
+        );
+      } else {
+        // DiDi's link redirects straight into its app (onetravel://), with
+        // no web page to fall back on: without the app, say so here instead
+        // of leaving the user on a browser error.
+        if (!await canLaunchUrl(Uri.parse('onetravel://'))) {
+          throw StateError('didi_missing');
+        }
+        opened = await launchUrl(
+          link.uri,
+          mode: LaunchMode.externalApplication,
+        );
       }
-      opened = await launchUrl(
-        widget.link.uri,
-        mode: LaunchMode.externalApplication,
-      );
     } catch (_) {}
     if (opened || !mounted) return;
     NovaFloatingNotice.show(
@@ -231,8 +380,24 @@ class _AppLinkCardState extends State<AppLinkCard> {
     );
   }
 
+  Widget _icon() => switch (widget.link.kind) {
+    AppLinkKind.didi => AppIconTile.appIcon(
+      'assets/connectors/didi.png',
+      size: 40,
+    ),
+    _ => mapAppIcon(_mapApp, size: 40),
+  };
+
   @override
   Widget build(BuildContext context) {
+    if (!widget.link.map) return _card();
+    return ListenableBuilder(
+      listenable: Listenable.merge([DefaultMap.chosen, DefaultMap.installed]),
+      builder: (context, _) => _card(),
+    );
+  }
+
+  Widget _card() {
     final link = widget.link;
     final subtitle = _subtitle;
     final route =
@@ -270,16 +435,7 @@ class _AppLinkCardState extends State<AppLinkCard> {
             children: [
               Row(
                 children: [
-                  switch (link.kind) {
-                    AppLinkKind.didi => AppIconTile.appIcon(
-                      'assets/connectors/didi.png',
-                      size: 40,
-                    ),
-                    AppLinkKind.amap => AppIconTile.appIcon(
-                      'assets/connectors/amap.png',
-                      size: 40,
-                    ),
-                  },
+                  _icon(),
                   const SizedBox(width: 12),
                   Expanded(
                     child: Column(
@@ -287,6 +443,8 @@ class _AppLinkCardState extends State<AppLinkCard> {
                       children: [
                         Text(
                           _title,
+                          maxLines: link.map ? 1 : null,
+                          overflow: link.map ? TextOverflow.ellipsis : null,
                           style: words.copyWith(
                             fontSize: 15,
                             fontWeight: FontWeight.w600,
@@ -297,6 +455,8 @@ class _AppLinkCardState extends State<AppLinkCard> {
                         if (subtitle != null)
                           Text(
                             subtitle,
+                            maxLines: link.map ? 2 : null,
+                            overflow: link.map ? TextOverflow.ellipsis : null,
                             style: words.copyWith(
                               fontSize: 13,
                               height: 1.35,
@@ -307,24 +467,34 @@ class _AppLinkCardState extends State<AppLinkCard> {
                     ),
                   ),
                   const SizedBox(width: 10),
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 16,
-                      vertical: 6,
-                    ),
-                    decoration: BoxDecoration(
-                      color: Nova.wash,
-                      borderRadius: BorderRadius.circular(999),
-                    ),
-                    child: Text(
-                      t('打开', 'Open'),
-                      style: words.copyWith(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w700,
-                        color: Nova.accent,
+                  if (link.map)
+                    Padding(
+                      padding: const EdgeInsetsDirectional.only(end: 4),
+                      child: Icon(
+                        LucideIcons.arrowUpRight,
+                        size: 20,
+                        color: Nova.tertiary,
+                      ),
+                    )
+                  else
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 6,
+                      ),
+                      decoration: BoxDecoration(
+                        color: Nova.wash,
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Text(
+                        t('打开', 'Open'),
+                        style: words.copyWith(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w700,
+                          color: Nova.accent,
+                        ),
                       ),
                     ),
-                  ),
                 ],
               ),
               if (route)
@@ -339,6 +509,17 @@ class _AppLinkCardState extends State<AppLinkCard> {
     );
   }
 }
+
+/// A map app's icon. Baidu Maps has no bundled artwork: a plain map symbol.
+Widget mapAppIcon(MapApp app, {double size = 30}) => switch (app) {
+  MapApp.apple => AppIconTile.maps(size: size),
+  MapApp.amap => AppIconTile.appIcon('assets/connectors/amap.png', size: size),
+  MapApp.baidu => AppIconTile.symbol(
+    LucideIcons.map,
+    color: const Color(0xff3385ff),
+    size: size,
+  ),
+};
 
 /// Start ● - - - ● end. The dots only echo the names beside them.
 class _Route extends StatelessWidget {

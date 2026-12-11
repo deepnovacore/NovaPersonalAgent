@@ -4,6 +4,7 @@ import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nova_mobile/mcp/didi_trips.dart';
+import 'package:nova_mobile/ui/map_apps.dart';
 import 'package:nova_mobile/ui/app_link_card.dart';
 import 'package:nova_mobile/ui/assistant_text.dart';
 import 'package:nova_mobile/ui/reply_bubble.dart';
@@ -238,13 +239,14 @@ void main() {
     final links = const AssistantText(reply).links;
     expect(links.map((e) => e.uri.path), ['/navigation', '/marker']);
     expect(links.first.to, '外婆家');
-    expect(links.first.car, 'car');
+    expect(links.first.place!.mode, TravelMode.drive);
     await tester.pumpWidget(
       const MaterialApp(home: Scaffold(body: AssistantText(reply))),
     );
-    expect(find.text('Navigate with Amap'), findsOneWidget);
-    expect(find.text('To 外婆家 · driving'), findsOneWidget);
-    expect(find.text('Open in Amap'), findsOneWidget);
+    // The place is the title; a link without a start shows only the mode.
+    expect(find.text('外婆家'), findsOneWidget);
+    expect(find.text('Driving'), findsOneWidget);
+    expect(find.text('x'), findsOneWidget);
     expect(find.textContaining('uri.amap.com'), findsNothing);
     expect(find.textContaining('example.com'), findsOneWidget);
     expect(const AssistantText('没有地图链接').links, isEmpty);

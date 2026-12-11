@@ -101,6 +101,8 @@
 	<key>LSApplicationQueriesSchemes</key>
 	<array>
 		<string>onetravel</string>
+		<string>iosamap</string>
+		<string>baidumap</string>
 	</array>
 </dict>
 </plist>
