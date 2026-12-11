@@ -4,7 +4,7 @@ import {z} from 'zod'
 // Mirrored by the Flutter client; shared cases live in tests/fixtures/proactive-envelope/v1/cases.json.
 
 export const proactiveKinds = ['task_result', 'task_outcome', 'task_progress', 'attention', 'brief', 'suggestion', 'news', 'checkin'] as const
-export const proactiveSourceTypes = ['schedule', 'task', 'orchestration', 'space_task', 'call', 'goal', 'conversation', 'memory', 'file', 'mail', 'calendar', 'im', 'news', 'deadline'] as const
+export const proactiveSourceTypes = ['schedule', 'task', 'orchestration', 'space_task', 'call', 'goal', 'conversation', 'memory', 'file', 'mail', 'calendar', 'im', 'news', 'deadline', 'weather'] as const
 
 export const proactiveEnvelopeSchema = z.object({
   v: z.literal(1),

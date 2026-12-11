@@ -416,6 +416,17 @@
    "urgency": "normal",
    "why_now": "对方今天在等回复",
    "group": "gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg"
+  },
+  {
+   "v": 1,
+   "kind": "brief",
+   "source": {
+    "type": "weather",
+    "id": "2026-12-11",
+    "title": "今日天气"
+   },
+   "admission": "gated",
+   "urgency": "normal"
   }
  ],
  "invalid": [

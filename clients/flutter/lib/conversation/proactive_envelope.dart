@@ -31,6 +31,7 @@ const _sourceNames = <String, (String, String)>{
   'im': ('消息', 'Message'),
   'news': ('资讯', 'News'),
   'deadline': ('到期事项', 'Due'),
+  'weather': ('天气', 'Weather'),
 };
 
 bool _hasOnly(Map m, Set<String> keys) => m.keys.every(keys.contains);

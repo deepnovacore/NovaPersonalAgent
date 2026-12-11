@@ -267,7 +267,7 @@ enum NovaPermissionLog {
       return try tools.save(input["action"] as? [String: Any] ?? [:], scope: scope)
     case "weatherNow":
       // The weather_now tool: never prompts; Dart checks the connector first.
-      return try await NovaWeather.shared.now()
+      return try await NovaWeather.shared.now(lastKnown: input["last_known"] as? Bool == true)
     case "appleMaps", "appleMusic", "appleAlarms":
       // The maps_*, music_* and alarms_* tools. Dart has checked the
       // connector is on and confirmed any write; nothing here prompts.
