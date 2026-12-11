@@ -1,6 +1,5 @@
 import '../context/owner_gate.dart';
 import '../sync/derived_log.dart' show DerivedResults;
-import 'owner_gate_notice.dart';
 import 'dart:async';
 import '../persona/persona.dart' show named;
 import '../persona/user_name.dart' show addressUser;
@@ -226,9 +225,9 @@ class LocalProfileResults extends StatelessWidget
 
   @override
   Widget? timelineProgress() {
-    // The owner's results on show: the notice says who updated them and
-    // when, and this device's paused round has nothing to add.
-    final line = _lineShown && _shown()?['read_only'] != true
+    // The owner's results on show: the profile's ⓘ says who updated them
+    // and when, and this device's paused round has nothing to add.
+    return _lineShown && _shown()?['read_only'] != true
         ? NovaProgressLine(
             generation: generation!,
             progress: progress!,
@@ -237,16 +236,6 @@ class LocalProfileResults extends StatelessWidget
             padding: const EdgeInsets.only(bottom: 18),
           )
         : null;
-    final gate = kind == 'timeline' ? ownerGate : null;
-    if (gate == null) return line;
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        OwnerGateNotice(gate: gate, derived: derived, language: language),
-        ?line,
-      ],
-    );
   }
 
   /// A round is under way and may still publish cards. Between rounds

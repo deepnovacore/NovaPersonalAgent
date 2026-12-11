@@ -1,6 +1,7 @@
 import '../context/owner_gate.dart';
 import 'owner_gate_notice.dart';
 import 'trial_status_card.dart';
+import 'keyboard_dismiss.dart';
 import '../persona/persona.dart';
 import '../voice/voice_remote_tasks.dart';
 import '../voice/voice_self_test.dart';
@@ -346,7 +347,11 @@ class NovaApp extends StatelessWidget {
         builder: (context, locale, _) => Localizations.override(
           context: context,
           locale: locale,
-          child: _appearance(NovaAppLayerHost(child: child)),
+          // A tap on empty space puts the keyboard away, on every route
+          // and over a call too.
+          child: NovaKeyboardDismiss(
+            child: _appearance(NovaAppLayerHost(child: child)),
+          ),
         ),
       ),
     ),
@@ -4362,24 +4367,19 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
           : () => unawaited(photos.native.openPhotos()),
       progress: generation == null || progress == null
           ? null
-          : Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (ownerGate case final gate?)
-                  OwnerGateNotice(
-                    gate: gate,
-                    derived: _derived,
-                    language: language,
-                    padding: const EdgeInsets.fromLTRB(20, 4, 20, 10),
-                  ),
-                NovaProgressLine(
-                  generation: generation,
-                  progress: progress,
-                  language: language,
-                  avatar: _progressAvatar,
-                  padding: const EdgeInsets.fromLTRB(20, 4, 20, 14),
-                ),
-              ],
+          : NovaProgressLine(
+              generation: generation,
+              progress: progress,
+              language: language,
+              avatar: _progressAvatar,
+              padding: const EdgeInsets.fromLTRB(20, 4, 20, 14),
+            ),
+      ownerInfo: ownerGate == null
+          ? null
+          : OwnerGateInfo(
+              gate: ownerGate!,
+              derived: _derived,
+              language: language,
             ),
       language: language,
       assistantName: _assistantName,
