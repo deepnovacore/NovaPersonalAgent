@@ -20,6 +20,9 @@ export interface CredentialBinding {
   /** Ids this device holds no value for right now by choice (the desktop's GitHub sign-in through `gh`): their
    * absence is not a removal, and values arriving for them are not applied. */
   unmanaged?(): ReadonlySet<string>
+  /** Ids this device never removes (the phone's Feishu login on the desktop): an absent value is not a removal, it is
+   * taken again from the Space; values arriving for them are applied as usual. */
+  retained?(): ReadonlySet<string>
 }
 
 const hash16 = (text: string): string => createHash('sha256').update(text, 'utf8').digest('hex').slice(0, 16)
@@ -121,11 +124,19 @@ export class CredentialsModel implements LogModel {
       credentials[id] = {kind, generation, value: structuredClone(value)}
       base[id] = now
     }
+    const retained = this.binding.retained?.() ?? new Set<string>()
+    for (const id of retained) {
+      // Lost here (a file that no longer opens): the Space's value comes back instead of a removal going out.
+      const entry = credentials[id]
+      if (id in local || unmanaged.has(id) || !entry || entry.deleted) continue
+      delete base[id]
+      adopt[id] = {kind: entry.kind, value: structuredClone(entry.value!)}
+    }
     for (const id of Object.keys(base)) {
       if (id in local) continue
       const entry = credentials[id]
       // Taken up again later, it is reconciled afresh: the Space's value wins.
-      if (unmanaged.has(id) || !entry) {
+      if (unmanaged.has(id) || retained.has(id) || !entry) {
         delete base[id]
         continue
       }

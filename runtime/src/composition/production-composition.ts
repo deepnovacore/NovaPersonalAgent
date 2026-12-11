@@ -18,7 +18,10 @@ import {scopeApprovalController} from '../personal-agent/approval-scope.js'
 import type {PersonalAgentHost} from '../personal-agent/host.js'
 import {conversationRuntimeFactory} from '../personal-agent/conversation-runtime.js'
 import {join} from 'node:path'
-import {FeishuConnector,type FeishuOptions} from '../connectors/feishu/index.js'
+import {FeishuConnector,type FeishuOptions,type FeishuSyncedSelection} from '../connectors/feishu/index.js'
+import {createFeishuDirectRunner} from '../connectors/feishu/direct.js'
+import {FEISHU_CREDENTIAL_ID,FeishuSyncedChatsSetting,FeishuSyncedCredential} from '../connectors/feishu/synced-credential.js'
+import {desktopCredentials,installCredentialSlot} from '../desktop/space-credentials.js'
 import {SubstrateMemoryResource} from '../memory-substrate/resource.js'
 import {z} from 'zod'
 import {stripLikePython} from '../text/python-text.js'
@@ -324,11 +327,20 @@ export async function buildProductionComposition({token, stop, ownership, onDiag
   }),frame=>composition.publishPersonal(frame))
   host.setConnectors(new ComposioConnector({...(process.platform==='darwin'&&environment.CODEX_RESOURCES_PATH?{local:new MacCalendarClient(environment.CODEX_RESOURCES_PATH),mail:new MacMailClient(environment.CODEX_RESOURCES_PATH)}:{}),memory:()=>{const memory=composition.realtime.personalMemory;return memory instanceof SubstrateMemoryResource?memory:undefined},client:environment.COMPOSIO_API_KEY?new ComposioClient(environment.COMPOSIO_API_KEY):null,github:environment.NOVA_GITHUB_TOKEN?new GitHubClient(environment.NOVA_GITHUB_TOKEN):null,onChange:()=>{void host.connectionChanged()}}))
   const syncNotificationOnEdge=notificationReadinessEdges(()=>{void syncNotificationBinding().catch(()=>undefined)})
+  // docs/specs/space-source-sync.md Phase 2: the phone's Feishu login (credentials log) and its chat choice (settings
+  // log `feishu.chats`) let the computer that owns background work pull Feishu itself. Only with the credentials key.
+  const credentialBridge=desktopCredentials()
+  const syncedFeishu=credentialBridge?new FeishuSyncedCredential(host.path+'.feishu',credentialBridge.key):undefined
+  const syncedChats=new FeishuSyncedChatsSetting(host.path+'.feishu')
+  if(syncedFeishu){installCredentialSlot(FEISHU_CREDENTIAL_ID,syncedFeishu);host.setExtraSettings(syncedChats)}
   const feishu = new FeishuConnector({
+    ...(syncedFeishu?{synced:()=>syncedFeishu.stored()!==null,pullsHere:()=>host.options.backgroundAllowed?.('all')!==false,
+      // 17 §4: a Feishu refresh token works once, so the Space decides which device refreshes it.
+      directRun:createFeishuDirectRunner({credential:syncedFeishu,refresh:()=>composition.realtime.claimCredentialRefresh(FEISHU_CREDENTIAL_ID)})}:{}),
     executable: environment.FEISHU_CLI_PATH ?? 'lark-cli',
     credentialRoot: join(host.path + '.feishu', 'credentials'),
     statePath: join(host.path + '.feishu', 'state.json'),
-    onChange:snapshot=>{host.connectionChanged();syncNotificationOnEdge(snapshot.notification_ready===true)},
+    onChange:snapshot=>{host.connectionChanged();syncNotificationOnEdge(snapshot.notification_ready===true);composition.realtime.setFeishuPulling(feishu.pullingSynced)},
     processingGrant:(...args)=>composition.realtime.personalMemory?.processingGrant?.(...args),
     get processingConsentTransition():FeishuOptions['processingConsentTransition']{
       const memory=composition.realtime.personalMemory;
@@ -364,6 +376,15 @@ export async function buildProductionComposition({token, stop, ownership, onDiag
     },
   })
   host.notifications.register(feishuNotificationAdapter(feishu))
+  // The login arrived, changed or went; or the phone chose other chats. Never awaited: Feishu never holds up startup.
+  const adoptSyncedFeishu=()=>{
+    if(!syncedFeishu)return
+    const chats=syncedChats.value()
+    // A login without a choice yet waits for the choice: pulling nothing must not stop the phone pulling.
+    const selection:FeishuSyncedSelection|null|undefined=syncedFeishu.stored()===null?null:chats??undefined
+    if(selection!==undefined)void feishu.adoptSynced(selection).catch(()=>{ /* Pending; the connector's tick tries again. */ })
+  }
+  if(syncedFeishu){ownership.own(syncedFeishu.subscribe(adoptSyncedFeishu));ownership.own(syncedChats.subscribe(adoptSyncedFeishu))}
   const syncNotificationBinding=async()=>{
     const binding=feishu.notificationBinding(host.options.userScope)
     if(binding)await host.notifications.bind(binding)
@@ -373,7 +394,7 @@ export async function buildProductionComposition({token, stop, ownership, onDiag
     snapshot:()=>feishu.snapshot(),
     restore:()=>feishu.restore(),
     command:async(method,params)=>{const result=await feishu.command(method,z.record(z.string(),z.unknown()).parse(params));await syncNotificationBinding();return result},
-    open:async()=>{await feishu.open();await syncNotificationBinding();await host.notifications.migrate()},
+    open:async()=>{await feishu.open();adoptSyncedFeishu();await syncNotificationBinding();await host.notifications.migrate()},
     close:async()=>{await feishu.close()},
   })
   ownership.own(() => composition.desktop.server.close())

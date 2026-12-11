@@ -1,7 +1,7 @@
 import type {OwnerGatePort} from './owner-gate.js'
 import type {PeerToolAccess} from './peer-tools.js'
 import type {DesktopConversations} from './conversation-sync.js';
-import {applyPersonalSettings,personalSettingsView,type SettingsBinding} from './settings-sync.js';
+import {applyPersonalSettings,personalSettingsView,withSettings,type SettingsBinding} from './settings-sync.js';
 import type {BackgroundWork} from '../ledger-v2/background-owner.js'
 import type {ContextReply} from '../orchestration/context-worker.js'
 import {GITHUB_PROJECT} from '../memory-substrate/profile-source-input.js';
@@ -1710,7 +1710,11 @@ export class PersonalAgentHost {
         const memory=this.#productMemory();if(!memory?.forgetSpaceSourceSender)throw Error('personal_memory_unavailable');
         if(await memory.forgetSpaceSourceSender(scope)){this.#timelineInvalidated();void this.refreshTimeline().catch(()=>undefined)}
     }
-    syncSettings():SettingsBinding{return {read:()=>personalSettingsView(this.#state.settings),write:values=>this.#serial(async()=>{const next=structuredClone(this.#state);/* Key by key: a value another device holds but this one cannot (an empty name, a malformed preset) stays in the formal state only, and the rest still applies. */for(const [key,value] of Object.entries(values)){const parsed=personalSettingsSchema.safeParse(applyPersonalSettings(next.settings,{[key]:value}));if(parsed.success)next.settings=parsed.data}await this.#commit(next)})}}
+    #extraSettings:(SettingsBinding&{keys:ReadonlySet<string>})|undefined;
+    /** Synced settings kept outside the personal settings (the phone's Feishu chats); set before the Space's logs open. */
+    setExtraSettings(binding:SettingsBinding&{keys:ReadonlySet<string>}):void{this.#extraSettings=binding}
+    syncSettings():SettingsBinding{const inner=this.#personalSettingsBinding();return this.#extraSettings?withSettings(inner,this.#extraSettings):inner}
+    #personalSettingsBinding():SettingsBinding{return {read:()=>personalSettingsView(this.#state.settings),write:values=>this.#serial(async()=>{const next=structuredClone(this.#state);/* Key by key: a value another device holds but this one cannot (an empty name, a malformed preset) stays in the formal state only, and the rest still applies. */for(const [key,value] of Object.entries(values)){const parsed=personalSettingsSchema.safeParse(applyPersonalSettings(next.settings,{[key]:value}));if(parsed.success)next.settings=parsed.data}await this.#commit(next)})}}
     #now(): Date { return this.options.now?.() ?? new Date(); }
     #serial<T>(fn: () => Promise<T>): Promise<T> { const run = this.#tail.then(fn); this.#tail = run.catch(() => { /* optional observer or cleanup already reported */ }); return run; }
     open({deferBackground=false}:{deferBackground?:boolean}={}): Promise<void> {

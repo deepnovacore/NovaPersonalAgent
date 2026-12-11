@@ -6,6 +6,8 @@ import 'package:nova_mobile/agent_core/chatgpt_accounts.dart';
 import 'package:nova_mobile/agent_core/model_client.dart';
 import 'package:nova_mobile/agent_core/provider_credentials.dart';
 import 'package:nova_mobile/connectors/account_connector.dart';
+import 'package:nova_mobile/connectors/feishu/api.dart';
+import 'package:nova_mobile/connectors/feishu/auth.dart';
 import 'package:nova_mobile/connectors/github/github_connector.dart';
 import 'package:nova_mobile/personal/local_life.dart';
 import 'package:nova_mobile/sync/credentials_log.dart';
@@ -239,5 +241,227 @@ void main() {
     ChatGptAccounts.refreshGate = (_) async => 'refresh';
     expect((await accounts.credentials())['access_token'], 'new-access');
     expect(refreshes, 1);
+  });
+
+  test(
+    'the Feishu family goes to the log and comes back from it; removal never revokes',
+    () async {
+      final at = DateTime.now().millisecondsSinceEpoch;
+      var requests = 0;
+      final feishu = FeishuAuth(
+        _Memory()
+          ..value = jsonEncode({
+            'version': 1,
+            'generation': 1,
+            'app': {
+              'brand': 'feishu',
+              'app_id': 'cli_fixture',
+              'secret': 'synthetic',
+            },
+            'identity': {'open_id': 'ou_person', 'name': ''},
+            'credential': {
+              'access_token': 'phone-access',
+              'refresh_token': 'phone-refresh',
+              'scope': feishuReadScopes,
+              'expires_at': at + 3600000,
+              'refresh_expires_at': at + 86400000,
+            },
+          }),
+        FeishuApi(
+          transport: (m, u, h, b) async {
+            requests++;
+            return const FeishuResponse(200, {});
+          },
+        ),
+      );
+      final binding = PhoneCredentialBinding(
+        keys: ProviderCredentials(),
+        feishu: feishu,
+      );
+      // Read before anything opened the store: it is read first.
+      final local = await binding.read();
+      final id = connectorId('feishu');
+      expect(local[id]?.kind, 'connector');
+      expect(local[id]?.value['refresh_token'], 'phone-refresh');
+      expect(local[id]?.value['app_id'], 'cli_fixture');
+      final generation = feishu.generation;
+
+      final fromMac = {
+        ...local[id]!.value,
+        'access_token': 'mac-access',
+        'refresh_token': 'mac-refresh',
+      };
+      // Shapes this phone does not take are left alone.
+      for (final bad in [
+        {...fromMac, 'app_id': 'not-an-app'},
+        {...fromMac, 'brand': 'elsewhere'},
+        {...fromMac, 'expires_at': 'soon'},
+        {...fromMac, 'refresh_token': ''},
+        {...fromMac, 'scopes': 'all'},
+      ]) {
+        await binding.write({id: (kind: 'connector', value: bad)});
+        expect(feishu.syncedValue?['refresh_token'], 'phone-refresh');
+      }
+      await binding.write({id: (kind: 'connector', value: fromMac)});
+      expect((await binding.read())[id]?.value, fromMac);
+      expect(feishu.generation, generation);
+
+      await binding.write({id: null});
+      expect((await binding.read()).containsKey(id), isFalse);
+      expect(feishu.authorized, isFalse);
+      expect(feishu.revocationPending, isFalse);
+      expect(requests, 0);
+    },
+  );
+
+  test('a Feishu sign-in change asks for a round', () async {
+    final feishu = FeishuAuth(_Memory(), FeishuApi());
+    var fired = 0;
+    final listening = phoneCredentialChanges(null, feishu).listen((_) {
+      fired++;
+    });
+    await feishu.bindApp(
+      brand: 'feishu',
+      appId: 'cli_fixture',
+      secret: 'synthetic',
+    );
+    await Future<void>.delayed(Duration.zero);
+    expect(fired, greaterThan(0));
+    await listening.cancel();
+  });
+
+  group('a failed Feishu refresh never signs the other devices out', () {
+    Future<(FeishuAuth, CredentialsModel)> setUpFeishu(
+      Future<FeishuResponse> Function() reply,
+    ) async {
+      final at = DateTime.now().millisecondsSinceEpoch;
+      final feishu = FeishuAuth(
+        _Memory()
+          ..value = jsonEncode({
+            'version': 1,
+            'generation': 1,
+            'app': {
+              'brand': 'feishu',
+              'app_id': 'cli_fixture',
+              'secret': 'synthetic',
+            },
+            'identity': {'open_id': 'ou_person', 'name': ''},
+            'credential': {
+              'access_token': 'due-access',
+              'refresh_token': 'family-refresh',
+              'scope': feishuReadScopes,
+              'expires_at': 0,
+              'refresh_expires_at': at + 86400000,
+            },
+          }),
+        FeishuApi(transport: (m, u, h, b) => reply()),
+      );
+      final model = CredentialsModel(
+        PhoneCredentialBinding(keys: ProviderCredentials(), feishu: feishu),
+      );
+      // The family is in the Space: its baseline is set.
+      final first = await model.changes();
+      expect(
+        first.where((o) => o['credential'] == connectorId('feishu')).single,
+        containsPair('type', 'credential.set'),
+      );
+      return (feishu, model);
+    }
+
+    for (final (name, reply) in [
+      ('offline', () async => throw const FeishuFailure('network_unreachable')),
+      ('a 5xx', () async => const FeishuResponse(503, {'error': 'busy'})),
+      ('a timeout', () async => const FeishuResponse(408, {})),
+      (
+        'rate limited',
+        () async => const FeishuResponse(429, {'error': 'slow_down'}),
+      ),
+    ]) {
+      test('$name: the token stays and is tried again', () async {
+        final (feishu, model) = await setUpFeishu(reply);
+        await expectLater(
+          feishu.accessToken(),
+          throwsA(
+            isA<FeishuFailure>().having(
+              (e) => e.code,
+              'code',
+              'network_or_response_error',
+            ),
+          ),
+        );
+        expect(feishu.authorized, isTrue);
+        expect(feishu.authIssue, 'transient');
+        expect(feishu.syncedValue?['refresh_token'], 'family-refresh');
+        expect(await model.changes(), isEmpty);
+      });
+    }
+
+    for (final (name, response) in [
+      (
+        'invalid_grant',
+        const FeishuResponse(400, {
+          'error': 'invalid_grant',
+          'error_description': 'refresh token is invalid',
+        }),
+      ),
+      ('unauthorized', const FeishuResponse(401, {'error': 'unauthorized'})),
+      (
+        'revoked',
+        const FeishuResponse(400, {
+          'error': 'invalid_request',
+          'error_description': 'The refresh token is revoked',
+        }),
+      ),
+    ]) {
+      test('rejected ($name): signed out here, no removal sent', () async {
+        final (feishu, model) = await setUpFeishu(() async => response);
+        await expectLater(
+          feishu.accessToken(),
+          throwsA(
+            isA<FeishuFailure>().having(
+              (e) => e.code,
+              'code',
+              'reauthorization_required',
+            ),
+          ),
+        );
+        expect(feishu.authorized, isFalse);
+        expect(feishu.authIssue, 'expired');
+        expect(feishu.syncedValue?['refresh_token'], 'family-refresh');
+        expect(await model.changes(), isEmpty);
+        // A newer family from the Space signs this phone in again.
+        final value = {
+          ...feishu.syncedValue!,
+          'access_token': 'mac-access',
+          'refresh_token': 'mac-refresh',
+          'expires_at': DateTime.now().millisecondsSinceEpoch + 3600000,
+        };
+        await feishu.adoptSynced(value);
+        expect(feishu.authorized, isTrue);
+        expect(feishu.authIssue, isNull);
+        expect(await feishu.accessToken(), 'mac-access');
+      });
+    }
+
+    test('a malformed request is not a rejection', () {
+      expect(
+        FeishuAuth.refreshRejected(
+          const FeishuResponse(400, {'error': 'invalid_request'}),
+        ),
+        isFalse,
+      );
+    });
+
+    test('signing out on purpose still removes it everywhere', () async {
+      final (feishu, model) = await setUpFeishu(
+        () async => const FeishuResponse(400, {'error': 'invalid_grant'}),
+      );
+      await expectLater(feishu.accessToken(), throwsA(isA<FeishuFailure>()));
+      await feishu.disconnect();
+      expect(feishu.syncedValue, isNull);
+      final ops = await model.changes();
+      expect(ops.single['credential'], connectorId('feishu'));
+      expect(ops.single['type'], 'credential.delete');
+    });
   });
 }

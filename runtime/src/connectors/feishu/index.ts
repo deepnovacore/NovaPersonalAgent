@@ -15,6 +15,8 @@ import type { FeishuUserIdentity, FeishuUserReader } from '../../orchestration/f
  */
 const FEISHU_CREDENTIAL_REJECTION = /\b(?:401|403)\b|unauthorized|forbidden|invalid[ _-]?(?:app[ _-]?)?(?:access[ _-]?)?token|token[ _-]?(?:is[ _-]?)?(?:expired|invalid|revoked|not[ _-]?found)/i;
 export const FEISHU_SCOPES =['offline_access', 'im:chat:read', 'im:message:readonly', 'im:message.reactions:read'];
+/** The phone's login (`feishuReadScopes`): reactions are not read with it. */
+export const FEISHU_DIRECT_SCOPES = ['offline_access', 'im:chat:read', 'im:message:readonly'];
 export interface FeishuMessage {
   sender_type?:'user'|'app';
   processing_consent?: ProcessingGrant;
@@ -83,7 +85,14 @@ export interface FeishuOptions {
   onAction?: (action: { proposal_id: string; action: 'open' | 'snooze' | 'ignore'; event_id: string; notification?:{revision:string;occurrence:string} }) => Promise<void>;
   onChange?: (snapshot: FeishuSnapshot) => void;
   now?: () => Date;
+  /** docs/specs/space-source-sync.md Phase 2: true while the phone's synced login is held here (even one Feishu refused). */
+  synced?: () => boolean;
+  /** The runner that reads with the synced login (direct.ts). */
+  directRun?: FeishuRun;
+  /** Whether this computer pulls now (it owns background work); a synced login is only used by the owner. */
+  pullsHere?: () => boolean;
 }
+export interface FeishuSyncedSelection {chats: string[]; all_history: boolean}
 const fresh = (): Saved => ({ paused: true, connected: false, bot: false, selected: [], cursors: {}, deliveries: {}, actions: [], generation: 0, sources: [] });
 const str = (value: unknown): string => typeof value === 'string' ? value : '';
 const hash = (value: string): string => createHash('sha256').update(value).digest('hex');
@@ -95,7 +104,7 @@ function pageItems(data: Record<string, unknown>, alternative: string): unknown[
   if (typeof data.has_more !== 'boolean' || (items !== null && !Array.isArray(items))) throw new Error('Invalid Feishu page');
   return items ?? [];
 }
-function messageText(row: Record<string, unknown>): string | null {
+export function messageText(row: Record<string, unknown>): string | null {
   const kind = row.msg_type ?? row.message_type;
   if (kind !== 'text' && kind !== 'post' && kind !== 'interactive') return null;
   // CLI 1.0.69 returns rendered top-level content; raw API records have body.content JSON.
@@ -237,7 +246,13 @@ export class FeishuConnector {
     }));
     return content.replace(/@_user_\d+\b/gu,key=>targets.get(key)||'').trim().slice(0,16000);
   }
-  private readonly run: FeishuRun;
+  private run: FeishuRun;
+  private readonly cliRun: FeishuRun;
+  /** Reading with the phone's synced login instead of this computer's own CLI login. */
+  private syncedMode = false;
+  /** A synced selection not applied yet (verification failed); the sync tick tries again. */
+  private syncedPending: FeishuSyncedSelection | undefined;
+  private adoption: Promise<void> = Promise.resolve();
   private saved = fresh();
   private view: FeishuSnapshot = { available: false, configured: false, state: 'unauthorized', chats: [], bot_enabled: false, retention_days: 30 };
   private deviceCode: string | undefined;
@@ -262,7 +277,53 @@ export class FeishuConnector {
   private setupTask: Promise<void> | undefined;
   constructor(private readonly options: FeishuOptions) {
     if (!options.bootstrapOnly && (!(options.ingest || options.ingestBatch) || !options.deleteSource || !options.onAction)) throw new Error('Feishu collection callbacks required');
-    this.run = options.run ?? createFeishuRunner(options.executable, options.credentialRoot);
+    this.cliRun = options.run ?? createFeishuRunner(options.executable, options.credentialRoot);
+    this.run = this.cliRun;
+    if (options.directRun && options.synced?.()) { this.run = options.directRun; this.syncedMode = true; }
+  }
+  /** Whether this computer pulls Feishu with the phone's login (`feishu: true` in its device entry). */
+  get pullingSynced(): boolean { return this.syncedMode && this.saved.connected && !this.saved.paused && this.view.state === 'ready' && this.saved.selected.length > 0; }
+  /**
+   * The phone's login arrived (or changed) through the Space, or went away (null). Sync is the consent: the chats the
+   * phone chose are configured here with consent, processed with this computer's own models. Serialized; a failure
+   * leaves the selection pending for the next tick.
+   */
+  adoptSynced(selection: FeishuSyncedSelection | null): Promise<void> {
+    const run = this.adoption.then(() => this.adoptSyncedNow(selection));
+    this.adoption = run.catch(() => { /* The caller receives the failure; the tick retries a pending selection. */ });
+    return run;
+  }
+  private async adoptSyncedNow(selection: FeishuSyncedSelection | null): Promise<void> {
+    if (this.closed || this.options.bootstrapOnly || !this.options.directRun) return;
+    if (selection === null) {
+      this.syncedPending = undefined;
+      if (!this.syncedMode) return;
+      // Local only: the runner's logout never revokes the phone's login.
+      try { await this.disconnect(); } finally { this.run = this.cliRun; this.syncedMode = false; this.publish(); }
+      return;
+    }
+    if (!this.syncedMode) {
+      this.active?.abort(); await this.pending?.catch(() => { /* A CLI round in flight ends first. */ });
+      this.listenerController?.abort(); await this.listener?.catch(() => { /* Callbacks need the CLI's bot. */ });
+      this.run = this.options.directRun; this.syncedMode = true;
+    }
+    if (!this.view.available) { this.view.available = true; delete this.view.error; }
+    this.syncedPending = selection;
+    if (!this.timer) this.schedule();
+    await this.status();
+    if (this.view.state === 'unauthorized' || this.unverified) { this.publish(); return; }
+    const selected = new Set(this.saved.selected);
+    const same = this.saved.connected && !this.saved.paused && this.saved.scopeConfigured === true && (this.saved.allHistory === true) === selection.all_history
+      && selected.size === selection.chats.length && selection.chats.every(id => selected.has(id)) && !this.snapshot().processing_consent_required;
+    if (!same) {
+      // Names only: the phone already chose among the chats this login can read.
+      await this.listChats().catch(() => undefined);
+      await this.applyConfiguration(selection.chats, selection.all_history);
+      // Sync is the consent (the phone's 「同步消息」): processed with this computer's own models.
+      await this.setProcessingConsent(true);
+    }
+    this.syncedPending = undefined;
+    this.publish();
   }
   snapshot(): FeishuSnapshot { const view = structuredClone(this.view);view.signed_in=this.saved.connected===true;if(this.unverified)view.unverified=true;else delete view.unverified;if(this.saved.account)view.account_id=this.saved.account;else delete view.account_id;const expected=this.options.processingGrant?.(true,1,0); view.processing_consent_required=this.saved.processingConsentPending===true||!this.saved.processingConsent?.extraction_provider||this.saved.processingConsent.extraction_provider!==expected?.extraction_provider||this.saved.processingConsent.embedding_provider!==expected?.embedding_provider||JSON.stringify([...(this.saved.processingConsent.conversation_providers??[])].sort())!==JSON.stringify([...(expected?.conversation_providers??[])].sort()); view.scope_configured = this.saved.scopeConfigured ?? this.saved.selected.length > 0; view.all_history=this.saved.allHistory===true; view.chat_discovery_complete=!this.saved.chatDiscovery; view.history_complete=this.saved.selected.every(id=>!this.saved.backfills?.[id]); const counts:Partial<Record<UnsupportedReason,number>>={}; for(const reason of Object.values(this.saved.unsupportedMessageKeys??{}))counts[reason]=(counts[reason]??0)+1; view.unsupported_messages=counts; if (view.app_setup) delete view.app_setup.verification_url; return view; }
   private setupSnapshot(): FeishuSnapshot {const view=this.snapshot();if(this.view.app_setup)view.app_setup=structuredClone(this.view.app_setup);return view;}
@@ -330,7 +391,8 @@ export class FeishuConnector {
     this.startListener();
     if (this.timer) clearTimeout(this.timer);
     this.timer = setTimeout(() => {
-      void this.sync().catch(() => { this.view.error = '飞书同步失败，请重试或重新登录'; this.publish(); }).finally(() => this.schedule());
+      const pending = this.syncedMode ? this.syncedPending : undefined;
+      void (pending ? this.adoptSynced(pending).catch(() => undefined) : Promise.resolve()).then(() => this.sync()).catch(() => { this.view.error = '飞书同步失败，请重试或重新登录'; this.publish(); }).finally(() => this.schedule());
     }, 60_000);
     this.timer.unref();
   }
@@ -396,7 +458,7 @@ export class FeishuConnector {
     else if(priorIdentity)this.saved.outboundIdentity={...priorIdentity,valid:false};
     this.view.notification_enabled=this.saved.outbound===true;
     this.view.notification_ready=!!this.saved.outboundIdentity?.valid;
-    if (!app || !id || !valid || !FEISHU_SCOPES.every((scope) => (scopes as unknown[]).includes(scope))) {
+    if (!app || !id || !valid || !(this.syncedMode ? FEISHU_DIRECT_SCOPES : FEISHU_SCOPES).every((scope) => (scopes as unknown[]).includes(scope))) {
       if (app) this.view.auth_issue = user.tokenStatus === 'expired' ? 'expired' : valid && id ? 'missing_scopes' : 'login_required';
       else delete this.view.auth_issue;
       if (this.unverified) { this.unverified = false; delete this.view.error; }
@@ -521,6 +583,10 @@ export class FeishuConnector {
   async configure(chatIds: string[], consent: boolean, allHistory=this.saved.allHistory===true): Promise<void> {
     if (this.saved.chatDiscovery) throw new Error('会话列表尚未完整加载');
     if (!consent || this.view.state === 'unauthorized' || !this.saved.account || chatIds.some((id) => !this.view.chats.some((chat) => chat.id === id))) throw new Error('请选择已授权的飞书会话');
+    await this.applyConfiguration(chatIds, allHistory);
+  }
+  private async applyConfiguration(chatIds: string[], allHistory: boolean): Promise<void> {
+    if (!this.saved.account) throw new Error('请先登录飞书');
     await this.pause();
     await this.setProcessingConsent(false,true);
     const previous = new Set(this.saved.selected), since = this.now().toISOString(), modeChanged=allHistory!==this.saved.allHistory;
@@ -533,6 +599,8 @@ export class FeishuConnector {
     }
     this.saved.captureFrom = Object.fromEntries(this.saved.selected.map((id) => [id, previous.has(id) ? this.saved.captureFrom?.[id] ?? this.saved.mentionCaptureSince ?? since : since]));
     this.view.chats = this.view.chats.map((chat) => ({ ...chat, selected: chatIds.includes(chat.id) }));
+    // A synced choice may name a chat beyond the pages listed here.
+    for (const id of this.saved.selected) if (!this.view.chats.some(chat => chat.id === id)) this.view.chats.push({id, name: '飞书会话', selected: true});
     this.view.state = 'ready'; await this.save();
   }
   private consentTail:Promise<void>=Promise.resolve();
@@ -574,6 +642,8 @@ export class FeishuConnector {
     try { await pending; } finally { if (this.pending === pending) this.pending = undefined; this.publish(); }
   }
   private async syncNow(): Promise<void> {
+    // The phone's login is used only by the computer that owns background work; another device pulls meanwhile.
+    if (this.syncedMode && this.options.pullsHere?.() === false) return;
     // A login that could not be verified is re-checked even when nothing is collected (notification-only or
     // paused), so recovery needs no manual command. A failed check keeps the flag for the next tick.
     if (this.unverified && !this.busy && (this.saved.paused || !this.saved.connected)) { await this.status().catch(() => undefined); return; }
@@ -730,7 +800,7 @@ export class FeishuConnector {
       this.saved.sources = this.saved.sources.filter((item) => item !== source); await this.save();
     }
   }
-  private callbackReady():boolean{return !this.unverified&&(!!(this.saved.outbound&&this.saved.outboundIdentity?.valid)||this.saved.bot&&this.saved.connected&&!this.saved.paused);}
+  private callbackReady():boolean{return !this.syncedMode&&!this.unverified&&(!!(this.saved.outbound&&this.saved.outboundIdentity?.valid)||this.saved.bot&&this.saved.connected&&!this.saved.paused);}
   notificationBinding(userScope:string):ChannelBinding|null {
     const identity=this.saved.outboundIdentity;if(!identity)return null;
     return {id:'feishu',provider:'feishu',user_scope:userScope,generation:identity.generation,identity:identity.account,status:identity.valid&&(this.saved.outbound||this.saved.bot)?'ready':'unavailable'};

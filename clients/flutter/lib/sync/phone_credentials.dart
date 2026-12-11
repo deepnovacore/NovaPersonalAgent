@@ -6,13 +6,16 @@ import '../agent_core/chatgpt_accounts.dart';
 import '../agent_core/model_client.dart';
 import '../agent_core/provider_credentials.dart';
 import '../connectors/account_connector.dart';
+import '../connectors/feishu/api.dart' show FeishuFailure;
+import '../connectors/feishu/auth.dart';
 import '../connectors/github/github_connector.dart';
 import '../ledger/replay.dart' show Json;
 import 'credentials_log.dart';
 
 // 17 §2 on the phone: which keys and accounts the Space's `credentials` log
 // carries, and where a value arriving from it is stored. Pasted model keys
-// (any endpoint), the Space's ChatGPT accounts and the GitHub connector.
+// (any endpoint), the Space's ChatGPT accounts, the GitHub connector and the
+// Feishu token family (space-source-sync §2).
 
 final _token = RegExp(r'^[^\x00-\x20\x7f]{1,8192}$');
 bool _isToken(Object? v) => v is String && _token.hasMatch(v);
@@ -70,16 +73,43 @@ Map<String, dynamic>? chatGptRecord(String id, Object? value) {
   };
 }
 
+final _feishuApp = RegExp(r'^cli_[A-Za-z0-9_-]{1,196}$');
+// Epoch milliseconds before 2100.
+bool _isExpiry(Object? v) => v is int && v > 0 && v < 4102444800000;
+
+/// The Feishu token family from the log; null when it does not check out.
+Map<String, dynamic>? feishuValue(Object? value) {
+  if (value is! Map ||
+      (value['brand'] != 'feishu' && value['brand'] != 'lark') ||
+      value['app_id'] is! String ||
+      !_feishuApp.hasMatch(value['app_id'] as String) ||
+      !_isToken(value['app_secret']) ||
+      !_isToken(value['open_id']) ||
+      (value['tenant_key'] != null && !_isToken(value['tenant_key'])) ||
+      (value['name'] != null && value['name'] is! String) ||
+      !_isToken(value['access_token']) ||
+      !_isToken(value['refresh_token']) ||
+      !_isExpiry(value['expires_at']) ||
+      !_isExpiry(value['refresh_expires_at']) ||
+      value['scopes'] is! List ||
+      !(value['scopes'] as List).every((s) => s is String)) {
+    return null;
+  }
+  return Map<String, dynamic>.from(value);
+}
+
 class PhoneCredentialBinding implements CredentialBinding {
   PhoneCredentialBinding({
     ProviderCredentials? keys,
     ChatGptAccounts? accounts,
     this.github,
+    this.feishu,
   }) : keys = keys ?? ProviderCredentials(),
        accounts = accounts ?? ChatGptAccounts();
   final ProviderCredentials keys;
   final ChatGptAccounts accounts;
   final GitHubConnector? github;
+  final FeishuAuth? feishu;
 
   @override
   Future<Map<String, LocalCredential>> read() async {
@@ -109,6 +139,14 @@ class PhoneCredentialBinding implements CredentialBinding {
           kind: 'connector',
           value: {'token': token},
         );
+      }
+    }
+    final feishu = this.feishu;
+    if (feishu != null) {
+      // Before the store is read the sign-in would look removed.
+      await feishu.open();
+      if (feishu.syncedValue case final value?) {
+        out[connectorId('feishu')] = (kind: 'connector', value: value);
       }
     }
     return out;
@@ -178,6 +216,17 @@ class PhoneCredentialBinding implements CredentialBinding {
           }
           debugPrint('credentials: GitHub token not stored (${e.code})');
         }
+      } else if (id == connectorId('feishu') && feishu != null) {
+        try {
+          if (value == null) {
+            await feishu!.forgetSynced();
+          } else if (feishuValue(value.value) case final v?) {
+            await feishu!.adoptSynced(v);
+          }
+        } on FeishuFailure catch (e) {
+          // A value this phone cannot hold (an unknown brand) is not held.
+          debugPrint('credentials: Feishu sign-in not stored (${e.code})');
+        }
       }
     }
     if (upsert.isNotEmpty || remove.isNotEmpty) {
@@ -186,8 +235,12 @@ class PhoneCredentialBinding implements CredentialBinding {
   }
 }
 
-/// Fires when a key, a ChatGPT account or the GitHub sign-in changes here.
-Stream<void> phoneCredentialChanges(GitHubConnector? github) {
+/// Fires when a key, a ChatGPT account, the GitHub or the Feishu sign-in
+/// changes here.
+Stream<void> phoneCredentialChanges(
+  GitHubConnector? github, [
+  FeishuAuth? feishu,
+]) {
   late final StreamController<void> controller;
   final subscriptions = <StreamSubscription<void>>[];
   void fire([Object? _]) => controller.add(null);
@@ -198,6 +251,7 @@ Stream<void> phoneCredentialChanges(GitHubConnector? github) {
         ..add(ProviderCredentials.changes.listen(fire))
         ..add(ChatGptAccounts.changes.stream.listen(fire));
       github?.addListener(notify);
+      feishu?.addListener(notify);
     },
     onCancel: () {
       for (final s in subscriptions) {
@@ -205,6 +259,7 @@ Stream<void> phoneCredentialChanges(GitHubConnector? github) {
       }
       subscriptions.clear();
       github?.removeListener(notify);
+      feishu?.removeListener(notify);
     },
   );
   return controller.stream;

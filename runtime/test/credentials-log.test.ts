@@ -1,11 +1,15 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {readFile} from 'node:fs/promises'
-import {resolve} from 'node:path'
+import {mkdtemp, readFile, rm, writeFile} from 'node:fs/promises'
+import {randomBytes} from 'node:crypto'
+import {tmpdir} from 'node:os'
+import {join, resolve} from 'node:path'
 import {OpLog, type Obj} from '../src/ledger-v2/op-log.js'
 import {WorkModel} from '../src/ledger-v2/work-log.js'
-import {CredentialRefresher, CredentialRefreshUnavailable, CredentialsModel, apiKeyId, chatGptId, refreshStep,
+import {CREDENTIAL_VALUE_MAX, CredentialRefresher, CredentialRefreshUnavailable, CredentialsModel, apiKeyId, canonCredential, chatGptId, connectorId, credentialKind, refreshStep,
   type CredentialBinding, type LocalCredentials} from '../src/ledger-v2/credentials-log.js'
+import {composeCredentials} from '../src/desktop/space-credentials.js'
+import {FeishuSyncedCredential, feishuSyncedValue} from '../src/connectors/feishu/synced-credential.js'
 import {FakeHub, FakeIdentity, Keyring} from './support/sync-fake-hub.js'
 
 // 17-credential-sync-spec.md on the desktop: the shared vectors, and devices on the in-process hub.
@@ -44,6 +48,7 @@ class Store implements CredentialBinding {
   /** Ids this device has no place for. */
   refuse = new Set<string>()
   unmanaged?: () => ReadonlySet<string>
+  retained?: () => ReadonlySet<string>
   /** Writing this id fails, after the ones before it were stored. */
   failOn?: string | undefined
   async read(): Promise<LocalCredentials> { return structuredClone(this.values) }
@@ -324,4 +329,78 @@ test('before a synced Space\'s logs are read, the refresher waits for them inste
   assert.equal(await decision, 'refresh')
   const never = new CredentialRefresher({credentials: () => null, work: () => null, members: () => 1, ready: () => false, claimTimeoutMs: 300})
   await assert.rejects(never.decide(chatGptId('subject')), CredentialRefreshUnavailable)
+})
+
+// docs/specs/space-source-sync.md Phase 2: the phone's Feishu login on the desktop.
+const feishu = connectorId('feishu')
+const feishuLogin = (token = 'u-1'): Obj => ({brand: 'feishu', app_id: 'cli_a1b2', app_secret: 'secret', open_id: 'ou_self', tenant_key: 't1', name: 'Me',
+  access_token: token, expires_at: 1_765_000_000_000, refresh_token: 'r-' + token, refresh_expires_at: 1_766_000_000_000, scopes: ['offline_access', 'im:chat:read', 'im:message:readonly']})
+
+test('connector.feishu: the phone\'s value passes; malformed ones do not', () => {
+  assert.equal(credentialKind(feishu), 'connector')
+  assert.ok(feishuSyncedValue(feishuLogin()))
+  assert.ok(feishuSyncedValue({...feishuLogin(), tenant_key: undefined, name: undefined}))
+  for (const bad of [{app_id: 'app'}, {brand: 'slack'}, {expires_at: '2026'}, {open_id: 'u1'}, {scopes: 'im:chat:read'}, {access_token: ''}]) {
+    assert.equal(feishuSyncedValue({...feishuLogin(), ...bad}), null, JSON.stringify(bad))
+  }
+  assert.ok(Buffer.byteLength(canonCredential(feishuLogin())) <= CREDENTIAL_VALUE_MAX)
+})
+
+test('a retained id lost on this device is taken again from the Space, never sent as a removal', async () => {
+  const {hubs, a, b} = pair()
+  b.store.retained = () => new Set([feishu])
+  a.store.values[feishu] = {kind: 'connector', value: feishuLogin()}
+  await a.round()
+  await b.round()
+  assert.deepEqual(b.store.values[feishu]?.value, feishuLogin())
+  delete b.store.values[feishu]
+  const before = hubs.credentials.entries.length
+  await b.round()
+  assert.equal(hubs.credentials.entries.length, before, 'no op went out')
+  assert.deepEqual(b.store.values[feishu]?.value, feishuLogin())
+  assert.equal(b.credentials.entry(feishu)?.generation, 1)
+  // A refresh made here goes out like any change.
+  b.store.values[feishu] = {kind: 'connector', value: feishuLogin('u-2')}
+  await b.round()
+  await a.round()
+  assert.deepEqual(a.store.values[feishu]?.value, feishuLogin('u-2'))
+})
+
+test('composeCredentials: the slot keeps connector.feishu, main keeps the rest and never sees it', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'nova-feishu-slot-'))
+  try {
+    const main = new Store()
+    main.unmanaged = () => new Set([feishu, 'connector.github'])
+    const bridge = {key: randomBytes(32), binding: main, ready: () => true, subscribe: () => () => {}}
+    const slot = new FeishuSyncedCredential(directory, bridge.key)
+    const composed = composeCredentials(bridge, new Map([[feishu, slot]]))
+    let told = 0
+    composed.subscribe(() => { told++ })
+    await composed.binding.write({[feishu]: {kind: 'connector', value: feishuLogin()}, [deepseek]: key('sk-1')})
+    assert.deepEqual(main.values, {[deepseek]: key('sk-1')})
+    assert.deepEqual(slot.value(), feishuLogin())
+    assert.equal(told, 1, 'a new value in the slot starts a round')
+    assert.deepEqual(await composed.binding.read(), {[deepseek]: key('sk-1'), [feishu]: {kind: 'connector', value: feishuLogin()}})
+    assert.deepEqual([...composed.binding.unmanaged!()], ['connector.github'])
+    assert.deepEqual([...composed.binding.retained!()], [feishu])
+    // Sealed at rest.
+    assert.ok(!(await readFile(slot.path, 'utf8')).includes('secret'))
+    // Rejected by Feishu: unusable here, still held for the log, nobody told; the same value again stays rejected.
+    slot.reject(feishuSyncedValue(feishuLogin())!)
+    assert.equal(slot.value(), null)
+    assert.deepEqual((await composed.binding.read())[feishu]?.value, feishuLogin())
+    await composed.binding.write({[feishu]: {kind: 'connector', value: feishuLogin()}})
+    assert.equal(slot.value(), null)
+    assert.equal(told, 1)
+    await composed.binding.write({[feishu]: {kind: 'connector', value: feishuLogin('u-2')}})
+    assert.deepEqual(slot.value(), feishuLogin('u-2'))
+    // A file that does not open is no credential.
+    await writeFile(slot.path, 'garbage')
+    assert.equal(slot.value(), null)
+    assert.equal((await composed.binding.read())[feishu], undefined)
+    await composed.binding.write({[feishu]: null})
+    assert.deepEqual(main.values, {[deepseek]: key('sk-1')})
+  } finally {
+    await rm(directory, {recursive: true, force: true})
+  }
 })

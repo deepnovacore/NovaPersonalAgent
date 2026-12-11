@@ -7,8 +7,9 @@ import {PersonalAgentHost} from '../src/personal-agent/host.js'
 import {SuggestionPool} from '../src/core/suggestions.js'
 import {SpaceLogs, OWNER_PREFERENCE_FILE, useThisDeviceSettings, type SpaceLogsLink} from '../src/personal-agent/space-logs.js'
 import {scheduleKey} from '../src/ledger-v2/work-log.js'
-import {apiKeyId} from '../src/ledger-v2/credentials-log.js'
-import {DesktopCredentialBridge} from '../src/desktop/space-credentials.js'
+import {CredentialsModel, apiKeyId} from '../src/ledger-v2/credentials-log.js'
+import {DesktopCredentialBridge, composeCredentials} from '../src/desktop/space-credentials.js'
+import {FEISHU_CREDENTIAL_ID, FeishuSyncedChatsSetting, FeishuSyncedCredential} from '../src/connectors/feishu/synced-credential.js'
 import {randomBytes} from 'node:crypto'
 import {FileBindingStore, SpaceSync} from '../src/ledger-v2/space-sync.js'
 import {extractionOff, type DeviceInfo, type SettingsSyncModel} from '../src/personal-agent/settings-sync.js'
@@ -560,6 +561,78 @@ test('sources: a hub that does not keep the log yet is not a failure, and a fail
     assert.ok(hubs.conversations.entries.length > sent, 'conversations still went out')
   } finally {
     await d.host.close()
+    await rm(root, {recursive: true, force: true})
+  }
+})
+
+/** Writes [ops] to log [name] as [identity], the way the phone's logs do. */
+async function writesAs(name: string, hub: FakeHub, identity: FakeIdentity, ops: Record<string, unknown>[]): Promise<void> {
+  let pending = ops
+  const model = {state: {}, changes: async () => { const out = pending; pending = []; return out }, apply: async () => {}, snapshot: () => ({}), restore: async () => {}, erases: () => false, valid: () => true}
+  await OpLog.open({name, space: 'space-1', model, options: {identity, save: () => {}}}).sync(hub.as(identity.device))
+}
+const until = async (check: () => boolean, what: string): Promise<void> => {
+  for (let n = 0; n < 400 && !check(); n++) await new Promise(resolve => setTimeout(resolve, 5))
+  assert.ok(check(), what)
+}
+
+test('Phase 2: the phone\'s Feishu login and chats reach the desktop; a refresh here goes out at once, a rejection never as a removal', async () => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'nova-space-logs-')))
+  const hubs = {conversations: new FakeHub('space-1'), settings: new FakeHub('space-1'), work: new FakeHub('space-1'), sources: new FakeHub('space-1'), credentials: new FakeHub('space-1')}
+  const keys = new Keyring(), mac = new FakeIdentity('mac', keys), phone = new FakeIdentity('phone', keys)
+  const host = new PersonalAgentHost({path: join(root, 'mac', 'personal.json'), userScope: 'test', memory: () => undefined, pool: new SuggestionPool(), evidence: () => null})
+  await host.open()
+  const main: Record<string, unknown>[] = []
+  const bridge = {key: randomBytes(32), ready: () => true, subscribe: () => () => {},
+    binding: {read: async () => ({}), write: async (values: Record<string, unknown>) => { main.push(values) }}}
+  const slot = new FeishuSyncedCredential(join(root, 'mac', 'feishu'), bridge.key), chats = new FeishuSyncedChatsSetting(join(root, 'mac', 'feishu'))
+  host.setExtraSettings(chats)
+  const logs = new SpaceLogs({directory: join(root, 'mac'), host, intervalMs: 3_600_000,
+    link: () => ({hubSpace: 'space-1', device: 'mac', identity: mac, isOwner: true, members: new Set(['mac', 'phone']), log: name => hubs[name as keyof typeof hubs].as('mac')}),
+    credentials: composeCredentials(bridge, new Map([[FEISHU_CREDENTIAL_ID, slot]]))})
+  const login = (token: string) => ({brand: 'feishu', app_id: 'cli_a1', app_secret: 's', open_id: 'ou_me', access_token: token, expires_at: Date.now() + 7_200_000,
+    refresh_token: 'r-' + token, refresh_expires_at: Date.now() + 86_400_000, scopes: ['offline_access', 'im:chat:read', 'im:message:readonly']})
+  // What a phone that reads the log now holds for the login.
+  const phoneReads = async () => {
+    const model = new CredentialsModel({read: async () => ({}), write: async () => {}})
+    await OpLog.open({name: 'credentials', space: 'space-1', model, options: {identity: phone, save: () => {}}}).pull(hubs.credentials.as('phone'))
+    const entry = model.entry(FEISHU_CREDENTIAL_ID)
+    return entry?.deleted ? 'deleted' : {generation: entry?.generation, token: entry?.value?.access_token}
+  }
+  try {
+    await writesAs('credentials', hubs.credentials, phone, [{type: 'credential.set', credential: FEISHU_CREDENTIAL_ID, kind: 'connector', generation: 1, value: login('u-1')}])
+    await writesAs('settings', hubs.settings, phone, [{type: 'setting.set', key: 'feishu.chats', value: {chats: ['oc_a'], all_history: false}}])
+    await logs.round()
+    assert.equal(logs.lastError, null)
+    assert.equal(slot.value()?.access_token, 'u-1')
+    assert.deepEqual(chats.value(), {chats: ['oc_a'], all_history: false})
+    assert.ok(main.every(values => !(FEISHU_CREDENTIAL_ID in values)), 'main never sees the phone\'s Feishu login')
+    // The device entry says it pulls; the settings log accepts it.
+    logs.setSelf({name: 'Mac', model: 'Mac', feishu: true})
+    await logs.round()
+    assert.equal(logs.settings!.deviceNames.mac?.feishu, true)
+
+    logs.start()
+    await logs.settle()
+    // A refresh here: out at once, not at the next interval.
+    slot.write(login('u-2'))
+    await until(() => logs.credentials?.entry(FEISHU_CREDENTIAL_ID)?.generation === 2, 'the refreshed login went out without waiting for the interval')
+    await logs.settle()
+    assert.deepEqual(await phoneReads(), {generation: 2, token: 'u-2'})
+    // Feishu refused it: no removal goes out, the phone keeps its login.
+    slot.reject(slot.value()!)
+    await logs.round()
+    assert.equal(slot.value(), null)
+    assert.deepEqual(await phoneReads(), {generation: 2, token: 'u-2'})
+    // The file no longer opens: the Space's value comes back instead of a removal.
+    await writeFile(slot.path, 'garbage')
+    await logs.round()
+    assert.equal(slot.value()?.access_token, 'u-2')
+    assert.deepEqual(await phoneReads(), {generation: 2, token: 'u-2'})
+  } finally {
+    logs.stop()
+    await logs.settle()
+    await host.close()
     await rm(root, {recursive: true, force: true})
   }
 })

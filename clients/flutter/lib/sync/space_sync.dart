@@ -657,6 +657,20 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
   /// Members' own names for themselves, from the settings log (14 §3.1).
   Map<String, String> deviceNames = const {};
 
+  /// Members whose `device.<id>` says they pull Feishu with the Space's
+  /// token family (space-source-sync §2.3).
+  Set<String> feishuDevices = const {};
+
+  /// Whether the owner of background work is another member that pulls
+  /// Feishu itself: this phone then leaves Feishu to it (§2.2).
+  bool get feishuElsewhere {
+    final owner = ownerOf(BackgroundWork.all);
+    return shared &&
+        owner != null &&
+        owner != device &&
+        feishuDevices.contains(owner);
+  }
+
   // ---- notices with content (12 §2.7.1) ----
 
   /// This phone's notification key, once the native side holds it.

@@ -2082,7 +2082,12 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     _ownerChanged();
   }
 
-  void _ownerChanged() => ownerGate?.refresh();
+  void _ownerChanged() {
+    ownerGate?.refresh();
+    // space-source-sync §2.2: a Feishu scan left to the computer goes on
+    // here once this phone pulls again.
+    feishu?.collection.ownerChanged();
+  }
 
   /// Board space-removed-1205 A: one line on the home screen, once, after
   /// another device removed this phone from the Space.
@@ -2631,6 +2636,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       _bindSpaceSchedules();
       return;
     }
+    final feishuHost = feishu ??= FeishuHost();
     _spaceLogs = SpaceLogs.attach(
       sync,
       store: store,
@@ -2641,6 +2647,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         NoticePrefsStore.shared,
         OwnerPrefsStore.of(sync.directory),
         TaskModeStore.of(sync.directory),
+        feishuHost.collection,
       ),
       settingsChanges: Listenable.merge([
         UserNameStore.shared,
@@ -2648,10 +2655,14 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         NoticePrefsStore.shared,
         OwnerPrefsStore.of(sync.directory),
         TaskModeStore.of(sync.directory),
+        // `feishu.chats`, and a sign-in that lets a waiting choice apply.
+        feishuHost.sources,
+        feishuHost.auth,
       ]),
       self: SpaceLogs.thisDevice(),
       owners: OwnerPrefsStore.of(sync.directory),
       tools: phonePeerTools(calendar: Platform.isIOS || Platform.isAndroid),
+      feishu: feishuHost.auth,
     );
     // 15 §P3: the other devices' calls run through the chat registry, under
     // its approval rules.
@@ -2671,11 +2682,12 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       }, timeout: const Duration(seconds: 5)),
     );
     _approvals.bind(_spaceLogs?.work);
-    // 17: model keys, ChatGPT accounts and the GitHub sign-in, synced.
+    // 17: model keys, ChatGPT accounts, the GitHub and Feishu sign-ins,
+    // synced (space-source-sync §2: the computer pulls Feishu with them).
     unawaited(
       _spaceLogs!.attachCredentials(
-        PhoneCredentialBinding(github: _github),
-        changes: phoneCredentialChanges(_github),
+        PhoneCredentialBinding(github: _github, feishu: feishuHost.auth),
+        changes: phoneCredentialChanges(_github, feishuHost.auth),
       ),
     );
     _taskDelivered.open(

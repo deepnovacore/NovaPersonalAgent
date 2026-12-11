@@ -9,6 +9,7 @@ import '../context/evidence_source.dart';
 import '../conversation/local_conversation_store.dart';
 import '../ledger/replay.dart' show Json;
 import '../agent_core/chatgpt_accounts.dart';
+import '../connectors/feishu/auth.dart';
 import 'background_owner.dart';
 import 'conversation_sync.dart';
 import 'credentials_log.dart';
@@ -47,6 +48,9 @@ class SpaceLogs {
     OwnerPrefsStore? owners,
     // space-source-sync §1.3: how the `sources` log reads the phone sources.
     SourcesRead readSources = readPhoneSources,
+    // space-source-sync §2.2: the Feishu sign-in, whose single-use refresh
+    // token the Space's devices share.
+    FeishuAuth? feishu,
   }) {
     OpLog open(
       String name,
@@ -168,6 +172,10 @@ class SpaceLogs {
       sync.deviceNames = {
         for (final e in model.deviceNames.entries) e.key: e.value.name,
       };
+      sync.feishuDevices = {
+        for (final e in model.deviceNames.entries)
+          if (e.value.feishu) e.key,
+      };
     }
 
     adopt();
@@ -184,12 +192,13 @@ class SpaceLogs {
         (await attached.refresher.decide(chatGptId(subject))).name;
     ChatGptAccounts.refreshGate = gate;
     ChatGptAccounts.afterRefresh = sync.roundNow;
-    return attached = SpaceLogs._(sync, store, logs, () {
+    attached = SpaceLogs._(sync, store, logs, () {
       attached._detached = true;
       if (ChatGptAccounts.refreshGate == gate) {
         ChatGptAccounts.refreshGate = null;
         ChatGptAccounts.afterRefresh = null;
       }
+      attached._gateFeishu(false);
       store.removeListener(sync.nudge);
       settingsChanges?.removeListener(sync.nudge);
       if (sources != null) EvidenceHub.changes.removeListener(sync.nudge);
@@ -201,6 +210,31 @@ class SpaceLogs {
       (work.model as WorkModel).onWrite = null;
       work.closed = true;
     });
+    attached._feishu = feishu;
+    attached._gateFeishu(true);
+    return attached;
+  }
+
+  FeishuAuth? _feishu;
+  Future<String> Function()? _feishuGate;
+
+  /// 17 §4 for the Feishu token family: installed with the logs, so a
+  /// refresh waits for the Space instead of rotating the token alone.
+  void _gateFeishu(bool on) {
+    final auth = _feishu;
+    if (auth == null) return;
+    if (on) {
+      Future<String> gate() async =>
+          (await refresher.decide(connectorId('feishu'))).name;
+      auth
+        ..refreshGate = _feishuGate = gate
+        ..afterRefresh = sync.roundNow;
+    } else if (auth.refreshGate == _feishuGate) {
+      auth
+        ..refreshGate = null
+        ..afterRefresh = null;
+      _feishuGate = null;
+    }
   }
 
   static const _pushMarker = 'settings-push';
@@ -373,6 +407,7 @@ class SpaceLogs {
         (await refresher.decide(chatGptId(subject))).name;
     // A round after any current one: a device waiting for these tokens.
     ChatGptAccounts.afterRefresh = sync.roundNow;
+    _gateFeishu(true);
     _detachCredentials = () {
       closed = true;
       unawaited(listening?.cancel());
@@ -380,6 +415,7 @@ class SpaceLogs {
       logs.remove(log);
       ChatGptAccounts.refreshGate = null;
       ChatGptAccounts.afterRefresh = null;
+      _gateFeishu(false);
       if (sync.onRemoved == _onRemoved) sync.onRemoved = null;
     };
     sync.onRemoved = _onRemoved;

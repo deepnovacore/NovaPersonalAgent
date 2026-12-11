@@ -1,5 +1,9 @@
+import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show debugPrint, setEquals;
+
+import '../connectors/feishu/collection.dart';
 import '../ledger/replay.dart' show Json;
 import '../persona/persona.dart';
 import '../persona/user_name.dart';
@@ -27,7 +31,26 @@ const syncedSettings = {
   backgroundOwnerKey,
   extractionOwnerKey,
   taskModeKey,
+  feishuChatsKey,
 };
+
+/// space-source-sync §2.1: which Feishu chats the Space collects,
+/// `{chats: [chat_id…], all_history}`, on whichever device pulls.
+const feishuChatsKey = 'feishu.chats';
+
+/// The chats and history mode of a `feishu.chats` value; null for a shape
+/// this phone cannot read.
+({List<String> chats, bool allHistory})? feishuChatsFrom(Object? v) {
+  if (v is! Map || v['chats'] is! List || v['all_history'] is! bool) {
+    return null;
+  }
+  final chats = v['chats'] as List;
+  if (chats.length > 1000 ||
+      !chats.every((c) => c is String && c.isNotEmpty && c.length <= 200)) {
+    return null;
+  }
+  return (chats: chats.cast<String>(), allHistory: v['all_history'] as bool);
+}
 
 /// S7 owner chooser: `auto` or a member device id. This one covers the
 /// diary, schedules, news and profile.
@@ -50,6 +73,7 @@ class DeviceInfo {
     this.joinedAt,
     this.extraction = true,
     this.extractionReason,
+    this.feishu = false,
   });
   final String name, model;
   final String? joinedAt;
@@ -63,6 +87,11 @@ class DeviceInfo {
   /// (runtime settings-sync.ts). Null when it did not say.
   final String? extractionReason;
 
+  /// True (`feishu: true`) on a computer that pulls Feishu with the Space's
+  /// token family: while it owns background work, phones leave Feishu to it
+  /// (space-source-sync §2.3).
+  final bool feishu;
+
   Json toJson() => {
     'name': name,
     'model': model,
@@ -70,6 +99,7 @@ class DeviceInfo {
     if (!extraction) 'extraction': false,
     if (!extraction && extractionReason != null)
       'extractionReason': extractionReason,
+    if (feishu) 'feishu': true,
   };
 
   static DeviceInfo? fromJson(Object? v) =>
@@ -78,13 +108,15 @@ class DeviceInfo {
           v['model'] is String &&
           (v['joinedAt'] == null || v['joinedAt'] is String) &&
           (v['extraction'] == null || v['extraction'] == false) &&
-          (v['extractionReason'] == null || v['extractionReason'] is String)
+          (v['extractionReason'] == null || v['extractionReason'] is String) &&
+          (v['feishu'] == null || v['feishu'] == true)
       ? DeviceInfo(
           name: v['name'] as String,
           model: v['model'] as String,
           joinedAt: v['joinedAt'] as String?,
           extraction: v['extraction'] != false,
           extractionReason: v['extractionReason'] as String?,
+          feishu: v['feishu'] == true,
         )
       : null;
 }
@@ -257,7 +289,10 @@ bool validSettingOp(Json op) {
       (!_ownerKey(op['key']) || op['value'] == null || op['value'] is String) &&
       (op['key'] != taskModeKey ||
           op['value'] == null ||
-          TaskMode.parse(op['value']) != null);
+          TaskMode.parse(op['value']) != null) &&
+      (op['key'] != feishuChatsKey ||
+          op['value'] == null ||
+          feishuChatsFrom(op['value']) != null);
 }
 
 /// Key order does not matter: both ends compare sorted JSON.
@@ -475,7 +510,8 @@ class SettingsSyncModel implements LogModel {
 /// assistant's name and its persona. The persona travels as its portable
 /// part: `{style, preset?, summary?, strength, scopes}`; a device keeps what
 /// the value leaves out. Quiet hours (`{start, end}` or null) decide how
-/// notices arrive here.
+/// notices arrive here. The Feishu chats come from and go to [feishu]'s
+/// selection.
 class PhoneSettingsBinding implements SettingsBinding {
   PhoneSettingsBinding(
     this.userName,
@@ -483,6 +519,7 @@ class PhoneSettingsBinding implements SettingsBinding {
     this.notice,
     this.owners,
     this.taskMode,
+    this.feishu,
   ]);
   final UserNameStore userName;
   final PersonaStore persona;
@@ -494,10 +531,104 @@ class PhoneSettingsBinding implements SettingsBinding {
   /// The Space's task mode as this phone keeps it.
   final TaskModeStore? taskMode;
 
+  /// The Feishu collection whose chats `feishu.chats` mirrors.
+  final FeishuCollection? feishu;
+
+  /// A `feishu.chats` value that arrived before this phone could hold it
+  /// (not signed in, or its chats not bound yet): read back as it is until
+  /// then, so it does not look like a change of this phone's, and applied
+  /// once Feishu is ready.
+  Object? _feishuWaiting;
+
+  static bool _feishuReady(FeishuCollection f) =>
+      f.ingest.auth.authorized &&
+      f.ingest.sources.identity == f.ingest.auth.identityKey &&
+      f.ingest.sources.generation == f.ingest.auth.generation;
+
+  /// The chats this phone collects; null with none (before the first
+  /// discovery, or with the computer pulling): an empty list would clear
+  /// the Space's choice.
+  static Json? _feishuChats(FeishuCollection f) {
+    final sources = f.ingest.sources;
+    final chats = [
+      for (final id in sources.sources)
+        if (sources.checkpoint(id)['paused'] != true) id,
+    ]..sort();
+    if (chats.isEmpty) return null;
+    return {'chats': chats, 'all_history': _allHistory(f, chats)};
+  }
+
+  /// Whether every one of [chats] reads its whole history.
+  static bool _allHistory(FeishuCollection f, Iterable<String> chats) =>
+      chats.every((id) {
+        final c = f.ingest.sources.checkpoint(id);
+        final from = DateTime.tryParse(
+          (c['history_from'] ?? c['from']) as String? ?? '',
+        );
+        return from != null && !from.isAfter(DateTime.utc(1970, 1, 2));
+      });
+
+  /// Makes this phone collect what [value] names: those chats alone, from
+  /// the start or the last 14 days as the computer does.
+  static Future<void> _applyFeishu(FeishuCollection f, Object? value) async {
+    final want = feishuChatsFrom(value);
+    if (want == null) return;
+    final sources = f.ingest.sources;
+    final active = {
+      for (final id in sources.sources)
+        if (sources.checkpoint(id)['paused'] != true) id,
+    };
+    final wanted = want.chats.toSet();
+    if (setEquals(active, wanted) &&
+        (wanted.isEmpty || _allHistory(f, wanted) == want.allHistory)) {
+      return;
+    }
+    final from = want.allHistory
+        ? DateTime.utc(1970)
+        : f.ingest.now().subtract(const Duration(days: 14));
+    if (sources.allAccessible) await sources.setAllAccessible(false);
+    for (final id in sources.sources) {
+      if (!wanted.contains(id)) await sources.remove(id);
+    }
+    for (final id in wanted) {
+      if (!sources.sources.contains(id)) {
+        await sources.select(id, from);
+        continue;
+      }
+      if (sources.checkpoint(id)['paused'] == true) {
+        await sources.pause(id, false);
+      }
+      if (_allHistory(f, [id]) != want.allHistory) {
+        await sources.select(id, from, updateRange: true);
+      }
+    }
+  }
+
   @override
   Map<String, Object?> read() {
     final p = persona.persona;
+    final feishu = this.feishu;
+    Object? feishuChats;
+    var hasFeishu = false;
+    if (feishu != null) {
+      final waiting = _feishuWaiting;
+      if (waiting != null && _feishuReady(feishu)) {
+        _feishuWaiting = null;
+        unawaited(
+          _applyFeishu(feishu, waiting).catchError((Object e) {
+            debugPrint('settings: Feishu chats not applied ($e)');
+          }),
+        );
+      }
+      if (waiting != null) {
+        (feishuChats, hasFeishu) = (waiting, true);
+      } else if (_feishuReady(feishu)) {
+        feishuChats = _feishuChats(feishu);
+        hasFeishu = feishuChats != null;
+      }
+    }
     return {
+      if (hasFeishu) feishuChatsKey: feishuChats,
       // Auto reads as null, so an untouched phone sends nothing.
       if (taskMode case final m?)
         taskModeKey: m.value == TaskMode.auto ? null : m.value.wire,
@@ -539,6 +670,18 @@ class PhoneSettingsBinding implements SettingsBinding {
 
   @override
   Future<void> write(Map<String, Object?> values) async {
+    if (feishu case final f? when values.containsKey(feishuChatsKey)) {
+      final value = values[feishuChatsKey];
+      // Unset, or a shape this phone cannot read: it keeps its own chats.
+      if (feishuChatsFrom(value) != null) {
+        if (_feishuReady(f)) {
+          _feishuWaiting = null;
+          await _applyFeishu(f, value);
+        } else {
+          _feishuWaiting = value;
+        }
+      }
+    }
     if (taskMode case final m? when values.containsKey(taskModeKey)) {
       await m.set(TaskMode.parse(values[taskModeKey]) ?? TaskMode.auto);
     }

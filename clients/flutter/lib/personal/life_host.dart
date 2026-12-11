@@ -162,6 +162,10 @@ class LifeHost extends ChangeNotifier with WidgetsBindingObserver {
     BackgroundGate.shared = backgroundReader
         ? () => SpaceSync.cachedShared(directory)
         : () => sync?.shared ?? SpaceSync.cachedShared(directory);
+    // space-source-sync §2.2: the headless engine collects no Feishu.
+    if (!backgroundReader) {
+      BackgroundGate.feishuElsewhere = () => sync?.feishuElsewhere ?? false;
+    }
     if (!backgroundReader && _spaceScope != null) {
       try {
         sync = await SpaceSync.load(
