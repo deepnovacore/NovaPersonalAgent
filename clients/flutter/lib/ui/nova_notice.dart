@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart';
 
@@ -277,7 +278,15 @@ class _NoticeCardState extends State<_NoticeCard>
     if (_leaving) return;
     _stopTimers();
     if (!mounted) return;
-    setState(() => _leaving = true);
+    _leaving = true;
+    // Asked mid-frame (a page closing in its dispose): start leaving once
+    // the frame is done, when the tree may be marked again.
+    if (SchedulerBinding.instance.schedulerPhase ==
+        SchedulerPhase.persistentCallbacks) {
+      await SchedulerBinding.instance.endOfFrame;
+      if (!mounted) return;
+    }
+    setState(() {});
     await _anim.reverse().orCancel.catchError((Object _) {});
     if (!mounted) return;
     widget.onGone?.call();
