@@ -61,7 +61,13 @@ Future<Map<String, dynamic>> readConnectedMessages({
   if (!since.isBefore(before) || before.difference(since) > _maxWindow) {
     return _unavailable('invalid_window', '时间范围要在 31 天以内，且开始早于结束。');
   }
-  if (local != null) {
+  final source = switch (args['source']) {
+    'feishu' => 'feishu',
+    'phone' => 'phone',
+    _ => null,
+  };
+  // This phone's own store holds only Feishu; phone chats live on the computer it syncs to.
+  if (local != null && source != 'phone') {
     return _readLocal(local, provider, since, before, args['cursor'], at);
   }
   if (remote == null) {
@@ -75,6 +81,7 @@ Future<Map<String, dynamic>> readConnectedMessages({
       'since': since.toIso8601String(),
       'before': before.toIso8601String(),
       if (args['cursor'] is String) 'cursor': args['cursor'],
+      'source': ?source,
       'recipient': provider,
     });
     if (value is Map) {

@@ -5,13 +5,17 @@ import type {JsonValue} from '../core/events.js'
 import type {PersonalAgentHost} from './host.js'
 import type {ScheduledRunGrant} from './scheduled-run-authority.js'
 import {scheduleHash} from './scheduled-tasks.js'
+import type {MessageOrigin} from '../memory-substrate/message-window.js'
+import type {MessageFetch} from './host.js'
 import {digestWindow,MAX_DIGEST_CALLS,type DigestBudget,type MessageDigester,type MessageDigestWindow} from './message-digest.js'
 const sectionSchema=z.enum(['todos','goals','tasks','profile','projects','messages'])
 const DAY_MS=86400000
 /** The longest message window a run may read. */
 const MAX_WINDOW_DAYS=31
 const SKIPPED_SHOWN=20
-const windowSchema=z.object({since:z.string(),before:z.string()}).strict()
+const windowSchema=z.object({since:z.string(),before:z.string(),source:z.enum(['feishu','phone']).optional()}).strict()
+/** How long a scheduled run waits for an on-demand Feishu pull before reading what is cached. */
+const FETCH_BUDGET_MS=60_000
 export type AppContextSection=z.infer<typeof sectionSchema>
 export interface AppContextPage{
  section:AppContextSection
@@ -23,9 +27,9 @@ export interface AppContextPage{
  evidence_refs:string[]
  observed_at:string
  /** Messages only: the fixed time window and what was folded, cached, called, skipped or not readable. */
- window?:{since:string;before:string;stats:MessageDigestWindow['stats'];skipped_total:number;skipped:MessageDigestWindow['skipped']}
+ window?:{since:string;before:string;source?:MessageOrigin;stats:MessageDigestWindow['stats'];skipped_total:number;skipped:MessageDigestWindow['skipped'];fetch?:MessageFetch[]}
 }
-export interface AppContextReadOptions {last_days?:number;digester?:MessageDigester;signal?:AbortSignal}
+export interface AppContextReadOptions {last_days?:number;source?:MessageOrigin;digester?:MessageDigester;signal?:AbortSignal}
 export class ScheduledAppContext{
  constructor(readonly host:PersonalAgentHost){}
  readonly #budgets=new Map<string,{budget:DigestBudget;queue:Promise<unknown>}>()
@@ -47,13 +51,15 @@ export class ScheduledAppContext{
    }catch{throw Error('context_cursor_invalid: start with cursor null; otherwise copy next_cursor unchanged')}
    if(parsed.section!==section)throw Error('context_cursor_stale')
   }
-  let window:{since:string;before:string}|undefined,digest:MessageDigestWindow|undefined
+  let window:{since:string;before:string;source?:MessageOrigin}|undefined,digest:MessageDigestWindow|undefined,fetched:MessageFetch[]|undefined
   if(section==='messages'){
    const now=(this.host.options.now?.()??new Date()).getTime(),days=z.number().int().min(1).max(MAX_WINDOW_DAYS).parse(options.last_days??7)
-   window=parsed?.window??{since:new Date(now-days*DAY_MS).toISOString(),before:new Date(now).toISOString()}
+   window=parsed?.window??{since:new Date(now-days*DAY_MS).toISOString(),before:new Date(now).toISOString(),...(options.source?{source:options.source}:{})}
    // Even a cursor this host signed is checked: the window is bounded and never reaches past now.
    const since=Date.parse(window.since),before=Date.parse(window.before)
    if(!(since<before)||before-since>MAX_WINDOW_DAYS*DAY_MS||before>now+60000)throw Error('context_cursor_stale')
+   // On demand (12-11): the first page pulls what the cache is missing for this window; later pages read the same cache.
+   if(!parsed&&window.source!=='phone')fetched=await this.host.refreshMessages({since:window.since,before:window.before},FETCH_BUDGET_MS)
    digest=await this.#messages(grant,window,options)
   }
   const projection=digest?{items:digest.items,omitted:digest.stats.omitted,skipped:digest.skipped}:await this.#project(section as Exclude<AppContextSection,'messages'>,grant.consumer,grant.task_id),version=scheduleHash(projection)
@@ -71,12 +77,12 @@ export class ScheduledAppContext{
   }
   // Skipped batches are listed on the first page only, and at most a screenful; the count is always there.
   const skipped=digest&&offset===0?digest.skipped.slice(0,SKIPPED_SHOWN):[]
-  const page:AppContextPage={section,owner_task_id:grant.task_id,consumer:grant.consumer,items,next_cursor:null,coverage:{complete:false,omitted:projection.omitted,truncated,collection_version:version},evidence_refs:[],observed_at:new Date().toISOString(),...(digest&&window?{window:{...window,stats:digest.stats,skipped_total:digest.skipped.length,skipped}}:{})}
+  const page:AppContextPage={section,owner_task_id:grant.task_id,consumer:grant.consumer,items,next_cursor:null,coverage:{complete:false,omitted:projection.omitted,truncated,collection_version:version},evidence_refs:[],observed_at:new Date().toISOString(),...(digest&&window?{window:{...window,stats:digest.stats,skipped_total:digest.skipped.length,skipped,...(fetched?.length?{fetch:fetched}:{})}}:{})}
   while(Buffer.byteLength(JSON.stringify(page))>30000&&items.length>1){items.pop();page.coverage.truncated=true}
   page.evidence_refs=await refs()
   const next=offset+items.length
   if(next<projection.items.length){const payload=JSON.stringify({section,version,offset:next,...(window?{window}:{})});page.next_cursor=Buffer.from(JSON.stringify({p:payload,m:this.#sign(grant.run_id,payload)})).toString('base64url')}
-  page.coverage.complete=offset===0&&page.next_cursor===null&&page.coverage.omitted===0&&!page.coverage.truncated&&!digest?.skipped.length
+  page.coverage.complete=offset===0&&page.next_cursor===null&&page.coverage.omitted===0&&!page.coverage.truncated&&!digest?.skipped.length&&!fetched?.some(item=>item.status!=='fresh')
   this.host.scheduledAuthority.assert(grant,grant.fence)
   if(!await this.validateRefs(page.evidence_refs,grant.consumer,grant.task_id))throw Error('context_authorization_changed')
   if(Buffer.byteLength(JSON.stringify(page))>32768)throw Error('context_capacity')
@@ -84,7 +90,7 @@ export class ScheduledAppContext{
   return page
  }
  /** One digest pass at a time per run, so concurrent pages never spend the call budget twice. */
- async #messages(grant:ScheduledRunGrant,window:{since:string;before:string},options:AppContextReadOptions):Promise<MessageDigestWindow>{
+ async #messages(grant:ScheduledRunGrant,window:{since:string;before:string;source?:MessageOrigin},options:AppContextReadOptions):Promise<MessageDigestWindow>{
   const memory=this.host.options.memory()
   if(!grant.consumer||!options.digester||!memory?.messageWindow||!memory.messageDigests||!memory.storeMessageDigest||!memory.storeDigestSet||!memory.digestSetsValid)throw Error('messages_unavailable')
   const source={messageWindow:memory.messageWindow.bind(memory),messageDigests:memory.messageDigests.bind(memory),storeMessageDigest:memory.storeMessageDigest.bind(memory)}
@@ -92,7 +98,7 @@ export class ScheduledAppContext{
   for(const runId of this.#budgets.keys()){let finished=true;try{finished=this.host.schedules.getRun(runId).stage==='terminal'}catch{/* unknown run */}if(finished&&runId!==grant.run_id)this.#budgets.delete(runId)}
   let entry=this.#budgets.get(grant.run_id)
   if(!entry){entry={budget:{used:0,limit:MAX_DIGEST_CALLS},queue:Promise.resolve()};this.#budgets.set(grant.run_id,entry)}
-  const run=entry.queue.then(()=>digestWindow({source,digester:options.digester!,recipients:[grant.consumer!],...window,budget:entry.budget,...(options.signal?{signal:options.signal}:{})}))
+  const run=entry.queue.then(()=>digestWindow({source,digester:options.digester!,recipients:[grant.consumer!],since:window.since,before:window.before,...(window.source?{origin:window.source}:{}),budget:entry.budget,...(options.signal?{signal:options.signal}:{})}))
   entry.queue=run.catch(()=>undefined)
   return await run
  }

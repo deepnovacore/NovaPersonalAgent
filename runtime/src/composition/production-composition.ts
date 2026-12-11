@@ -391,6 +391,7 @@ export async function buildProductionComposition({token, stop, ownership, onDiag
   }
   host.setFeishu({
     workReader:feishu.workReader,
+    fetchWindow:(window,budgetMs)=>feishu.fetchWindow(window,budgetMs),
     snapshot:()=>feishu.snapshot(),
     restore:()=>feishu.restore(),
     command:async(method,params)=>{const result=await feishu.command(method,z.record(z.string(),z.unknown()).parse(params));await syncNotificationBinding();return result},

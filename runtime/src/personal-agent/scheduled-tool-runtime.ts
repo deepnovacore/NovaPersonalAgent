@@ -42,7 +42,7 @@ export class ScheduledToolRuntime{
    const run=host.schedules.getRun(grant.run_id),context=run.definition.context,binding=tools.bindings.get(call.name)
    if(call.name==='app__context'){
     const args=appContextArguments.parse(call.arguments)
-    return scheduledToolResult(call,await host.readAppContext(args.section,args.cursor,grant,{...(args.last_days!==undefined?{last_days:args.last_days}:{}),...(this.options.digester?{digester:this.options.digester}:{}),signal:host.scheduledAuthority.signal(grant)}))
+    return scheduledToolResult(call,await host.readAppContext(args.section,args.cursor,grant,{...(args.last_days!==undefined?{last_days:args.last_days}:{}),...(args.source&&args.source!=='all'?{source:args.source}:{}),...(this.options.digester?{digester:this.options.digester}:{}),signal:host.scheduledAuthority.signal(grant)}))
    }
    if(call.name==='memory__recall'||call.name==='memory__evidence'){
     if(!grant.consumer)throw Error('memory_consumer_unavailable')

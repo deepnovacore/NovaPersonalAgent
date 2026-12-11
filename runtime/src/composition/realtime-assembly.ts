@@ -898,6 +898,7 @@ export class RealtimeAssembly {
               const memory = this.#personalMemory
               return serveSourceRead({
                 ...(memory?.messageWindow ? {messageWindow: memory.messageWindow.bind(memory)} : {}),
+                refresh: (window, budgetMs) => host.refreshMessages(window, budgetMs),
                 recipients: () => Object.fromEntries((['text', 'voice'] as const).flatMap(mode => {
                   const recipient = configuredMemoryRecipient(this.core.settings, mode)
                   return recipient ? [[recipient.provider, recipient.consumer]] : []

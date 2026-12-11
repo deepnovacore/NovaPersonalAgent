@@ -25,6 +25,8 @@ test('a synced phone source stays processable after the desktop switches models'
   assert.ok(allowsProcessing(db,record.source_id,'conversation',after),'a conversation or scheduled run may read it')
   const window=memoryOperation(db,'message_window',{action:'read',source_prefix:prefix,providers:[after],since:new Date(Date.now()-86400000).toISOString(),before:new Date(Date.now()+60000).toISOString(),after:null,limit:10}) as {records:EvidenceRecord[];omitted:number}
   assert.deepEqual([window.records.length,window.omitted],[1,0],'the message window returns it')
+  const from=(origin:string)=>(memoryOperation(db,'message_window',{action:'read',source_prefix:prefix,providers:[after],since:new Date(Date.now()-86400000).toISOString(),before:new Date(Date.now()+60000).toISOString(),after:null,limit:10,origin}) as {records:EvidenceRecord[]}).records.length
+  assert.deepEqual([from('phone'),from('feishu')],[1,0],'the source filter keeps phone chats out of a Feishu read')
   apply('withdraw',{...grant,revision:2,allow_processing:false},after)
   assert.equal(allowsProcessing(db,record.source_id,'extraction',after),false,'a withdrawn grant allows no model')
   assert.equal(allowsProcessing(db,record.source_id,'conversation',after),false,'nor any conversation')

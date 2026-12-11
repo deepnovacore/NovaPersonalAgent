@@ -168,8 +168,12 @@ export interface PersonalSources {
     open?(): Promise<void>;
     close?(): Promise<void>;
 }
+/** One connector's on-demand pull for a message window (12-11): fresh, partly done in time, or unavailable and why. */
+export interface MessageFetch { provider: string; status: 'fresh' | 'partial' | 'unavailable'; code?: string }
 export interface PersonalFeishu {
     workReader?: import('../orchestration/feishu.js').FeishuUserReader;
+    /** Pull what the local cache is missing for this window; never throws. */
+    fetchWindow?(window: { since: string; before: string }, budgetMs: number): Promise<{ status: 'fresh' | 'partial' } | { status: 'unavailable'; code: string }>;
     snapshot(): unknown;
     restore?(): Promise<void>;
     command(method: string, params: unknown): Promise<unknown>;
@@ -1696,6 +1700,16 @@ export class PersonalAgentHost {
     connectionChanged(): void { this.#timelineInvalidated();this.#contextAuthorityChanged(); }
     setConnectors(connectors: PersonalFeishu): void { this.#connectors = connectors; }
     setFeishu(feishu: PersonalFeishu): void { this.#feishu = feishu; }
+    /**
+     * 12-11 on-demand reads: every connector that can fetch a window pulls what the cache lacks, within the budget. One
+     * interface per connector; readers stay provider-neutral and read the cache afterwards. Failures only degrade.
+     */
+    async refreshMessages(window: { since: string; before: string }, budgetMs: number): Promise<MessageFetch[]> {
+        const feishu = this.#feishu?.fetchWindow;
+        if (!feishu) return [];
+        const outcome = await feishu.call(this.#feishu, window, budgetMs).catch(() => ({ status: 'unavailable' as const, code: 'failed' }));
+        return [{ provider: 'feishu', ...outcome }];
+    }
     setSources(sources: PersonalSources): void { this.#sources = sources; }
     subscribe(listener: () => void): () => void { this.#listeners.add(listener); return () => this.#listeners.delete(listener); }
     /** 14: the conversations the Space's `conversations` log keeps in step; edits commit like any other. */

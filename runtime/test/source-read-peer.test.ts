@@ -65,3 +65,20 @@ test('unknown parameters and a forged cursor are invalid', async () => {
   await assert.rejects(serveSourceRead(deps([]), {recipient: 'https://api.example.com/v1|m1', extra: 1}), (e: unknown) => e instanceof DeviceCallError && e.code === 'invalid_params')
   await assert.rejects(serveSourceRead(deps([]), {recipient: 'https://api.example.com/v1|m1', cursor: 'not-json'}), (e: unknown) => e instanceof DeviceCallError && e.code === 'invalid_params')
 })
+
+test('the first page pulls Feishu on demand and filters by source; an unavailable pull leaves coverage partial', async () => {
+  const seen: WindowQuery[] = [], pulls: {since: string; before: string; budget: number}[] = []
+  let outcome: {provider: string; status: 'fresh' | 'partial' | 'unavailable'; code?: string} = {provider: 'feishu', status: 'fresh'}
+  const withRefresh = {...deps([message(1)], seen), refresh: async (window: {since: string; before: string}, budget: number) => { pulls.push({...window, budget}); return [outcome] }}
+  const fresh = await serveSourceRead(withRefresh, {recipient: 'https://api.example.com/v1|m1', source: 'feishu'}) as {coverage: {complete: boolean; fetch: unknown}}
+  assert.equal(pulls.length, 1)
+  assert.ok(pulls[0]!.budget < 5_000, 'inside a served call')
+  assert.equal(seen[0]!.origin, 'feishu')
+  assert.deepEqual(fresh.coverage.fetch, [outcome])
+  outcome = {provider: 'feishu', status: 'unavailable', code: 'login_required'}
+  const stale = await serveSourceRead(withRefresh, {recipient: 'https://api.example.com/v1|m1'}) as {coverage: {complete: boolean}}
+  assert.equal(stale.coverage.complete, false)
+  assert.equal(seen[1]!.origin, undefined, 'no source reads every source')
+  await serveSourceRead(withRefresh, {recipient: 'https://api.example.com/v1|m1', source: 'phone'})
+  assert.equal(pulls.length, 2, 'phone chats need no pull')
+})

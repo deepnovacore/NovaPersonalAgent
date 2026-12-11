@@ -880,7 +880,7 @@ export class SubstrateMemoryResource implements PersonalMemoryResource {
   }
   async messageWindow(query:WindowQuery):Promise<WindowResult>{
     this.#ready()
-    const page=await this.options.client.memory('message_window',{action:'read',source_prefix:this.prefix,providers:[...query.providers],since:query.since,before:query.before,after:query.after}) as MessageWindowPage
+    const page=await this.options.client.memory('message_window',{action:'read',source_prefix:this.prefix,providers:[...query.providers],since:query.since,before:query.before,after:query.after,...(query.origin?{origin:query.origin}:{})}) as MessageWindowPage
     return {next:page.next,omitted:page.omitted,messages:z.array(EvidenceRecordSchema).parse(page.records).map(windowMessage)}
   }
   async messageDigests(keys:readonly string[],providers:readonly string[]):Promise<Record<string,DigestValue>>{

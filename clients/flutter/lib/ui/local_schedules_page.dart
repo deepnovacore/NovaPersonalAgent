@@ -76,8 +76,8 @@ List<SchedulePreset> schedulePresets(String language) => language == 'zh'
         (
           icon: LucideIcons.notebookPen,
           name: '飞书周报',
-          line: '每周五 18:00，总结我的飞书周报',
-          goal: '总结我的飞书周报',
+          line: '每周五 18:00，读这周的飞书消息，帮我写周报',
+          goal: '只读这周的飞书消息，帮我写一份周报：这周做了什么、各项进展、还要跟进的事。每条写明出自哪个会话；读不全时说明缺了哪部分。',
           kind: 'weekly',
           time: '18:00',
           weekdays: <int>[5],
@@ -154,8 +154,9 @@ List<SchedulePreset> schedulePresets(String language) => language == 'zh'
         (
           icon: LucideIcons.notebookPen,
           name: 'Feishu weekly report',
-          line: 'Every Friday at 18:00, summarize my Feishu weekly report',
-          goal: 'Summarize my Feishu weekly report',
+          line: 'Every Friday at 18:00, draft my weekly report from Feishu',
+          goal:
+              'Read only this week\'s Feishu messages and draft my weekly report: what I did, progress on each item, and what still needs follow-up. Say which chat each point comes from; if the read is incomplete, say what is missing.',
           kind: 'weekly',
           time: '18:00',
           weekdays: <int>[5],

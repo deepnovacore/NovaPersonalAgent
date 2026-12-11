@@ -14,9 +14,10 @@ import type { FeishuUserIdentity, FeishuUserReader } from '../../orchestration/f
  * wording it does not know.
  */
 const FEISHU_CREDENTIAL_REJECTION = /\b(?:401|403)\b|unauthorized|forbidden|invalid[ _-]?(?:app[ _-]?)?(?:access[ _-]?)?token|token[ _-]?(?:is[ _-]?)?(?:expired|invalid|revoked|not[ _-]?found)/i;
-export const FEISHU_SCOPES =['offline_access', 'im:chat:read', 'im:message:readonly', 'im:message.reactions:read'];
+// Reading group and single-chat history as the user needs the two get_as_user scopes (the phone asks for them too).
+export const FEISHU_SCOPES =['offline_access', 'im:chat:read', 'im:message:readonly', 'im:message.group_msg:get_as_user', 'im:message.p2p_msg:get_as_user', 'im:message.reactions:read'];
 /** The phone's login (`feishuReadScopes`): reactions are not read with it. */
-export const FEISHU_DIRECT_SCOPES = ['offline_access', 'im:chat:read', 'im:message:readonly'];
+export const FEISHU_DIRECT_SCOPES = ['offline_access', 'im:chat:read', 'im:message:readonly', 'im:message.group_msg:get_as_user', 'im:message.p2p_msg:get_as_user'];
 export interface FeishuMessage {
   sender_type?:'user'|'app';
   processing_consent?: ProcessingGrant;
@@ -68,7 +69,14 @@ interface Saved {
   generation: number; sources: string[]; mentionCaptureSince?: string;
   /** Per chat: only mentions from this instant on are flagged for automatic capture as timeline input; history never is. */
   captureFrom?: Record<string, string>; consentSince?: string;
+  /** Per chat: messages from this instant to the live cursor are in the local cache (a finished backfill). */
+  coveredSince?: Record<string, string>;
+  /** Per chat: an earlier start a read asked for while another backfill was still paging. */
+  wantedSince?: Record<string, string>;
 }
+/** Why an on-demand read could not refresh the cache; the reader says so and uses what is cached. */
+export type FeishuFetchCode = 'not_configured'|'paused'|'login_required'|'expired'|'missing_scopes'|'unverified'|'pulled_elsewhere'|'rate_limited'|'offline'|'failed';
+export type FeishuFetchOutcome = {status: 'fresh'} | {status: 'partial'} | {status: 'unavailable'; code: FeishuFetchCode};
 export interface FeishuOptions {
   executable: string; credentialRoot: string; statePath: string;
   run?: FeishuRun;
@@ -156,6 +164,14 @@ export function structuredMention(row: Record<string, unknown>, openId: string):
   return 'none';
 }
 
+function fetchFailure(error: unknown): FeishuFetchCode {
+  const text = error instanceof Error ? `${error.message} ${String((error as {code?: unknown}).code ?? '')}` : String(error);
+  if (/99991400|rate.?limit|too many|频率|429/iu.test(text)) return 'rate_limited';
+  if (/99991672|99991679|scope|permission|权限/iu.test(text)) return 'missing_scopes';
+  if (/99991677|expired|过期/iu.test(text)) return 'expired';
+  if (/ENOTFOUND|ECONNRE|ETIMEDOUT|EAI_AGAIN|network|fetch failed|socket/iu.test(text)) return 'offline';
+  return 'failed';
+}
 function readSaved(value: unknown): Saved {
   const data = object(value);
   for (const key of ['paused', 'connected', 'bot']) if (typeof data[key] !== 'boolean') throw new Error('Invalid Feishu state');
@@ -178,7 +194,7 @@ function readSaved(value: unknown): Saved {
     if (!str(discovery.page) || !Array.isArray(discovery.chats) || discovery.chats.some(chat=>!str(object(chat).id)||typeof object(chat).name!=='string')) throw new Error('Invalid Feishu chat discovery');
   }
   if (data.consentSince !== undefined && !Number.isFinite(Date.parse(str(data.consentSince)))) throw new Error('Invalid Feishu consent state');
-  for (const from of Object.values(object(data.captureFrom ?? {}))) if (!Number.isFinite(Date.parse(str(from)))) throw new Error('Invalid Feishu capture state');
+  for (const from of [...Object.values(object(data.captureFrom ?? {})), ...Object.values(object(data.coveredSince ?? {})), ...Object.values(object(data.wantedSince ?? {}))]) if (!Number.isFinite(Date.parse(str(from)))) throw new Error('Invalid Feishu capture state');
   if(data.outbound!==undefined&&typeof data.outbound!=='boolean')throw Error('Invalid outbound state');
   if(data.outboundIdentity!==undefined){const row=object(data.outboundIdentity);if(!str(row.account)||!str(row.openId)||!Number.isSafeInteger(row.generation)||Number(row.generation)<0||typeof row.valid!=='boolean')throw Error('Invalid outbound identity');}
   for(const value of Object.values(object(data.outboundReceipts ?? {}))){const row=object(value);if(['proposal','nonce','message','chat'].some(key=>!str(row[key]))||!Number.isSafeInteger(row.generation))throw Error('Invalid outbound receipt');}
@@ -641,6 +657,57 @@ export class FeishuConnector {
     const pending = this.syncNow(); this.pending = pending;
     try { await pending; } finally { if (this.pending === pending) this.pending = undefined; this.publish(); }
   }
+  /**
+   * On-demand read (12-11): make the local cache hold [since, before) for the chats in scope, pulling only what is
+   * missing — the live cursor's new messages and, for an earlier start, one backfill per chat. The reader then reads
+   * the cache as usual. With no chats chosen yet, every chat the user is in is in scope. Waits at most `budgetMs`;
+   * collection keeps going on its own tick after that. Never throws: a failure names its reason and the cache stands.
+   */
+  async fetchWindow(window: {since: string; before: string}, budgetMs: number): Promise<FeishuFetchOutcome> {
+    const unavailable = (code: FeishuFetchCode): FeishuFetchOutcome => ({status: 'unavailable', code});
+    if (this.options.bootstrapOnly || this.closed) return unavailable('not_configured');
+    if (this.syncedMode && this.options.pullsHere?.() === false) return unavailable('pulled_elsewhere');
+    const deadline = Date.now() + budgetMs;
+    try {
+      await this.status();
+      if (this.unverified) return unavailable('unverified');
+      if (this.view.state === 'unauthorized' || !this.saved.account) return unavailable(this.view.auth_issue === 'expired' ? 'expired' : this.view.auth_issue === 'missing_scopes' ? 'missing_scopes' : 'login_required');
+      if (this.saved.connected && this.saved.paused) return unavailable('paused');
+      if (!this.saved.scopeConfigured && this.saved.selected.length === 0) {
+        // 12-11: no chats chosen means all of them; connecting Feishu and asking to read is the consent.
+        await this.listChats();
+        if (this.saved.chatDiscovery) return {status: 'partial'};
+        await this.applyConfiguration(this.view.chats.map(chat => chat.id), false);
+        await this.setProcessingConsent(true);
+      }
+      if (!this.saved.connected || this.view.state !== 'ready') return unavailable('not_configured');
+      const backfills = this.saved.backfills ??= {}, wanted = this.saved.wantedSince ??= {};
+      for (const chat of this.saved.selected) {
+        if (this.saved.allHistory) break;
+        const covered = this.saved.coveredSince?.[chat];
+        if (covered && Date.parse(covered) <= Date.parse(window.since)) continue;
+        const end = covered ?? this.now().toISOString();
+        if (!backfills[chat]) backfills[chat] = {start: window.since, end, order: 'desc'};
+        else if (Date.parse(window.since) < Date.parse(backfills[chat].start) && (!wanted[chat] || Date.parse(window.since) < Date.parse(wanted[chat]))) wanted[chat] = window.since;
+      }
+      await this.save();
+      while (Date.now() < deadline) {
+        const round = this.pending ?? this.sync();
+        const timer = new Promise<'late'>(resolve => setTimeout(() => resolve('late'), Math.max(0, deadline - Date.now())).unref?.());
+        let error: unknown;
+        const result = await Promise.race([round.then(() => 'done' as const, (failure: unknown) => { error = failure; return 'done' as const }), timer]);
+        if (result === 'late') return {status: 'partial'};
+        const caughtUp = this.saved.selected.every(chat => !this.saved.backfills?.[chat] && !this.saved.wantedSince?.[chat] && !this.saved.cursors[chat]?.end);
+        if (caughtUp && this.saved.lastSync && Date.parse(this.saved.lastSync) >= Date.parse(window.before) - 120_000) return {status: 'fresh'};
+        if (error && !/后续页/u.test(error instanceof Error ? error.message : String(error))) return unavailable(fetchFailure(error));
+        if (this.saved.paused || !this.saved.connected) return unavailable('paused');
+        if (!error && caughtUp) return {status: 'fresh'};
+      }
+      return {status: 'partial'};
+    } catch (error) {
+      return unavailable(fetchFailure(error));
+    }
+  }
   private async syncNow(): Promise<void> {
     // The phone's login is used only by the computer that owns background work; another device pulls meanwhile.
     if (this.syncedMode && this.options.pullsHere?.() === false) return;
@@ -690,9 +757,18 @@ export class FeishuConnector {
     }
     if (this.active!.signal.aborted) return unsupported;
     if (backfills[chat]) {
+      const start = backfills[chat].start;
       const result = await this.syncWindow(chat, sourceId, backfills[chat], 20);
       unsupported += result.unsupported; incomplete ||= !result.complete;
-      if (result.complete) {delete backfills[chat]; await this.save();}
+      if (result.complete) {
+        delete backfills[chat];
+        const covered = this.saved.coveredSince ??= {};
+        if (!covered[chat] || Date.parse(start) < Date.parse(covered[chat])) covered[chat] = start;
+        // A read asked for an earlier start while this window was paging: fetch that stretch next.
+        const wanted = this.saved.wantedSince?.[chat];
+        if (wanted) { delete this.saved.wantedSince![chat]; if (Date.parse(wanted) < Date.parse(covered[chat])) {backfills[chat] = {start: wanted, end: covered[chat], order: 'desc'}; incomplete = true;} }
+        await this.save();
+      }
     }
     if (incomplete && !this.active!.signal.aborted) throw new Error('消息仍有后续页，将从保存位置继续');
     return unsupported;
