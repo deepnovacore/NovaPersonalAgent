@@ -631,6 +631,34 @@ void main() {
     },
   );
 
+  test(
+    'a key for another platform (Web JS API, iOS) is refused with its own reason',
+    () async {
+      FlutterSecureStorage.setMockInitialValues({});
+      final hub = McpHub(
+        directory: () async => temp,
+        bailianKey: () async => null,
+        connect: (server) => McpClient(fake.endpoint, headers: server.headers),
+      );
+      addTearDown(hub.dispose);
+      fake.callFails = true;
+      // What Amap answers for a key whose platform is not Web Service.
+      fake.callText = 'API 调用失败：USERKEY_PLAT_NOMATCH';
+      addTearDown(() => fake.callFails = false);
+      await expectLater(
+        hub.setAmapKey('0123456789abcdef0123456789abcdef'),
+        throwsA(
+          isA<McpFailure>().having(
+            (f) => f.code,
+            'code',
+            'mcp_amap_wrong_platform',
+          ),
+        ),
+      );
+      expect(hub.hasOwnAmapKey, isFalse);
+    },
+  );
+
   test('an older cache that wrote a key into its address is deleted', () async {
     final source = McpToolSource(
       McpHub.ownAmap('0123456789abcdef0123456789abcdef'),

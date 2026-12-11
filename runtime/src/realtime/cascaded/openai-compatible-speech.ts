@@ -167,7 +167,8 @@ export function createCompatibleTtsFactory(options:SpeechOptions):TtsFactory {
   }})}
 }
 
-function wav(pcm:Uint8Array):Uint8Array<ArrayBuffer> {
+/** 16 kHz mono PCM16 as a WAV file. */
+export function wav(pcm:Uint8Array):Uint8Array<ArrayBuffer> {
   const output=Buffer.alloc(44+pcm.length)
   output.write('RIFF');output.writeUInt32LE(36+pcm.length,4);output.write('WAVEfmt ',8);output.writeUInt32LE(16,16)
   output.writeUInt16LE(1,20);output.writeUInt16LE(1,22);output.writeUInt32LE(16000,24);output.writeUInt32LE(32000,28)

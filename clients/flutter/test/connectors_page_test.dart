@@ -717,9 +717,10 @@ void main() {
     await tester.pumpAndSettle();
     // The sheet says how to make the key, in order, and opens the console.
     expect(find.byKey(const ValueKey('key-steps')), findsOneWidget);
-    expect(find.textContaining('创建一个应用'), findsOneWidget);
+    expect(find.textContaining('创建新应用'), findsOneWidget);
     expect(find.textContaining('添加 Key'), findsOneWidget);
-    expect(find.textContaining('「Web 服务」'), findsOneWidget);
+    expect(find.textContaining('改选「Web 服务」'), findsOneWidget);
+    expect(find.textContaining('Web端(JS API)'), findsOneWidget);
     expect(find.byKey(const ValueKey('amap-key-page')), findsOneWidget);
     expect(McpHub.amapKeyPage, 'https://console.amap.com/dev/key/app');
     await tester.enterText(find.byKey(const ValueKey('amap-key')), 'not-a-key');

@@ -59,8 +59,10 @@ void main() {
       expect(find.textContaining('转出的文字只填进输入框'), findsOneWidget);
       expect(find.textContaining('AOQ'), findsNothing);
       expect(find.byKey(const ValueKey('ASR.key')), findsNothing);
+      // Chinese opens on the recommended Doubao recognition.
+      expect(find.byKey(const ValueKey('asr.recommended')), findsOneWidget);
       await ProviderCredentials().save(
-        endpoint: const VoiceConfiguration().asr.endpoint,
+        endpoint: VoiceConfiguration.defaults('zh').asr.endpoint,
         key: 'asr-test-secret',
       );
       await tester.tap(find.text('保存'));

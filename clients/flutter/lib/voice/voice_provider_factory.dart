@@ -194,9 +194,23 @@ bool voiceTtsAvailable(VoiceConfiguration? config) {
   }
 }
 
-CascadeAsr createVoiceAsr(VoiceConfiguration config) {
+/// [dictation] is a finished recording transcribed at once (hold to talk):
+/// Doubao then uses its more accurate flash model, with streaming as fallback.
+CascadeAsr createVoiceAsr(VoiceConfiguration config, {bool dictation = false}) {
   config.validateAsr();
   final a = config.asr;
+  if (dictation &&
+      config.asrProvider == SpeechProvider.volcengine &&
+      Uri.tryParse(a.endpoint)?.host == 'openspeech.bytedance.com') {
+    return VolcFlashAsr(
+      apiKey: a.key,
+      fallback: VolcAsr(
+        endpoint: a.endpoint,
+        apiKey: a.key,
+        resourceId: a.resourceId,
+      ),
+    );
+  }
   return switch (config.asrProvider) {
     SpeechProvider.zhipu ||
     SpeechProvider.stepfun ||

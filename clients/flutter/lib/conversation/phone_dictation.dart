@@ -89,7 +89,8 @@ class PhoneDictation extends ChangeNotifier with WidgetsBindingObserver {
          readConfiguration ?? VoiceSettings().readForDictation,
          localAsrInstalled: localAsrInstalled,
        ),
-       createAsr = createAsr ?? createVoiceAsr {
+       createAsr =
+           createAsr ?? ((config) => createVoiceAsr(config, dictation: true)) {
     WidgetsBinding.instance.addObserver(this);
     _events = _audio.events.listen(
       _onAudio,

@@ -207,13 +207,17 @@ class McpServerRows {
         title: t('高德 Web 服务 Key', 'Amap Web Service key'),
         steps: [
           t(
-            '登录高德开放平台，在「应用管理」里创建一个应用',
-            'Sign in to the Amap open platform and create an app under My Apps',
+            '登录高德开放平台，在「我的应用」里点「创建新应用」（名称、类型随意）',
+            'Sign in to the Amap open platform and choose Create App under My Apps (any name and type)',
           ),
-          t('在这个应用里点「添加 Key」', 'In that app, choose Add Key'),
+          t('在这个应用上点「添加 Key」', 'On that app, choose Add Key'),
           t(
-            '服务平台选「Web 服务」，提交后复制 Key 粘贴到上面',
-            'Pick Web Service as the platform, submit, then copy the key into the field above',
+            '服务平台改选「Web 服务」：表单默认是 Android；也不是旁边的「Web端(JS API)」',
+            'Switch the platform to Web Service. The form starts on Android, and Web (JS API) next to it is a different key',
+          ),
+          t(
+            '填个 Key 名称，IP 白名单留空，勾选同意后提交，复制 Key 粘贴到上面',
+            'Name the key, leave the IP allowlist empty, accept the terms, submit, then paste the key above',
           ),
         ],
         link: (
@@ -372,6 +376,10 @@ class McpServerRows {
         'mcp_invalid_endpoint' || 'mcp_unauthorized' => t(
           '这个 Key 不能用。要在高德开放平台创建「Web 服务」类型的 Key。',
           'That key doesn’t work. Create a “Web Service” key on the Amap open platform.',
+        ),
+        'mcp_amap_wrong_platform' => t(
+          '这个 Key 的服务平台不是「Web 服务」（常见是选成了「Web端(JS API)」）。在同一个应用里再添加一个 Key，服务平台选「Web 服务」。',
+          'That key isn’t a Web Service key (often it was made for Web (JS API)). Add another key to the same app with Web Service as the platform.',
         ),
         'mcp_rate_limited' => t('这个 Key 的额度用完了。', 'That key is out of quota.'),
         _ => t('连不上高德，请稍后再试。', 'Couldn’t reach Amap. Try again later.'),

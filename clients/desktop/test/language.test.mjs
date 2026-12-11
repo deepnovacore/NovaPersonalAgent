@@ -33,6 +33,21 @@ test('first launch uses the first system language and persists it across later s
   } finally { await rm(dir, {recursive: true, force: true}) }
 })
 
+test('first launch sets speech recognition up for the language, and a saved choice stands', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'nova-asr-default-'))
+  try {
+    const zh = join(dir, 'zh.json'), en = join(dir, 'en.json'), kept = join(dir, 'kept.json')
+    assert.equal((await loadSettings(zh, ['zh-CN'])).cascadedAsrProvider, 'volcengine')
+    assert.equal((await loadSettings(en, ['en-US'])).cascadedAsrProvider, 'gemini')
+    assert.equal(JSON.parse(await readFile(en, 'utf8')).cascadedAsrProvider, 'gemini')
+    // A pinned language decides, not today's system language.
+    await writeFile(kept, JSON.stringify({version: 4, language: 'en'}))
+    assert.equal((await loadSettings(kept, ['zh-CN'])).cascadedAsrProvider, 'gemini')
+    await writeFile(kept, JSON.stringify({version: 4, language: 'en', cascadedAsrProvider: 'volcengine'}))
+    assert.equal((await loadSettings(kept, ['en-US'])).cascadedAsrProvider, 'volcengine')
+  } finally { await rm(dir, {recursive: true, force: true}) }
+})
+
 test('UI translations retain placeholders and never reinterpret substituted user content', () => {
   for (const [source, translated] of Object.entries(ENGLISH_MESSAGES)) {
     const placeholders = value => [...value.matchAll(/\{\d+\}/g)].map(match => match[0]).sort()

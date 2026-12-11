@@ -46,8 +46,9 @@ final class McpHub extends ChangeNotifier implements ExternalToolSource {
   /// The user's own Amap Web Service key, kept on this phone only.
   static const amapKeyStorage = 'nova.amap.key.v1';
 
-  /// Where the user makes that key: the Amap console's app list, where an
-  /// app gets a key of the Web Service platform.
+  /// Where the user makes that key: the Amap console's app list (after
+  /// sign-in), where an app gets a key whose platform is Web Service. Web
+  /// (JS API), iOS and Android keys do not work here.
   static const amapKeyPage = 'https://console.amap.com/dev/key/app';
 
   /// Whether Amap runs on the user's own key rather than Bailian's.
@@ -104,10 +105,14 @@ final class McpHub extends ChangeNotifier implements ExternalToolSource {
       final check = await probe.callTool('maps_ip_location', {
         'ip': '114.114.114.114',
       });
-      // An unrecognised failure is still no proof the key works.
-      final failure = check.failed
-          ? amapKeyFailure(check.text) ?? 'mcp_error'
-          : null;
+      // An unrecognised failure is still no proof the key works. A key made
+      // for another platform (Web JS API, iOS, Android) is the usual
+      // mistake: say so.
+      final failure = !check.failed
+          ? null
+          : check.text.contains('USERKEY_PLAT_NOMATCH')
+          ? 'mcp_amap_wrong_platform'
+          : amapKeyFailure(check.text) ?? 'mcp_error';
       if (failure != null) throw McpFailure(failure);
     } finally {
       probe.close();

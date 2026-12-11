@@ -12,6 +12,7 @@ export function priceUsage(input:UsageReport): UsagePrice {
   if (provider === 'volcengine' && region === 'cn-beijing') {
     const source = 'https://docs.volcengine.com/docs/6561/1359370'
     if (service === 'asr' && model === 'volc.seedasr.sauc.duration' && known(['audioDurationMs'])) return {costCny:report.audioDurationMs/3600000, source}
+    if (service === 'asr' && model === 'volc.bigasr.auc_turbo' && known(['audioDurationMs'])) return {costCny:report.audioDurationMs*4.5/3600000, source}
     if (service === 'tts' && model === 'seed-tts-2.0' && known(['characters'])) return {costCny:report.characters*3/10000, source}
   }
   if (provider === 'ark' && service === 'llm' && region === 'cn-beijing' && model === 'doubao-seed-2-0-pro-260215') {

@@ -550,7 +550,8 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
   void initState() {
     super.initState();
     unawaited(AutoRead.load());
-    final initial = widget.initial ?? const VoiceConfiguration();
+    final initial =
+        widget.initial ?? VoiceConfiguration.defaults(widget.language);
     final provider = initial.integratedProfile;
     // The integrated service only talks to the provider's official endpoint.
     // Historical custom endpoints are replaced instead of shown or kept.
@@ -1313,11 +1314,23 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
     final selected = asr ? _draft.asrProvider : _draft.ttsProvider;
     String label(SpeechProvider value) =>
         speechProviderLabel(value, asr: asr, language: widget.language);
+    final recommended = VoiceConfiguration.recommendedAsr(widget.language);
     return NovaMenuField<SpeechProvider>(
       key: ValueKey(asr ? 'asr.provider' : 'tts.provider'),
       keyPrefix: asr ? 'asr.provider' : 'tts.provider',
       value: selected,
-      decoration: InputDecoration(labelText: t('服务', 'Service')),
+      decoration: InputDecoration(
+        labelText: t('服务', 'Service'),
+        suffix: asr && selected == recommended
+            ? Text(
+                t('推荐', 'Recommended'),
+                key: const ValueKey('asr.recommended'),
+                style: Theme.of(
+                  context,
+                ).textTheme.bodySmall?.copyWith(color: Nova.secondary),
+              )
+            : null,
+      ),
       items: [
         for (final value in [
           // Offered first once installed: free and offline. A saved choice
@@ -1340,7 +1353,12 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
           SpeechProvider.openaiCompatible,
           SpeechProvider.selfHosted,
         ])
-          NovaMenuItem(value: value, title: label(value)),
+          NovaMenuItem(
+            value: value,
+            title: label(value),
+            // A quiet word, no badge: the one that hears this language best.
+            detail: asr && value == recommended ? t('推荐', 'Recommended') : null,
+          ),
       ],
       onChanged: _saving
           ? null

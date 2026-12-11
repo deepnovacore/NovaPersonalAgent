@@ -41,9 +41,20 @@ Gemini 输入转录只在 `inputTranscription.finished=true` 时结束，不从�
 
 自动测试覆盖协议、配置、打断、旧事件隔离及设置持久化。账户地区、余额、模型权限、真实麦克风、回声消除和听感需要另行实测。官方文档来源及详细技术说明见[英文版](../en/global-providers.md)。
 
+## 语音识别的默认与推荐
+
+中文环境默认并推荐火山语音（豆包）识别，英文环境默认并推荐 Gemini。桌面首次启动按系统语言写入 `cascadedAsrProvider`，手机端首次打开语音设置按 App 语言预选，服务列表里推荐项后面有一个「推荐」小字；已保存的选择不会被改动。runtime 的 `CASCADE_ASR_PROVIDER` 默认仍是 `volcengine`。
+
+火山识别有两种用法，共用同一个 `DOUBAO_BIGMODEL_API_KEY`，不需要另配：
+
+- 通话：流式识别（`volc.seedasr.sauc.duration`），边说边出字。
+- 听写（按住说话、桌面听写）：录完一次性交给录音文件识别极速版（`POST https://openspeech.bytedance.com/api/v3/auc/bigmodel/recognize/flash`，资源 `volc.bigasr.auc_turbo`），整段音频上下文更完整，中英混说、专有名词更准。若账号没开通极速版或请求失败，自动退回流式识别，听写不会因此失败。只有官方地址才会用极速版；自填代理地址时听写继续走流式。
+
+极速版按音频时长计费，价格页列为 4.5 元/小时（流式 2.0 为 1 元/小时），听写一般只有几秒，差额很小。12-10 用同一 key 对 10 段中文样例实测：极速版平均约 1.1 秒出结果，流式约 3.5 秒；「合到 dev 分支」「TestFlight」「李娜」等流式出错的地方极速版都对了。
+
 ## Gemini 级联语音
 
-设置 `CASCADE_ASR_PROVIDER=gemini` 和 `CASCADE_TTS_PROVIDER=gemini`，两阶段均使用 `GEMINI_API_KEY`；也可与其他厂商混用。桌面设置提供独立的 ASR/TTS 服务、模型与音色选项，原有默认配置保持不变。
+设置 `CASCADE_ASR_PROVIDER=gemini` 和 `CASCADE_TTS_PROVIDER=gemini`，两阶段均使用 `GEMINI_API_KEY`；也可与其他厂商混用。桌面设置提供独立的 ASR/TTS 服务、模型与音色选项。
 
 ASR 默认 `GEMINI_ASR_MODEL=gemini-3.5-flash`，在本地断句后上传整句音频并返回最终转录，不提供实时中间结果，不支持火山声纹验证。输入为 16 kHz 单声道 PCM16，单句上限 60 秒，缓冲额外允许最多 4 秒断句边缘音频；听写同样使用所选 ASR。
 
