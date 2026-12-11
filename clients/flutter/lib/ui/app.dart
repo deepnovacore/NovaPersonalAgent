@@ -1,6 +1,7 @@
 import '../context/owner_gate.dart';
 import 'owner_gate_notice.dart';
 import 'trial_status_card.dart';
+import 'keyboard_dismiss.dart';
 import '../persona/persona.dart';
 import '../voice/voice_remote_tasks.dart';
 import '../voice/voice_self_test.dart';
@@ -347,7 +348,11 @@ class NovaApp extends StatelessWidget {
         builder: (context, locale, _) => Localizations.override(
           context: context,
           locale: locale,
-          child: _appearance(NovaAppLayerHost(child: child)),
+          // A tap on empty space puts the keyboard away, on every route
+          // and over a call too.
+          child: NovaKeyboardDismiss(
+            child: _appearance(NovaAppLayerHost(child: child)),
+          ),
         ),
       ),
     ),
@@ -989,6 +994,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       tone: NovaNoticeTone.warning,
       actionLabel: _t('换云端', 'Switch'),
       onAction: () => unawaited(_openSetting('chat_model')),
+      onTap: () => unawaited(_openSetting('chat_model')),
     );
   }
 
@@ -2140,6 +2146,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       tone: NovaNoticeTone.warning,
       actionLabel: _t('查看', 'View'),
       onAction: () => unawaited(_devices()),
+      onTap: () => unawaited(_devices()),
     );
   }
 
@@ -2229,6 +2236,12 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
 
   /// Other member devices that can take a task.
   List<DelegateTarget> _delegateTargets() => delegateTargets(_spaceDevices());
+
+  /// Whether [device] of the Space is online now; true when not known.
+  bool _deviceOnlineNow(String device) {
+    final d = _spaceDevices().where((d) => d.device == device).firstOrNull;
+    return d == null || deviceOnline(d);
+  }
 
   /// "@" in the chat (board cross-device-1206 ③): the other devices, and on
   /// a phone 「本机」 too, meaning "operate this phone"; nothing while this
@@ -3034,6 +3047,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       detail: _t('点右上角形象按钮随时切换', 'Switch any time with the look button'),
       actionLabel: _t('试试', 'Try'),
       onAction: () => unawaited(_chooseLook()),
+      onTap: () => unawaited(_chooseLook()),
     );
   }
 
@@ -3966,6 +3980,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       tone: notice.failed ? NovaNoticeTone.error : NovaNoticeTone.success,
       actionLabel: _t('查看', 'View'),
       onAction: () => _openTask(notice.id),
+      onTap: () => _openTask(notice.id),
     );
   }
 
@@ -4374,24 +4389,19 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
           : () => unawaited(photos.native.openPhotos()),
       progress: generation == null || progress == null
           ? null
-          : Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (ownerGate case final gate?)
-                  OwnerGateNotice(
-                    gate: gate,
-                    derived: _derived,
-                    language: language,
-                    padding: const EdgeInsets.fromLTRB(20, 4, 20, 10),
-                  ),
-                NovaProgressLine(
-                  generation: generation,
-                  progress: progress,
-                  language: language,
-                  avatar: _progressAvatar,
-                  padding: const EdgeInsets.fromLTRB(20, 4, 20, 14),
-                ),
-              ],
+          : NovaProgressLine(
+              generation: generation,
+              progress: progress,
+              language: language,
+              avatar: _progressAvatar,
+              padding: const EdgeInsets.fromLTRB(20, 4, 20, 14),
+            ),
+      ownerInfo: ownerGate == null
+          ? null
+          : OwnerGateInfo(
+              gate: ownerGate!,
+              derived: _derived,
+              language: language,
             ),
       language: language,
       assistantName: _assistantName,
@@ -5172,6 +5182,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                 TaskCardState.confirm,
                 TaskCardState.running,
                 TaskCardState.unknown,
+                TaskCardState.expired,
               }.contains(c.state) ||
               _tasks.seenSteps(c.task) != null))
         c.task,
@@ -5793,6 +5804,8 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                                                           .deviceNames ??
                                                       {},
                                                   language: language,
+                                                  targets: _delegateTargets,
+                                                  online: _deviceOnlineNow,
                                                 ),
                                             language: language,
                                             showProcess:
@@ -5892,13 +5905,6 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                                 ),
                               if (compactCall && !callInHeader)
                                 _compactCallPanel(),
-                              SpaceTaskCards(
-                                tasks: _tasks,
-                                names: () => _spaceLogs?.sync.deviceNames ?? {},
-                                conversation: () => chatId,
-                                targets: _delegateTargets,
-                                language: language,
-                              ),
                             ],
                           ),
                         ),

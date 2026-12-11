@@ -48,6 +48,9 @@ class _Backend implements PermissionBackend {
 class _Native implements LocalAgent {
   Map<String, dynamic>? reply;
   final inputs = <Map<String, dynamic>>[];
+
+  /// Runs while a lookup is under way.
+  void Function()? during;
   @override
   Future<dynamic> call(
     String method, [
@@ -55,6 +58,7 @@ class _Native implements LocalAgent {
   ]) async {
     if (method != 'weatherNow') return {'cleared': true};
     inputs.add(input);
+    during?.call();
     if (reply == null) throw StateError('no fix');
     return reply;
   }
@@ -367,6 +371,70 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 800));
       expect(messages().single['id'], 'weather-brief:2026-12-11');
     });
+
+    test('a cold start before the chat is open still arms 9:00', () async {
+      await weather.connect();
+      await brief.refresh();
+      native.reply = null;
+      final start = DateTime(2026, 12, 11, 8, 59, 59, 700);
+      final watch = Stopwatch()..start();
+      ConversationStore? open;
+      final cold = WeatherBrief(
+        weather: weather,
+        language: () => 'zh',
+        conversations: () => open,
+        now: () => start.add(watch.elapsed),
+      );
+      addTearDown(cold.dispose);
+      await cold.refresh();
+      // The chat opens after the refresh, before 9:00.
+      open = store;
+      await Future<void>.delayed(const Duration(milliseconds: 800));
+      expect(messages().single['id'], 'weather-brief:2026-12-11');
+    });
+
+    test('a lookup that crosses 9:00 while the chat opens writes today '
+        'first', () async {
+      // Connected just now: no morning booked before.
+      await weather.connect();
+      ConversationStore? open;
+      now = DateTime(2026, 12, 11, 8, 59, 50);
+      final cold = WeatherBrief(
+        weather: weather,
+        language: () => 'zh',
+        conversations: () => open,
+        now: () => now,
+      );
+      addTearDown(cold.dispose);
+      native.during = () {
+        // A second lookup would fail: the one just made must do.
+        native.during = () => native.reply = null;
+        now = DateTime(2026, 12, 11, 9, 0, 5);
+        open = store;
+        native.reply = {
+          'available': true,
+          'source': 'Apple Weather',
+          'today': _day('2026-12-11', high: 9),
+          'tomorrow': _day('2026-12-12'),
+        };
+      };
+      await cold.refresh();
+      expect(messages().single['id'], 'weather-brief:2026-12-11');
+      expect(cold.plan?.date, '2026-12-12');
+    });
+
+    test(
+      'a background wake past 9:00 writes with the last known position',
+      () async {
+        await weather.connect();
+        await brief.refresh();
+        now = DateTime(2026, 12, 11, 9, 30);
+        native.inputs.clear();
+        await brief.refresh(lastKnown: true);
+        expect(native.inputs, everyElement(equals({'last_known': true})));
+        expect(native.inputs, hasLength(2));
+      },
+    );
 
     test('a morning whose day has passed is not written', () async {
       await weather.connect();

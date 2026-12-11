@@ -27,13 +27,26 @@ void main() {
     OwnerGate gate,
     DerivedResults derived, [
     String language = 'zh',
-  ]) => tester.pumpWidget(
-    MaterialApp(
-      home: Scaffold(
-        body: OwnerGateNotice(gate: gate, derived: derived, language: language),
+  ]) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          appBar: AppBar(
+            actions: [
+              OwnerGateInfo(gate: gate, derived: derived, language: language),
+            ],
+          ),
+        ),
       ),
-    ),
-  );
+    );
+    await tester.tap(find.byKey(OwnerGateInfo.infoKey));
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> close(WidgetTester tester) async {
+    await tester.tapAt(const Offset(10, 500));
+    await tester.pumpAndSettle();
+  }
 
   testWidgets('names the owner and its update time once results arrive', (
     tester,
@@ -42,11 +55,17 @@ void main() {
     final derived = DerivedResults();
     await show(tester, g, derived);
     expect(find.text('由 Mac 负责更新'), findsOneWidget);
+    // Paused here: the key wears a dot and the bubble says so.
+    expect(find.byKey(OwnerGateInfo.dotKey), findsOneWidget);
+    expect(find.text('本机已暂停，省得两台设备各调一次模型'), findsOneWidget);
+    await close(tester);
 
     await tester.runAsync(
       () => DerivedResultsModel(derived).apply(confirmed()),
     );
     await tester.pump();
+    await tester.tap(find.byKey(OwnerGateInfo.infoKey));
+    await tester.pumpAndSettle();
     final at = DateTime.parse('2026-12-10T07:10:00Z').toLocal();
     String two(int n) => n.toString().padLeft(2, '0');
     final clock = '${two(at.hour)}:${two(at.minute)}';
@@ -54,15 +73,22 @@ void main() {
     expect(find.text('由 Mac 负责更新'), findsNothing);
     // The way to update here stays.
     expect(find.text('在本机也更新'), findsOneWidget);
-    await tester.tap(find.byKey(OwnerGateNotice.actionKey));
-    await tester.pump();
+    await tester.tap(find.byKey(OwnerGateInfo.actionKey));
+    await tester.pumpAndSettle();
     expect(g.runHere, isTrue);
+    // Updating here too: no dot, and the bubble offers to pause again.
+    expect(find.byKey(OwnerGateInfo.dotKey), findsNothing);
+    await tester.tap(find.byKey(OwnerGateInfo.infoKey));
+    await tester.pumpAndSettle();
     expect(find.text('本机也在更新'), findsOneWidget);
+    expect(find.text('两台设备会各自调用模型'), findsOneWidget);
+    expect(find.text('改回暂停'), findsOneWidget);
+    await close(tester);
 
-    await show(tester, g, derived, 'en');
     await g.setRunHere(false);
-    await tester.pump();
+    await show(tester, g, derived, 'en');
     expect(find.text('Updated by Mac · $clock'), findsOneWidget);
+    expect(find.text('Update here too'), findsOneWidget);
     g.dispose();
   });
 

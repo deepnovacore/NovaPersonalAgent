@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'motion.dart';
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show SystemUiOverlayStyle;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../persona/persona.dart';
@@ -945,11 +946,15 @@ class NovaNavBar extends StatelessWidget implements PreferredSizeWidget {
     super.key,
     this.title,
     this.trailing,
+    this.leading,
     this.backKey,
     this.language = 'zh',
   });
   final String? title;
   final Widget? trailing;
+
+  /// In place of the back key, e.g. an editor's 取消.
+  final Widget? leading;
   final Key? backKey;
   final String language;
 
@@ -959,7 +964,14 @@ class NovaNavBar extends StatelessWidget implements PreferredSizeWidget {
   @override
   Widget build(BuildContext context) {
     final title = this.title;
-    return SafeArea(
+    // As AppBar: a back key only where there is somewhere to go back to.
+    final route = ModalRoute.of(context);
+    final back = leading == null && (route?.impliesAppBarDismissal ?? false);
+    // A full-screen dialog closes, as AppBar's ✕.
+    final close = route is PageRoute && route.fullscreenDialog;
+    // And it set the status bar's text for the page; the theme says how.
+    final overlay = Theme.of(context).appBarTheme.systemOverlayStyle;
+    final bar = SafeArea(
       bottom: false,
       child: MediaQuery.withClampedTextScaling(
         maxScaleFactor: 1.3,
@@ -968,23 +980,33 @@ class NovaNavBar extends StatelessWidget implements PreferredSizeWidget {
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
             child: NavigationToolbar(
-              leading: HeaderKey(
-                key: backKey,
-                icon: LucideIcons.chevronLeft,
-                tooltip: language == 'zh' ? '返回' : 'Back',
-                mirror: Directionality.of(context) == TextDirection.rtl,
-                onPressed: () => Navigator.maybePop(context),
-              ),
+              leading: !back
+                  ? leading
+                  : HeaderKey(
+                      key: backKey,
+                      icon: close ? LucideIcons.x : LucideIcons.chevronLeft,
+                      tooltip: close
+                          ? (language == 'zh' ? '关闭' : 'Close')
+                          : (language == 'zh' ? '返回' : 'Back'),
+                      mirror:
+                          !close &&
+                          Directionality.of(context) == TextDirection.rtl,
+                      onPressed: () => Navigator.maybePop(context),
+                    ),
               middle: title == null
                   ? null
-                  : Text(
-                      title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: Nova.text,
-                        fontSize: 17,
-                        fontWeight: FontWeight.w600,
+                  : Semantics(
+                      header: true,
+                      namesRoute: true,
+                      child: Text(
+                        title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: Nova.text,
+                          fontSize: 17,
+                          fontWeight: FontWeight.w600,
+                        ),
                       ),
                     ),
               trailing: trailing,
@@ -994,8 +1016,55 @@ class NovaNavBar extends StatelessWidget implements PreferredSizeWidget {
         ),
       ),
     );
+    return overlay == null
+        ? bar
+        : AnnotatedRegion<SystemUiOverlayStyle>(value: overlay, child: bar);
   }
 }
+
+/// A pushed page's bar: on glass, [bar]'s title, leading and actions laid
+/// out as a [NovaNavBar] (no background, the title on the page); [bar]
+/// itself everywhere else.
+PreferredSizeWidget novaPageBar(AppBar bar, {String language = 'zh'}) {
+  if (!novaGlassAvailable) return bar;
+  // A plain icon key becomes a glass one, as on the bar's other side.
+  // One built for a context (a menu's anchor) is turned once it is built.
+  Widget glass(Widget action) => switch (action) {
+    IconButton(:final Icon icon) when icon.icon != null => HeaderKey(
+      key: action.key,
+      icon: icon.icon,
+      tooltip: action.tooltip ?? '',
+      onPressed: action.onPressed,
+    ),
+    Builder(:final builder) => Builder(
+      key: action.key,
+      builder: (context) => glass(builder(context)),
+    ),
+    _ => action,
+  };
+  final actions = [
+    for (final action in bar.actions ?? const <Widget>[])
+      if (action is! SizedBox) glass(action),
+  ];
+  final title = bar.title;
+  return NovaNavBar(
+    title: title is Text ? title.data ?? title.textSpan?.toPlainText() : null,
+    leading: bar.leading == null ? null : glass(bar.leading!),
+    trailing: actions.isEmpty
+        ? null
+        : Row(mainAxisSize: MainAxisSize.min, spacing: 6, children: actions),
+    language: language,
+  );
+}
+
+/// How far a pushed page's content takes to fade out under [novaPageBar].
+const novaPageFade = 14.0;
+
+/// A pushed page's body under [novaPageBar]: on glass the bar has no
+/// background, so what scrolls up fades out at its lower edge instead of
+/// stopping at a hard line. No blur, as everywhere (see [novaScrollEdgeStops]).
+Widget novaPageBody(Widget body) =>
+    novaGlassAvailable ? NovaTopFade(height: novaPageFade, child: body) : body;
 
 /// How far content takes to come in under a header: Nova's one scroll edge.
 const novaScrollEdgeLength = 56.0;

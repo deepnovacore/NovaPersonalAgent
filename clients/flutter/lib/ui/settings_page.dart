@@ -1,5 +1,6 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
+import 'home_header.dart' show novaPageBar, novaPageBody;
 
 import 'pet_avatar.dart';
 import 'settings_sheet.dart';
@@ -153,22 +154,27 @@ class _SettingsPageState extends State<SettingsPage> {
       decoration: contrast ? BoxDecoration(color: Nova.sheet) : novaBackground,
       child: Scaffold(
         backgroundColor: Colors.transparent,
-        appBar: AppBar(
-          backgroundColor: Colors.transparent,
-          surfaceTintColor: Colors.transparent,
-          centerTitle: true,
-          title: Text(
-            widget.title?.call() ?? (zh ? '设置' : 'Settings'),
-            style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
+        appBar: novaPageBar(
+          language: widget.language(),
+          AppBar(
+            backgroundColor: Colors.transparent,
+            surfaceTintColor: Colors.transparent,
+            centerTitle: true,
+            title: Text(
+              widget.title?.call() ?? (zh ? '设置' : 'Settings'),
+              style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
+            ),
+            actions: [...?widget.actions?.call(), const SizedBox(width: 12)],
           ),
-          actions: [...?widget.actions?.call(), const SizedBox(width: 12)],
         ),
-        body: widget.changes == null
-            ? list()
-            : ListenableBuilder(
-                listenable: widget.changes!,
-                builder: (_, _) => list(),
-              ),
+        body: novaPageBody(
+          widget.changes == null
+              ? list()
+              : ListenableBuilder(
+                  listenable: widget.changes!,
+                  builder: (_, _) => list(),
+                ),
+        ),
       ),
     );
   }

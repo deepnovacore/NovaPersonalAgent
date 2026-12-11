@@ -128,38 +128,48 @@ void main() {
     },
   );
 
-  testWidgets('the notice shows only off the owner and toggles in place', (
-    tester,
-  ) async {
-    var owns = false;
-    final gate = OwnerGate(
-      persistence: MemoryLifePersistence(),
-      ownerName: () => 'MacBook',
-      ownsHere: () => owns,
-    );
-    await gate.load();
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(body: OwnerGateNotice(gate: gate)),
-      ),
-    );
-    expect(find.text('由 MacBook 负责更新'), findsOneWidget);
-    expect(find.text('本机已暂停'), findsOneWidget);
-    await tester.tap(find.byKey(OwnerGateNotice.actionKey));
-    await tester.pump();
-    expect(find.text('本机也在更新'), findsOneWidget);
-    expect(find.text('两台设备会各自调用模型'), findsOneWidget);
-    expect(find.text('改回暂停'), findsOneWidget);
-    await tester.tap(find.byKey(OwnerGateNotice.actionKey));
-    await tester.pump();
-    expect(find.text('本机已暂停'), findsOneWidget);
-    owns = true;
-    gate.refresh();
-    await tester.pump();
-    expect(
-      find.byKey(OwnerGateNotice.actionKey),
-      findsNothing,
-      reason: 'the owner sees nothing',
-    );
-  });
+  testWidgets(
+    'the info key shows only off the owner and toggles from its bubble',
+    (tester) async {
+      var owns = false;
+      final gate = OwnerGate(
+        persistence: MemoryLifePersistence(),
+        ownerName: () => 'MacBook',
+        ownsHere: () => owns,
+      );
+      await gate.load();
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            appBar: AppBar(actions: [OwnerGateInfo(gate: gate)]),
+          ),
+        ),
+      );
+      Future<void> open() async {
+        await tester.tap(find.byKey(OwnerGateInfo.infoKey));
+        await tester.pumpAndSettle();
+      }
+
+      await open();
+      expect(find.text('由 MacBook 负责更新'), findsOneWidget);
+      expect(find.text('本机已暂停，省得两台设备各调一次模型'), findsOneWidget);
+      await tester.tap(find.byKey(OwnerGateInfo.actionKey));
+      await tester.pumpAndSettle();
+      await open();
+      expect(find.text('本机也在更新'), findsOneWidget);
+      expect(find.text('两台设备会各自调用模型'), findsOneWidget);
+      await tester.tap(find.byKey(OwnerGateInfo.actionKey));
+      await tester.pumpAndSettle();
+      expect(gate.runHere, isFalse);
+      expect(find.byKey(OwnerGateInfo.dotKey), findsOneWidget);
+      owns = true;
+      gate.refresh();
+      await tester.pump();
+      expect(
+        find.byKey(OwnerGateInfo.infoKey),
+        findsNothing,
+        reason: 'the owner sees nothing',
+      );
+    },
+  );
 }

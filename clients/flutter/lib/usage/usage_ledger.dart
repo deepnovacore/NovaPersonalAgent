@@ -60,11 +60,17 @@ class UsageLedger {
       final dir = Directory('${support.path}/usage');
       await dir.create(recursive: true);
       _dir = dir;
+    } catch (_) {
+      failed = true;
+      return;
+    }
+    // Old months that cannot be deleted still leave new calls saved.
+    try {
       await _purge(support);
-      _scheduleFlush();
     } catch (_) {
       failed = true;
     }
+    _scheduleFlush();
   }
 
   void record(UsageRecord record) => usageSafely(() {
@@ -90,6 +96,17 @@ class UsageLedger {
   /// Runs [task] after every earlier write and directory move.
   Future<void> _serial(Future<void> Function() task) =>
       _writing = _writing.then((_) => task()).catchError((Object _) {});
+
+  /// Reads between writes: a batch being saved is neither pending nor in
+  /// its file yet, so a read in the middle would miss it.
+  /// Not opened, nothing is ever written: read at once, without tying the
+  /// read to a chain that outlives it.
+  Future<T> _read<T>(Future<T> Function() task) {
+    if (_dir == null) return task();
+    final result = _writing.then((_) => task());
+    _writing = result.then<void>((_) {}, onError: (Object _) {});
+    return result;
+  }
 
   Future<void> _flush() async {
     final dir = _dir;
@@ -124,7 +141,9 @@ class UsageLedger {
       '${at.year.toString().padLeft(4, '0')}-${at.month.toString().padLeft(2, '0')}';
 
   /// Months with records, newest first, as the first day of each.
-  Future<List<DateTime>> months() async {
+  Future<List<DateTime>> months() => _read(_months);
+
+  Future<List<DateTime>> _months() async {
     final found = <DateTime>{};
     try {
       final dir = _dir;
@@ -148,9 +167,21 @@ class UsageLedger {
   }
 
   /// Every readable record of [month], oldest first.
-  Future<List<UsageRecord>> month(DateTime month) async {
+  Future<List<UsageRecord>> month(DateTime month) async =>
+      (await monthRead(month)).records;
+
+  /// [month] with whether its file could not be read this time.
+  Future<({List<UsageRecord> records, bool failed})> monthRead(
+    DateTime month,
+  ) => _read(() => _month(month));
+
+  Future<({List<UsageRecord> records, bool failed})> _month(
+    DateTime month,
+  ) async {
     final key = _monthKey(month);
     final records = <UsageRecord>[];
+    // A folder that could not be opened is a read that failed.
+    var unread = _dir == null && failed;
     try {
       final file = _dir == null ? null : File('${_dir!.path}/$key.jsonl');
       if (file != null && await file.exists()) {
@@ -163,10 +194,10 @@ class UsageLedger {
         }
       }
     } catch (_) {
-      failed = true;
+      failed = unread = true;
     }
     records.addAll(_pending.where((r) => _monthKey(r.at) == key));
-    return records;
+    return (records: records, failed: unread);
   }
 
   /// Moves the saved records aside; [undoClear] brings them back until the
@@ -245,7 +276,8 @@ class UsageLedger {
     final rows = <String>[
       'time,provider,host,service,model,feature,outcome,source,billing,'
           'input_tokens,output_tokens,cached_tokens,reasoning_tokens,'
-          'input_audio_tokens,output_audio_tokens,audio_ms,characters,'
+          'input_text_tokens,input_audio_tokens,output_text_tokens,'
+          'output_audio_tokens,audio_ms,characters,text_bytes,'
           'reported_cost_usd,duration_ms',
     ];
     String cell(Object? v) {
@@ -272,10 +304,13 @@ class UsageLedger {
             r.outputTokens,
             r.cachedTokens,
             r.reasoningTokens,
+            r.inputTextTokens,
             r.inputAudioTokens,
+            r.outputTextTokens,
             r.outputAudioTokens,
             r.audioMs,
             r.characters,
+            r.textBytes,
             r.reportedCostUsd,
             r.durationMs,
           ].map(cell).join(','),

@@ -232,8 +232,9 @@ internal data class WidgetSettings(
 internal class WidgetState(context: Context, val settings: WidgetSettings = WidgetSettings(), val now: Date = Date()) {
     /** The Space this widget shows; its taps open that one. */
     val space = NovaWidgetBridge.resolve(context, settings.space)
-    private val json = runCatching { JSONObject(File(NovaWidgetBridge.folder(context), "snapshot-$space.json").readText()) }
-        .getOrDefault(JSONObject())
+    // No Space yet (nothing written): an empty snapshot, not a file named after null.
+    private val json = space?.let { runCatching { JSONObject(File(NovaWidgetBridge.folder(context), "snapshot-$it.json").readText()) }.getOrNull() }
+        ?: JSONObject()
     val content = settings.content
     val zh = json.optString("lang").ifEmpty { if (Locale.getDefault().language == "zh") "zh" else "en" } == "zh"
     val assistant = json.optString("assistant").ifEmpty { "Nova" }
@@ -254,7 +255,7 @@ internal class WidgetState(context: Context, val settings: WidgetSettings = Widg
     val dueNow get() = todos.filter { (it.due ?: "9999") <= today }
     val next get() = todos.firstOrNull()
     val moreToday get() = next?.let { n -> dueNow.count { it != n } } ?: 0
-    val avatar: Bitmap? = File(NovaWidgetBridge.folder(context), "avatar-$space.png").takeIf { it.exists() }
+    val avatar: Bitmap? = space?.let { File(NovaWidgetBridge.folder(context), "avatar-$it.png") }?.takeIf { it.exists() }
         ?.let { BitmapFactory.decodeFile(it.path) }?.let(::circle)
 
     /** What leads: auto turns to the briefs in the morning, when there are any, and to the to-dos after. */

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'home_header.dart' show novaPageBar, novaPageBody;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'theme.dart';
 import '../agent_core/schedule_time.dart';
@@ -720,10 +721,12 @@ class _ScheduledTasksPageState extends State<ScheduledTasksPage> {
       );
     }
     return Scaffold(
-      appBar: AppBar(title: Text(t('Scheduled tasks'))),
-      body: SingleChildScrollView(
-        padding: const EdgeInsets.all(20),
-        child: body,
+      appBar: novaPageBar(
+        language: widget.language,
+        AppBar(title: Text(t('Scheduled tasks'))),
+      ),
+      body: novaPageBody(
+        SingleChildScrollView(padding: const EdgeInsets.all(20), child: body),
       ),
     );
   }
