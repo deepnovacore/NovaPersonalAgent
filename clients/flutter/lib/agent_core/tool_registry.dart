@@ -497,8 +497,12 @@ class ToolRegistry {
   bool delegatedRun = false;
 
   /// Told each call of a delegated run, so its creator can watch the steps
-  /// live ("查看进展", 15 §P4).
-  void Function(ToolDefinition tool, Map<String, dynamic> args)?
+  /// live (15 §P4, feedback 12-10); what it returns is told the call's
+  /// result when it ends (null when it threw).
+  void Function(Map<String, dynamic>? result)? Function(
+    ToolDefinition tool,
+    Map<String, dynamic> args,
+  )?
   onDelegatedStep;
 
   /// Caller policy that can only add approvals on top of each tool's own
@@ -1951,13 +1955,47 @@ class ToolRunner {
     String? modelProvider,
   ) async {
     final tool = registry.resolve(name, args);
+    void Function(Map<String, dynamic>?)? end;
     if (registry.delegatedRun) {
       try {
-        registry.onDelegatedStep?.call(tool, args);
+        end = registry.onDelegatedStep?.call(tool, args);
       } catch (_) {
         // Progress is display only.
       }
     }
+    Map<String, dynamic>? result;
+    try {
+      return result = await _runTool(
+        tool,
+        name,
+        turnId,
+        callId,
+        args,
+        approve,
+        isCancelled,
+        userUtterance,
+        modelProvider,
+      );
+    } finally {
+      try {
+        end?.call(result);
+      } catch (_) {
+        // Progress is display only.
+      }
+    }
+  }
+
+  Future<Map<String, dynamic>> _runTool(
+    ToolDefinition tool,
+    String name,
+    String turnId,
+    String callId,
+    Map<String, dynamic> args,
+    ToolApproval approve,
+    bool Function() isCancelled,
+    String? userUtterance,
+    String? modelProvider,
+  ) async {
     // 15 §Q16: a delegated run asks the Space before any write. Every branch
     // below that runs a tool without the journaled approval further down
     // must pass this first (a forgotten memory is a write too).

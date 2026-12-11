@@ -108,6 +108,7 @@ Future<ConversationStore> _pump(
   ValueNotifier<String>? conversation,
   Future<void> Function(ConversationStore store)? prepare,
   MemoryPersistence? persistence,
+  bool proactiveSource = true,
 }) async {
   tester.view.physicalSize = Size(390, height);
   tester.view.devicePixelRatio = 1;
@@ -139,6 +140,7 @@ Future<ConversationStore> _pump(
             conversationId: id,
             scheduleIds: scheduleIds,
             onOpenSchedule: onOpenSchedule,
+            proactiveSource: proactiveSource,
           ),
         ),
       ),
@@ -194,6 +196,33 @@ void main() {
       ),
       findsOneWidget,
     );
+  });
+
+  testWidgets('a task conversation shows its result as a plain reply, '
+      'without 主动提醒 (feedback 12-10)', (tester) async {
+    final result = <Map<String, dynamic>>[
+      {'id': 'u', 'role': 'user', 'content': '把依赖升级一下'},
+      {
+        'id': 'task-result:t1',
+        'role': 'assistant',
+        'content': '依赖都升好了，测试通过。',
+        'proactive': {
+          'v': 1,
+          'kind': 'task_result',
+          'source': {'type': 'space_task', 'id': 't1'},
+          'admission': 'exempt',
+          'urgency': 'low',
+        },
+      },
+    ];
+    await _pump(tester, result, proactiveSource: false);
+    expect(find.text('依赖都升好了，测试通过。'), findsOneWidget);
+    expect(find.byKey(_source), findsNothing);
+    expect(find.text('主动提醒'), findsNothing);
+    // The main chat keeps its line for the same message.
+    await _pump(tester, result);
+    expect(find.text('主动提醒'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
   });
 
   testWidgets('a plain long reply folds too, without source or reason', (

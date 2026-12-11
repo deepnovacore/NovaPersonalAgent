@@ -50,7 +50,7 @@ export interface TaskRunInput {
    * One step. Kept on this device only (the last few per task): the creator asks for them while its card is open
    * ("查看进展", board space-task-progress-1207); nothing of it goes to the log.
    */
-  progress: (step: string) => void
+  progress: (step: TaskStepInput) => void
   /** Aborts when the creator cancels, the Space's logs go away, or this process stops. */
   signal: AbortSignal
   /**
@@ -82,11 +82,32 @@ export class ApprovalReleased extends Error {
  */
 export type TaskCardState = 'waiting' | 'confirm' | 'running' | 'done' | 'failed' | 'unknown' | 'expired' | 'cancelled'
 
-/** Steps an executor keeps per task for "查看进展", and how many tasks' worth it remembers. */
-export const TASK_STEPS_KEEP = 5
+/** Steps an executor keeps per task for the creator's timeline, and how many tasks' worth it remembers. */
+export const TASK_STEPS_KEEP = 40
 const TASK_STEPS_TASKS = 64
+/** The raw command or path behind a step, shown when the creator opens it. */
+const TASK_STEP_DETAIL_MAX = 500
 
-export interface TaskStep {text: string, at: string}
+export type TaskStepStatus = 'running' | 'done' | 'failed'
+/**
+ * One step as the creator's timeline shows it. `text` is the one line every version reads ("运行命令：npm test");
+ * since 12-10 an executor adds the tool, its status and its index in the run (a later report of the same index
+ * replaces the earlier one), and the raw command or path as `detail`. Older steps carry `text` and `at` only.
+ */
+export interface TaskStep {text: string, at: string, tool?: string, status?: TaskStepStatus, index?: number, detail?: string}
+/** What an executor reports: a plain line (as before 12-10), or a structured step. */
+export type TaskStepInput = string | {text: string, tool?: string, status?: TaskStepStatus, index?: number, detail?: string}
+const STEP_STATUS = new Set<string>(['running', 'done', 'failed'])
+/** The structured fields of a step, kept only when well-formed. */
+function stepFields(o: Record<string, unknown>): Omit<TaskStep, 'text' | 'at'> {
+  const {tool, status, index, detail} = o
+  return {
+    ...(typeof tool === 'string' && tool ? {tool: tool.slice(0, 80)} : {}),
+    ...(typeof status === 'string' && STEP_STATUS.has(status) ? {status: status as TaskStepStatus} : {}),
+    ...(typeof index === 'number' && Number.isSafeInteger(index) && index >= 0 ? {index} : {}),
+    ...(typeof detail === 'string' && detail ? {detail: detail.slice(0, TASK_STEP_DETAIL_MAX)} : {}),
+  }
+}
 /** What the executor answers to `task.progress` (12 §7.1): its latest steps, oldest first. */
 export interface TaskProgress {steps: TaskStep[]}
 /**
@@ -101,8 +122,8 @@ export type AskProgress = (executor: string, task: string) => Promise<{value?: u
 /** One step of a `task.progress` answer, as another device sent it; none when malformed. */
 function readStep(e: unknown): TaskStep[] {
   if (e === null || typeof e !== 'object') return []
-  const {text, at} = e as {text?: unknown, at?: unknown}
-  return typeof text === 'string' && typeof at === 'string' ? [{text: text.slice(0, 200), at: at.slice(0, 40)}] : []
+  const o = e as Record<string, unknown>, {text, at} = o
+  return typeof text === 'string' && typeof at === 'string' ? [{text: text.slice(0, 200), at: at.slice(0, 40), ...stepFields(o)}] : []
 }
 
 export interface TaskCard {
@@ -233,7 +254,9 @@ export class SpaceTasks {
   progressOf(task: string): TaskProgress | null {
     const model = this.#model, item = model?.item(taskKey(task))
     if (!model || item?.kind !== 'task' || item.executor !== model.device) return null
-    if (item.state === 'finished' ? item.status !== 'unknown' : item.state !== 'running') return null
+    // A task that ended with a result still answers with its last steps while this device remembers them (the
+    // creator's timeline reads them once more to fold them, feedback 12-10).
+    if (item.state === 'finished' ? item.status !== 'unknown' && !this.#steps.has(task) : item.state !== 'running') return null
     return {steps: this.#steps.get(task)}
   }
 
@@ -572,10 +595,11 @@ export class SpaceTasks {
       if ((this.#options.mode?.() ?? 'auto') === 'read_only') return false
       return answer.decision === 'approve'
     }
-    const progress = (text: string) => {
-      const step = String(text).replace(/\s+/gu, ' ').trim().slice(0, TASK_STEP_MAX)
+    const progress = (input: TaskStepInput) => {
+      const raw = typeof input === 'string' ? {text: input} : input
+      const step = String(raw.text).replace(/\s+/gu, ' ').trim().slice(0, TASK_STEP_MAX)
       if (!step || running.quiet || this.#running.get(task) !== running) return
-      this.#steps.add(task, {text: step, at: stamp(Date.now())})
+      this.#steps.add(task, {text: step, at: stamp(Date.now()), ...(typeof input === 'string' ? {} : stepFields(input as Record<string, unknown>))})
     }
     void (async () => {
       let result: TaskRunResult
@@ -605,8 +629,7 @@ export class SpaceTasks {
 
   #finish(model: WorkModel, task: string, result: TaskRunResult | {status: 'unknown', text: string}, reason?: string): void {
     this.#parked.delete(task)
-    // A result ends "查看进展" (the result message says it); a run that broke off keeps its steps to show later.
-    if (result.status !== 'unknown') this.#steps.delete(task)
+    // The steps stay (the latest TASK_STEPS_TASKS tasks' worth): the creator reads them once more when it ends.
     const body = result.text.slice(0, RESULT_TEXT_MAX)
     this.#once(model, task, 'result', {type: 'task.result', task, status: result.status, result: {...(body ? {text: body} : {}), ...(reason ? {reason} : {})}})
   }
@@ -663,19 +686,23 @@ class TaskSteps {
       if (saved !== null && typeof saved === 'object' && !Array.isArray(saved)) {
         for (const [task, steps] of Object.entries(saved).slice(-TASK_STEPS_TASKS)) {
           if (!Array.isArray(steps)) continue
-          const read = (steps as unknown[]).flatMap(e => { const step = e !== null && typeof e === 'object' ? e as {text?: unknown, at?: unknown} : {}; return typeof step.text === 'string' && typeof step.at === 'string' ? [{text: step.text, at: step.at}] : [] })
+          const read = (steps as unknown[]).flatMap(readStep)
           if (read.length) this.#map.set(task, read.slice(-TASK_STEPS_KEEP))
         }
       }
     } catch { /* none yet */ }
   }
   get(task: string): TaskStep[] { return [...(this.#map.get(task) ?? [])] }
+  has(task: string): boolean { return this.#map.has(task) }
   add(task: string, step: TaskStep): void {
     const steps = this.#map.get(task) ?? []
-    if (steps.at(-1)?.text === step.text) return
+    // A later report of the same step (its status) replaces it in place and keeps when it started.
+    const same = step.index === undefined ? -1 : steps.findIndex(s => s.index === step.index)
+    if (same < 0 && step.index === undefined && steps.at(-1)?.index === undefined && steps.at(-1)?.text === step.text) return
+    const next = same < 0 ? [...steps, step] : steps.map((s, i) => i === same ? {...step, at: s.at} : s)
     // Most recent task last, so the oldest is dropped first.
     this.#map.delete(task)
-    this.#map.set(task, [...steps, step].slice(-TASK_STEPS_KEEP))
+    this.#map.set(task, next.slice(-TASK_STEPS_KEEP))
     while (this.#map.size > TASK_STEPS_TASKS) this.#map.delete(this.#map.keys().next().value!)
     this.#later()
   }

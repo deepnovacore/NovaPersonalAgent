@@ -1,5 +1,5 @@
 import {randomUUID} from 'node:crypto'
-import {lstat, mkdir, open, opendir, realpath, rename, stat, unlink} from 'node:fs/promises'
+import {lstat, mkdir, open, opendir, readlink, realpath, rename, stat, unlink} from 'node:fs/promises'
 import {dirname, isAbsolute, join, posix, win32} from 'node:path'
 import {z} from 'zod'
 import type {CascadedLlmTool} from '../realtime/cascaded/llm.js'
@@ -36,22 +36,27 @@ export function localPath(project:string,path:string,platform:NodeJS.Platform=pr
 }
 /** True when the path resolves, after following existing links, outside the project. The host asks before such reads. */
 export async function localPathEscapesProject(project:string,path:string,platform:NodeJS.Platform=process.platform):Promise<boolean>{
- const target=localPath(project,path,platform),flavor=platform==='win32'?win32:posix
- const real=await realpath(target).catch(async()=>{
-  // Missing parts cannot be links: resolve the nearest existing ancestor, so `link/new/dir/file.txt` is still seen
-  // through `link`.
-  const rest:string[]=[];let at=target
-  for(;;){
-   const parent=flavor.dirname(at)
-   rest.unshift(flavor.basename(at))
-   if(parent===at)return target
-   const resolved=await realpath(parent).catch(()=>null)
-   if(resolved!==null)return flavor.join(resolved,...rest)
-   at=parent
-  }
- })
+ const flavor=platform==='win32'?win32:posix,real=await resolveLocalPath(project,path,platform)
  const relative=flavor.relative(project,real)
  return relative===''?false:relative==='..'||relative.startsWith('..'+flavor.sep)||flavor.isAbsolute(relative)
+}
+/**
+ * Where a file tool's `path` really points: resolved against the project and through links. Missing parts cannot be
+ * links, so the nearest existing ancestor is resolved (`link/new/dir/file.txt` is still seen through `link`); a link
+ * that points nowhere yet is followed to where it would lead.
+ */
+export async function resolveLocalPath(project:string,path:string,platform:NodeJS.Platform=process.platform):Promise<string>{
+ const flavor=platform==='win32'?win32:posix
+ const through=async(at:string,hops:number):Promise<string>=>{
+  const real=await realpath(at).catch(()=>null)
+  if(real!==null)return real
+  if(hops>40)return at
+  const link=await readlink(at).catch(()=>null)
+  if(link!==null)return through(flavor.resolve(flavor.dirname(at),link),hops+1)
+  const parent=flavor.dirname(at)
+  return parent===at?at:flavor.join(await through(parent,hops),flavor.basename(at))
+ }
+ return through(localPath(project,path,platform),0)
 }
 export async function canonicalProject(path:string):Promise<string>{
  if(!isAbsolute(path)||path.includes('\0'))throw Error('invalid_project_directory')

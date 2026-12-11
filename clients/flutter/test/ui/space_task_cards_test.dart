@@ -11,6 +11,8 @@ import 'package:nova_mobile/sync/space_task_runner.dart';
 import 'package:nova_mobile/sync/space_tasks.dart';
 import 'package:nova_mobile/sync/work_log.dart';
 import 'package:nova_mobile/ui/space_task_cards.dart';
+import 'package:nova_mobile/ui/task_tool_steps.dart';
+import 'package:nova_mobile/ui/tool_timeline.dart';
 
 // 15 §P4, board A ①: the phone's delegated-task cards, its `space.delegate`
 // tool and result delivery.
@@ -69,9 +71,8 @@ Future<void> _pump(WidgetTester tester, SpaceTasks tasks) async {
 }
 
 void main() {
-  testWidgets('running: where and how long; the creator moves or cancels it', (
-    tester,
-  ) async {
+  testWidgets('running: title, where, how long and 取消 only; its steps are '
+      'in the conversation (feedback 12-10)', (tester) async {
     final (model, tasks) = await _phone([
       (_create('t1'), 'phone'),
       ({'type': 'task.claim', 'task': 't1'}, 'mac'),
@@ -79,12 +80,11 @@ void main() {
     await _pump(tester, tasks);
     expect(find.text('升级 nova-site 依赖'), findsOneWidget);
     expect(find.text('在 MacBook Pro 上做 · 3 分钟'), findsOneWidget);
-    await tester.tap(find.text('换一台'));
+    expect(find.text('查看进展'), findsNothing);
+    expect(find.text('换一台'), findsNothing);
+    await tester.tap(find.text('取消'));
     await tester.pump();
-    // Running: the old run is cancelled and the task handed over afresh.
-    final sent = model.state['unsent'] as List;
-    expect([for (final op in sent) op['type']], ['task.cancel', 'task.create']);
-    expect(sent.last['executor'], 'pad');
+    expect((model.state['unsent'] as List).last['type'], 'task.cancel');
   });
 
   testWidgets('waiting and the long-wait question', (tester) async {
@@ -215,14 +215,72 @@ void main() {
       expect(
         phoneStep(const ToolDefinition('memory.recall', 'read', false, {}), {
           'query': '体检报告',
-        }),
-        '查看（memory.recall）',
+        }, index: 0).toJson(),
+        {
+          'text': '查看（memory.recall）',
+          'tool': 'memory_recall',
+          'status': 'running',
+          'index': 0,
+        },
       );
       expect(
-        phoneStep(const ToolDefinition('shell.execute', 'external', true, {}), {
-          'command': 'ls -la',
+        phoneStep(
+          const ToolDefinition('shell.execute', 'external', true, {}),
+          {'command': 'ls   -la'},
+          index: 1,
+          status: 'failed',
+        ).toJson(),
+        {
+          'text': '运行命令：ls -la',
+          'tool': 'shell_execute',
+          'status': 'failed',
+          'index': 1,
+          'detail': 'ls -la',
+        },
+      );
+      expect(phoneStepFailed({'status': 'completed', 'data': 1}), isFalse);
+      expect(phoneStepFailed({'status': 'running', 'job_id': 'j'}), isFalse);
+      expect(phoneStepFailed({'status': 'completed', 'exit_code': 2}), isTrue);
+      // As the runner returns them: the tool's output wrapped in `data`.
+      expect(
+        phoneStepFailed({
+          'untrusted': true,
+          'status': 'completed',
+          'data': {'status': 'completed', 'exit_code': 2},
         }),
-        '运行命令：ls -la',
+        isTrue,
+      );
+      expect(
+        phoneStepFailed({
+          'status': 'completed',
+          'data': {'status': 'failed', 'reason': 'web_search_empty_query'},
+        }),
+        isTrue,
+      );
+      expect(
+        phoneStepFailed({
+          'status': 'completed',
+          'data': {'status': 'completed', 'exit_code': 0, 'stdout': 'ok'},
+        }),
+        isFalse,
+      );
+      expect(phoneStepFailed({'status': 'denied'}), isTrue);
+      expect(phoneStepFailed(null), isTrue, reason: 'it threw');
+      // Phone file tools stay in /workspace; a write is never critical, a
+      // delete and a destructive command still are (feedback 12-10).
+      expect(
+        PhoneTaskExecutor.critical('file.write', {'path': '/tmp/a.txt'}),
+        isFalse,
+      );
+      expect(
+        PhoneTaskExecutor.critical('shell.execute', {
+          'command': 'echo hi > /tmp/a.txt',
+        }),
+        isFalse,
+      );
+      expect(
+        PhoneTaskExecutor.critical('shell.execute', {'command': 'rm /tmp/a'}),
+        isTrue,
       );
 
       final dir = await Directory.systemTemp.createTemp('nova-tasks');
@@ -252,65 +310,152 @@ void main() {
     },
   );
 
-  testWidgets('查看进展 asks the executor when opened and says when it '
-      'cannot be reached', (tester) async {
+  Future<void> pumpTimeline(
+    WidgetTester tester,
+    SpaceTasks tasks, {
+    String language = 'zh',
+  }) => tester.pumpWidget(
+    MaterialApp(
+      home: Scaffold(
+        body: TaskTimeline(
+          tasks: tasks,
+          task: 't1',
+          names: () => {'mac': 'MacBook Pro'},
+          language: language,
+        ),
+      ),
+    ),
+  );
+
+  testWidgets('the timeline asks the executor while the task runs and shows '
+      'its steps as the chat shows tools', (tester) async {
+    final (model, tasks) = await _phone([
+      (_create('t1'), 'phone'),
+      ({'type': 'task.claim', 'task': 't1'}, 'mac'),
+    ]);
+    var asked = 0;
+    const answer0 = [
+      TaskStep(
+        '读取文件：/w/nova-site/package.json',
+        at: '2026-12-04T03:01:00.000Z',
+        tool: 'file_read',
+        status: 'done',
+        index: 0,
+        detail: '/w/nova-site/package.json',
+      ),
+      TaskStep(
+        '运行命令：cd nova-site && npm install',
+        at: '2026-12-04T03:02:00.000Z',
+        tool: 'shell_execute',
+        status: 'running',
+        index: 1,
+        detail: 'cd nova-site && npm install',
+      ),
+    ];
+    List<TaskStep>? answer = answer0;
+    tasks.askProgress = (executor, task) async {
+      asked++;
+      return answer;
+    };
+    await pumpTimeline(tester, tasks);
+    await tester.pump();
+    expect(asked, 1);
+    // Plain words and a short place; the raw command only when opened.
+    expect(find.text('读取文件 · package.json'), findsOneWidget);
+    expect(find.text('执行命令 · npm'), findsOneWidget);
+    expect(find.text('cd nova-site && npm install'), findsNothing);
+    await tester.tap(find.text('执行命令 · npm'));
+    await tester.pump();
+    expect(find.text('cd nova-site && npm install'), findsOneWidget);
+    await tester.pump(progressRefresh);
+    expect(asked, 2, reason: 'asked again while it runs');
+
+    // The executor goes away: the last steps stay, and it says so.
+    answer = null;
+    await tester.pump(progressRefresh);
+    expect(find.text('执行命令 · npm'), findsOneWidget);
+    expect(find.textContaining('暂时连不上，下面是上次看到的进展'), findsOneWidget);
+
+    // Asked once more as it ends: how the last command really ended.
+    answer = [
+      answer0[0],
+      const TaskStep(
+        '运行命令：cd nova-site && npm install',
+        tool: 'shell_execute',
+        status: 'failed',
+        index: 1,
+        detail: 'cd nova-site && npm install',
+      ),
+    ];
+    final ending = asked;
+    // It finishes: the steps fold into one line.
+    await model.apply([
+      (
+        op: {
+          'type': 'task.result',
+          'task': 't1',
+          'status': 'done',
+          'result': {'text': '好了'},
+          'n': 3,
+          'at': '2026-12-04T11:00:00.000Z',
+        },
+        from: 'mac',
+        own: false,
+      ),
+    ]);
+    await tester.pump();
+    await tester.pump();
+    expect(asked, ending + 1);
+    expect(find.text('2 次工具调用 · 有 1 步没完成或需要你确认'), findsOneWidget);
+    expect(find.text('执行命令 · npm'), findsNothing);
+    expect(find.textContaining('暂时连不上'), findsNothing);
+    final before = asked;
+    await tester.pump(progressRefresh * 2);
+    expect(asked, before, reason: 'an ended task is not asked again');
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('a hidden chat (a full-screen call) asks only once', (
+    tester,
+  ) async {
     final (_, tasks) = await _phone([
       (_create('t1'), 'phone'),
       ({'type': 'task.claim', 'task': 't1'}, 'mac'),
     ]);
     var asked = 0;
-    List<TaskStep>? answer = [
-      (text: '读取文件：package.json', at: '2026-12-04T03:01:00.000Z'),
-      (text: '运行命令：npm install', at: '2026-12-04T03:02:00.000Z'),
-    ];
-    tasks.askProgress = (executor, task) async {
+    tasks.askProgress = (_, _) async {
       asked++;
-      return answer;
+      return const [TaskStep('读取文件：a')];
     };
-    await _pump(tester, tasks);
-    expect(find.text('查看进展'), findsOneWidget);
-    expect(asked, 0, reason: 'nothing is asked while closed');
-    await tester.tap(find.text('查看进展'));
+    await tester.pumpWidget(
+      MaterialApp(
+        home: TickerMode(
+          enabled: false,
+          child: TaskTimeline(tasks: tasks, task: 't1', names: () => const {}),
+        ),
+      ),
+    );
     await tester.pump();
-    await tester.pump();
-    expect(asked, 1);
-    expect(find.text('读取文件：package.json'), findsOneWidget);
-    expect(find.text('运行命令：npm install'), findsOneWidget);
-    expect(find.textContaining('· 刚刚'), findsOneWidget);
-    await tester.pump(progressRefresh);
-    expect(asked, 2, reason: 'asked again while open');
-    await tester.tap(find.text('收起进展'));
-    await tester.pump();
-    expect(find.text('读取文件：package.json'), findsNothing);
-    await tester.pump(progressRefresh * 2);
-    expect(asked, 2, reason: 'closing stops it');
-    answer = null;
-    await tester.tap(find.text('查看进展'));
-    await tester.pump();
-    await tester.pump();
-    expect(find.textContaining('暂时连不上，看不到进展'), findsOneWidget);
-    expect(find.textContaining('上线后自动刷新'), findsOneWidget);
-    await tester.tap(find.text('收起进展'));
-    await tester.pump();
+    final first = asked;
+    await tester.pump(progressRefresh * 3);
+    expect(asked, first);
+    await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('查看进展 on an executor too old to answer says so, with the '
-      'steps it still wrote to the log', (tester) async {
+  testWidgets('the timeline of an unreachable, an old or a waiting executor', (
+    tester,
+  ) async {
     final (model, tasks) = await _phone([
       (_create('t1'), 'phone'),
       ({'type': 'task.claim', 'task': 't1'}, 'mac'),
     ]);
+    tasks.askProgress = (_, _) async => null;
+    await pumpTimeline(tester, tasks);
+    await tester.pump();
+    expect(find.textContaining('MacBook Pro 暂时连不上，看不到进展'), findsOneWidget);
+    // An executor from before the call: steps it wrote to the log, plain.
     tasks.askProgress = (_, _) async =>
         throw const DeviceCallError('unknown_method');
-    await _pump(tester, tasks);
-    await tester.tap(find.text('查看进展'));
-    await tester.pump();
-    await tester.pump();
-    expect(find.textContaining('版本较旧，看不到实时进展'), findsOneWidget);
-    expect(find.textContaining('暂时连不上'), findsNothing);
-    expect(find.textContaining('· 刚刚'), findsNothing);
-    await tester.tap(find.text('收起进展'));
-    await tester.pump();
     await model.apply([
       (
         op: {
@@ -324,45 +469,56 @@ void main() {
         own: false,
       ),
     ]);
-    await tester.tap(find.text('查看进展'));
-    await tester.pump();
-    await tester.pump();
-    expect(find.text('运行命令：npm install'), findsOneWidget);
-    expect(find.text('MacBook Pro 早先报告的步骤'), findsOneWidget);
-    // The assistant's tool tells the same apart from "unreachable".
-    final out = await SpaceDelegateSource(
-      tasks: tasks,
-      targets: () => [(device: 'mac', name: 'MacBook Pro', kind: 'desktop')],
-      conversation: () => 'chat:main',
-    ).execute('space.task_progress', {});
-    expect(out['reachable'], isTrue);
-    expect(out['live'], isFalse);
-    expect(out['steps'], [
-      {'text': '运行命令：npm install', 'at': '2026-12-04T10:58:00.000Z'},
-    ]);
-    await tester.tap(find.text('收起进展'));
-    await tester.pump();
+    await tester.pump(progressRefresh);
+    expect(find.textContaining('版本较旧，看不到实时进展'), findsOneWidget);
+    // Its own words lead the row; the command is the detail.
+    expect(find.text('运行命令'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+
+    final (_, waiting) = await _phone([(_create('t1'), 'phone')]);
+    var asked = 0;
+    waiting.askProgress = (_, _) async {
+      asked++;
+      return const [];
+    };
+    await pumpTimeline(tester, waiting, language: 'en');
+    await tester.pump(progressRefresh);
+    expect(find.byType(ToolTimeline), findsNothing);
+    expect(asked, 0, reason: 'not started: the card says what it waits for');
+    await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('the unsupported note in English', (tester) async {
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: TaskProgressPanel(
-            load: () async => const TaskProgress([], unsupported: true),
-            where: 'MacBook Pro',
-            unknown: false,
-            language: 'en',
-          ),
-        ),
-      ),
-    );
-    await tester.pump();
+  test('steps from an older executor read as the chat timeline too', () {
+    final steps = taskStepsToToolSteps(const [
+      TaskStep('读取文件：a.txt'),
+      TaskStep('运行命令：npm test'),
+    ], end: TaskTimelineEnd.running);
+    expect([for (final s in steps) s.status], ['completed', 'running']);
+    expect([for (final s in steps) s.narration], ['读取文件', '运行命令']);
+    expect([for (final s in steps) s.reasoning], ['a.txt', 'npm test']);
+    // A step left running reads as the task ended.
+    final ended = taskStepsToToolSteps(const [
+      TaskStep('收尾', tool: 'finish_build', status: 'running', index: 9),
+    ], end: TaskTimelineEnd.done);
+    expect(ended.single.status, 'completed');
+    expect(ended.single.narration, '收尾', reason: 'no phone label for it');
     expect(
-      find.textContaining('MacBook Pro runs an older version'),
-      findsOneWidget,
+      taskStepsToToolSteps(const [
+        TaskStep('x', tool: 'shell_execute', status: 'running'),
+      ], end: TaskTimelineEnd.unknown).single.status,
+      'outcome_unknown',
     );
-    await tester.pumpWidget(const SizedBox());
+    expect(
+      taskStepsToToolSteps(const [
+        TaskStep(
+          'x',
+          tool: 'shell_execute',
+          status: 'failed',
+          detail: 'FOO=1 ./run.sh',
+        ),
+      ], end: TaskTimelineEnd.running).single.target,
+      'run.sh',
+    );
   });
 }
 

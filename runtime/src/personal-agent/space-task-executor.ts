@@ -1,12 +1,12 @@
 import {randomUUID} from 'node:crypto'
-import {ApprovalReleased, type TaskExecutor, type TaskRunInput, type TaskRunResult, type TaskSpec} from './space-tasks.js'
+import {ApprovalReleased, type TaskExecutor, type TaskRunInput, type TaskRunResult, type TaskSpec, type TaskStepInput} from './space-tasks.js'
 
 // 15 §P4 on the desktop: a task delegated here runs as a Build (the desktop's own multi-step agent in a workspace),
 // not selected and not voiced, with its approvals routed to the Space's devices (Q16/Q18).
 
 /** What the executor needs from the host (PersonalAgentHost implements it). */
 export interface SpaceBuildHost {
-  beginSpaceBuild(input: {id: string, title: string, text: string, workspace?: string | undefined, approve: (ask: {summary: string, detail?: string}, critical: boolean) => Promise<boolean>, progress?: ((step: string) => void) | undefined, readOnly?: (() => boolean) | undefined}): Promise<void>
+  beginSpaceBuild(input: {id: string, title: string, text: string, workspace?: string | undefined, approve: (ask: {summary: string, detail?: string}, critical: boolean) => Promise<boolean>, progress?: ((step: TaskStepInput) => void) | undefined, readOnly?: (() => boolean) | undefined}): Promise<void>
   spaceBuildView(id: string): {active: boolean, status: string, reason: string | null, reply: string} | null
   endSpaceBuild(id: string): void
   stopLocalBuild(id: string): Promise<void>

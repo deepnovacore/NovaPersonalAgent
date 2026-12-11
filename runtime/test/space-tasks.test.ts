@@ -329,7 +329,7 @@ test('the desktop runs a delegated task as a Build: its reply is the result; app
   const full = {...spec, created: new Date().toISOString()}
   assert.match(buildPrompt(full), /验收标准：\n- 测试通过[\s\S]*不要重新规划/u)
   assert.match(buildPrompt(full), /直接交付用户要的成果本身[\s\S]*不写过程、核对步骤或执行日志/u)
-  const asked: unknown[] = [], steps: string[] = []
+  const asked: unknown[] = [], steps: unknown[] = []
   const done = executor.run({task: 't1', spec: full, signal: new AbortController().signal, progress: step => steps.push(step), approve: async (ask, critical) => { asked.push([ask, critical]); return true }})
   await tick()
   assert.equal(executor.canRun(), false, 'one Build at a time')
@@ -512,7 +512,7 @@ test('the executor keeps its steps to itself, answers progressOf with the latest
     await mac.round()
     await phone.round()
     assert.equal(mac.model.item(taskKey(task))?.progress, undefined, 'nothing of it is on the log')
-    assert.deepEqual(mac.tasks.progressOf(task)!.steps.map(p => p.text), ['运行命令：npm outdated', '运行命令：npm install', 'a', 'b', 'c'], 'the last five, repeats folded, spaces collapsed')
+    assert.deepEqual(mac.tasks.progressOf(task)!.steps.map(p => p.text), ['读取文件：package.json', '运行命令：npm outdated', '运行命令：npm install', 'a', 'b', 'c'], 'repeats folded, spaces collapsed')
     assert.ok(mac.tasks.progressOf(task)!.steps[0]!.at, 'each step has its time')
     assert.equal(phone.tasks.progressOf(task), null, 'only the executor answers')
     // The process dies mid-run: after the restart the "result unknown" task still answers from the saved file.
@@ -524,7 +524,7 @@ test('the executor keeps its steps to itself, answers progressOf with the latest
     await again.round()
     await phone.round()
     assert.equal(phone.tasks.cards()[0]!.state, 'unknown')
-    assert.equal(again.tasks.progressOf(task)!.steps.length, 5)
+    assert.equal(again.tasks.progressOf(task)!.steps.length, 6)
   } finally {
     rmSync(dir, {recursive: true, force: true})
   }
@@ -560,7 +560,59 @@ test('progress: the creator asks the executor; an executor too old for the call 
   assert.ok(old.steps[0]!.at, 'with the time it was written')
 })
 
-test('a result ends the steps: a finished task answers no progress', async () => {
+test('structured steps: a later status replaces its step in place; older plain lines still read; a peer\'s answer keeps the fields', async () => {
+  const hub = new FakeHub('space-1'), keys = new Keyring()
+  const dir = mkdtempSync(join(tmpdir(), 'nova-steps-')), stepsFile = join(dir, 'steps.json')
+  try {
+    const phone = device(hub, keys, 'phone'), mac = device(hub, keys, 'mac', {executor: true, stepsFile})
+    const task = phone.tasks.create({...spec, executor: 'mac'})
+    await phone.round()
+    await mac.round()
+    await mac.round()
+    const run = mac.executor!.runs[0]!
+    run.input.progress('旧格式的一步')
+    run.input.progress({text: '运行命令：npm test', tool: 'shell_execute', status: 'running', index: 3, detail: 'npm   test'})
+    run.input.progress({text: '运行命令：npm test', tool: 'shell_execute', status: 'failed', index: 3, detail: 'npm test'})
+    run.input.progress({text: '写入文件：/tmp/a.txt', tool: 'file_write', status: 'running', index: 4, detail: '/tmp/a.txt'})
+    // Junk in the structured fields is dropped, the line itself kept.
+    run.input.progress({text: '查看目录', tool: 'file_list', status: 'bogus' as never, index: -1})
+    const steps = mac.tasks.progressOf(task)!.steps
+    assert.deepEqual(steps.map(({at: _at, ...rest}) => rest), [
+      {text: '旧格式的一步'},
+      {text: '运行命令：npm test', tool: 'shell_execute', status: 'failed', index: 3, detail: 'npm test'},
+      {text: '写入文件：/tmp/a.txt', tool: 'file_write', status: 'running', index: 4, detail: '/tmp/a.txt'},
+      {text: '查看目录', tool: 'file_list'},
+    ])
+    const live = await phone.tasks.progress(task, (_executor, id) => Promise.resolve({value: JSON.parse(JSON.stringify(mac.tasks.progressOf(id)))}))
+    assert.ok('ok' in live)
+    assert.deepEqual(live.steps, steps, 'the creator reads the same steps')
+    // Saved with its fields and read back after a restart.
+    mac.tasks.dispose()
+    const file = mac.file
+    mac.close()
+    const again = device(hub, keys, 'mac', {executor: true, file, stepsFile})
+    await again.round()
+    await again.round()
+    assert.deepEqual(again.tasks.progressOf(task)!.steps, steps)
+  } finally {
+    rmSync(dir, {recursive: true, force: true})
+  }
+})
+
+test('a long run keeps its latest forty steps', async () => {
+  const hub = new FakeHub('space-1'), keys = new Keyring()
+  const phone = device(hub, keys, 'phone'), mac = device(hub, keys, 'mac', {executor: true})
+  const task = phone.tasks.create({...spec, executor: 'mac'})
+  await phone.round()
+  await mac.round()
+  await mac.round()
+  for (let i = 0; i < 50; i++) mac.executor!.runs[0]!.input.progress({text: `第 ${i} 步`, tool: 'file_read', status: 'done', index: i})
+  const steps = mac.tasks.progressOf(task)!.steps
+  assert.equal(steps.length, 40)
+  assert.equal(steps[0]!.index, 10)
+})
+
+test('a finished task still answers its last steps once, for the creator to fold them; an unknown one forgets nothing', async () => {
   const hub = new FakeHub('space-1'), keys = new Keyring()
   const phone = device(hub, keys, 'phone'), mac = device(hub, keys, 'mac', {executor: true})
   const task = phone.tasks.create({...spec, executor: 'mac'})
@@ -568,11 +620,14 @@ test('a result ends the steps: a finished task answers no progress', async () =>
   await mac.round()
   await mac.round()
   const run = mac.executor!.runs[0]!
-  run.input.progress('读取文件')
+  run.input.progress({text: '读取文件', tool: 'file_read', status: 'running', index: 0})
+  run.input.progress({text: '读取文件', tool: 'file_read', status: 'done', index: 0})
   run.finish({status: 'done', text: '好了'})
   await keepAlive(new Promise(r => setTimeout(r, 10)))
   await mac.round()
-  assert.equal(mac.tasks.progressOf(task), null)
+  assert.deepEqual(mac.tasks.progressOf(task)?.steps.map(s => s.status), ['done'])
+  // A finished task this device never kept steps for is not found.
+  assert.equal(mac.tasks.progressOf('nope'), null)
 })
 
 test('an answer given while the executor was away still reruns a parked task after its restart', async () => {

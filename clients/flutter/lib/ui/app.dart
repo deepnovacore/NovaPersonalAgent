@@ -2584,9 +2584,9 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     final title = goal.length > 40 ? goal.substring(0, 40) : goal;
     await store.setAutoTitle(id, title);
     await store.append(id, {'role': 'user', 'content': goal});
-    String? error;
+    String? error, task;
     try {
-      _tasks.create(
+      task = _tasks.create(
         goal: goal,
         acceptance: const [],
         title: title,
@@ -2599,6 +2599,8 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     await store.append(id, {
       'role': 'assistant',
       'content': mentionReply(goal, target.name, error),
+      // Its steps' timeline sits under this reply (feedback 12-10).
+      'space_task': ?task,
     });
     _taskTargets.remove(id);
     // A task handed over from its own chat stays where the user is now.
@@ -2659,7 +2661,8 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     );
     // "查看进展" (board space-task-progress-1207): asked of the executor while
     // a card is open; this phone answers for the tasks it runs.
-    sync.progressHandler = _tasks.progressOf;
+    sync.progressHandler = (task) =>
+        _tasks.progressOf(task)?.map((s) => s.toJson()).toList();
     _tasks.askProgress = (executor, task) async => readTaskSteps(
       await sync.callDevice(executor, 'task.progress', {
         'task': task,
@@ -5041,6 +5044,23 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     return _taskAppBar(tall, tall ? 36 + 38 * scale : 44);
   }
 
+  /// The handed-over tasks of [conversation] whose steps it shows as a
+  /// timeline (feedback 12-10): those not ended yet (each timeline follows
+  /// its task from waiting to running by itself), and ended ones whose
+  /// steps were seen here.
+  List<String> _timelineTasks(String? conversation) => [
+    for (final c in _tasks.cards())
+      if (c.conversation == conversation &&
+          ({
+                TaskCardState.waiting,
+                TaskCardState.confirm,
+                TaskCardState.running,
+                TaskCardState.unknown,
+              }.contains(c.state) ||
+              _tasks.seenSteps(c.task) != null))
+        c.task,
+  ];
+
   PreferredSizeWidget _taskAppBar(bool tall, double height) => AppBar(
     toolbarHeight: height,
     centerTitle: true,
@@ -5114,9 +5134,8 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
             mainAxisSize: MainAxisSize.min,
             children: [
               ?call,
-              // Task replies are read aloud too, so the task bar mutes them
-              // as well.
-              ?_speakerKey(),
+              // Task replies are not read aloud (feedback 12-10): no
+              // speaker key here.
               ValueListenableBuilder<bool>(
                 valueListenable: _chatOnDevice,
                 builder: (context, onDevice, _) => onDevice
@@ -5125,7 +5144,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                         child: OnDeviceDot(language: language),
                       )
                     // Balances the back key; beside a key, only the edge.
-                    : SizedBox(width: _speakerShown || call != null ? 12 : 56),
+                    : SizedBox(width: call != null ? 12 : 56),
               ),
             ],
           );
@@ -5591,6 +5610,25 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                                               ),
                                         host: selectedHost!,
                                         conversationId: chatId!,
+                                        // A task conversation is not read
+                                        // aloud and its result is a plain
+                                        // reply; its steps are a timeline
+                                        // (feedback 12-10).
+                                        autoRead:
+                                            chatId == ConversationStore.mainId,
+                                        proactiveSource:
+                                            chatId == ConversationStore.mainId,
+                                        timelineTasks: () =>
+                                            _timelineTasks(chatId),
+                                        timelineChanges: _tasks,
+                                        taskTimeline: (task) => TaskTimeline(
+                                          tasks: _tasks,
+                                          task: task,
+                                          names: () =>
+                                              _spaceLogs?.sync.deviceNames ??
+                                              {},
+                                          language: language,
+                                        ),
                                         language: language,
                                         showProcess:
                                             chatId == ConversationStore.mainId
