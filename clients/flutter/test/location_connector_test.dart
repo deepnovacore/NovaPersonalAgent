@@ -92,9 +92,10 @@ void main() {
     expect(native.calls, isEmpty);
     expect(backend.requests, 0);
 
-    // Weather asks once; Location then connects without another prompt.
+    // Weather asks for location, then notifications for the morning brief;
+    // Location then connects without another prompt.
     await weather.connect();
-    expect(backend.requests, 1);
+    expect(backend.requests, 2);
     expect(location.connected, isFalse);
     expect(await location.connect(), PermissionStatus.granted);
     expect(location.connected, isTrue);
