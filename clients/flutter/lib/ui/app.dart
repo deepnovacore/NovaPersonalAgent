@@ -838,6 +838,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         timeline: profileAgent?.repository.value,
         assistantName: _assistantName,
         language: language,
+        space: widget.space?.id,
       ),
     );
     final pets = petAvatarStore;
@@ -856,6 +857,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       final file = pets.stillPath;
       unawaited(
         _homeWidgets.setAvatar(
+          space: widget.space?.id,
           // Both parts: a broken custom file falls back to the preset, and a
           // preset change then still reaches the widget.
           key: '${file ?? ''}|${pets.defaultAsset}',
@@ -870,8 +872,17 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   Future<void> _takeWidgetRoute() async {
     // The tap is kept natively until there is a chat to open.
     if (agentCore == null) return;
-    final route = await _homeWidgets.takeRoute();
-    if (route == null || !mounted) return;
+    final taken = await _homeWidgets.takeRoute(space: widget.space?.id);
+    if (taken == null || !mounted) return;
+    // The widget showed another Space: that one opens and its shell
+    // follows the tap. One that is gone leaves the tap here.
+    final tap = await HomeWidgets.follow(
+      taken,
+      current: widget.space?.id,
+      open: HomeWidgetSpaces.of(context),
+    );
+    if (tap == null || !mounted) return;
+    final route = tap.route;
     final shell = ModalRoute.of(context);
     Navigator.of(context).popUntil((r) => r == shell || r.isFirst);
     switch (route) {

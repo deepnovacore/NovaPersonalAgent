@@ -34,10 +34,12 @@ import java.util.Locale
 object NovaWidgetBridge {
     private const val CHANNEL = "nova/widget/v1"
     private const val EXTRA_ROUTE = "com.nova.widget.ROUTE"
+    /** The Space the tapped widget shows, so the tap opens that one. */
+    private const val EXTRA_SPACE = "com.nova.widget.SPACE"
     private val routes = setOf("timeline", "chat", "voice")
 
-    /** A tap not yet taken by Dart. */
-    @Volatile var pendingRoute: String? = null
+    /** A tap not yet taken by Dart: its route, and the Space it came from. */
+    @Volatile var pendingRoute: Map<String, String>? = null
     private var channel: MethodChannel? = null
 
     private const val EXTRA_TOKEN = "com.nova.widget.TOKEN"
@@ -75,13 +77,29 @@ object NovaWidgetBridge {
             setMethodCallHandler { call, result ->
                 when (call.method) {
                     "update" -> runCatching {
-                        (call.arguments as? String)?.let { write(File(folder(app), "snapshot.json"), it.toByteArray()) }
+                        // Each Space keeps its own snapshot; `current` says which is
+                        // open. An update without a Space means none is open.
+                        val json = call.arguments as? String
+                        val space = json?.let { runCatching { JSONObject(it).optString("space") }.getOrNull() }
+                        if (json != null && space != null && validSpace(space)) {
+                            write(File(folder(app), "snapshot-$space.json"), json.toByteArray())
+                            write(File(folder(app), "current"), space.toByteArray())
+                        } else {
+                            File(folder(app), "current").delete()
+                        }
                         refreshAll(app)
                     }.fold({ result.success(null) }, { result.error("write_failed", it.message, null) })
                     "avatar" -> runCatching {
-                        val file = File(folder(app), "avatar.png")
-                        val png = call.arguments as? ByteArray
-                        if (png != null) write(file, png) else file.delete()
+                        val space = call.argument<String>("space")
+                        if (space != null && validSpace(space)) {
+                            val file = File(folder(app), "avatar-$space.png")
+                            val png = call.argument<ByteArray>("png")
+                            if (png != null) write(file, png) else file.delete()
+                            refreshAll(app)
+                        }
+                    }.fold({ result.success(null) }, { result.error("write_failed", it.message, null) })
+                    "spaces" -> runCatching {
+                        (call.arguments as? String)?.let { setSpaces(app, it) }
                         refreshAll(app)
                     }.fold({ result.success(null) }, { result.error("write_failed", it.message, null) })
                     "takeRoute" -> { result.success(pendingRoute); pendingRoute = null }
@@ -91,25 +109,68 @@ object NovaWidgetBridge {
         }
     }
 
+    /** A Space id is a file-name part: letters, digits, `_` and `-` only. */
+    fun validSpace(id: String) = Regex("^[A-Za-z0-9_-]{1,200}$").matches(id)
+
+    /** The Spaces a widget may be pinned to, as (id, name). */
+    fun spaces(context: Context): List<Pair<String, String>> = runCatching {
+        val array = org.json.JSONArray(File(folder(context), "spaces.json").readText())
+        (0 until array.length()).mapNotNull { i ->
+            array.optJSONObject(i)?.let { it.optString("id") to it.optString("name") }
+        }.filter { validSpace(it.first) }
+    }.getOrDefault(emptyList())
+
+    /** Keeps the list, and drops what the widgets hold of a Space no longer on it. */
+    private fun setSpaces(context: Context, json: String) {
+        val folder = folder(context)
+        write(File(folder, "spaces.json"), json.toByteArray())
+        val ids = spaces(context).map { it.first }.toSet()
+        folder.listFiles()?.forEach { file ->
+            val id = Regex("^(?:snapshot|avatar)-(.+)\\.(?:json|png)$").matchEntire(file.name)?.groupValues?.get(1)
+            if (id != null && id !in ids) file.delete()
+        }
+        val current = File(folder, "current")
+        if (runCatching { current.readText() }.getOrNull() !in ids) current.delete()
+    }
+
+    /** The Space a widget shows: the one it is pinned to while it has a snapshot, else the open one. */
+    fun resolve(context: Context, pinned: String?): String? {
+        val folder = folder(context)
+        if (pinned != null && validSpace(pinned) && File(folder, "snapshot-$pinned.json").exists()) return pinned
+        return runCatching { File(folder, "current").readText() }.getOrNull()?.takeIf { validSpace(it) }
+    }
+
     /** Keeps a widget tap from [intent] for Dart; true when it was one. */
     fun opened(context: Context, intent: Intent?): Boolean {
         var route = intent?.getStringExtra(EXTRA_ROUTE)?.takeIf { it in routes } ?: return false
         // Without the widgets' token the intent may come from any app: it
         // opens the chat instead of turning the microphone on.
         if (route == "voice" && intent.getStringExtra(EXTRA_TOKEN) != token(context)) route = "chat"
+        val space = intent.getStringExtra(EXTRA_SPACE)?.takeIf { validSpace(it) }
         intent.removeExtra(EXTRA_ROUTE)
         intent.removeExtra(EXTRA_TOKEN)
-        pendingRoute = route
+        intent.removeExtra(EXTRA_SPACE)
+        pendingRoute = if (space != null) mapOf("route" to route, "space" to space) else mapOf("route" to route)
         channel?.invokeMethod("route", null)
         return true
     }
 
-    fun tap(context: Context, route: String): PendingIntent {
+    /**
+     * A tap to [route] in [space], the Space the widget shows. Each (Space,
+     * route) gets its own PendingIntent: FLAG_UPDATE_CURRENT would otherwise
+     * give every widget the extras of the one drawn last.
+     */
+    fun tap(context: Context, route: String, space: String?): PendingIntent {
+        val pinned = space?.takeIf { validSpace(it) }
         val intent = Intent(context, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
             .putExtra(EXTRA_ROUTE, route)
             .putExtra(EXTRA_TOKEN, token(context))
-        return PendingIntent.getActivity(context, routes.indexOf(route) + 7100, intent,
+        if (pinned != null) intent.putExtra(EXTRA_SPACE, pinned)
+        // Extras do not tell PendingIntents apart; the identifier does, so two
+        // Spaces never share one even if their request codes collide.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) intent.identifier = "$route/${pinned ?: ""}"
+        return PendingIntent.getActivity(context, "$route/${pinned ?: ""}".hashCode(), intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
     }
 
@@ -128,10 +189,52 @@ object NovaWidgetBridge {
 internal data class WidgetTodo(val id: String, val title: String, val due: String?)
 internal data class WidgetBrief(val title: String, val detail: String?, val kind: String, val day: String)
 
+/** What the Days widget shows. Auto briefs first in the morning, to-dos first the rest of the day. */
+internal enum class WidgetContent { AUTO, TODOS, BRIEFS }
+
+/** One widget's settings; the defaults are how the widgets always looked. */
+internal data class WidgetSettings(
+    val content: WidgetContent = WidgetContent.AUTO,
+    /** The Space it is pinned to; null follows the open one. */
+    val space: String? = null,
+    /** Background opacity, 0–100. */
+    val alpha: Int = 100,
+) {
+    companion object {
+        private fun prefs(context: Context) = context.getSharedPreferences("nova_widget_settings", Context.MODE_PRIVATE)
+
+        fun load(context: Context, id: Int): WidgetSettings {
+            val p = prefs(context)
+            return WidgetSettings(
+                runCatching { WidgetContent.valueOf(p.getString("$id.content", "AUTO")!!) }.getOrDefault(WidgetContent.AUTO),
+                p.getString("$id.space", null)?.takeIf { it.isNotEmpty() },
+                p.getInt("$id.alpha", 100).coerceIn(0, 100),
+            )
+        }
+
+        fun save(context: Context, id: Int, settings: WidgetSettings) {
+            prefs(context).edit()
+                .putString("$id.content", settings.content.name)
+                .putString("$id.space", settings.space ?: "")
+                .putInt("$id.alpha", settings.alpha)
+                .apply()
+        }
+
+        fun forget(context: Context, ids: IntArray) {
+            val edit = prefs(context).edit()
+            for (id in ids) edit.remove("$id.content").remove("$id.space").remove("$id.alpha")
+            edit.apply()
+        }
+    }
+}
+
 /** The snapshot as of one moment: what is today's. */
-internal class WidgetState(context: Context, val now: Date = Date()) {
-    private val json = runCatching { JSONObject(File(NovaWidgetBridge.folder(context), "snapshot.json").readText()) }
+internal class WidgetState(context: Context, val settings: WidgetSettings = WidgetSettings(), val now: Date = Date()) {
+    /** The Space this widget shows; its taps open that one. */
+    val space = NovaWidgetBridge.resolve(context, settings.space)
+    private val json = runCatching { JSONObject(File(NovaWidgetBridge.folder(context), "snapshot-$space.json").readText()) }
         .getOrDefault(JSONObject())
+    val content = settings.content
     val zh = json.optString("lang").ifEmpty { if (Locale.getDefault().language == "zh") "zh" else "en" } == "zh"
     val assistant = json.optString("assistant").ifEmpty { "Nova" }
     val today = day(now)
@@ -151,8 +254,24 @@ internal class WidgetState(context: Context, val now: Date = Date()) {
     val dueNow get() = todos.filter { (it.due ?: "9999") <= today }
     val next get() = todos.firstOrNull()
     val moreToday get() = next?.let { n -> dueNow.count { it != n } } ?: 0
-    val avatar: Bitmap? = File(NovaWidgetBridge.folder(context), "avatar.png").takeIf { it.exists() }
+    val avatar: Bitmap? = File(NovaWidgetBridge.folder(context), "avatar-$space.png").takeIf { it.exists() }
         ?.let { BitmapFactory.decodeFile(it.path) }?.let(::circle)
+
+    /** What leads: auto turns to the briefs in the morning, when there are any, and to the to-dos after. */
+    val lead: WidgetContent get() = when (content) {
+        WidgetContent.AUTO -> {
+            val hour = Calendar.getInstance().apply { time = now }.get(Calendar.HOUR_OF_DAY)
+            if (hour in 5 until 11 && (opening != null || briefs.isNotEmpty())) WidgetContent.BRIEFS else WidgetContent.TODOS
+        }
+        else -> content
+    }
+
+    /** What an empty widget says: with one kind chosen, that kind is what is missing. */
+    val nothing: String get() = when (content) {
+        WidgetContent.TODOS -> t("待办都完成了", "All done")
+        WidgetContent.BRIEFS -> opening ?: t("今天还没有简报", "No briefs yet today")
+        WidgetContent.AUTO -> opening ?: free
+    }
 
     fun t(zh: String, en: String) = if (this.zh) zh else en
     val locale: Locale get() = if (zh) Locale.CHINA else Locale.US
@@ -163,8 +282,8 @@ internal class WidgetState(context: Context, val now: Date = Date()) {
     val free get() = t("今天没有安排，难得轻松", "A free day today")
     fun more(n: Int) = t("还有 $n 件安排", "$n more today")
     fun summary(): String? = listOfNotNull(
-        dueNow.size.takeIf { it > 0 }?.let { t("$it 个安排", "$it ${if (it == 1) "plan" else "plans"}") },
-        briefs.size.takeIf { it > 0 }?.let { t("$it 条晨间简报", "$it ${if (it == 1) "brief" else "briefs"}") },
+        dueNow.size.takeIf { it > 0 && content != WidgetContent.BRIEFS }?.let { t("$it 个安排", "$it ${if (it == 1) "plan" else "plans"}") },
+        briefs.size.takeIf { it > 0 && content != WidgetContent.TODOS }?.let { t("$it 条晨间简报", "$it ${if (it == 1) "brief" else "briefs"}") },
     ).joinToString(" · ").ifEmpty { null }
 
     /** How a due day reads beside a todo, and whether it is pressing. */
@@ -206,10 +325,10 @@ internal class WidgetState(context: Context, val now: Date = Date()) {
 
 private fun RemoteViews.show(id: Int, visible: Boolean) = setViewVisibility(id, if (visible) View.VISIBLE else View.GONE)
 
-private fun RemoteViews.askPill(context: Context, text: String) {
+private fun RemoteViews.askPill(context: Context, state: WidgetState, text: String) {
     setTextViewText(R.id.ask_text, text)
-    setOnClickPendingIntent(R.id.ask_pill, NovaWidgetBridge.tap(context, "chat"))
-    setOnClickPendingIntent(R.id.mic, NovaWidgetBridge.tap(context, "voice"))
+    setOnClickPendingIntent(R.id.ask_pill, NovaWidgetBridge.tap(context, "chat", state.space))
+    setOnClickPendingIntent(R.id.mic, NovaWidgetBridge.tap(context, "voice", state.space))
 }
 
 private val rowIds = listOf(
@@ -237,15 +356,42 @@ private fun RemoteViews.rows(state: WidgetState, todos: List<WidgetTodo>, slots:
     }
 }
 
+/** The card's background, as opaque as the user set it. */
+private fun RemoteViews.background(state: WidgetState) =
+    setInt(R.id.bg, "setImageAlpha", state.settings.alpha * 255 / 100)
+
 private fun header(views: RemoteViews, state: WidgetState) {
+    views.background(state)
     views.setTextViewText(R.id.eyebrow, state.t("今天", "Today"))
     views.setTextViewText(R.id.date, state.date())
 }
 
+/** Briefs shown where to-dos go: a row each, no due day. */
+private fun WidgetState.briefRows(): List<WidgetTodo> = briefs.map { WidgetTodo("", it.title, null) }
+
 internal object WidgetViews {
     fun small(context: Context, state: WidgetState) = RemoteViews(context.packageName, R.layout.nova_widget_small).apply {
         header(this, state)
-        setOnClickPendingIntent(R.id.root, NovaWidgetBridge.tap(context, "timeline"))
+        setOnClickPendingIntent(R.id.root, NovaWidgetBridge.tap(context, "timeline", state.space))
+        if (state.content == WidgetContent.BRIEFS) {
+            // The day's first brief, where the next to-do goes.
+            val brief = state.briefs.firstOrNull()
+            show(R.id.next_box, brief != null)
+            show(R.id.free, brief == null)
+            show(R.id.tell, false)
+            show(R.id.more, brief != null && state.briefs.size > 1)
+            if (brief == null) {
+                setTextViewText(R.id.free, state.opening ?: state.t("今天还没有简报", "No briefs yet today"))
+                return@apply
+            }
+            setTextViewText(R.id.next_label, state.t("简报", "Brief"))
+            show(R.id.next_label, true)
+            show(R.id.next_label_hot, false)
+            setImageViewResource(R.id.next_bar, R.drawable.nova_widget_bar_accent)
+            setTextViewText(R.id.next_title, brief.title)
+            setTextViewText(R.id.more, state.t("共 ${state.briefs.size} 条简报", "${state.briefs.size} briefs"))
+            return@apply
+        }
         val next = state.next
         show(R.id.next_box, next != null)
         show(R.id.free, next == null)
@@ -254,7 +400,7 @@ internal object WidgetViews {
         if (next == null) {
             setTextViewText(R.id.free, state.free)
             setTextViewText(R.id.tell, state.tellPlans())
-            setOnClickPendingIntent(R.id.tell, NovaWidgetBridge.tap(context, "chat"))
+            setOnClickPendingIntent(R.id.tell, NovaWidgetBridge.tap(context, "chat", state.space))
             return@apply
         }
         val (label, urgent) = state.nextLabel(next.due)
@@ -268,33 +414,38 @@ internal object WidgetViews {
     }
 
     fun medium(context: Context, state: WidgetState): RemoteViews {
-        if (state.todos.isEmpty()) return RemoteViews(context.packageName, R.layout.nova_widget_medium_empty).apply {
-            header(this, state)
-            setTextViewText(R.id.line, state.opening ?: state.free)
-            setOnClickPendingIntent(R.id.root, NovaWidgetBridge.tap(context, "timeline"))
-            askPill(context, state.tellToday())
+        val briefsLead = state.lead == WidgetContent.BRIEFS
+        if (if (briefsLead) state.briefs.isEmpty() else state.todos.isEmpty()) {
+            return RemoteViews(context.packageName, R.layout.nova_widget_medium_empty).apply {
+                header(this, state)
+                setTextViewText(R.id.line, state.nothing)
+                setOnClickPendingIntent(R.id.root, NovaWidgetBridge.tap(context, "timeline", state.space))
+                askPill(context, state, state.tellToday())
+            }
         }
         return RemoteViews(context.packageName, R.layout.nova_widget_medium).apply {
             header(this, state)
-            val line = state.opening ?: state.summary()
+            val line = if (state.content == WidgetContent.TODOS) state.summary() else state.opening ?: state.summary()
             show(R.id.line, line != null)
             setTextViewText(R.id.line, line ?: "")
-            setOnClickPendingIntent(R.id.root, NovaWidgetBridge.tap(context, "timeline"))
-            askPill(context, state.ask())
-            rows(state, state.todos, 4)
+            setOnClickPendingIntent(R.id.root, NovaWidgetBridge.tap(context, "timeline", state.space))
+            askPill(context, state, state.ask())
+            rows(state, if (briefsLead) state.briefRows() else state.todos, 4)
         }
     }
 
     fun large(context: Context, state: WidgetState) = RemoteViews(context.packageName, R.layout.nova_widget_large).apply {
         header(this, state)
-        setOnClickPendingIntent(R.id.root, NovaWidgetBridge.tap(context, "timeline"))
+        setOnClickPendingIntent(R.id.root, NovaWidgetBridge.tap(context, "timeline", state.space))
         avatar(this, state, R.id.avatar)
-        val summary = state.summary().takeIf { state.opening == null }
+        val content = state.content
+        val opening = state.opening.takeIf { content != WidgetContent.TODOS }
+        val summary = state.summary().takeIf { opening == null }
         show(R.id.summary, summary != null)
         setTextViewText(R.id.summary, summary ?: "")
-        show(R.id.quote, state.opening != null)
-        setTextViewText(R.id.quote_text, state.opening ?: "")
-        val briefs = state.briefs.take(2)
+        show(R.id.quote, opening != null)
+        setTextViewText(R.id.quote_text, opening ?: "")
+        val briefs = if (content == WidgetContent.TODOS) emptyList() else state.briefs.take(2)
         for ((i, ids) in listOf(
             listOf(R.id.brief1, R.id.brief_bg1, R.id.brief_ic1, R.id.brief_title1, R.id.brief_detail1),
             listOf(R.id.brief2, R.id.brief_bg2, R.id.brief_ic2, R.id.brief_title2, R.id.brief_detail2),
@@ -315,22 +466,28 @@ internal object WidgetViews {
             show(ids[4], brief.detail != null)
             setTextViewText(ids[4], brief.detail ?: "")
         }
-        val room = 6 - briefs.size * 2 - (if (state.opening == null) 0 else 1)
-        val todos = state.todos.take(maxOf(2, room).coerceAtMost(5))
+        val room = 6 - briefs.size * 2 - (if (opening == null) 0 else 1)
+        // Briefs only: those past the two cards go below as rows.
+        val todos = when (content) {
+            WidgetContent.BRIEFS -> state.briefRows().drop(2).take(5)
+            WidgetContent.TODOS -> state.todos.take(5)
+            WidgetContent.AUTO -> state.todos.take(maxOf(2, room).coerceAtMost(5))
+        }
         show(R.id.section, todos.isNotEmpty())
-        setTextViewText(R.id.section, state.t("我的安排", "My plans"))
-        show(R.id.free, todos.isEmpty() && briefs.isEmpty())
-        setTextViewText(R.id.free, state.free)
+        setTextViewText(R.id.section, if (content == WidgetContent.BRIEFS) state.t("更多简报", "More briefs") else state.t("我的安排", "My plans"))
+        show(R.id.free, todos.isEmpty() && briefs.isEmpty() && opening == null)
+        setTextViewText(R.id.free, state.nothing)
         rows(state, todos, 5)
-        askPill(context, if (state.todos.isEmpty() && briefs.isEmpty()) state.tellToday() else state.ask())
+        askPill(context, state, if (state.todos.isEmpty() && briefs.isEmpty()) state.tellToday() else state.ask())
     }
 
     fun ask(context: Context, state: WidgetState) = RemoteViews(context.packageName, R.layout.nova_widget_ask).apply {
+        background(state)
         avatar(this, state, R.id.avatar)
         setTextViewText(R.id.line, state.opening ?: state.t("今天想做点什么？", "What's on your mind today?"))
         setTextViewText(R.id.ask_text, state.ask())
-        setOnClickPendingIntent(R.id.root, NovaWidgetBridge.tap(context, "chat"))
-        setOnClickPendingIntent(R.id.mic, NovaWidgetBridge.tap(context, "voice"))
+        setOnClickPendingIntent(R.id.root, NovaWidgetBridge.tap(context, "chat", state.space))
+        setOnClickPendingIntent(R.id.mic, NovaWidgetBridge.tap(context, "voice", state.space))
     }
 
     private fun avatar(views: RemoteViews, state: WidgetState, id: Int) {
@@ -346,19 +503,12 @@ internal object WidgetViews {
     }
 }
 
-/** "Today": small, medium or large by the size the launcher gives it. */
-class NovaTodayWidget : AppWidgetProvider() {
-    override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
-        for (id in ids) draw(context, manager, id)
-    }
-
-    override fun onAppWidgetOptionsChanged(context: Context, manager: AppWidgetManager, id: Int, options: Bundle) {
-        draw(context, manager, id)
-    }
-
-    private fun draw(context: Context, manager: AppWidgetManager, id: Int) {
-        val state = WidgetState(context)
-        val views = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+/** Draws one widget from its own settings; the configuration page calls it too. */
+internal object WidgetDraw {
+    /** The Days widget [id] as the launcher sizes it. */
+    fun days(context: Context, manager: AppWidgetManager, id: Int, settings: WidgetSettings = WidgetSettings.load(context, id)): RemoteViews {
+        val state = WidgetState(context, settings)
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             RemoteViews(mapOf(
                 SizeF(110f, 110f) to WidgetViews.small(context, state),
                 SizeF(250f, 110f) to WidgetViews.medium(context, state),
@@ -370,14 +520,30 @@ class NovaTodayWidget : AppWidgetProvider() {
                 options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH).toFloat(),
                 options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT).toFloat())
         }
-        manager.updateAppWidget(id, views)
     }
+
+    fun ask(context: Context, id: Int, settings: WidgetSettings = WidgetSettings.load(context, id)) =
+        WidgetViews.ask(context, WidgetState(context, settings))
+}
+
+/** "Days": small, medium or large by the size the launcher gives it. */
+class NovaTodayWidget : AppWidgetProvider() {
+    override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
+        for (id in ids) manager.updateAppWidget(id, WidgetDraw.days(context, manager, id))
+    }
+
+    override fun onAppWidgetOptionsChanged(context: Context, manager: AppWidgetManager, id: Int, options: Bundle) {
+        manager.updateAppWidget(id, WidgetDraw.days(context, manager, id))
+    }
+
+    override fun onDeleted(context: Context, ids: IntArray) = WidgetSettings.forget(context, ids)
 }
 
 /** "Ask Nova": the portrait and one tap into the chat. */
 class NovaAskWidget : AppWidgetProvider() {
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
-        val views = WidgetViews.ask(context, WidgetState(context))
-        for (id in ids) manager.updateAppWidget(id, views)
+        for (id in ids) manager.updateAppWidget(id, WidgetDraw.ask(context, id))
     }
+
+    override fun onDeleted(context: Context, ids: IntArray) = WidgetSettings.forget(context, ids)
 }

@@ -3,6 +3,8 @@
     android:minWidth="110dp" android:minHeight="110dp"
     android:targetCellWidth="2" android:targetCellHeight="2"
     android:resizeMode="none" android:widgetCategory="home_screen"
+    android:configure="com.nova.nova_mobile.NovaWidgetConfigActivity"
+    android:widgetFeatures="reconfigurable|configuration_optional"
     android:updatePeriodMillis="1800000"
     android:initialLayout="@layout/nova_widget_ask"
     android:previewLayout="@layout/nova_widget_ask"

@@ -66,22 +66,24 @@ private struct Eyebrow: View {
 
 private struct MicDot: View {
   var size: CGFloat = 28
+  var symbol = "mic.fill"
   var body: some View {
     Circle().fill(NovaColor.accent).frame(width: size, height: size)
-      .overlay(Image(systemName: "mic.fill").font(.system(size: size * 0.46, weight: .semibold)).foregroundStyle(NovaColor.onAccent))
+      .overlay(Image(systemName: symbol).font(.system(size: size * 0.46, weight: .semibold)).foregroundStyle(NovaColor.onAccent))
   }
 }
 
 /// The "Ask Nova" pill: the words open the chat, the mic a voice call.
 private struct AskPill: View {
   let placeholder: String
+  let space: String?
   var body: some View {
     HStack(spacing: 8) {
-      Link(destination: NovaLink.chat) {
+      Link(destination: NovaLink.chat(space)) {
         Text(placeholder).font(.system(size: 13)).foregroundStyle(NovaColor.tertiary).lineLimit(1)
           .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
       }
-      Link(destination: NovaLink.voice) { MicDot() }
+      Link(destination: NovaLink.voice(space)) { MicDot() }
     }
     .padding(.leading, 12).padding(.trailing, 4)
     .frame(height: 36)
@@ -181,8 +183,8 @@ struct NovaTodayView: View {
       }
     }
     // A small widget is one tap target and ignores Link: an empty one asks
-    // for plans, so it opens the chat.
-    .widgetURL(family == .systemSmall && entry.next == nil ? NovaLink.chat : NovaLink.timeline)
+    // for plans, so it opens the chat. One showing briefs has no to-do to ask.
+    .widgetURL(family == .systemSmall && entry.content != .briefs && entry.next == nil ? NovaLink.chat(entry.space) : NovaLink.timeline(entry.space))
     .containerBackground(for: .widget) {
       if family == .accessoryRectangular { AccessoryWidgetBackground() } else { NovaColor.ground }
     }
@@ -198,7 +200,35 @@ struct NovaTodayView: View {
     }
   }
 
-  private var small: some View {
+  /// The one line a small widget has: the day's first brief, or its opening.
+  private var smallBrief: some View {
+    VStack(alignment: .leading, spacing: 0) {
+      header
+      if let brief = entry.briefs.first {
+        let tint = NovaColor.kind(brief.kind)
+        HStack(spacing: 9) {
+          RoundedRectangle(cornerRadius: 1.5).fill(tint).frame(width: 3)
+          Text(brief.title).font(.system(size: 15, weight: .semibold)).foregroundStyle(NovaColor.text).lineLimit(3)
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(.top, 14)
+        Spacer(minLength: 0)
+        if entry.briefs.count > 1 {
+          Text(copy.briefsCount(0, entry.briefs.count)).font(.system(size: 11)).foregroundStyle(NovaColor.tertiary)
+        }
+      } else {
+        Text(entry.opening ?? copy.noBriefs).font(.system(size: 13)).foregroundStyle(NovaColor.secondary).lineLimit(3).padding(.top, 14)
+        Spacer(minLength: 0)
+      }
+    }
+    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+  }
+
+  @ViewBuilder private var small: some View {
+    if entry.content == .briefs { smallBrief } else { smallTodo }
+  }
+
+  private var smallTodo: some View {
     VStack(alignment: .leading, spacing: 0) {
       header
       if let next = entry.next {
@@ -225,76 +255,120 @@ struct NovaTodayView: View {
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
   }
 
+  /// What an empty widget says: with nothing chosen, as it always did; with
+  /// one kind chosen, that kind is what is missing.
+  private var nothing: String {
+    switch entry.content {
+    case .todos: return copy.allDone
+    case .briefs: return entry.opening ?? copy.noBriefs
+    case .auto: return entry.opening ?? copy.free
+    }
+  }
+
   private var medium: some View {
-    Group {
-      if entry.todos.isEmpty {
+    let briefsLead = entry.lead == .briefs
+    return Group {
+      if briefsLead ? entry.briefs.isEmpty : entry.todos.isEmpty {
         VStack(alignment: .leading, spacing: 0) {
           Eyebrow(text: copy.eyebrow)
           Text(copy.date(entry.date)).font(.system(size: 15, weight: .semibold)).foregroundStyle(NovaColor.text).padding(.top, 3)
-          Text(entry.opening ?? copy.free).font(.system(size: 13)).foregroundStyle(NovaColor.secondary).lineLimit(2).padding(.top, 8)
+          Text(nothing).font(.system(size: 13)).foregroundStyle(NovaColor.secondary).lineLimit(2).padding(.top, 8)
           Spacer(minLength: 0)
-          AskPill(placeholder: copy.tellToday(name))
+          AskPill(placeholder: copy.tellToday(name), space: entry.space)
         }
       } else {
         HStack(alignment: .top, spacing: 14) {
           VStack(alignment: .leading, spacing: 0) {
             Eyebrow(text: copy.eyebrow)
             Text(copy.date(entry.date)).font(.system(size: 15, weight: .semibold)).foregroundStyle(NovaColor.text).lineLimit(1).padding(.top, 3)
-            if let line = entry.opening ?? summary {
+            if let line = mediumLine {
               Text(line).font(.system(size: 12)).foregroundStyle(NovaColor.secondary).lineLimit(3).padding(.top, 6)
             }
             Spacer(minLength: 0)
-            AskPill(placeholder: copy.ask(name))
+            AskPill(placeholder: copy.ask(name), space: entry.space)
           }
           .frame(width: 122)
-          TodoList(todos: Array(entry.todos.prefix(4)), entry: entry)
-            .frame(maxWidth: .infinity, alignment: .top)
+          if briefsLead {
+            VStack(spacing: 6) { ForEach(Array(entry.briefs.prefix(3)), id: \.self) { BriefCard(brief: $0) } }
+              .frame(maxWidth: .infinity, alignment: .top)
+          } else {
+            TodoList(todos: Array(entry.todos.prefix(4)), entry: entry)
+              .frame(maxWidth: .infinity, alignment: .top)
+          }
         }
       }
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
   }
 
+  /// The line under the date: the opening where briefs are shown, else a
+  /// count of what is shown.
+  private var mediumLine: String? {
+    switch entry.content {
+    case .todos:
+      let text = copy.briefsCount(entry.dueNow.count, 0)
+      return text.isEmpty ? nil : text
+    case .briefs:
+      return entry.opening ?? summary
+    case .auto:
+      return entry.opening ?? summary
+    }
+  }
+
   private var summary: String? {
-    let text = copy.briefsCount(entry.dueNow.count, entry.briefs.count)
+    let text = copy.briefsCount(entry.content == .briefs ? 0 : entry.dueNow.count, entry.briefs.count)
     return text.isEmpty ? nil : text
   }
 
   private var large: some View {
-    let briefs = Array(entry.briefs.prefix(2))
-    let room = 6 - briefs.count * 2 - (entry.opening == nil ? 0 : 1)
-    let todos = Array(entry.todos.prefix(max(2, room)))
+    let content = entry.content
+    let briefs = content == .todos ? [] : Array(entry.briefs.prefix(content == .briefs ? 4 : 2))
+    let opening = content == .todos ? nil : entry.opening
+    let room = content == .todos ? 8 : max(2, 6 - briefs.count * 2 - (opening == nil ? 0 : 1))
+    let todos = content == .briefs ? [] : Array(entry.todos.prefix(room))
+    let todosFirst = entry.lead == .todos
+    let briefBlock = VStack(alignment: .leading, spacing: 0) {
+      if let opening { Quote(text: opening).padding(.top, 10) }
+      if !briefs.isEmpty {
+        VStack(spacing: 6) { ForEach(briefs, id: \.self) { BriefCard(brief: $0) } }.padding(.top, 10)
+      }
+    }
+    let todoBlock = VStack(alignment: .leading, spacing: 0) {
+      if !todos.isEmpty {
+        Text(copy.myPlans).font(.system(size: 11, weight: .bold)).kerning(0.3).foregroundStyle(NovaColor.tertiary)
+          .padding(.top, 10).padding(.bottom, 2)
+        TodoList(todos: todos, entry: entry)
+      }
+    }
     return VStack(alignment: .leading, spacing: 0) {
       HStack(alignment: .top) {
         header
         Spacer()
         Avatar(image: entry.avatar, size: 24)
       }
-      if let summary, entry.opening == nil {
+      if content == .auto, let summary, entry.opening == nil {
         Text(summary).font(.system(size: 12)).foregroundStyle(NovaColor.secondary).padding(.top, 3)
       }
-      if let opening = entry.opening { Quote(text: opening).padding(.top, 10) }
-      if !briefs.isEmpty {
-        VStack(spacing: 6) { ForEach(briefs, id: \.self) { BriefCard(brief: $0) } }.padding(.top, 10)
-      }
-      if todos.isEmpty {
-        if briefs.isEmpty {
-          Text(copy.free).font(.system(size: 13)).foregroundStyle(NovaColor.secondary).padding(.top, 12)
-        }
-      } else {
-        Text(copy.myPlans).font(.system(size: 11, weight: .bold)).kerning(0.3).foregroundStyle(NovaColor.tertiary)
-          .padding(.top, 10).padding(.bottom, 2)
-        TodoList(todos: todos, entry: entry)
+      if todosFirst { todoBlock; briefBlock } else { briefBlock; todoBlock }
+      if todos.isEmpty && briefs.isEmpty && opening == nil {
+        Text(nothing).font(.system(size: 13)).foregroundStyle(NovaColor.secondary).padding(.top, 12)
       }
       Spacer(minLength: 8)
-      AskPill(placeholder: entry.empty ? copy.tellToday(name) : copy.ask(name))
+      AskPill(placeholder: entry.empty ? copy.tellToday(name) : copy.ask(name), space: entry.space)
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
   }
 
   private var lock: some View {
     VStack(alignment: .leading, spacing: 1) {
-      if let next = entry.next {
+      if entry.content == .briefs {
+        Text(copy.date(entry.date)).font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
+        if let brief = entry.briefs.first {
+          Text(brief.title).font(.system(size: 15, weight: .semibold)).lineLimit(2).privacySensitive()
+        } else {
+          Text(copy.noBriefs).font(.system(size: 15, weight: .semibold)).lineLimit(2)
+        }
+      } else if let next = entry.next {
         let label = copy.nextLabel(next.due, today: entry.date).text
         Text(entry.moreToday > 0 ? "\(label) · \(copy.more(entry.moreToday))" : label)
           .font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary).lineLimit(1)
@@ -328,14 +402,16 @@ struct NovaAskView: View {
         .padding(.top, 10)
       Spacer(minLength: 0)
       HStack {
-        Text(entry.copy.ask(name)).font(.system(size: 15, weight: .semibold)).foregroundStyle(NovaColor.text).lineLimit(1)
+        Text(entry.talk ? entry.copy.askTalk(name) : entry.copy.ask(name))
+          .font(.system(size: 15, weight: .semibold)).foregroundStyle(NovaColor.text).lineLimit(1)
         Spacer(minLength: 4)
-        MicDot()
+        MicDot(symbol: entry.talk ? "mic.fill" : "square.and.pencil")
       }
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-    // A small widget takes one link: the chat, ready to type.
-    .widgetURL(NovaLink.chat)
+    // A small widget takes one link: the chat ready to type, or, when set
+    // to talk, a voice call.
+    .widgetURL(entry.talk ? NovaLink.voice(entry.space) : NovaLink.chat(entry.space))
     .containerBackground(NovaColor.ground, for: .widget)
   }
 }

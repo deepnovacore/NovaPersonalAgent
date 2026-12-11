@@ -1,3 +1,4 @@
+import AppIntents
 import SwiftUI
 import UIKit
 import WidgetKit
@@ -16,7 +17,7 @@ struct NovaWidgetBundle: WidgetBundle {
 
 struct NovaTodayWidget: Widget {
   var body: some WidgetConfiguration {
-    StaticConfiguration(kind: "NovaToday", provider: NovaProvider()) { entry in
+    AppIntentConfiguration(kind: "NovaToday", intent: NovaDaysIntent.self, provider: NovaDaysProvider()) { entry in
       NovaTodayView(entry: entry)
     }
     .configurationDisplayName(NovaCopy.current.todayName)
@@ -27,13 +28,84 @@ struct NovaTodayWidget: Widget {
 
 struct NovaAskWidget: Widget {
   var body: some WidgetConfiguration {
-    StaticConfiguration(kind: "NovaAsk", provider: NovaProvider()) { entry in
+    AppIntentConfiguration(kind: "NovaAsk", intent: NovaAskIntent.self, provider: NovaAskProvider()) { entry in
       NovaAskView(entry: entry)
     }
     .configurationDisplayName(NovaCopy.current.ask(NovaSnapshot.load().assistant))
     .description(NovaCopy.current.askDescription)
     .supportedFamilies([.systemSmall])
   }
+}
+
+// MARK: - Settings
+
+private func resource(_ text: String) -> LocalizedStringResource { "\(text)" }
+
+/// What the Days widget shows. Auto is what it always did: briefs first in
+/// the morning, to-dos first the rest of the day.
+enum NovaContent: String, AppEnum {
+  case auto, todos, briefs
+
+  static let typeDisplayRepresentation = TypeDisplayRepresentation(name: "Show")
+  static let caseDisplayRepresentations: [NovaContent: DisplayRepresentation] = [
+    .auto: DisplayRepresentation(title: "Auto", subtitle: "Briefs in the morning, to-dos the rest of the day"),
+    .todos: DisplayRepresentation(title: "To-dos"),
+    .briefs: DisplayRepresentation(title: "Briefs"),
+  ]
+}
+
+/// What a tap on the small Ask widget does.
+enum NovaTap: String, AppEnum {
+  case type, talk
+
+  static let typeDisplayRepresentation = TypeDisplayRepresentation(name: "Tap to")
+  static let caseDisplayRepresentations: [NovaTap: DisplayRepresentation] = [
+    .type: DisplayRepresentation(title: "Type"),
+    .talk: DisplayRepresentation(title: "Talk"),
+  ]
+}
+
+/// A Space a widget may be pinned to; the empty id follows the open one.
+struct NovaSpaceEntity: AppEntity {
+  static var typeDisplayRepresentation: TypeDisplayRepresentation { TypeDisplayRepresentation(name: "Space") }
+  static var defaultQuery = NovaSpaceQuery()
+
+  var id: String
+  var name: String
+
+  var displayRepresentation: DisplayRepresentation {
+    DisplayRepresentation(title: resource(id.isEmpty ? NovaCopy.current.followCurrent : name))
+  }
+
+  static var followCurrent: NovaSpaceEntity { NovaSpaceEntity(id: "", name: "") }
+}
+
+struct NovaSpaceQuery: EntityQuery {
+  func entities(for identifiers: [String]) async throws -> [NovaSpaceEntity] {
+    all().filter { identifiers.contains($0.id) }
+  }
+
+  func suggestedEntities() async throws -> [NovaSpaceEntity] { all() }
+
+  func defaultResult() async -> NovaSpaceEntity? { .followCurrent }
+
+  private func all() -> [NovaSpaceEntity] {
+    [.followCurrent] + NovaSnapshot.spaces().map { NovaSpaceEntity(id: $0.id, name: $0.name) }
+  }
+}
+
+struct NovaDaysIntent: WidgetConfigurationIntent {
+  static var title: LocalizedStringResource { "Days settings" }
+
+  @Parameter(title: "Show", default: .auto) var content: NovaContent
+  @Parameter(title: "Space") var space: NovaSpaceEntity?
+}
+
+struct NovaAskIntent: WidgetConfigurationIntent {
+  static var title: LocalizedStringResource { "Ask settings" }
+
+  @Parameter(title: "Tap to", default: .type) var tap: NovaTap
+  @Parameter(title: "Space") var space: NovaSpaceEntity?
 }
 
 // MARK: - Data
@@ -83,15 +155,44 @@ struct NovaSnapshot: Decodable {
     return base.appendingPathComponent("widgets", isDirectory: true)
   }
 
-  static func load() -> NovaSnapshot {
-    guard let file = folder?.appendingPathComponent("snapshot.json"),
+  /// The Space the app has open, if any.
+  private static var current: String? {
+    guard let file = folder?.appendingPathComponent("current"),
+          let id = try? String(contentsOf: file, encoding: .utf8), !id.isEmpty else { return nil }
+    return id
+  }
+
+  /// The Spaces a widget may be pinned to.
+  static func spaces() -> [(id: String, name: String)] {
+    guard let file = folder?.appendingPathComponent("spaces.json"),
+          let data = try? Data(contentsOf: file),
+          let list = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else { return [] }
+    return list.compactMap { item in
+      guard let id = item["id"] as? String, let name = item["name"] as? String else { return nil }
+      return (id, name)
+    }
+  }
+
+  /// The Space a widget shows: the one it is pinned to while it has a
+  /// snapshot, else the open one. A Space that is gone never shows an
+  /// error on the home screen; the widget just follows the open one.
+  static func resolve(_ pinned: String?) -> String? {
+    if let pinned, !pinned.isEmpty,
+       let file = folder?.appendingPathComponent("snapshot-\(pinned).json"),
+       FileManager.default.fileExists(atPath: file.path) { return pinned }
+    return current
+  }
+
+  static func load(space pinned: String? = nil) -> NovaSnapshot {
+    guard let id = resolve(pinned),
+          let file = folder?.appendingPathComponent("snapshot-\(id).json"),
           let data = try? Data(contentsOf: file),
           let snapshot = try? JSONDecoder().decode(NovaSnapshot.self, from: data) else { return NovaSnapshot() }
     return snapshot
   }
 
-  static func avatar() -> UIImage? {
-    guard let file = folder?.appendingPathComponent("avatar.png") else { return nil }
+  static func avatar(space pinned: String? = nil) -> UIImage? {
+    guard let id = resolve(pinned), let file = folder?.appendingPathComponent("avatar-\(id).png") else { return nil }
     return UIImage(contentsOfFile: file.path)
   }
 }
@@ -101,6 +202,10 @@ struct NovaEntry: TimelineEntry {
   let date: Date
   let snapshot: NovaSnapshot
   let avatar: UIImage?
+  var content: NovaContent = .auto
+  var talk = false
+  /// The Space it shows; a tap opens that one.
+  var space: String?
 
   var copy: NovaCopy { NovaCopy(lang: snapshot.lang) }
   var today: String { NovaEntry.dayKey(date) }
@@ -108,6 +213,17 @@ struct NovaEntry: TimelineEntry {
   static func dayKey(_ date: Date) -> String {
     let c = Calendar.current.dateComponents([.year, .month, .day], from: date)
     return String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
+  }
+
+  /// What leads: auto turns to the briefs in the morning, when there are
+  /// any, and to the to-dos the rest of the day.
+  var lead: NovaContent {
+    switch content {
+    case .todos, .briefs: return content
+    case .auto:
+      let hour = Calendar.current.component(.hour, from: date)
+      return (5..<11).contains(hour) && (opening != nil || !briefs.isEmpty) ? .briefs : .todos
+    }
   }
 
   /// Open todos, soonest first (the app already sorted them).
@@ -140,27 +256,63 @@ struct NovaEntry: TimelineEntry {
   }(), avatar: nil)
 }
 
-struct NovaProvider: TimelineProvider {
-  func placeholder(in context: Context) -> NovaEntry { .placeholder }
-
-  func getSnapshot(in context: Context, completion: @escaping (NovaEntry) -> Void) {
-    let snapshot = NovaSnapshot.load()
-    completion(context.isPreview && snapshot.todos.isEmpty ? .placeholder : NovaEntry(date: Date(), snapshot: snapshot, avatar: NovaSnapshot.avatar()))
+enum NovaTimelines {
+  /// When what auto leads with changes: the morning starts at 5 and ends at
+  /// 11, and a new day changes what "today" is. A calendar day, not 86,400 s:
+  /// a 25-hour day would land on today's midnight. The app reloads the
+  /// timelines whenever the snapshot changes, so nothing else needs polling.
+  static func changes(after now: Date) -> [Date] {
+    let calendar = Calendar.current
+    let start = calendar.startOfDay(for: now)
+    var dates: [Date] = []
+    for offset in 0...1 {
+      guard let day = calendar.date(byAdding: .day, value: offset, to: start) else { continue }
+      for hour in [5, 11] {
+        if let at = calendar.date(bySettingHour: hour, minute: 0, second: 0, of: day), at > now { dates.append(at) }
+      }
+    }
+    dates.append(calendar.date(byAdding: .day, value: 1, to: start) ?? now.addingTimeInterval(86_400))
+    return dates.sorted()
   }
 
-  func getTimeline(in context: Context, completion: @escaping (Timeline<NovaEntry>) -> Void) {
+  static func timeline(space: String?, content: NovaContent, talk: Bool) -> Timeline<NovaEntry> {
     let now = Date()
-    let snapshot = NovaSnapshot.load(), avatar = NovaSnapshot.avatar()
-    var entries = [NovaEntry(date: now, snapshot: snapshot, avatar: avatar)]
-    // A new day changes what "today" is, with or without the app. A calendar
-    // day, not 86,400 s: a 25-hour day would land on today's midnight. The
-    // app reloads the timelines whenever the snapshot changes, so nothing
-    // else needs polling.
-    let calendar = Calendar.current
-    let midnight = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: now))
-      ?? now.addingTimeInterval(86_400)
-    entries.append(NovaEntry(date: midnight, snapshot: snapshot, avatar: avatar))
-    completion(Timeline(entries: entries, policy: .after(midnight)))
+    let snapshot = NovaSnapshot.load(space: space), avatar = NovaSnapshot.avatar(space: space)
+    let shown = NovaSnapshot.resolve(space)
+    let dates = [now] + changes(after: now)
+    return Timeline(entries: dates.map { NovaEntry(date: $0, snapshot: snapshot, avatar: avatar, content: content, talk: talk, space: shown) },
+                    policy: .atEnd)
+  }
+
+  static func snapshot(space: String?, content: NovaContent, talk: Bool, preview: Bool) -> NovaEntry {
+    let snapshot = NovaSnapshot.load(space: space)
+    if preview && snapshot.todos.isEmpty { return .placeholder }
+    return NovaEntry(date: Date(), snapshot: snapshot, avatar: NovaSnapshot.avatar(space: space), content: content, talk: talk,
+                     space: NovaSnapshot.resolve(space))
+  }
+}
+
+struct NovaDaysProvider: AppIntentTimelineProvider {
+  func placeholder(in context: Context) -> NovaEntry { .placeholder }
+
+  func snapshot(for configuration: NovaDaysIntent, in context: Context) async -> NovaEntry {
+    NovaTimelines.snapshot(space: configuration.space?.id, content: configuration.content, talk: false, preview: context.isPreview)
+  }
+
+  func timeline(for configuration: NovaDaysIntent, in context: Context) async -> Timeline<NovaEntry> {
+    NovaTimelines.timeline(space: configuration.space?.id, content: configuration.content, talk: false)
+  }
+}
+
+struct NovaAskProvider: AppIntentTimelineProvider {
+  func placeholder(in context: Context) -> NovaEntry { .placeholder }
+
+  func snapshot(for configuration: NovaAskIntent, in context: Context) async -> NovaEntry {
+    NovaTimelines.snapshot(space: configuration.space?.id, content: .auto, talk: configuration.tap == .talk, preview: context.isPreview)
+  }
+
+  func timeline(for configuration: NovaAskIntent, in context: Context) async -> Timeline<NovaEntry> {
+    NovaTimelines.timeline(space: configuration.space?.id, content: .auto, talk: configuration.tap == .talk)
   }
 }
 
@@ -174,17 +326,22 @@ enum NovaLink {
     return try? String(contentsOf: file, encoding: .utf8)
   }
 
-  static func url(_ route: String) -> URL {
+  /// A tap to [route] in [space], the Space the widget shows, so the app
+  /// opens that one rather than whichever is open.
+  static func url(_ route: String, space: String?) -> URL {
     let scheme = ((Bundle.main.object(forInfoDictionaryKey: "NovaAppScheme") as? String) ?? "nova").lowercased()
     var components = URLComponents()
     components.scheme = scheme
     components.host = route
-    if let token { components.queryItems = [URLQueryItem(name: "k", value: token)] }
+    var items: [URLQueryItem] = []
+    if let token { items.append(URLQueryItem(name: "k", value: token)) }
+    if let space, !space.isEmpty { items.append(URLQueryItem(name: "s", value: space)) }
+    if !items.isEmpty { components.queryItems = items }
     return components.url ?? URL(string: "nova://\(route)")!
   }
-  static var timeline: URL { url("timeline") }
-  static var chat: URL { url("chat") }
-  static var voice: URL { url("voice") }
+  static func timeline(_ space: String?) -> URL { url("timeline", space: space) }
+  static func chat(_ space: String?) -> URL { url("chat", space: space) }
+  static func voice(_ space: String?) -> URL { url("voice", space: space) }
 }
 
 // MARK: - Copy
@@ -195,13 +352,17 @@ struct NovaCopy {
 
   static var current: NovaCopy { NovaCopy(lang: NovaSnapshot.load().lang) }
 
-  var todayName: String { zh ? "今天" : "Today" }
+  var todayName: String { zh ? "朝暮" : "Days" }
   var todayDescription: String { zh ? "今天要做的事和晨间简报。" : "What's on today, and the morning brief." }
   var askDescription: String { zh ? "一按就能开口。" : "One tap to start talking." }
   var eyebrow: String { zh ? "今天" : "Today" }
   var myPlans: String { zh ? "我的安排" : "My plans" }
   var free: String { zh ? "今天没有安排，难得轻松" : "A free day today" }
+  var allDone: String { zh ? "待办都完成了" : "All done" }
+  var noBriefs: String { zh ? "今天还没有简报" : "No briefs yet today" }
+  var followCurrent: String { zh ? "跟随当前" : "Follow current" }
   func ask(_ name: String) -> String { zh ? "问 \(name)" : "Ask \(name)" }
+  func askTalk(_ name: String) -> String { zh ? "跟 \(name) 说话" : "Talk to \(name)" }
   func tellPlans(_ name: String) -> String { zh ? "跟 \(name) 说说计划 ›" : "Tell \(name) your plans ›" }
   func tellToday(_ name: String) -> String { zh ? "跟 \(name) 说说今天的计划" : "Tell \(name) about today" }
   var askFallback: String { zh ? "今天想做点什么？" : "What's on your mind today?" }
