@@ -21,10 +21,13 @@ test('a synced phone source stays processable after the desktop switches models'
   assert.ok(allowsProcessing(db,record.source_id,'extraction',before))
   assert.ok(allowsProcessing(db,record.source_id,'extraction',after),'a new model is not a withdrawal')
   assert.ok(memoryOperation(db,'processing_stamp',{ids:[evidence_id],purpose:'extraction',provider:after}))
-  assert.equal(allowsProcessing(db,record.source_id,'embedding',after),false,'only extraction is granted')
-  assert.equal(allowsProcessing(db,record.source_id,'conversation',after),false)
+  assert.equal(allowsProcessing(db,record.source_id,'embedding',after),false,'embedding is not granted')
+  assert.ok(allowsProcessing(db,record.source_id,'conversation',after),'a conversation or scheduled run may read it')
+  const window=memoryOperation(db,'message_window',{action:'read',source_prefix:prefix,providers:[after],since:new Date(Date.now()-86400000).toISOString(),before:new Date(Date.now()+60000).toISOString(),after:null,limit:10}) as {records:EvidenceRecord[];omitted:number}
+  assert.deepEqual([window.records.length,window.omitted],[1,0],'the message window returns it')
   apply('withdraw',{...grant,revision:2,allow_processing:false},after)
   assert.equal(allowsProcessing(db,record.source_id,'extraction',after),false,'a withdrawn grant allows no model')
+  assert.equal(allowsProcessing(db,record.source_id,'conversation',after),false,'nor any conversation')
  }finally{db.close()}
 })
 

@@ -49,4 +49,4 @@
 
 ## 处理授权
 
-`space-source` 来源的处理授权记的是电脑收到 grant 时的模型。`allowsProcessing` 对这类来源放宽：只要授权没被撤回（`extraction_provider` 不为空），任何模型都可以做 extraction。embedding 和对话引用不放宽。连接器来源的规则不变，仍然要求授权里写的模型。
+`space-source` 来源的处理授权记的是电脑收到 grant 时的模型。同步即同意（12-11）：`allowsProcessing` 对这类来源放宽，只要授权没被撤回（`extraction_provider` 不为空），电脑当前用的任何模型都可以做 extraction，也可以在对话和定时任务里读原文（含经 `source_read` 回给手机）。embedding 不放宽。手机撤回处理授权后两者一起失效。连接器来源的规则不变，仍然要求授权里写的模型。
