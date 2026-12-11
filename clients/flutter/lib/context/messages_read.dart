@@ -121,6 +121,9 @@ Future<Map<String, dynamic>> _readLocal(
 ) async {
   List<Map<String, dynamic>> rows;
   try {
+    // 12-11 同步即同意: connecting Feishu here is the consent for the model
+    // that reads it, unless the user stopped processing.
+    await store.enableDefaultProcessing(provider);
     rows = await store.readAuthorizedEvidenceAsync(provider, 'profile');
   } on StateError catch (e) {
     if (e.message == 'processing_consent_required') {

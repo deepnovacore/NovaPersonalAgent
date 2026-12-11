@@ -39,7 +39,8 @@ export class ScheduledAppContext{
  async read(section:AppContextSection,cursor:string|null,grant:ScheduledRunGrant,options:AppContextReadOptions={}):Promise<AppContextPage>{
   section=sectionSchema.parse(section);this.host.scheduledAuthority.assert(grant,grant.fence)
   const context=this.host.schedules.getRun(grant.run_id).definition.context
-  if(!context[section==='profile'||section==='projects'?'memory':section==='messages'?'knowledge':section])throw Error('context_not_authorized')
+  // 12-11: every scheduled task may read connected messages; the processing grant decides which model receives them.
+  if(section!=='messages'&&!context[section==='profile'||section==='projects'?'memory':section])throw Error('context_not_authorized')
   let offset=0,parsed:{section:AppContextSection;version:string;offset:number;window?:{since:string;before:string}|undefined}|undefined
   if(cursor){
    try{

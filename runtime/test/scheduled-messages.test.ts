@@ -132,7 +132,7 @@ test('a failed batch is reported and not cached',async()=>{
  assert.deepEqual(result.skipped.map(s=>s.reason),['failed']);assert.equal(result.items.length,1);assert.equal(cache.size,1)
 })
 
-test('the messages section needs knowledge scope, keeps its window across pages and stops when a digest loses authorization',async()=>{
+test('every task may read the messages section, keeps its window across pages and stops when a digest loses authorization',async()=>{
  const dir=await mkdtemp(join(await realpath(tmpdir()),'nova-scheduled-messages-'))
  const groups=Array.from({length:25},(_,i)=>'g'+i),messages=groups.flatMap((group,i)=>[message(group+'m',group,'note '+i+'|'+'.'.repeat(2500),2*i),message(group+'n',group,'more '+i+'|'+'.'.repeat(2500),2*i+1)])
  const {source,cache}=fakeSource(messages,10),windows:{since:string;before:string}[]=[],pageSets=new Map<string,string[]>()
@@ -151,8 +151,9 @@ test('the messages section needs knowledge scope, keeps its window across pages 
   return {grant:host.scheduledRunGrant(run.run_id,new AbortController().signal,'run'),task,run}
  }
  try{await host.open()
-  const denied=await start(false)
-  await assert.rejects(host.readAppContext('messages',null,denied.grant,{digester}),/context_not_authorized/)
+  // 12-11: messages need no knowledge scope; the processing grant decides which model reads them.
+  const plain=await start(false)
+  await assert.rejects(host.readAppContext('messages',null,plain.grant),/messages_unavailable/,'reaches the messages read without knowledge')
   assert.equal(calls.length,0)
   const {grant,task,run}=await start(true)
   await assert.rejects(host.readAppContext('messages',null,grant),/messages_unavailable/,'no digest model, no messages')

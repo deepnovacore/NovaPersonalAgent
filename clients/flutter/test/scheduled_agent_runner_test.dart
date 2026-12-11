@@ -559,7 +559,7 @@ void main() {
       await value.wake();
       expect(repo.runs.last['status'], 'completed');
     });
-    test('the knowledge scope offers messages.read, read where they are '
+    test('every task is offered messages.read, read where they are '
         '(board connector-read-1211)', () async {
       await create(null, knowledge: true);
       final model = ScheduleModel()
@@ -576,13 +576,13 @@ void main() {
       expect(model.advertised, contains('messages_read'));
       expect(provider, 'https://model.invalid|fixture');
       expect(repo.runs.single['status'], 'completed');
-      // Without the scope it is not offered.
+      // 12-11: every task may read them, with or without the scope.
       await create(null);
       final plain = ScheduleModel();
       final other = runner(plain)..readMessages = (_, _) async => {};
       now = DateTime.utc(2026, 10, 18, 9);
       await other.wake();
-      expect(plain.advertised, isNot(contains('messages_read')));
+      expect(plain.advertised, contains('messages_read'));
     });
     test('read-only (the default) advertises no writing tool', () async {
       await create(null);

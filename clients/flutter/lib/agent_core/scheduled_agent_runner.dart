@@ -577,7 +577,9 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
         fetch: SafeWebFetch().fetch,
         guardedFetch: SafeWebFetch().fetch,
         search: search,
-        readMessages: scopes['knowledge'] == true ? readMessages : null,
+        // 12-11: every task may read connected messages; the processing grant
+        // still decides which model receives them.
+        readMessages: readMessages,
         workspace: workspace,
         // Each host owns cancellation; native execution coordinates the shared root.
         shell: workspace == null ? null : WorkspaceShell(workspace!),
@@ -588,7 +590,7 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
             if (lifeWrites) ...['life.create', 'life.update'],
           ],
           if (scopes['web'] == true) ...['web.search', 'web.fetch'],
-          if (scopes['knowledge'] == true) 'messages.read',
+          if (readMessages != null) 'messages.read',
           if (scopes['workspace'] == true) ...[
             'file.read',
             if (writes) ...['file.write', 'file.edit', 'shell.execute'],
@@ -628,7 +630,7 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
       if (await parkUnstarted()) return;
       // The messages window is the runtime's, not the model's guess (board
       // connector-read-1211): since this task last completed, or one period.
-      final window = scopes['knowledge'] == true && readMessages != null
+      final window = readMessages != null
           ? scheduledMessagesWindow(
               definition['rule'] as Map,
               _lastCompleted(run['schedule_id'] as String?),
