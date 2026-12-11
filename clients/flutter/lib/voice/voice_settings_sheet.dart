@@ -14,6 +14,8 @@ import '../local_models/local_model_manager.dart';
 import '../local_models/local_runtime.dart';
 import '../local_models/offline_voice_auto_enable.dart';
 import '../ui/components.dart' show NovaIconTile, NovaSection, NovaTile;
+import '../ui/disclosure.dart';
+import '../ui/nova_menu.dart';
 import '../ui/local_dialog.dart';
 import '../ui/local_model_row.dart';
 import '../ui/provider_credentials_sheet.dart';
@@ -822,7 +824,10 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
           behavior: HitTestBehavior.opaque,
           onTap: _saving || selected ? null : () => _selectMode(value),
           child: AnimatedContainer(
-            duration: NovaMotion.quick,
+            duration: NovaMotion.of(context).reduced
+                ? Duration.zero
+                : NovaMotion.quick,
+            curve: NovaMotion.standard,
             constraints: const BoxConstraints(minHeight: 40),
             alignment: Alignment.center,
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
@@ -931,8 +936,9 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
                   ),
                 ),
                 ExcludeSemantics(
-                  child: Switch.adaptive(
+                  child: CupertinoSwitch(
                     value: on,
+                    activeTrackColor: Nova.accent,
                     onChanged: _saving
                         ? null
                         : (value) => _selectMode(
@@ -985,22 +991,20 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
     final current = presets.any((p) => p.$1 == fields.voice.text)
         ? fields.voice.text
         : custom;
-    return DropdownButtonFormField<String>(
-      borderRadius: BorderRadius.circular(NovaRadius.panel),
-      dropdownColor: Nova.inset,
+    return NovaMenuField<String>(
       key: ValueKey('$title.voicePreset'),
-      isExpanded: true,
-      initialValue: current,
+      keyPrefix: '$title.voicePreset',
+      value: current,
       decoration: InputDecoration(labelText: t('音色', 'Voice')),
       items: [
         for (final (id, zh, en) in presets)
-          DropdownMenuItem(value: id, child: Text(t(zh, en))),
-        DropdownMenuItem(value: custom, child: Text(t('自定义…', 'Custom…'))),
+          NovaMenuItem(value: id, title: t(zh, en)),
+        NovaMenuItem(value: custom, title: t('自定义…', 'Custom…')),
       ],
       onChanged: _saving
           ? null
           : (value) => setState(
-              () => fields.voice.text = value == custom ? '' : value!,
+              () => fields.voice.text = value == custom ? '' : value,
             ),
     );
   }
@@ -1263,39 +1267,33 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
   Widget _advanced(String slot, List<Widget> fields, {String? summary}) =>
       fields.isEmpty
       ? const SizedBox.shrink()
-      : Theme(
-          data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
-          child: ExpansionTile(
-            key: ValueKey('$slot.advanced'),
-            tilePadding: EdgeInsets.zero,
-            childrenPadding: const EdgeInsets.only(bottom: 4),
-            title: Row(
-              children: [
-                Text(
-                  t('模型与地址', 'Model and address'),
-                  style: Theme.of(context).textTheme.bodyMedium,
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Text(
-                    summary ?? t('默认', 'Default'),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    textAlign: TextAlign.end,
-                    style: Theme.of(
-                      context,
-                    ).textTheme.bodySmall?.copyWith(color: Nova.secondary),
-                  ),
-                ),
-              ],
-            ),
+      : NovaDisclosure(
+          key: ValueKey('$slot.advanced'),
+          childrenPadding: const EdgeInsets.only(bottom: 4),
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          title: Row(
             children: [
-              for (final field in fields) ...[
-                field,
-                const SizedBox(height: 12),
-              ],
+              Text(
+                t('模型与地址', 'Model and address'),
+                style: Theme.of(context).textTheme.bodyMedium,
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  summary ?? t('默认', 'Default'),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.end,
+                  style: Theme.of(
+                    context,
+                  ).textTheme.bodySmall?.copyWith(color: Nova.secondary),
+                ),
+              ),
             ],
           ),
+          children: [
+            for (final field in fields) ...[field, const SizedBox(height: 12)],
+          ],
         );
 
   /// The model in use, or null to show 「默认」; the address shows unfolded.
@@ -1315,12 +1313,10 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
     final selected = asr ? _draft.asrProvider : _draft.ttsProvider;
     String label(SpeechProvider value) =>
         speechProviderLabel(value, asr: asr, language: widget.language);
-    return DropdownButtonFormField<SpeechProvider>(
-      borderRadius: BorderRadius.circular(NovaRadius.panel),
-      dropdownColor: Nova.inset,
+    return NovaMenuField<SpeechProvider>(
       key: ValueKey(asr ? 'asr.provider' : 'tts.provider'),
-      initialValue: selected,
-      isExpanded: true,
+      keyPrefix: asr ? 'asr.provider' : 'tts.provider',
+      value: selected,
       decoration: InputDecoration(labelText: t('服务', 'Service')),
       items: [
         for (final value in [
@@ -1344,12 +1340,12 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
           SpeechProvider.openaiCompatible,
           SpeechProvider.selfHosted,
         ])
-          DropdownMenuItem(value: value, child: Text(label(value))),
+          NovaMenuItem(value: value, title: label(value)),
       ],
       onChanged: _saving
           ? null
           : (value) {
-              if (value == null || value == selected) return;
+              if (value == selected) return;
               setState(() => _switchProvider(value, asr: asr));
             },
     );
@@ -1457,40 +1453,27 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
     final voices = _voiceOptions(model);
     return [
       const SizedBox(height: 12),
-      DropdownButtonFormField<IntegratedVoiceService>(
-        borderRadius: BorderRadius.circular(NovaRadius.panel),
-        dropdownColor: Nova.inset,
+      NovaMenuField<IntegratedVoiceService>(
         key: const ValueKey('integrated.provider'),
-        initialValue: provider,
-        isExpanded: true,
+        keyPrefix: 'integrated.provider',
+        value: provider,
         decoration: InputDecoration(labelText: t('服务', 'Service')),
         items: [
           for (final value in IntegratedVoiceService.values)
-            DropdownMenuItem(
-              value: value,
-              child: Text(integratedServiceLabel(value)),
-            ),
+            NovaMenuItem(value: value, title: integratedServiceLabel(value)),
         ],
         onChanged: _saving ? null : _selectIntegratedProvider,
       ),
       const SizedBox(height: 12),
-      // Reset the form-field state when the model (or provider) changes so the
-      // voice dropdown displays the model's default voice.
-      KeyedSubtree(
-        key: ValueKey('integrated.voice.rebuild.${provider.name}.$model'),
-        child: DropdownButtonFormField<String>(
-          borderRadius: BorderRadius.circular(NovaRadius.panel),
-          dropdownColor: Nova.inset,
-          key: const ValueKey('integrated.voice'),
-          initialValue: voice,
-          isExpanded: true,
-          decoration: InputDecoration(labelText: t('声音', 'Voice')),
-          items: [
-            for (final value in voices)
-              DropdownMenuItem(value: value, child: Text(value)),
-          ],
-          onChanged: _saving ? null : _selectIntegratedVoice,
-        ),
+      NovaMenuField<String>(
+        key: const ValueKey('integrated.voice'),
+        keyPrefix: 'integrated.voice',
+        value: voice,
+        decoration: InputDecoration(labelText: t('声音', 'Voice')),
+        items: [
+          for (final value in voices) NovaMenuItem(value: value, title: value),
+        ],
+        onChanged: _saving ? null : _selectIntegratedVoice,
       ),
       if (_endpointRewritten) ...[
         const SizedBox(height: 12),
@@ -1512,23 +1495,16 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
         ),
       ),
       _advanced('integrated', summary: model, [
-        // Reset the form-field state when the provider changes so the
-        // dropdown displays the new provider's defaults.
-        KeyedSubtree(
-          key: ValueKey('integrated.model.rebuild.${provider.name}'),
-          child: DropdownButtonFormField<String>(
-            borderRadius: BorderRadius.circular(NovaRadius.panel),
-            dropdownColor: Nova.inset,
-            key: const ValueKey('integrated.model'),
-            initialValue: model,
-            isExpanded: true,
-            decoration: InputDecoration(labelText: t('模型', 'Model')),
-            items: [
-              for (final value in _modelOptions())
-                DropdownMenuItem(value: value, child: Text(value)),
-            ],
-            onChanged: _saving ? null : _selectIntegratedModel,
-          ),
+        NovaMenuField<String>(
+          key: const ValueKey('integrated.model'),
+          keyPrefix: 'integrated.model',
+          value: model,
+          decoration: InputDecoration(labelText: t('模型', 'Model')),
+          items: [
+            for (final value in _modelOptions())
+              NovaMenuItem(value: value, title: value),
+          ],
+          onChanged: _saving ? null : _selectIntegratedModel,
         ),
       ]),
     ];
@@ -1539,31 +1515,25 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
     if (header) _section(_thinkTitle),
     KeyedSubtree(
       key: ValueKey(_forebrainFilled),
-      child: DropdownButtonFormField<String>(
-        borderRadius: BorderRadius.circular(NovaRadius.panel),
-        dropdownColor: Nova.inset,
+      child: NovaMenuField<String>(
         key: const ValueKey('fastLlm.provider'),
-        initialValue: _forebrainPreset?.id ?? 'custom',
-        isExpanded: true,
+        keyPrefix: 'fastLlm.provider',
+        value: _forebrainPreset?.id ?? 'custom',
         decoration: InputDecoration(labelText: t('模型服务', 'Model provider')),
         items: [
           for (final preset in modelPresets)
-            DropdownMenuItem(
+            NovaMenuItem(
               value: preset.id,
-              child: Text(
-                preset.label(widget.language),
-                overflow: TextOverflow.ellipsis,
-              ),
+              title: preset.label(widget.language),
             ),
-          DropdownMenuItem(
+          NovaMenuItem(
             value: 'custom',
-            child: Text(t('OpenAI 兼容', 'OpenAI-compatible')),
+            title: t('OpenAI 兼容', 'OpenAI-compatible'),
           ),
         ],
         onChanged: _saving
             ? null
             : (id) {
-                if (id == null) return;
                 setState(() {
                   _forebrainPreset = ModelPreset.byId(id);
                   _llm.credentialId = null;
@@ -1586,31 +1556,26 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
     ),
     const SizedBox(height: 12),
     if (_forebrainPreset == null) ...[
-      DropdownButtonFormField<FastLlmProtocol>(
-        borderRadius: BorderRadius.circular(NovaRadius.panel),
-        dropdownColor: Nova.inset,
+      NovaMenuField<FastLlmProtocol>(
         key: const ValueKey('fastLlm.protocol'),
-        initialValue: _draft.fastLlmProtocol,
-        isExpanded: true,
+        keyPrefix: 'fastLlm.protocol',
+        value: _draft.fastLlmProtocol,
         decoration: InputDecoration(labelText: t('API 协议', 'API protocol')),
         items: const [
-          DropdownMenuItem(
-            value: FastLlmProtocol.responses,
-            child: Text('Responses'),
-          ),
-          DropdownMenuItem(
+          NovaMenuItem(value: FastLlmProtocol.responses, title: 'Responses'),
+          NovaMenuItem(
             value: FastLlmProtocol.chatCompletions,
-            child: Text('Chat Completions'),
+            title: 'Chat Completions',
           ),
-          DropdownMenuItem(
+          NovaMenuItem(
             value: FastLlmProtocol.arkResponses,
-            child: Text('Ark Responses'),
+            title: 'Ark Responses',
           ),
         ],
         onChanged: _saving
             ? null
             : (value) {
-                if (value != null && value != _draft.fastLlmProtocol) {
+                if (value != _draft.fastLlmProtocol) {
                   setState(() {
                     _draft = _draft.copyWith(fastLlmProtocol: value);
                     _llm.replace(const VoiceServiceConfiguration());
@@ -1786,7 +1751,6 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
   }) {
     if (problem == true) _folds.putIfAbsent(slot, () => true);
     final open = _folds[slot] ?? false;
-    final reduce = MediaQuery.disableAnimationsOf(context);
     return _foldCard(
       Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1804,38 +1768,25 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
                 problem: problem,
                 trailing: Padding(
                   padding: const EdgeInsets.only(left: 6),
-                  child: AnimatedRotation(
-                    turns: open ? .5 : 0,
-                    duration: reduce
-                        ? Duration.zero
-                        : const Duration(milliseconds: 200),
-                    child: Icon(
-                      LucideIcons.chevronDown,
-                      size: 18,
-                      color: Nova.tertiary,
-                    ),
+                  child: NovaChevron(
+                    open: open,
+                    size: 18,
+                    color: Nova.tertiary,
                   ),
                 ),
               ),
             ),
           ),
-          ClipRect(
-            child: AnimatedSize(
-              duration: reduce
-                  ? Duration.zero
-                  : const Duration(milliseconds: 240),
-              curve: Curves.easeOutCubic,
-              alignment: Alignment.topCenter,
-              child: open
-                  ? Padding(
-                      key: ValueKey('call.fold.$slot.body'),
-                      padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: body,
-                      ),
-                    )
-                  : const SizedBox(width: double.infinity),
+          NovaPresence(
+            visible: open,
+            animateIn: false,
+            child: Padding(
+              key: ValueKey('call.fold.$slot.body'),
+              padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: body,
+              ),
             ),
           ),
         ],

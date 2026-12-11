@@ -780,10 +780,9 @@ void main() {
       final page = await _pumpUnconfigured(tester);
       await tester.tap(find.text('手动绑定已有应用'));
       await tester.pumpAndSettle();
-      await tester.tap(find.byType(DropdownButtonFormField<String>));
+      await tester.tap(find.text('应用品牌'));
       await tester.pumpAndSettle();
-      // The button keeps a hidden copy of every item; pick the open menu one.
-      await tester.tap(find.text('Lark').last);
+      await tester.tap(find.byKey(const ValueKey('feishu.brand:lark')));
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField).at(0), 'cli_fixture');
       await tester.enterText(find.byType(TextField).at(1), 'synthetic-secret');

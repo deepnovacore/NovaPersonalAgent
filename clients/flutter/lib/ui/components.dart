@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'local_dialog.dart';
+import 'nova_menu.dart';
 import 'strings.dart';
 import 'glass.dart';
 import 'theme.dart';
@@ -200,6 +201,7 @@ class InfoKey extends StatelessWidget {
             duration: MediaQuery.disableAnimationsOf(context)
                 ? Duration.zero
                 : NovaMotion.quick,
+            curve: NovaMotion.standard,
             width: size + 8,
             height: size + 8,
             decoration: BoxDecoration(
@@ -1439,89 +1441,73 @@ class MessageHold extends StatelessWidget {
 
   Future<void> _menu(BuildContext context, Offset at) async {
     unawaited(HapticFeedback.mediumImpact());
-    final overlay =
-        Overlay.of(context).context.findRenderObject()! as RenderBox;
-    Widget row(
-      IconData icon,
-      String label, {
-      bool chosen = false,
-      Color? color,
-    }) => Semantics(
-      selected: chosen,
-      child: Row(
-        children: [
-          Icon(icon, size: 18, color: color ?? Nova.secondary),
-          const SizedBox(width: 12),
-          Text(
-            label,
-            style: TextStyle(color: color ?? Nova.text, fontSize: 15),
-          ),
-          if (chosen) ...[
-            const Spacer(),
-            const SizedBox(width: 16),
-            Icon(LucideIcons.check, size: 18, color: Nova.accent),
-          ],
-        ],
-      ),
-    );
-    final choice = await showMenu<String>(
-      context: context,
-      position: RelativeRect.fromRect(
-        at & const Size(1, 1),
-        Offset.zero & overlay.size,
-      ),
-      color: Nova.sheetCell,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-      items: [
-        if (copy.isNotEmpty)
-          PopupMenuItem(
-            key: const ValueKey('message.copy'),
-            value: 'copy',
-            child: row(LucideIcons.copy, _t('复制', 'Copy')),
-          ),
-        if (onRegenerate != null)
-          PopupMenuItem(
-            key: const ValueKey('message.regenerate'),
-            value: 'regenerate',
-            child: row(LucideIcons.rotateCw, _t('重新生成', 'Regenerate')),
-          ),
-        if (onFeedback != null) ...[
-          PopupMenuItem(
-            key: const ValueKey('message.feedback.like'),
-            value: 'like',
-            child: row(
-              LucideIcons.thumbsUp,
-              _t('有用', 'Helpful'),
-              chosen: feedback == 'like',
-            ),
-          ),
-          PopupMenuItem(
-            key: const ValueKey('message.feedback.dislike'),
-            value: 'dislike',
-            child: row(
-              LucideIcons.thumbsDown,
-              _t('没用', 'Not helpful'),
-              chosen: feedback == 'dislike',
-            ),
-          ),
-        ],
-        if (onDelete != null) ...[
-          // Set apart from the rest: the one item that takes something away.
-          if (copy.isNotEmpty || onRegenerate != null || onFeedback != null)
-            const PopupMenuDivider(height: 1),
-          PopupMenuItem(
-            key: const ValueKey('message.delete'),
-            value: 'delete',
-            child: row(LucideIcons.trash2, _t('删除', 'Delete'), color: Nova.red),
-          ),
-        ],
+    final items = [
+      if (copy.isNotEmpty)
+        NovaMenuItem(
+          key: const ValueKey('message.copy'),
+          value: 'copy',
+          title: _t('复制', 'Copy'),
+          icon: LucideIcons.copy,
+        ),
+      if (onRegenerate != null)
+        NovaMenuItem(
+          key: const ValueKey('message.regenerate'),
+          value: 'regenerate',
+          title: _t('重新生成', 'Regenerate'),
+          icon: LucideIcons.rotateCw,
+        ),
+      if (onFeedback != null) ...[
+        NovaMenuItem(
+          key: const ValueKey('message.feedback.like'),
+          value: 'like',
+          title: _t('有用', 'Helpful'),
+          icon: LucideIcons.thumbsUp,
+        ),
+        NovaMenuItem(
+          key: const ValueKey('message.feedback.dislike'),
+          value: 'dislike',
+          title: _t('没用', 'Not helpful'),
+          icon: LucideIcons.thumbsDown,
+        ),
       ],
+    ];
+    if (onDelete != null) {
+      // Set apart from the rest: the one item that takes something away.
+      if (items.isNotEmpty) {
+        final last = items.removeLast();
+        items.add(
+          NovaMenuItem(
+            key: last.key,
+            value: last.value,
+            title: last.title,
+            icon: last.icon,
+            divider: true,
+          ),
+        );
+      }
+      items.add(
+        NovaMenuItem(
+          key: const ValueKey('message.delete'),
+          value: 'delete',
+          title: _t('删除', 'Delete'),
+          icon: LucideIcons.trash2,
+          destructive: true,
+        ),
+      );
+    }
+    final choice = await showNovaMenu<String>(
+      context,
+      at: at,
+      items: items,
+      current: feedback,
+      keyPrefix: 'message',
     );
     if (!context.mounted) return;
     switch (choice) {
       case 'copy':
         await Clipboard.setData(ClipboardData(text: copy));
         if (!context.mounted) return;
+        NovaHaptics.selection();
         NovaFloatingNotice.show(
           context,
           title: _t('已复制', 'Copied'),

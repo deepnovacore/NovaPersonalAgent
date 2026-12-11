@@ -12,6 +12,7 @@ import '../agent_core/skills.dart';
 import '../persona/persona.dart';
 import 'components.dart';
 import 'nova_notice.dart';
+import 'motion.dart';
 import 'theme.dart';
 
 /// Built-in skills listed when nothing is known about this phone's tools
@@ -285,9 +286,9 @@ class SkillsSettingsPage extends StatelessWidget {
     List<String> files = const [],
     String? replacing,
   }) => Navigator.of(context).push<void>(
-    CupertinoPageRoute(
+    novaRoute(
       fullscreenDialog: true,
-      builder: (_) => SkillEditorPage(
+      (_) => SkillEditorPage(
         store: store,
         language: language,
         name: name,
@@ -302,8 +303,8 @@ class SkillsSettingsPage extends StatelessWidget {
 
   Future<void> _openDetail(BuildContext context, String id) async {
     final deleted = await Navigator.of(context).push<(Skill, int, bool)?>(
-      CupertinoPageRoute(
-        builder: (_) => SkillDetailPage(
+      novaRoute(
+        (_) => SkillDetailPage(
           store: store,
           language: language,
           id: id,
@@ -602,9 +603,9 @@ class _SkillDetailPageState extends State<SkillDetailPage> {
                 key: const ValueKey('skill.edit'),
                 onPressed: () async {
                   final saved = await Navigator.of(context).push<Skill>(
-                    CupertinoPageRoute(
+                    novaRoute(
                       fullscreenDialog: true,
-                      builder: (_) => SkillEditorPage(
+                      (_) => SkillEditorPage(
                         store: store,
                         language: language,
                         name: custom.name,

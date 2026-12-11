@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 
 import 'pet_avatar.dart';
 import 'settings_sheet.dart';
+import 'motion.dart';
 import 'theme.dart';
 
 /// One group of [SettingsPage]: rows are (id, label, icon). A null [title]
@@ -50,9 +51,9 @@ Future<void> showSettingsPage(
   List<Widget> Function()? actions,
   String routeName = 'settings',
 }) => Navigator.of(context).push<void>(
-  CupertinoPageRoute(
+  novaRoute(
     settings: RouteSettings(name: routeName),
-    builder: (_) => SettingsPage(
+    (_) => SettingsPage(
       language: language,
       sections: sections,
       onOpen: onOpen,

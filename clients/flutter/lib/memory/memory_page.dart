@@ -9,6 +9,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../agent_core/agent_workspace.dart' show AgentWorkspace;
 import '../ui/components.dart';
 import '../ui/motion.dart';
+import '../ui/nova_menu.dart';
 import '../ui/nova_notice.dart';
 import '../ui/pending_delete.dart';
 import '../ui/profile/recency_group.dart';
@@ -32,8 +33,8 @@ Future<void> openMemoryPage(
   final pending = PendingDelete();
   try {
     await Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) => MemoryPage(
+      novaRoute<void>(
+        (_) => MemoryPage(
           store: store,
           language: language,
           assistantName: assistantName,
@@ -161,17 +162,29 @@ class _MemoryPageState extends State<MemoryPage> {
             icon: const Icon(LucideIcons.plus),
             onPressed: available ? _add : null,
           ),
-          PopupMenuButton<void>(
-            key: const ValueKey('memory.more'),
-            tooltip: t('更多', 'More'),
-            icon: const Icon(LucideIcons.ellipsis),
-            enabled: entries.isNotEmpty,
-            itemBuilder: (_) => [
-              PopupMenuItem(
-                onTap: () => unawaited(_export()),
-                child: Text(t('导出为 Markdown', 'Export as Markdown')),
-              ),
-            ],
+          Builder(
+            builder: (anchor) => IconButton(
+              key: const ValueKey('memory.more'),
+              tooltip: t('更多', 'More'),
+              icon: const Icon(LucideIcons.ellipsis),
+              onPressed: entries.isEmpty
+                  ? null
+                  : () async {
+                      final value = await showNovaMenu<String>(
+                        anchor,
+                        alignEnd: true,
+                        keyPrefix: 'memory.more',
+                        items: [
+                          NovaMenuItem(
+                            value: 'export',
+                            title: t('导出为 Markdown', 'Export as Markdown'),
+                            icon: LucideIcons.fileText,
+                          ),
+                        ],
+                      );
+                      if (value == 'export' && mounted) unawaited(_export());
+                    },
+            ),
           ),
         ],
       ),
@@ -506,9 +519,9 @@ class _MemoryListState extends State<MemoryList> {
           constraints: const BoxConstraints(minHeight: 44),
           child: Center(
             child: AnimatedContainer(
-              duration: NovaMotion.of(context).reduced
-                  ? Duration.zero
-                  : const Duration(milliseconds: 160),
+              // A colour change only, so it stays under Reduce Motion.
+              duration: NovaMotion.press,
+              curve: NovaMotion.standard,
               constraints: const BoxConstraints(minHeight: 32),
               padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 6),
               decoration: BoxDecoration(

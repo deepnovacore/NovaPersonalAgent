@@ -606,12 +606,8 @@ class _BlinkingCaretState extends State<_BlinkingCaret>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (MediaQuery.disableAnimationsOf(context)) {
-      _c.stop();
-      _c.value = 1;
-    } else if (!_c.isAnimating) {
-      _c.repeat(reverse: true);
-    }
+    // Under Reduce Motion the caret holds, shown.
+    _c.loop(context, reverse: true, rest: 1);
   }
 
   @override
@@ -668,6 +664,7 @@ class _Captions extends StatelessWidget {
                           padding: const EdgeInsets.only(top: 6),
                           child: AnimatedOpacity(
                             duration: NovaMotion.base,
+                            curve: NovaMotion.standard,
                             opacity: i == shown.length - 1 ? 1 : .55,
                             child: _Bubble(turn: shown[i]),
                           ),

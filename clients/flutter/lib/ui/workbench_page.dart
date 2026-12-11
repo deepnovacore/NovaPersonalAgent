@@ -2091,138 +2091,169 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
             _checkPresented();
             return false;
           },
-          child: RefreshIndicator(
-            color: Nova.accent,
-            backgroundColor: Nova.cell,
-            edgeOffset: MediaQuery.paddingOf(context).top,
-            onRefresh: () async {
-              if (widget.page == 1) {
-                await _runNews(() => store.command('news.refresh'));
-              } else {
-                store.refresh(force: true);
-              }
-            },
-            child: ListView(
-              key: _viewport,
-              physics: const AlwaysScrollableScrollPhysics(),
-              padding: EdgeInsets.only(
-                top: 4 + MediaQuery.paddingOf(context).top,
-                bottom: 104 + MediaQuery.paddingOf(context).bottom,
-              ),
-              children: [
-                // The news page draws its own header, with its controls.
-                if (widget.showHeading && widget.page != 1)
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(20, 4, 20, 12),
-                    child: Text(
-                      t(
-                        const [
-                          'Reminders',
-                          'Feeds',
-                          'Todos',
-                          'Ideas',
-                          'Goals',
-                          'Profile',
-                        ][widget.page],
-                      ),
-                      style: const TextStyle(
-                        fontSize: 28,
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: -.5,
-                      ),
-                    ),
-                  ),
-                // The news page shows these under its own header.
-                if (!store.available && widget.page != 1)
-                  _notice(
-                    t('Offline · cached data. Reconnect to make changes.'),
-                  ),
-                if (store.error != null && widget.page != 1)
-                  _notice(store.error!, icon: LucideIcons.circleAlert),
-                if (widget.page == 0 &&
-                    snapshot?.object('capabilities')['schedules'] == true) ...[
-                  Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 16,
-                      vertical: 12,
-                    ),
-                    child: SegmentedButton<bool>(
-                      segments: [
-                        ButtonSegment(value: false, label: Text(t('Tasks'))),
-                        ButtonSegment(
-                          value: true,
-                          label: Text(t('Scheduled tasks')),
-                        ),
-                      ],
-                      selected: {_scheduled},
-                      onSelectionChanged: (value) =>
-                          setState(() => _scheduled = value.first),
-                    ),
-                  ),
-                  if (_scheduled)
-                    ScheduledTasksPage(
-                      store: store,
-                      language: widget.language,
-                      embedded: true,
-                      onOpenConversation: widget.onOpenConversation,
-                      onOpenTask: (id) async {
-                        final task =
-                            store.snapshot
-                                ?.rows('tasks')
-                                .where((row) => row['id'] == id)
-                                .firstOrNull ??
-                            Map<String, dynamic>.from(
-                              await store.command('tasks.get', {'task_id': id}),
-                            );
-                        if (context.mounted) {
-                          await showTaskSheet(
-                            context,
-                            store,
-                            task,
-                            onOpenConversation: widget.onOpenConversation,
-                            language: widget.language,
-                          );
-                        }
-                      },
-                    ),
-                ],
-                if (widget.page == 0 &&
-                    !(_scheduled &&
-                        snapshot?.object('capabilities')['schedules'] ==
-                            true)) ...[
-                  if (tasks.isNotEmpty)
-                    NovaSection(
-                      header: t('In progress'),
-                      children: tasks.map(_task).toList(),
-                    ),
-                  if (feeds.isEmpty)
-                    EmptyNote(t('No active reminders'), icon: LucideIcons.bell),
-                  ...feeds.map(_feed),
-                ],
-                if (widget.page == 1) ..._newsPage(news, articles),
-                if (widget.page == 2) ...[
-                  ..._todoGroups(todos),
-                  ..._suggestions(
-                    'todos',
-                    todos.any((t) => t['status'] != 'cancelled'),
-                  ),
-                ],
-                if (widget.page == 3) ...[
-                  if (rows.isNotEmpty)
-                    NovaSection(children: rows.map(_item).toList()),
-                  ..._suggestions('ideas', rows.isNotEmpty),
-                  if (widget.onSharedIdea case final onSend?)
-                    SharedIdeaSuggestions(
-                      language: widget.language,
-                      onSend: onSend,
-                    ),
-                ],
-                if (widget.page == 4) ...[
-                  ..._goals(rows, todos),
-                  ..._suggestions('goals', rows.isNotEmpty, goals: rows),
-                ],
-              ],
+          child: CustomScrollView(
+            key: _viewport,
+            physics: const AlwaysScrollableScrollPhysics(
+              parent: BouncingScrollPhysics(),
             ),
+            slivers: [
+              // Pulled down from under the status bar: the spinner opens
+              // below it, where the old Material one sat.
+              CupertinoSliverRefreshControl(
+                refreshTriggerPullDistance:
+                    100 + MediaQuery.paddingOf(context).top,
+                refreshIndicatorExtent: 60 + MediaQuery.paddingOf(context).top,
+                builder: (context, mode, pulled, trigger, extent) => Padding(
+                  padding: EdgeInsets.only(
+                    top: MediaQuery.paddingOf(context).top,
+                  ),
+                  child: CupertinoSliverRefreshControl.buildRefreshIndicator(
+                    context,
+                    mode,
+                    pulled,
+                    trigger,
+                    extent,
+                  ),
+                ),
+                onRefresh: () async {
+                  if (widget.page == 1) {
+                    await _runNews(() => store.command('news.refresh'));
+                  } else {
+                    store.refresh(force: true);
+                  }
+                },
+              ),
+              SliverPadding(
+                padding: EdgeInsets.only(
+                  top: 4 + MediaQuery.paddingOf(context).top,
+                  bottom: 104 + MediaQuery.paddingOf(context).bottom,
+                ),
+                sliver: SliverList(
+                  delegate: SliverChildListDelegate([
+                    // The news page draws its own header, with its controls.
+                    if (widget.showHeading && widget.page != 1)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(20, 4, 20, 12),
+                        child: Text(
+                          t(
+                            const [
+                              'Reminders',
+                              'Feeds',
+                              'Todos',
+                              'Ideas',
+                              'Goals',
+                              'Profile',
+                            ][widget.page],
+                          ),
+                          style: const TextStyle(
+                            fontSize: 28,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: -.5,
+                          ),
+                        ),
+                      ),
+                    // The news page shows these under its own header.
+                    if (!store.available && widget.page != 1)
+                      _notice(
+                        t('Offline · cached data. Reconnect to make changes.'),
+                      ),
+                    if (store.error != null && widget.page != 1)
+                      _notice(store.error!, icon: LucideIcons.circleAlert),
+                    if (widget.page == 0 &&
+                        snapshot?.object('capabilities')['schedules'] ==
+                            true) ...[
+                      Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 12,
+                        ),
+                        child: SegmentedButton<bool>(
+                          segments: [
+                            ButtonSegment(
+                              value: false,
+                              label: Text(t('Tasks')),
+                            ),
+                            ButtonSegment(
+                              value: true,
+                              label: Text(t('Scheduled tasks')),
+                            ),
+                          ],
+                          selected: {_scheduled},
+                          onSelectionChanged: (value) =>
+                              setState(() => _scheduled = value.first),
+                        ),
+                      ),
+                      if (_scheduled)
+                        ScheduledTasksPage(
+                          store: store,
+                          language: widget.language,
+                          embedded: true,
+                          onOpenConversation: widget.onOpenConversation,
+                          onOpenTask: (id) async {
+                            final task =
+                                store.snapshot
+                                    ?.rows('tasks')
+                                    .where((row) => row['id'] == id)
+                                    .firstOrNull ??
+                                Map<String, dynamic>.from(
+                                  await store.command('tasks.get', {
+                                    'task_id': id,
+                                  }),
+                                );
+                            if (context.mounted) {
+                              await showTaskSheet(
+                                context,
+                                store,
+                                task,
+                                onOpenConversation: widget.onOpenConversation,
+                                language: widget.language,
+                              );
+                            }
+                          },
+                        ),
+                    ],
+                    if (widget.page == 0 &&
+                        !(_scheduled &&
+                            snapshot?.object('capabilities')['schedules'] ==
+                                true)) ...[
+                      if (tasks.isNotEmpty)
+                        NovaSection(
+                          header: t('In progress'),
+                          children: tasks.map(_task).toList(),
+                        ),
+                      if (feeds.isEmpty)
+                        EmptyNote(
+                          t('No active reminders'),
+                          icon: LucideIcons.bell,
+                        ),
+                      ...feeds.map(_feed),
+                    ],
+                    if (widget.page == 1) ..._newsPage(news, articles),
+                    if (widget.page == 2) ...[
+                      ..._todoGroups(todos),
+                      ..._suggestions(
+                        'todos',
+                        todos.any((t) => t['status'] != 'cancelled'),
+                      ),
+                    ],
+                    if (widget.page == 3) ...[
+                      if (rows.isNotEmpty)
+                        NovaSection(children: rows.map(_item).toList()),
+                      ..._suggestions('ideas', rows.isNotEmpty),
+                      if (widget.onSharedIdea case final onSend?)
+                        SharedIdeaSuggestions(
+                          language: widget.language,
+                          onSend: onSend,
+                        ),
+                    ],
+                    if (widget.page == 4) ...[
+                      ..._goals(rows, todos),
+                      ..._suggestions('goals', rows.isNotEmpty, goals: rows),
+                    ],
+                  ]),
+                ),
+              ),
+            ],
           ),
         ),
       );

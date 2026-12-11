@@ -22,8 +22,9 @@ class NovaShimmer extends StatefulWidget {
   @visibleForTesting
   static bool enabled = !Platform.environment.containsKey('FLUTTER_TEST');
 
-  /// One sweep, edge to edge, then a short rest.
-  static const period = Duration(milliseconds: 1500);
+  /// One sweep, edge to edge, then a short rest: a busy loop, since the
+  /// content is on its way.
+  static const period = NovaMotion.loopBusy;
 
   @override
   State<NovaShimmer> createState() => _NovaShimmerState();
@@ -195,7 +196,7 @@ class _NovaGettingToKnowState extends State<NovaGettingToKnow>
     final icon = AnimatedBuilder(
       animation: _breath,
       builder: (context, child) {
-        final v = Curves.easeInOut.transform(_breath.value);
+        final v = NovaMotion.standard.transform(_breath.value);
         return Opacity(
           opacity: .55 + .45 * v,
           child: Transform.scale(

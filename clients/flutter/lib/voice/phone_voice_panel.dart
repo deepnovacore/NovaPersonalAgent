@@ -473,10 +473,9 @@ class _PhoneVoicePanelState extends State<PhoneVoicePanel>
           Positioned.fill(
             child: AnimatedOpacity(
               opacity: live && !session.muted ? 1 : .5,
-              duration: _reduced
-                  ? Duration.zero
-                  : const Duration(milliseconds: 700),
-              curve: NovaMotion.enter,
+              // A fade, so it stays under Reduce Motion.
+              duration: NovaMotion.base,
+              curve: NovaMotion.standard,
               child: DecoratedBox(
                 decoration: BoxDecoration(
                   gradient: RadialGradient(
@@ -792,16 +791,22 @@ class _PhoneVoicePanelState extends State<PhoneVoicePanel>
                         : 112,
                     width: double.infinity,
                     child: AnimatedSwitcher(
-                      duration: _reduced ? Duration.zero : NovaMotion.base,
+                      duration: NovaMotion.base,
+                      reverseDuration: NovaMotion.exit(NovaMotion.base),
+                      switchInCurve: NovaMotion.enter,
+                      switchOutCurve: NovaMotion.leave,
+                      // Under Reduce Motion a line only fades.
                       transitionBuilder: (child, animation) => FadeTransition(
                         opacity: animation,
-                        child: SlideTransition(
-                          position: Tween(
-                            begin: const Offset(0, .08),
-                            end: Offset.zero,
-                          ).animate(animation),
-                          child: child,
-                        ),
+                        child: _reduced
+                            ? child
+                            : SlideTransition(
+                                position: Tween(
+                                  begin: const Offset(0, .08),
+                                  end: Offset.zero,
+                                ).animate(animation),
+                                child: child,
+                              ),
                       ),
                       layoutBuilder: (current, previous) => Stack(
                         alignment: Alignment.topCenter,
@@ -1169,22 +1174,18 @@ class _VoicePetVisualState extends State<VoicePetVisual>
   );
   bool _reduced = false;
 
-  bool get _moving =>
-      !_reduced &&
-      const [
-        'connecting',
-        'thinking',
-        'listening',
-        'speaking',
-      ].contains(widget.status);
+  bool get _moving => const [
+    'connecting',
+    'thinking',
+    'listening',
+    'speaking',
+  ].contains(widget.status);
   bool get _talking => widget.status == 'speaking' || widget.isPlaying;
   bool get _hearing =>
       widget.status == 'listening' && widget.isUserSpeaking && !_talking;
   Duration get _period => switch (widget.status) {
-    'connecting' || 'thinking' => const Duration(milliseconds: 2400),
     'speaking' => NovaMotion.loopBusy,
-    'listening' => NovaMotion.loopCalm,
-    _ => const Duration(milliseconds: 5200),
+    _ => NovaMotion.loopCalm,
   };
   Color get _color => switch (widget.status) {
     'error' => Nova.red,
@@ -1193,24 +1194,29 @@ class _VoicePetVisualState extends State<VoicePetVisual>
     'connecting' || 'thinking' || 'listening' => Nova.voice,
     _ => Nova.separator,
   };
+
+  /// Each loop runs through [NovaLoop.loop], which holds it still at rest
+  /// under Reduce Motion.
   void _sync() {
     if (_moving) {
-      if (!_pulse.isAnimating || _pulse.duration != _period) {
+      // A new pace restarts the loop at it.
+      if (_pulse.duration != _period) {
+        _pulse.stop();
         _pulse.duration = _period;
-        _pulse.repeat(reverse: true);
       }
+      _pulse.loop(context, reverse: true);
     } else {
       _pulse.stop();
       _pulse.value = 0;
     }
-    if (!_reduced && widget.status == 'connecting') {
-      if (!_rings.isAnimating) _rings.repeat();
+    if (widget.status == 'connecting') {
+      _rings.loop(context);
     } else {
       _rings.stop();
       _rings.value = 0;
     }
-    if (!_reduced && _hearing) {
-      if (!_waves.isAnimating) _waves.repeat();
+    if (_hearing) {
+      _waves.loop(context);
     } else {
       _waves.stop();
       _waves.value = 0;
@@ -1249,7 +1255,7 @@ class _VoicePetVisualState extends State<VoicePetVisual>
       // Connecting holds the pet a little back; it steps forward on connect.
       child: AnimatedScale(
         scale: widget.status == 'connecting' ? .88 : 1,
-        duration: _reduced ? Duration.zero : const Duration(milliseconds: 600),
+        duration: _reduced ? Duration.zero : NovaMotion.page,
         curve: NovaMotion.enter,
         // The portrait or clip is built once per avatar change; the pulse
         // only repaints the aura around it, and the boundary keeps that
@@ -1286,8 +1292,9 @@ class _VoicePetVisualState extends State<VoicePetVisual>
         : _hearing
         ? clips.listening
         : null;
-    return AnimatedSwitcher(
+    return NovaSwitcher(
       duration: NovaMotion.quick,
+      style: NovaSwitch.fade,
       child: clip == null
           ? KeyedSubtree(key: const ValueKey('voice-clip-idle'), child: avatar)
           : ClipOval(

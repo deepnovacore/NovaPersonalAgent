@@ -232,8 +232,8 @@ extension _SettingsRoutes on _WorkbenchShellState {
         await _openConnectors();
       case 'skills':
         await Navigator.of(context).push<void>(
-          CupertinoPageRoute(
-            builder: (_) => SkillsSettingsPage(
+          novaRoute(
+            (_) => SkillsSettingsPage(
               store: SkillStore.shared,
               language: language,
               sources: _skillSources,
@@ -244,9 +244,7 @@ extension _SettingsRoutes on _WorkbenchShellState {
         final port = browser?.port;
         if (port != null) {
           await Navigator.of(context).push<void>(
-            CupertinoPageRoute(
-              builder: (_) => BrowserLoginsPage(port: port, language: language),
-            ),
+            novaRoute((_) => BrowserLoginsPage(port: port, language: language)),
           );
         }
       case 'credentials':
@@ -262,8 +260,8 @@ extension _SettingsRoutes on _WorkbenchShellState {
         if (mounted) _update(() => _modelRevision++);
       case 'dev_tests':
         await Navigator.of(context).push<void>(
-          CupertinoPageRoute(
-            builder: (_) => DevTestCasesPage(
+          novaRoute(
+            (_) => DevTestCasesPage(
               language: language,
               seeds: DemoSeedScope.read(context),
               proactive: _devProactiveOwner(),
@@ -276,11 +274,9 @@ extension _SettingsRoutes on _WorkbenchShellState {
           ),
         );
       case 'quick_entry':
-        await Navigator.of(context).push<void>(
-          CupertinoPageRoute(
-            builder: (_) => QuickEntryPage(language: language),
-          ),
-        );
+        await Navigator.of(
+          context,
+        ).push<void>(novaRoute((_) => QuickEntryPage(language: language)));
       case 'experience_code':
         await _openExperienceCode();
         _readExperienceEnrolled();
@@ -386,8 +382,8 @@ extension _SettingsRoutes on _WorkbenchShellState {
   }
 
   Future<void> _devices() => Navigator.of(context).push<void>(
-    CupertinoPageRoute(
-      builder: (_) => DevicesPage(
+    novaRoute(
+      (_) => DevicesPage(
         host: lifeHost,
         language: language,
         onReplaceKeys: () => unawaited(_modelServices()),

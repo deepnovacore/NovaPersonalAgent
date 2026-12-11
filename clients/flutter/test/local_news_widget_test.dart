@@ -138,8 +138,10 @@ void main() {
       await tester.pumpAndSettle();
       var finished = false;
       final refresh = tester
-          .state<RefreshIndicatorState>(find.byType(RefreshIndicator))
-          .show()
+          .widget<CupertinoSliverRefreshControl>(
+            find.byType(CupertinoSliverRefreshControl, skipOffstage: false),
+          )
+          .onRefresh!()
           .then((_) => finished = true);
       await tester.pump(const Duration(seconds: 1));
       await tester.pump(const Duration(seconds: 1));

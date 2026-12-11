@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
+import 'package:flutter/cupertino.dart' show CupertinoSliverRefreshControl;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -531,8 +532,10 @@ void main() {
         await tester.pump();
         workspace.items = listing();
         final refresh = tester
-            .widget<RefreshIndicator>(find.byType(RefreshIndicator))
-            .onRefresh;
+            .widget<CupertinoSliverRefreshControl>(
+              find.byType(CupertinoSliverRefreshControl, skipOffstage: false),
+            )
+            .onRefresh!;
         await refresh();
         await tester.pump();
         release.complete(drawn);

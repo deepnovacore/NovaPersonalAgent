@@ -854,8 +854,8 @@ class ChatGptLogin implements LoginService {
   @override
   Future<void> openDetails(BuildContext context, String language) =>
       Navigator.of(context).push<void>(
-        CupertinoPageRoute(
-          builder: (_) => NovaPage(
+        novaRoute(
+          (_) => NovaPage(
             title: 'ChatGPT',
             body: SafeArea(
               top: false,
@@ -933,9 +933,7 @@ class OpenRouterLogin implements KeyAccountLogin {
   @override
   Future<void> openDetails(BuildContext context, String language) =>
       Navigator.of(context).push<void>(
-        CupertinoPageRoute(
-          builder: (_) => LoginDetailPage(service: this, language: language),
-        ),
+        novaRoute((_) => LoginDetailPage(service: this, language: language)),
       );
 
   @override
@@ -1059,9 +1057,7 @@ class PlanAccountLogin implements KeyAccountLogin {
   @override
   Future<void> openDetails(BuildContext context, String language) =>
       Navigator.of(context).push<void>(
-        CupertinoPageRoute(
-          builder: (_) => LoginDetailPage(service: this, language: language),
-        ),
+        novaRoute((_) => LoginDetailPage(service: this, language: language)),
       );
 
   @override
