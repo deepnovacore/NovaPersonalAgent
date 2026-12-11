@@ -43,6 +43,7 @@ import '../context/profile_acceptance_diagnostics.dart';
 import '../context/profile_generation_coordinator.dart';
 import '../context/profile_repository.dart';
 import '../context/profile_tool.dart';
+import '../context/messages_read.dart';
 import '../context/source_store.dart';
 import '../context/secure_persistence.dart';
 import 'feishu_direct_page.dart';
@@ -1518,6 +1519,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                     search: (query, count) =>
                         _webSearch.search(query, count: count),
                     readProfile: _readProfileForModel,
+                    readMessages: _readMessages,
                     readPhotos: iosTasks == null
                         ? null
                         : (args) async => photoSummary(
@@ -2029,6 +2031,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       );
       scheduler.search = (query, count) =>
           _webSearch.search(query, count: count);
+      scheduler.readMessages = _readMessages;
       if (!mounted) {
         scheduler.dispose();
         return;
@@ -2741,7 +2744,11 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     _spaceSchedules = null;
     _spaceSchedulesFor = null;
     if (logs == null || runner == null) return;
-    _spaceSchedules = PhoneSpaceSchedules.attach(runner, logs);
+    _spaceSchedules = PhoneSpaceSchedules.attach(
+      runner,
+      logs,
+      readsMessages: _canReadMessages,
+    );
     _spaceSchedulesFor = (logs, runner);
   }
 
@@ -4030,6 +4037,61 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     _watchedSources = sources;
     _profileAccessKey = (sources.processingRevision, sources.identity);
     sources.addListener(_profileAccessListener);
+  }
+
+  /// `messages.read` (board connector-read-1211): this phone's own copy of
+  /// the connected messages while it collects them, else the computer's.
+  Future<Map<String, dynamic>> _readMessages(
+    Map<String, dynamic> args,
+    String? provider,
+  ) {
+    final target = _messagesComputer(), logs = _spaceLogs;
+    return readConnectedMessages(
+      args: args,
+      provider: provider,
+      local: _localMessages(),
+      remote: target == null || logs == null
+          ? null
+          : (params) => logs.sync.callDevice(
+              target,
+              'tool.source_read',
+              params,
+              timeout: peerToolTimeout,
+            ),
+    );
+  }
+
+  /// This phone's store while it collects Feishu itself: signed in, and not
+  /// left to a computer that owns background work.
+  SourceStore? _localMessages() {
+    final host = feishu;
+    if (host == null || !host.auth.authorized) return null;
+    if (_spaceLogs?.sync.feishuElsewhere == true) return null;
+    return host.sources;
+  }
+
+  /// The member that serves `source_read`, the owner of background work
+  /// first.
+  String? _messagesComputer() {
+    final logs = _spaceLogs;
+    if (logs == null) return null;
+    final self = logs.sync.device,
+        owner = logs.sync.ownerOf(BackgroundWork.all);
+    final serving = [
+      for (final e in (logs.settings?.deviceTools ?? const {}).entries)
+        if (e.key != self && e.value.tools.any((t) => t.name == 'source_read'))
+          e.key,
+    ];
+    return serving.contains(owner) ? owner : serving.firstOrNull;
+  }
+
+  /// Planner input: a task that reads connected messages is taken over only
+  /// where they can be read now.
+  bool _canReadMessages() {
+    if (_localMessages() != null) return true;
+    final target = _messagesComputer(), logs = _spaceLogs;
+    final seen = target == null ? null : logs?.sync.seenDevices[target]?.at;
+    return seen != null && DateTime.now().difference(seen) <= onlineWithin;
   }
 
   /// Read-only profile/timeline for model tools, checked against the model

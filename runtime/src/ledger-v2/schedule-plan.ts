@@ -26,6 +26,11 @@ export interface PlanInput {
   ownerSeen: number | null
   /** Whether the slot's key already has a claim (any device's, read back). */
   claimed: boolean
+  /**
+   * Whether this device can read what the task reads: false only for a task that reads connected messages (`knowledge`)
+   * on a device that neither holds them nor reaches one that does (board connector-read-1211). Absent counts as true.
+   */
+  reads?: boolean
 }
 
 /**
@@ -42,6 +47,8 @@ export function planSlot(i: PlanInput): PlanDecision {
   const run = (): PlanDecision => i.phone && !i.foreground ? 'wait' : 'claim'
   const pinned = i.executor !== 'auto' && i.members.includes(i.executor)
   if (pinned) return i.executor === i.self ? run() : 'skip'
+  // Not where its messages can be read: wait for a device that can, rather than run without them.
+  if (i.reads === false) return 'wait'
   if (i.owner === i.self) return run()
   // T7: per-slot takeover once the slot waited 30 minutes and the owner has not been seen for 30 minutes.
   const ownerAway = i.owner === null || !i.members.includes(i.owner) || i.ownerSeen === null || i.now - i.ownerSeen > TAKEOVER_MS

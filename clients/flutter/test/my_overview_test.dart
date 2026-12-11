@@ -202,7 +202,7 @@ void main() {
       // A glance where there is one, the purpose otherwise.
       expect(find.text('下一个：今晚 19:30 演讲彩排'), findsOneWidget);
       expect(find.text('看懂你拍的照片，帮你回忆和整理'), findsOneWidget);
-      expect(find.text('读文档和消息，帮你写周报'), findsOneWidget);
+      expect(find.text('读消息，帮你写周报'), findsOneWidget);
       expect(find.text('盯 PR 和 issue，有变化告诉你'), findsOneWidget);
       expect(
         find.byKey(const ValueKey('connector.notifications')),

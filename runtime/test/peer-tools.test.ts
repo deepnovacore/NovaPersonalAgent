@@ -6,7 +6,7 @@ import {callPeerTool, peerToolEntries, peerToolName, type DeviceCaller} from '..
 import type {JsonValue} from '../src/core/events.js'
 import {FakeHub, FakeIdentity, Keyring} from './support/sync-fake-hub.js'
 
-// 15 §P3 on the desktop: published tools in the settings log and the model-facing peer tools. The desktop only calls.
+// 15 §P3 on the desktop: published tools in the settings log and the model-facing peer tools.
 
 class MemorySettings implements SettingsBinding {
   values: Record<string, unknown> = {}
@@ -14,7 +14,7 @@ class MemorySettings implements SettingsBinding {
   async write(next: Record<string, unknown>): Promise<void> { Object.assign(this.values, next) }
 }
 
-/** Another computer's catalogue (the desktop publishes none today; the format allows it). */
+/** Another computer's catalogue. */
 const desktopTools: DeviceTools = {kind: 'desktop', tools: [
   {name: 'run_command', title: '运行命令', description: 'Run a command.', parameters: {type: 'object', properties: {}}, readonly: false},
   {name: 'read_file', title: '读文件', description: 'Read a file.', parameters: {type: 'object', properties: {}}, readonly: true},

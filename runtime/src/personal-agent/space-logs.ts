@@ -20,6 +20,7 @@ import {ConversationSyncModel, type DesktopConversations} from './conversation-s
 import {BACKGROUND_OWNER_KEY, EXTRACTION_OWNER_KEY, TASK_MODE_KEY, taskMode, type TaskMode, joinSettingConflicts, personalSettingsView, SettingsSyncModel, type DeviceInfo, type SettingsBinding} from './settings-sync.js'
 import {joinPending} from '../ledger-v2/join-merge.js'
 import {initialState} from './store.js'
+import {desktopPeerTools} from './source-read-peer.js'
 
 // 14 §4.2 on the desktop: the `conversations` and `settings` logs run beside the personal host, on the main
 // thread. The memory worker owns the Space binding (13 §6) and is its only writer; this side only reads it each
@@ -473,7 +474,8 @@ export class SpaceLogs {
       space: link.hubSpace,
       device: link.device,
       conversations: open('conversations', 'conversation-sync.json', state => new ConversationSyncModel(host.syncConversations(), state, opBudget())),
-      settings: open('settings', 'settings-sync.json', state => new SettingsSyncModel(ownerBinding(directory, host.syncSettings()), state, link.device, this.options.self ?? thisDesktop())),
+      // 15 §P3: the desktop publishes one read-only tool, `source_read` (board connector-read-1211).
+      settings: open('settings', 'settings-sync.json', state => Object.assign(new SettingsSyncModel(ownerBinding(directory, host.syncSettings()), state, link.device, this.options.self ?? thisDesktop()), {tools: desktopPeerTools()})),
       work: open('work', 'work-sync.json', state => new WorkModel(link.device, state, opBudget())),
       // A phone's raw inputs (docs/specs/space-source-sync.md); this desktop only reads them.
       sources: open('sources', 'sources-sync.json', state => new SourcesLogModel(host, link.hubSpace, state)),

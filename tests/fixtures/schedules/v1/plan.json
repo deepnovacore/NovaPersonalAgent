@@ -399,6 +399,90 @@
     "claimed": false
    },
    "expect": "wait"
+  },
+  {
+   "name": "a phone that cannot read the task's messages does not take it over",
+   "input": {
+    "executor": "auto",
+    "enabled": true,
+    "slot": 1796457600000,
+    "now": 1796459460000,
+    "self": "iphone",
+    "phone": true,
+    "foreground": true,
+    "members": [
+     "mac",
+     "iphone"
+    ],
+    "owner": "mac",
+    "ownerSeen": 1796455200000,
+    "claimed": false,
+    "reads": false
+   },
+   "expect": "wait"
+  },
+  {
+   "name": "a phone that can read them takes over as before",
+   "input": {
+    "executor": "auto",
+    "enabled": true,
+    "slot": 1796457600000,
+    "now": 1796459460000,
+    "self": "iphone",
+    "phone": true,
+    "foreground": true,
+    "members": [
+     "mac",
+     "iphone"
+    ],
+    "owner": "mac",
+    "ownerSeen": 1796455200000,
+    "claimed": false,
+    "reads": true
+   },
+   "expect": "claim"
+  },
+  {
+   "name": "even the owner waits when it cannot read them",
+   "input": {
+    "executor": "auto",
+    "enabled": true,
+    "slot": 1796457600000,
+    "now": 1796459460000,
+    "self": "iphone",
+    "phone": true,
+    "foreground": true,
+    "members": [
+     "mac",
+     "iphone"
+    ],
+    "owner": "iphone",
+    "ownerSeen": 1796457600000,
+    "claimed": false,
+    "reads": false
+   },
+   "expect": "wait"
+  },
+  {
+   "name": "a device the user pinned runs it anyway",
+   "input": {
+    "executor": "iphone",
+    "enabled": true,
+    "slot": 1796457600000,
+    "now": 1796459460000,
+    "self": "iphone",
+    "phone": true,
+    "foreground": true,
+    "members": [
+     "mac",
+     "iphone"
+    ],
+    "owner": "mac",
+    "ownerSeen": 1796455200000,
+    "claimed": false,
+    "reads": false
+   },
+   "expect": "claim"
   }
  ]
 }

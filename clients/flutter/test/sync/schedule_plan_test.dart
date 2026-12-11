@@ -32,6 +32,7 @@ void main() {
           owner: i['owner'] as String?,
           ownerSeen: i['ownerSeen'] as int?,
           claimed: i['claimed'] as bool,
+          reads: i['reads'] as bool? ?? true,
         ).name,
         c['expect'],
         reason: '${c['name']}',

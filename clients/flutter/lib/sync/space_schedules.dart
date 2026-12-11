@@ -86,16 +86,18 @@ bool validSharedDefinition(Object? def) {
       def['enabled'] is bool;
 }
 
-/// The phone's two scopes from the shared six. The phone's `life` reaches
-/// all its records at once, so it is granted only when all four record
-/// scopes are: a narrower shared grant never widens here.
-({bool life, bool web}) _scopes(Map context) => (
+/// The phone's scopes from the shared six. The phone's `life` reaches all its
+/// records at once, so it is granted only when all four record scopes are: a
+/// narrower shared grant never widens here. `knowledge` (connected messages)
+/// maps one to one.
+({bool life, bool web, bool knowledge}) _scopes(Map context) => (
   life:
       context['todos'] == true &&
       context['goals'] == true &&
       context['tasks'] == true &&
       context['memory'] == true,
   web: context['search'] == true,
+  knowledge: context['knowledge'] == true,
 );
 
 String _clip(String text, int max) =>
@@ -108,7 +110,9 @@ String _clip(String text, int max) =>
 Map<String, dynamic> sharedDefinition(Map<String, dynamic> item) {
   final space = (item['space'] as Map?) ?? const {};
   final context = item['context'] as Map;
-  final life = context['life'] == true, web = context['web'] == true;
+  final life = context['life'] == true,
+      web = context['web'] == true,
+      knowledge = context['knowledge'] == true;
   final acceptance = item['acceptance'] as String;
   final kept = space['acceptance'];
   final keptContext = space['context'];
@@ -121,7 +125,12 @@ Map<String, dynamic> sharedDefinition(Map<String, dynamic> item) {
         ? List<String>.from(kept)
         : [_clip(acceptance.trim(), _acceptanceMax)],
     'rule': item['rule'],
-    'context': _context(keptContext, life: life, web: web),
+    'context': _context(
+      keptContext,
+      life: life,
+      web: web,
+      knowledge: knowledge,
+    ),
     'executor': space['executor'] is String ? space['executor'] : 'auto',
     // `confirm` (ask first) is unattended `read_only` to the others.
     'permission':
@@ -140,6 +149,7 @@ Map<String, bool> _context(
   Object? kept, {
   required bool life,
   required bool web,
+  required bool knowledge,
 }) {
   final out = kept is Map
       ? Map<String, bool>.from(kept)
@@ -158,6 +168,9 @@ Map<String, bool> _context(
     }
   }
   if (was.web != web) out['search'] = web;
+  // The phone has no switch to turn it off: only its presets turn it on, and
+  // otherwise the shared value stands.
+  if (knowledge) out['knowledge'] = true;
   return out;
 }
 
@@ -187,9 +200,17 @@ Map<String, dynamic> phoneInput(
       'life': scopes.life,
       'web': scopes.web,
       if (workspace is bool) 'workspace': workspace,
+      if (scopes.knowledge) 'knowledge': true,
     },
     'permission': _permission(def['permission'], current?['permission']),
   };
+}
+
+/// Whether a task reads connected messages: the log's definition decides,
+/// else the local copy.
+bool _readsKnowledge(Object? def, Map? item) {
+  final context = def is Map ? def['context'] : item?['context'];
+  return context is Map && context['knowledge'] == true;
 }
 
 class PhoneSpaceSchedules implements ScheduleSpaceGate {
@@ -201,6 +222,7 @@ class PhoneSpaceSchedules implements ScheduleSpaceGate {
     required this.members,
     required this.presence,
     required this.notifyPhones,
+    this.readsMessages,
     int Function()? now,
   }) : _now = now ?? (() => DateTime.now().millisecondsSinceEpoch) {
     try {
@@ -220,6 +242,11 @@ class PhoneSpaceSchedules implements ScheduleSpaceGate {
   /// phone's clock), from a fresh decision; null without one.
   final ({String? owner, int? ownerSeen})? Function() presence;
   final Future<void> Function(Notice notice, String tag) notifyPhones;
+
+  /// Whether this phone can read connected messages now: it holds them, or
+  /// reaches a computer that serves them (board connector-read-1211). A task
+  /// with the knowledge scope is not taken over without it. Null: yes.
+  final bool Function()? readsMessages;
   final int Function() _now;
 
   /// Per definition, the hash both sides last agreed on; and the log's hash
@@ -235,7 +262,11 @@ class PhoneSpaceSchedules implements ScheduleSpaceGate {
   /// Hands [runner] its gate while [logs] are attached: mirrors after each
   /// confirmed change of the log and each local edit, then lets the runner
   /// look at its queue again. Returns the detach.
-  static void Function() attach(ScheduledAgentRunner runner, SpaceLogs logs) {
+  static void Function() attach(
+    ScheduledAgentRunner runner,
+    SpaceLogs logs, {
+    bool Function()? readsMessages,
+  }) {
     final sync = logs.sync;
     final space = PhoneSpaceSchedules(
       repository: runner.repository,
@@ -245,6 +276,7 @@ class PhoneSpaceSchedules implements ScheduleSpaceGate {
       members: () => sync.chain.members.keys.toSet(),
       presence: () => sync.schedulePresence,
       notifyPhones: logs.notifyPhones,
+      readsMessages: readsMessages,
     );
     // A change during a pass earns one more pass after it.
     var busy = false, again = false;
@@ -486,6 +518,7 @@ class PhoneSpaceSchedules implements ScheduleSpaceGate {
       owner: p.owner,
       ownerSeen: p.ownerSeen,
       claimed: claim.winner != null,
+      reads: !_readsKnowledge(def, item) || (readsMessages?.call() ?? true),
     );
     switch (decision) {
       case PlanDecision.claim:

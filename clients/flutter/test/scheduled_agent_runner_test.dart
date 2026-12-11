@@ -430,13 +430,22 @@ void main() {
       life.dispose();
       await root.delete(recursive: true);
     });
-    Future<void> create(String? permission, {bool life = true}) => repo.create({
+    Future<void> create(
+      String? permission, {
+      bool life = true,
+      bool knowledge = false,
+    }) => repo.create({
       'title': 'Fixture',
       'goal': 'Work',
       'acceptance': 'Summary',
       'rule': {'kind': 'daily', 'timezone': 'UTC', 'time': '09:00'},
       'provider': 'https://model.invalid|fixture',
-      'context': {'life': life, 'web': true, 'workspace': true},
+      'context': {
+        'life': life,
+        'web': true,
+        'workspace': true,
+        if (knowledge) 'knowledge': true,
+      },
       'permission': ?permission,
     });
     ScheduledAgentRunner runner(
@@ -549,6 +558,31 @@ void main() {
       value.didChangeAppLifecycleState(AppLifecycleState.resumed);
       await value.wake();
       expect(repo.runs.last['status'], 'completed');
+    });
+    test('the knowledge scope offers messages.read, read where they are '
+        '(board connector-read-1211)', () async {
+      await create(null, knowledge: true);
+      final model = ScheduleModel()
+        ..tool = 'messages_read'
+        ..arguments = '{}';
+      String? provider;
+      final value = runner(model)
+        ..readMessages = (args, p) async {
+          provider = p;
+          return {'available': true, 'messages': const []};
+        };
+      now = DateTime.utc(2026, 10, 17, 9);
+      await value.wake();
+      expect(model.advertised, contains('messages_read'));
+      expect(provider, 'https://model.invalid|fixture');
+      expect(repo.runs.single['status'], 'completed');
+      // Without the scope it is not offered.
+      await create(null);
+      final plain = ScheduleModel();
+      final other = runner(plain)..readMessages = (_, _) async => {};
+      now = DateTime.utc(2026, 10, 18, 9);
+      await other.wake();
+      expect(plain.advertised, isNot(contains('messages_read')));
     });
     test('read-only (the default) advertises no writing tool', () async {
       await create(null);

@@ -1,0 +1,116 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:nova_mobile/context/messages_read.dart';
+import 'package:nova_mobile/sync/device_calls.dart';
+
+// `messages.read` (board connector-read-1211): routed to the computer when
+// this phone does not hold the messages, and plain about why it cannot read.
+
+void main() {
+  final now = DateTime.utc(2026, 12, 11, 10);
+
+  test('without a local copy it asks the computer, naming the model', () async {
+    Map<String, dynamic>? sent;
+    final result = await readConnectedMessages(
+      args: {},
+      provider: 'https://api.example.com/v1|m1',
+      local: null,
+      remote: (params) async {
+        sent = params;
+        return {
+          'messages': [
+            {'at': '2026-12-10T09:00:00.000Z', 'text': '周报草稿'},
+          ],
+          'next_cursor': null,
+          'coverage': {'complete': true},
+        };
+      },
+      now: () => now,
+    );
+    expect(sent!['recipient'], 'https://api.example.com/v1|m1');
+    expect(sent!['before'], now.toIso8601String());
+    expect(
+      sent!['since'],
+      now.subtract(const Duration(days: 7)).toIso8601String(),
+    );
+    expect(result['available'], true);
+    expect((result['messages'] as List).single['text'], '周报草稿');
+  });
+
+  test('an offline computer is said plainly, not "no way to read"', () async {
+    final result = await readConnectedMessages(
+      args: {},
+      provider: 'p|m',
+      local: null,
+      remote: (_) async => throw const DeviceCallError('offline'),
+      now: () => now,
+    );
+    expect(result['available'], false);
+    expect(result['reason'], 'device_offline');
+    expect(result['message'], contains('电脑不在线'));
+  });
+
+  test('a computer that has not granted this model refuses', () async {
+    final result = await readConnectedMessages(
+      args: {},
+      provider: 'p|m',
+      local: null,
+      remote: (_) async => throw const DeviceCallError('not_authorized'),
+      now: () => now,
+    );
+    expect(result['reason'], 'not_authorized');
+  });
+
+  test('no source anywhere, no model, or a window over 31 days', () async {
+    expect(
+      (await readConnectedMessages(
+        args: {},
+        provider: 'p|m',
+        local: null,
+        remote: null,
+      ))['reason'],
+      'no_source',
+    );
+    expect(
+      (await readConnectedMessages(
+        args: {},
+        provider: null,
+        local: null,
+        remote: null,
+      ))['reason'],
+      'model_settings_required',
+    );
+    expect(
+      (await readConnectedMessages(
+        args: {'since': '2026-10-01T00:00:00Z'},
+        provider: 'p|m',
+        local: null,
+        remote: (_) async => {},
+        now: () => now,
+      ))['reason'],
+      'invalid_window',
+    );
+  });
+
+  test('a scheduled run reads since it last completed, else one period', () {
+    final weekly = {'kind': 'weekly'}, daily = {'kind': 'daily'};
+    expect(
+      scheduledMessagesWindow(weekly, null, now).since,
+      now.subtract(const Duration(days: 7)),
+    );
+    expect(
+      scheduledMessagesWindow(daily, null, now).since,
+      now.subtract(const Duration(days: 1)),
+    );
+    final last = now.subtract(const Duration(days: 9));
+    expect(scheduledMessagesWindow(weekly, last, now).since, last);
+    // Never more than 31 days.
+    expect(
+      scheduledMessagesWindow(
+        weekly,
+        now.subtract(const Duration(days: 200)),
+        now,
+      ).since,
+      now.subtract(const Duration(days: 31)),
+    );
+  });
+}

@@ -8,8 +8,8 @@ import type {DeviceInfo, DeviceTools} from './settings-sync.js'
 // the live channel (12 §7.1, method `tool.<name>`). The callee applies its own approval rules. Mirrors
 // clients/flutter/lib/sync/peer_tools.dart.
 //
-// The desktop only calls: it publishes no tools of its own. Work for the computer goes to it as a delegated task
-// (15 §P4), run by its own agent, rather than as single commands from another device.
+// The desktop publishes one read-only tool, `source_read` (source-read-peer.ts): its synced connector messages for a
+// time window. Other work for the computer goes to it as a delegated task (15 §P4), run by its own agent.
 
 /** How long a caller waits for a peer's tool (the callee's own limits are shorter). */
 export const PEER_TOOL_TIMEOUT_MS = 120_000

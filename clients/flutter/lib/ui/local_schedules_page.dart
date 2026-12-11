@@ -30,6 +30,8 @@ typedef SchedulePreset = ({
   String time,
   List<int> weekdays,
   bool life,
+  // Connected messages (Feishu and the like), read where they are synced.
+  bool knowledge,
   bool web,
 });
 
@@ -45,6 +47,7 @@ List<SchedulePreset> schedulePresets(String language) => language == 'zh'
           weekdays: <int>[],
           life: true,
           web: true,
+          knowledge: false,
         ),
         (
           icon: LucideIcons.languages,
@@ -56,6 +59,7 @@ List<SchedulePreset> schedulePresets(String language) => language == 'zh'
           weekdays: <int>[],
           life: false,
           web: false,
+          knowledge: false,
         ),
         (
           icon: LucideIcons.brain,
@@ -67,6 +71,7 @@ List<SchedulePreset> schedulePresets(String language) => language == 'zh'
           weekdays: <int>[],
           life: true,
           web: false,
+          knowledge: false,
         ),
         (
           icon: LucideIcons.notebookPen,
@@ -78,6 +83,7 @@ List<SchedulePreset> schedulePresets(String language) => language == 'zh'
           weekdays: <int>[5],
           life: true,
           web: false,
+          knowledge: true,
         ),
         (
           icon: LucideIcons.trendingUp,
@@ -89,6 +95,7 @@ List<SchedulePreset> schedulePresets(String language) => language == 'zh'
           weekdays: <int>[],
           life: false,
           web: true,
+          knowledge: false,
         ),
         (
           icon: LucideIcons.newspaper,
@@ -100,6 +107,7 @@ List<SchedulePreset> schedulePresets(String language) => language == 'zh'
           weekdays: <int>[],
           life: false,
           web: true,
+          knowledge: false,
         ),
       ]
     : const [
@@ -114,6 +122,7 @@ List<SchedulePreset> schedulePresets(String language) => language == 'zh'
           weekdays: <int>[],
           life: true,
           web: true,
+          knowledge: false,
         ),
         (
           icon: LucideIcons.languages,
@@ -127,6 +136,7 @@ List<SchedulePreset> schedulePresets(String language) => language == 'zh'
           weekdays: <int>[],
           life: false,
           web: false,
+          knowledge: false,
         ),
         (
           icon: LucideIcons.brain,
@@ -139,6 +149,7 @@ List<SchedulePreset> schedulePresets(String language) => language == 'zh'
           weekdays: <int>[],
           life: true,
           web: false,
+          knowledge: false,
         ),
         (
           icon: LucideIcons.notebookPen,
@@ -150,6 +161,7 @@ List<SchedulePreset> schedulePresets(String language) => language == 'zh'
           weekdays: <int>[5],
           life: true,
           web: false,
+          knowledge: true,
         ),
         (
           icon: LucideIcons.trendingUp,
@@ -163,6 +175,7 @@ List<SchedulePreset> schedulePresets(String language) => language == 'zh'
           weekdays: <int>[],
           life: false,
           web: true,
+          knowledge: false,
         ),
         (
           icon: LucideIcons.newspaper,
@@ -175,6 +188,7 @@ List<SchedulePreset> schedulePresets(String language) => language == 'zh'
           weekdays: <int>[],
           life: false,
           web: true,
+          knowledge: false,
         ),
       ];
 
@@ -189,7 +203,12 @@ Map<String, dynamic> schedulePresetInput(
   'title': preset.name,
   'goal': preset.goal,
   'acceptance': scheduleDefaultAcceptance,
-  'context': {'life': preset.life, 'web': preset.web, 'workspace': false},
+  'context': {
+    'life': preset.life,
+    'web': preset.web,
+    'workspace': false,
+    if (preset.knowledge) 'knowledge': true,
+  },
   'permission': 'read_only',
   'provider': provider,
   'rule': {
@@ -728,7 +747,14 @@ class _ScheduleFormState extends State<_ScheduleForm> {
     'title': title.text.trim(),
     'goal': goal.text.trim(),
     'acceptance': existing?['acceptance'] ?? scheduleDefaultAcceptance,
-    'context': {'life': life, 'web': web, 'workspace': workspace},
+    // No switch for connected messages here yet: an edit keeps what the
+    // preset or the shared definition set.
+    'context': {
+      'life': life,
+      'web': web,
+      'workspace': workspace,
+      if (scopes?['knowledge'] == true) 'knowledge': true,
+    },
     'permission': permission,
     'rule': {
       'kind': kind,
