@@ -6,7 +6,7 @@ import 'tight_bubble.dart';
 /// What the assistant says, one card per reply. How it got there (thinking,
 /// tool steps) sits just above the card as quiet pills in [header]; status
 /// notes and the files it made stay outside.
-class ReplyBubble extends StatelessWidget {
+class ReplyBubble extends StatefulWidget {
   const ReplyBubble({
     super.key,
     required this.child,
@@ -14,6 +14,7 @@ class ReplyBubble extends StatelessWidget {
     this.measure,
     this.style,
     this.literal = false,
+    this.streaming = false,
   });
   final Widget child;
   final Widget? header;
@@ -27,24 +28,41 @@ class ReplyBubble extends StatelessWidget {
   /// [measure] is shown as written (a plain [Text]), not as markdown.
   final bool literal;
 
+  /// The reply is still arriving: the card only widens meanwhile, so a line
+  /// that wraps one word earlier or later does not make it jump back and
+  /// forth.
+  final bool streaming;
+
   static const _padding = EdgeInsets.symmetric(horizontal: 16, vertical: 12);
 
   @override
+  State<ReplyBubble> createState() => _ReplyBubbleState();
+}
+
+class _ReplyBubbleState extends State<ReplyBubble> {
+  /// The widest the card has been while streaming.
+  double _widest = 0;
+
+  @override
   Widget build(BuildContext context) {
+    const padding = ReplyBubble._padding;
+    final child = widget.child;
+    final style = widget.style;
+    final literal = widget.literal;
     Widget card([double? width]) => Container(
       width: width,
-      padding: _padding,
+      padding: padding,
       decoration: novaReplyCard(context),
       child: child,
     );
-    final measure = this.measure;
+    final measure = widget.measure;
     return Column(
       key: const ValueKey('reply.bubble'),
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
         // The pills' own tap area leaves the gap above the card.
-        ?header,
+        ?widget.header,
         if (measure == null)
           card()
         else
@@ -56,15 +74,22 @@ class ReplyBubble extends StatelessWidget {
                 style: DefaultTextStyle.of(context).style.merge(style),
                 scaler: MediaQuery.textScalerOf(context),
                 maxWidth:
-                    constraints.maxWidth * replyWidthShare -
-                    _padding.horizontal,
+                    constraints.maxWidth * replyWidthShare - padding.horizontal,
                 literal: literal,
               );
-              if (tight == null) return card();
+              if (tight == null) {
+                _widest = double.infinity;
+                return card();
+              }
+              var width = tight.width + padding.horizontal;
+              if (widget.streaming) {
+                if (_widest == double.infinity) return card();
+                width = _widest = width > _widest ? width : _widest;
+              }
               // A paragraph that would end on a lonely word wraps earlier.
               return ReplyParagraphWidths(
                 widths: tight.paragraphs,
-                child: card(tight.width + _padding.horizontal),
+                child: card(width),
               );
             },
           ),

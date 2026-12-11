@@ -1,5 +1,6 @@
-import 'package:flutter/painting.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:nova_mobile/ui/reply_bubble.dart';
 import 'package:nova_mobile/ui/tight_bubble.dart';
 
 void main() {
@@ -61,21 +62,45 @@ void main() {
     expect(tight.width, tight.paragraphs[1]);
   });
 
-  test('code, lists, links and tables keep the full width', () {
-    for (final text in [
-      '运行 `ls` 看看',
-      '- 第一项',
-      '1. 第一步',
-      '[网站](https://example.com)',
-      '| a | b |',
-      '> 引用',
-      '打开 nova-file:///workspace/index.html',
-      '导航 amapuri://route/plan/?dname=西湖',
-      '    indented code',
-      '**未配对的加粗',
-    ]) {
+  test('code blocks and tables keep the full width', () {
+    for (final text in ['```\ncode\n```', '| a | b |\n|---|---|\n| 1 | 2 |']) {
       expect(width(text), isNull, reason: text);
     }
+  });
+
+  test('lists, quotes, links and inline code hug their visible words', () {
+    // A bullet takes 26 before its words; a quote 34.
+    expect(width('- 第一项'), 26 + 3 * 16 + 2);
+    expect(width('1. 第一步'), 26 + 3 * 16 + 2);
+    expect(width('> 引用'), 34 + 2 * 16 + 2);
+    // A link is its label; inline code its words.
+    expect(width('[网站](https://example.com/a/very/long/path)'), 2 * 16 + 2);
+    expect(width('运行 `ls` 看看'), 8 * 16 + 2);
+    // A bare address shows as written.
+    expect(width('打开 nova-file:///w'), isNotNull);
+    // An unpaired ** (mid-stream) is measured as written.
+    expect(width('**未配对'), 5 * 16 + 2);
+  });
+
+  test('a reply with a list is as wide as its widest item', () {
+    final tight = tightReply(
+      '附近有两家：\n- 星巴克湖滨店\n- 一',
+      style: style,
+      scaler: TextScaler.noScaling,
+      maxWidth: 320,
+    )!;
+    expect(tight.paragraphs, [6 * 16 + 2, 26 + 6 * 16 + 2, 26 + 16 + 2]);
+    expect(tight.width, 26 + 6 * 16 + 2);
+  });
+
+  test('nested items count their nesting', () {
+    final tight = tightReply(
+      '- 一\n  - 二二二',
+      style: style,
+      scaler: TextScaler.noScaling,
+      maxWidth: 320,
+    )!;
+    expect(tight.width, 20 + 26 + 3 * 16 + 2);
   });
 
   test('bold and headings are measured as rendered', () {
@@ -113,5 +138,58 @@ void main() {
   test('a table, with or without outer pipes, keeps the full card', () {
     expect(width('| a | b |\n|---|---|\n| 1 | 2 |'), isNull);
     expect(width('a | b\n--- | ---\n1 | 2'), isNull);
+  });
+
+  testWidgets('a user bubble never leaves one character alone', (tester) async {
+    // 18 glyphs at 17 a line would leave one alone at 272.
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Align(
+          alignment: Alignment.topRight,
+          child: SizedBox(
+            width: 272,
+            child: Align(
+              alignment: Alignment.topRight,
+              child: TightUserText('一' * 17 + '二', style: style),
+            ),
+          ),
+        ),
+      ),
+    );
+    final box = tester.getSize(find.byType(TightUserText));
+    expect(box.width, lessThan(17 * 16));
+    expect(box.width, greaterThanOrEqualTo(9 * 16));
+  });
+
+  testWidgets('a streaming reply only widens', (tester) async {
+    Future<double> pump(String text, {bool streaming = true}) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Align(
+            alignment: Alignment.topLeft,
+            child: SizedBox(
+              width: 400,
+              child: Align(
+                alignment: Alignment.topLeft,
+                child: ReplyBubble(
+                  measure: text,
+                  style: style,
+                  streaming: streaming,
+                  child: Text(text, style: style),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      return tester.getSize(find.byKey(const ValueKey('reply.bubble'))).width;
+    }
+
+    // 19 glyphs fill a line; a 20th alone would wrap the paragraph earlier.
+    final wide = await pump('一' * 19);
+    expect(await pump('一' * 20, streaming: false), lessThan(wide));
+    await tester.pumpWidget(const SizedBox());
+    await pump('一' * 19);
+    expect(await pump('一' * 20), wide);
   });
 }

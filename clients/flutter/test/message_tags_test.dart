@@ -33,12 +33,30 @@ void main() {
     expect(cleanMessageTag('{"tag":"other"}'), isNull);
     expect(cleanMessageTag('{"tag":"rm -rf"}'), isNull);
     expect(cleanMessageTag('not json at all'), isNull);
+    expect(cleanMessageTag('{"tag":"navigation"}'), 'navigation');
+    expect(cleanMessageTag('{"tag":"ride"}'), 'ride');
+    // Kinds no longer shown: a question or something shared is other.
+    expect(cleanMessageTag('{"tag":"question"}'), isNull);
+    expect(cleanMessageTag('{"tag":"share"}'), isNull);
+    expect(messageTagEmoji['question'], isNull);
+    expect(messageTagEmoji['share'], isNull);
+    expect(messageTagEmoji['navigation'], '🧭');
+    expect(messageTagEmoji['ride'], '🚕');
     // Without a JSON mode: fenced, or after its thinking.
     expect(cleanMessageTag('```json\n{"tag": "greeting"}\n```'), 'greeting');
     expect(
       cleanMessageTag('<think>用户在打招呼 {x}</think>\n{"tag":"greeting"}'),
       'greeting',
     );
+  });
+
+  test('the prompt keeps task for explicit requests and has no question', () {
+    final prompt = messageTagMessages('x').first['content'] as String;
+    expect(prompt, contains('navigation'));
+    expect(prompt, contains('ride'));
+    expect(prompt, contains('When unsure, answer other'));
+    expect(prompt, isNot(contains('question,')));
+    expect(prompt, isNot(contains('share (')));
   });
 
   test('the message is tagged once it is stored', () async {
@@ -243,6 +261,13 @@ void main() {
         'tag': 'greeting',
       });
       await store.append(id, {'role': 'assistant', 'content': '早！'});
+      // Stored before question was dropped: shown without a badge.
+      await store.append(id, {
+        'role': 'user',
+        'content': '今天下雨吗',
+        'tag': 'question',
+      });
+      await store.append(id, {'role': 'assistant', 'content': '不下。'});
     });
     final host = AgentCoreHost(store: store, settings: ModelSettings());
     addTearDown(host.dispose);
@@ -256,6 +281,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('👋'), findsOneWidget);
     expect(find.bySemanticsLabel(RegExp('问候')), findsWidgets);
+    expect(find.text('今天下雨吗'), findsOneWidget);
+    expect(find.text('🤔'), findsNothing);
     await tester.pumpWidget(const SizedBox());
   });
 }

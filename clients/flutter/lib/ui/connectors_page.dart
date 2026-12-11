@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/cupertino.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../apple/alarm_book.dart';
 import '../apple/apple_connector.dart';
@@ -13,9 +14,14 @@ import '../location/location_connector.dart';
 import '../weather/weather_connector.dart';
 import 'account_connect.dart';
 import 'alarm_views.dart';
+import 'app_link_card.dart' show mapAppIcon;
 import 'components.dart';
 import 'connector_row.dart';
+import 'map_apps.dart';
 import 'mcp_page.dart';
+import 'motion.dart';
+import 'nova_notice.dart';
+import 'theme.dart';
 
 /// Projected state of the Feishu connector, resolved by the caller from the
 /// `FeishuHost` so this page stays purely presentational and cheap to test.
@@ -490,6 +496,8 @@ class _ConnectorsPageState extends State<ConnectorsPage>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _syncMcp();
+    // An app installed or removed since the last look shows in the choice.
+    if (DefaultMap.supported) unawaited(DefaultMap.refresh());
   }
 
   @override
@@ -592,6 +600,76 @@ class _ConnectorsPageState extends State<ConnectorsPage>
     );
   }
 
+  /// The map app navigation cards open: only the installed ones are offered.
+  Widget _defaultMap() {
+    final app = DefaultMap.effective;
+    return ConnectorRow(
+      id: 'default-map',
+      icon: mapAppIcon(app),
+      title: t('默认地图', 'Default map'),
+      language: widget.language,
+      end: ConnectorState(mapAppName(app, widget.language)),
+      onTap: () => unawaited(_chooseMap()),
+    );
+  }
+
+  Future<void> _chooseMap() async {
+    await DefaultMap.refresh();
+    if (!mounted) return;
+    final current = DefaultMap.effective;
+    final selected = await showNovaSheet<MapApp>(
+      context,
+      useSafeArea: false,
+      builder: (context) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const SizedBox(height: 16),
+            NovaSection(
+              surface: Nova.sheetCell,
+              footer: t(
+                '导航卡片点开后直接进这个 App。它被卸载时改用 Apple 地图。',
+                'Navigation cards open this app. If it is removed, Apple Maps opens instead.',
+              ),
+              children: [
+                for (final app in MapApp.values)
+                  if (DefaultMap.installed.value.contains(app))
+                    NovaTile(
+                      key: ValueKey('default-map.${app.name}'),
+                      surface: Nova.sheetCell,
+                      leading: mapAppIcon(app),
+                      title: mapAppName(app, widget.language),
+                      trailing: app == current
+                          ? Icon(
+                              LucideIcons.check,
+                              size: 18,
+                              color: Nova.accent,
+                            )
+                          : null,
+                      onTap: () => Navigator.pop(context, app),
+                    ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+    if (selected == null || selected == current) return;
+    try {
+      await DefaultMap.choose(selected);
+    } catch (_) {
+      if (!mounted) return;
+      NovaFloatingNotice.show(
+        context,
+        title: t(
+          '没能保存默认地图，请重试。',
+          'Could not save the default map. Please retry.',
+        ),
+        tone: NovaNoticeTone.error,
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final mcp = _mcp;
@@ -602,6 +680,8 @@ class _ConnectorsPageState extends State<ConnectorsPage>
           listenable: Listenable.merge([
             widget.mcpHub,
             mcp?.adding,
+            DefaultMap.chosen,
+            DefaultMap.installed,
             ...widget.accounts,
           ]),
           builder: (context, _) => ListView(
@@ -613,6 +693,11 @@ class _ConnectorsPageState extends State<ConnectorsPage>
                   children: [
                     for (final item in widget.systemServices) _system(item),
                   ],
+                ),
+              if (DefaultMap.supported)
+                NovaSection(
+                  header: t('导航', 'Navigation'),
+                  children: [_defaultMap()],
                 ),
               NovaSection(
                 header: t('服务', 'Services'),

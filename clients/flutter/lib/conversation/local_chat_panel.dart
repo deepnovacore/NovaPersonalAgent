@@ -34,6 +34,7 @@ import '../ui/home_header.dart'
         novaScrollEdgeStops;
 import '../ui/glass.dart';
 import '../ui/theme.dart';
+import '../ui/tight_bubble.dart' show TightUserText;
 import '../ui/typing_bubble.dart';
 import 'message_tags.dart';
 import 'proactive_envelope.dart';
@@ -3793,11 +3794,8 @@ class LocalChatPanelState extends State<LocalChatPanel>
     final words = text.isEmpty
         ? null
         : user
-        ? Text(
-            text,
-            style: _chatWords,
-            textWidthBasis: TextWidthBasis.longestLine,
-          )
+        // Balanced like a reply: no line ends on one lonely character.
+        ? TightUserText(text, style: _chatWords)
         : opening != null
         ? NovaOpeningMessage(
             opening: opening,
@@ -3893,9 +3891,13 @@ class LocalChatPanelState extends State<LocalChatPanel>
           );
     // The fold's key sits in the card: it measures as a last line, so a
     // card hugging short lines still holds it.
+    final shownWords = withoutAppLinks(text);
     Widget card(Widget words, [String? more]) => ReplyBubble(
       header: header,
-      measure: more == null ? text : '$text\n\n$more',
+      // Measured as shown: the links that became cards are not in the words.
+      measure: more == null ? shownWords : '$shownWords\n\n$more',
+      // A draft still arriving has no time yet.
+      streaming: message['time'] is! String,
       style: _chatWords,
       child: words,
     );

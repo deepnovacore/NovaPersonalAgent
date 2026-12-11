@@ -130,7 +130,11 @@ void main() {
         mapSkillBody,
         contains('Use Amap only for what Apple Maps cannot'),
       );
-      expect(mapSkillBody, contains('maps_open instead of writing a link'));
+      expect(
+        mapSkillBody,
+        contains('https://maps.apple.com/?daddr=<latitude>,<longitude>&q='),
+      );
+      expect(mapSkillBody, contains('Call maps_open only when the user asks'));
     },
   );
 
