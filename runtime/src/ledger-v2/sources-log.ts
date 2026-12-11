@@ -7,6 +7,8 @@ import type {LogModel, LoggedOp, Obj} from './op-log.js'
 
 /** What the desktop keeps of a fact; the phone resends nothing older, and the ledger drops the text after it. */
 export const SOURCE_RETENTION_MS = 30 * 86_400_000
+/** How much longer than retention a delete is remembered (SourceState.deleted). */
+const TOMBSTONE_EXTRA_MS = 86_400_000
 
 const KINDS: Readonly<Record<string, string>> = {'source.grant': 'grant', 'source.fact': 'source_fact', 'source.delete_fact': 'delete_fact', 'source.delete_source': 'delete_source'}
 const FACT_KINDS = new Set(['im', 'calendar', 'photo'])
@@ -19,7 +21,11 @@ export interface SourcesHost {
 }
 
 /** Per sender, per source: its grant and its current facts, as the ops that stated them (with their ids). */
-interface SourceState {grant: Obj | null, facts: Record<string, Obj>}
+/**
+ * `deleted`: resources the phone deleted, with when this desktop took the delete (ms). Kept past retention by a day, so a
+ * desktop restoring a snapshot after the delete was compacted away tells a deleted fact from one that merely expired.
+ */
+interface SourceState {grant: Obj | null, facts: Record<string, Obj>, deleted?: Record<string, number>}
 interface State {senders: Record<string, Record<string, SourceState>>}
 
 const text = (value: unknown, max = 200): value is string => typeof value === 'string' && value.length > 0 && value.length <= max
@@ -105,10 +111,15 @@ export class SourcesLogModel implements LogModel {
       const source = sources[op.source_id] ??= {grant: null, facts: {}}
       if (!source.grant || source.grant.revision < op.revision) source.grant = op
     } else if (op.type === 'source.delete_fact') {
-      delete sources[op.source_id]?.facts[op.resource_id]
+      const source = sources[op.source_id]
+      if (source) {
+        delete source.facts[op.resource_id]
+        ;(source.deleted ??= {})[op.resource_id] = this.now()
+      }
     } else {
       const source = sources[op.source_id] ??= {grant: null, facts: {}}
       source.facts[op.resource_id] = op
+      if (source.deleted) delete source.deleted[op.resource_id]
     }
     if (Object.keys(sources).length === 0) delete state.senders[sender]
   }
@@ -118,6 +129,7 @@ export class SourcesLogModel implements LogModel {
     for (const sources of Object.values(state.senders)) {
       for (const source of Object.values(sources)) {
         for (const [id, op] of Object.entries(source.facts)) if (!(factTime(op) > cutoff)) delete source.facts[id]
+        for (const [id, at] of Object.entries(source.deleted ?? {})) if (typeof at !== 'number' || !(at > cutoff - TOMBSTONE_EXTRA_MS)) delete source.deleted![id]
       }
     }
   }
@@ -131,16 +143,14 @@ export class SourcesLogModel implements LogModel {
 
   /**
    * Feeds the snapshot's inputs to memory again; its receipts make what it already holds a no-op. What this desktop held
-   * that the snapshot no longer has was deleted meanwhile (the hub compacted those deletes away): it is deleted here too.
+   * that the snapshot says was deleted meanwhile (the hub compacted those deletes away) is deleted here too: a source the
+   * snapshot no longer has, a fact it lists as deleted. A fact that only expired is left to expire here as well.
    */
   async restore(snapshot: Obj): Promise<void> {
     const state: State = {senders: structuredClone((snapshot as Partial<State>).senders ?? {})}
     this.#prune(state)
     const gone = (...parts: string[]): string => 'gone-' + createHash('sha256').update(JSON.stringify(parts)).digest('hex').slice(0, 40)
-    // Only what is still within retention: a fact that merely aged out keeps its inferences, as on a desktop that stayed online.
-    const before = structuredClone(this.#state)
-    this.#prune(before)
-    for (const [sender, held] of Object.entries(before.senders)) {
+    for (const [sender, held] of Object.entries(this.#state.senders)) {
       const items: SourceInputItem[] = []
       for (const [sourceId, source] of Object.entries(held)) {
         const now = state.senders[sender]?.[sourceId]
@@ -149,7 +159,7 @@ export class SourcesLogModel implements LogModel {
           continue
         }
         for (const [resource, op] of Object.entries(source.facts)) {
-          if (!(resource in now.facts)) items.push({opId: gone(sender, sourceId, resource, String(op.id)), input: {kind: 'delete_fact', source_id: sourceId, resource_id: resource}})
+          if (!(resource in now.facts) && Number.isFinite(now.deleted?.[resource])) items.push({opId: gone(sender, sourceId, resource, String(op.id)), input: {kind: 'delete_fact', source_id: sourceId, resource_id: resource}})
         }
       }
       if (items.length > 0) await this.host.receiveSourceInputs({space: this.space, sender}, items)

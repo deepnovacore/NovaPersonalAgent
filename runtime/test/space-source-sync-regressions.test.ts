@@ -204,3 +204,32 @@ test('a restore deletes nothing that merely aged out of retention', async () => 
   await aged.restore(snapshot)
   assert.deepEqual(host.items.filter(item => item.input.kind === 'delete_fact'), [])
 })
+
+test('a fact deleted just before it expired is still deleted by a desktop restoring after it expired', async () => {
+  const day = 86_400_000, t0 = Date.now()
+  let clock = t0
+  const logged = (op: Obj): LoggedOp => ({op: {...op, n: 1, at: iso(clock)}, from: 'phone', own: false})
+  const grant = {id: 'g1', type: 'source.grant', source_id: 'chat-1', revision: 1}
+  const old = fact('f-old', 'old', t0 - 30 * day + 60000)
+  const offline = new SourcesLogModel(new Host(), 'space-1', null, () => clock)
+  await offline.apply([logged(grant), logged(old)])
+  const online = new SourcesLogModel(new Host(), 'space-1', null, () => clock)
+  await online.apply([logged(grant), logged(old), logged({id: 'd1', type: 'source.delete_fact', source_id: 'chat-1', resource_id: 'old'})])
+  clock = t0 + 2 * 60000
+  const snapshot = online.snapshot()
+  const host = new Host(), back = new SourcesLogModel(host, 'space-1', structuredClone(offline.state), () => clock)
+  await back.restore(snapshot)
+  assert.deepEqual(host.items.filter(item => item.input.kind === 'delete_fact').map(item => item.input.resource_id), ['old'])
+})
+
+test('a malformed tombstone deletes nothing', async () => {
+  const now = Date.now(), host = new Host()
+  const logged = (op: Obj): LoggedOp => ({op: {...op, n: 1, at: iso(now)}, from: 'phone', own: false})
+  const held = new SourcesLogModel(new Host(), 'space-1', null, () => now)
+  await held.apply([logged({id: 'g1', type: 'source.grant', source_id: 'chat-1', revision: 1}), logged(fact('f1', 'a', now - 60000))])
+  const snapshot = structuredClone(held.snapshot()) as {senders: Record<string, Record<string, {facts: Obj, deleted?: unknown}>>}
+  delete snapshot.senders.phone!['chat-1']!.facts.a
+  snapshot.senders.phone!['chat-1']!.deleted = {a: [now]}
+  await new SourcesLogModel(host, 'space-1', structuredClone(held.state), () => now).restore(snapshot as unknown as Obj)
+  assert.deepEqual(host.items.filter(item => item.input.kind === 'delete_fact'), [])
+})
