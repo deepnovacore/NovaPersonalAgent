@@ -611,6 +611,16 @@ test('a synced computer whose ledger did not open warns, and keeps the page for 
  ok(v.container.querySelector('#devices-owner-all'))
 })
 
+test('a sync server too old for phone sources and Days says so in one line, and only then',async()=>{
+ const line='加密服务器版本较旧：手机的原料和电脑整理的朝暮、画像暂时不能在设备之间同步，其余照常。'
+ const v=mount(space({status:synced({hubOutdated:['derived','sources']})}).api)
+ await waitFor(()=>ok(v.getByText(line)))
+ cleanup()
+ const current=mount(space({status:synced()}).api)
+ await waitFor(()=>ok(current.container.querySelector('#devices-owner-all')))
+ assert.equal(current.queryByText(line),null)
+})
+
 test('a synced computer that learns no memories says memories sync but are not learned here',async()=>{
  const v=mount(space({status:synced({memoryLearning:false})}).api)
  await waitFor(()=>ok(v.getByText('这台电脑没有启用本地记忆学习：记忆照常同步，但新记忆不在这里整理。')))

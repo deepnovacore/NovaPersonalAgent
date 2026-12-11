@@ -656,6 +656,16 @@ class _DevicesPageState extends State<DevicesPage> {
             if (notice != null) _removedCard(notice),
             _thisDevice(link, alone: others.isEmpty),
             if (problem != null) NovaNotice(problem, tone: NovaTone.warning),
+            // The round still syncs; only these logs wait for a newer hub.
+            if (link != null && link.hubMissingLogs.isNotEmpty)
+              NovaNotice(
+                key: const ValueKey('devices.hubOutdated'),
+                t(
+                  '加密服务器版本较旧：手机的原料和电脑整理的朝暮、画像暂时不能在设备之间同步，其余照常。',
+                  'The sync server is out of date: phone sources and the computer’s Days and profile can’t sync between devices yet; everything else still syncs.',
+                ),
+                tone: NovaTone.warning,
+              ),
             if (shownError != null) NovaNotice(shownError),
             if (link != null && recovery != null)
               RecoveryCard(

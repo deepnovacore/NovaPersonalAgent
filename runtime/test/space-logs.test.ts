@@ -492,7 +492,7 @@ test('a synced Space\'s refresher waits while this desktop\'s credential values 
 })
 
 // docs/specs/space-source-sync.md: the `sources` log a phone writes and this desktop only reads.
-async function sourcesDesktop(root: string, log: (name: string) => Hub, members: () => Set<string>) {
+async function sourcesDesktop(root: string, log: (name: string) => Hub, members: () => Set<string>, diagnostic?: (line: string) => void) {
   const keys = new Keyring()
   const host = new PersonalAgentHost({path: join(root, 'mac', 'personal.json'), userScope: 'test', memory: () => undefined, pool: new SuggestionPool(), evidence: () => null})
   await host.open()
@@ -500,7 +500,7 @@ async function sourcesDesktop(root: string, log: (name: string) => Hub, members:
   host.receiveSourceInputs = async (scope, items) => { received.push({sender: scope.sender, ops: items.map(item => item.opId)}) }
   host.forgetSourceSender = async scope => { forgotten.push(`${scope.space}/${scope.sender}`) }
   const identity = new FakeIdentity('mac', keys), phone = new FakeIdentity('phone', keys)
-  const logs = new SpaceLogs({directory: join(root, 'mac'), host, link: () => ({hubSpace: 'space-1', device: 'mac', identity, isOwner: true, members: members(), log})})
+  const logs = new SpaceLogs({directory: join(root, 'mac'), host, link: () => ({hubSpace: 'space-1', device: 'mac', identity, isOwner: true, members: members(), log}), ...(diagnostic ? {diagnostic} : {})})
   return {host, logs, received, forgotten, phone}
 }
 
@@ -559,6 +559,33 @@ test('sources: a hub that does not keep the log yet is not a failure, and a fail
     await d.logs.round()
     assert.equal(d.logs.lastError, 'unreachable')
     assert.ok(hubs.conversations.entries.length > sent, 'conversations still went out')
+  } finally {
+    await d.host.close()
+    await rm(root, {recursive: true, force: true})
+  }
+})
+
+test('a hub too old for sources and derived: the round succeeds, the logs it refused are named once, and clear once they sync', async () => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'nova-space-logs-')))
+  const hubs = {conversations: new FakeHub('space-1'), settings: new FakeHub('space-1'), work: new FakeHub('space-1'), sources: new FakeHub('space-1'), derived: new FakeHub('space-1')}
+  let old = true
+  const fail = async (): Promise<never> => { throw new HubFailure('invalid_log', 400) }
+  const refusing = {append: fail, read: fail, status: fail, getSnapshot: fail, putSnapshot: fail} as unknown as Hub
+  const lines: string[] = []
+  const d = await sourcesDesktop(root, log => old && (log === 'sources' || log === 'derived') ? refusing : hubs[log as keyof typeof hubs].as('mac'), () => new Set(['mac']), line => lines.push(line))
+  try {
+    assert.deepEqual(d.logs.hubMissingLogs, [])
+    await d.logs.round()
+    assert.equal(d.logs.lastError, null)
+    assert.deepEqual(d.logs.hubMissingLogs, ['derived', 'sources'])
+    assert.ok(hubs.settings.entries.length > 0, 'the other logs synced')
+    await d.logs.round()
+    assert.deepEqual(lines, ['[space-logs] hub_outdated logs=derived,sources'], 'said once, not every round')
+    old = false
+    await d.logs.round()
+    assert.equal(d.logs.lastError, null)
+    assert.deepEqual(d.logs.hubMissingLogs, [])
+    assert.deepEqual(lines, ['[space-logs] hub_outdated logs=derived,sources', '[space-logs] hub_outdated cleared'])
   } finally {
     await d.host.close()
     await rm(root, {recursive: true, force: true})
