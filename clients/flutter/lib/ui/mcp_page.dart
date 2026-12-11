@@ -324,9 +324,11 @@ class McpServerRows {
             '在腾讯文档登录后复制 Token，回到这里粘贴。只存在这台手机里。',
             'Sign in to Tencent Docs, copy the token and paste it here. It stays on this phone.',
           ),
-          KeyedService.didi => t(
-            'Nova 只帮你查价，并打开滴滴把起终点填好；下单和付款在滴滴里由你确认。只存在这台手机里。',
-            'Nova only checks fares and opens DiDi with the trip filled in; you order and pay in DiDi. It stays on this phone.',
+          KeyedService.didi => named(
+            t(
+              'Nova 只帮你查价，并打开滴滴把起终点填好；下单和付款在滴滴里由你确认。只存在这台手机里。',
+              'Nova only checks fares and opens DiDi with the trip filled in; you order and pay in DiDi. It stays on this phone.',
+            ),
           ),
         },
         link: (

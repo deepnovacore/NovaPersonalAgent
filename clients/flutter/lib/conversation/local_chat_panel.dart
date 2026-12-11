@@ -60,6 +60,7 @@ import '../ui/app_link_card.dart';
 import '../ui/doc_link_card.dart';
 import '../ui/assistant_text.dart';
 import '../ui/reply_bubble.dart';
+import '../ui/tight_bubble.dart' show replyWidthShare;
 import '../ui/chat_time.dart';
 import '../ui/open_artifact.dart';
 import 'package:flutter/foundation.dart';
@@ -2093,7 +2094,12 @@ class LocalChatPanelState extends State<LocalChatPanel>
       if (!mounted) return;
       setState(
         () => _failed.add(
-          _Unsent(conversationId: origin, draft: draft, files: files),
+          _Unsent(
+            conversationId: origin,
+            draft: draft,
+            files: files,
+            at: DateTime.now(),
+          ),
         ),
       );
     }
@@ -2206,28 +2212,32 @@ class LocalChatPanelState extends State<LocalChatPanel>
     }
   }
 
-  List<Widget> _unsentRows() => [
+  /// This chat's unsent messages, newest first, as the message list is
+  /// walked.
+  List<_Unsent> _unsentHere() => [
     for (final unsent in _failed)
-      if (unsent.conversationId == widget.conversationId)
-        Padding(
-          padding: const EdgeInsets.only(bottom: 16),
-          child: Align(
-            alignment: Alignment.centerRight,
-            child: FailedSend(
-              key: ObjectKey(unsent),
-              text: unsent.draft,
-              attachments: [
-                for (final file in unsent.files)
-                  (file['path'] as String? ?? '').split('/').last,
-              ],
-              language: widget.language,
-              sending: unsent.sending,
-              onResend: () => _resend(unsent),
-              onCopy: () => unawaited(_copyUnsent(unsent)),
-            ),
-          ),
-        ),
-  ];
+      if (unsent.conversationId == widget.conversationId) unsent,
+  ]..sort((a, b) => b.at.compareTo(a.at));
+
+  Widget _unsentRow(_Unsent unsent) => Padding(
+    key: ObjectKey(('unsent', unsent)),
+    padding: const EdgeInsets.only(bottom: 16),
+    child: Align(
+      alignment: Alignment.centerRight,
+      child: FailedSend(
+        key: ObjectKey(unsent),
+        text: unsent.draft,
+        attachments: [
+          for (final file in unsent.files)
+            (file['path'] as String? ?? '').split('/').last,
+        ],
+        language: widget.language,
+        sending: unsent.sending,
+        onResend: () => _resend(unsent),
+        onCopy: () => unawaited(_copyUnsent(unsent)),
+      ),
+    ),
+  );
 
   /// 「以后叫你小雨 · 改」 under the message that set the name: the change is
   /// done, and one tap changes or undoes it.
@@ -3371,32 +3381,50 @@ class LocalChatPanelState extends State<LocalChatPanel>
         _ => t('已加到目标，点开规划下一步', 'Added to goals. Tap to plan a step'),
       };
       final open = widget.onOpenGoal;
-      return GoalCard(
-        key: ValueKey('chat-goal:$id'),
-        emoji: goalEmoji(title),
-        title: title,
-        line: line,
-        quiet: status != 'active',
-        surface: Nova.cell,
-        margin: const EdgeInsets.only(top: 8),
-        onTap: open == null ? null : () => open(id),
-        trailing: open == null
-            ? null
-            : ExcludeSemantics(
-                child: SizedBox.square(
-                  dimension: 36,
-                  child: Icon(
-                    LucideIcons.chevronRight,
-                    size: 18,
-                    color: Nova.tertiary,
+      return _replyWide(
+        GoalCard(
+          key: ValueKey('chat-goal:$id'),
+          emoji: goalEmoji(title),
+          title: title,
+          line: line,
+          quiet: status != 'active',
+          surface: Nova.cell,
+          margin: const EdgeInsets.only(top: 8),
+          onTap: open == null ? null : () => open(id),
+          trailing: open == null
+              ? null
+              : ExcludeSemantics(
+                  child: SizedBox.square(
+                    dimension: 36,
+                    child: Icon(
+                      LucideIcons.chevronRight,
+                      size: 18,
+                      color: Nova.tertiary,
+                    ),
                   ),
                 ),
-              ),
+        ),
       );
     } catch (_) {
       return null;
     }
   }
+
+  /// [card] under a reply, no wider than a reply bubble may be.
+  static Widget _replyWide(Widget card) => LayoutBuilder(
+    key: card.key == null ? null : ValueKey(('reply-wide', card.key)),
+    builder: (context, constraints) => !constraints.hasBoundedWidth
+        ? card
+        : Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                maxWidth: constraints.maxWidth * replyWidthShare,
+              ),
+              child: card,
+            ),
+          ),
+  );
 
   /// A completed `alarms_create`: the alarm, followed live in [AlarmBook].
   Widget? _alarmCard(Map message, Map arguments) {
@@ -3411,12 +3439,14 @@ class LocalChatPanelState extends State<LocalChatPanel>
       final title = arguments['title'];
       if (status != 'completed' && status != 'already_done') return null;
       if (id is! String || fire == null || title is! String) return null;
-      return AlarmChatCard(
-        key: ValueKey('alarm:$id'),
-        alarmId: id,
-        title: title,
-        fire: fire.toLocal(),
-        language: widget.language,
+      return _replyWide(
+        AlarmChatCard(
+          key: ValueKey('alarm:$id'),
+          alarmId: id,
+          title: title,
+          fire: fire.toLocal(),
+          language: widget.language,
+        ),
       );
     } catch (_) {
       return null;
@@ -4395,6 +4425,29 @@ class LocalChatPanelState extends State<LocalChatPanel>
         turnFiles.clear();
       }
 
+      // Unsent messages sit where they were sent, by when they failed: the
+      // ones newer than every message at the bottom, as before.
+      final unsent = _unsentHere();
+      var unsentNext = 0;
+      void placeUnsent(DateTime? before) {
+        var placed = false;
+        while (unsentNext < unsent.length &&
+            (before == null || !unsent[unsentNext].at.isBefore(before))) {
+          if (!placed) {
+            flushTools();
+            flushFiles();
+            placed = true;
+          }
+          messageWidgets.add(_unsentRow(unsent[unsentNext++]));
+        }
+        if (!placed) return;
+        // Like a user message, it ends the turn above and joins nothing.
+        newTurn = true;
+        turnEnd = messageWidgets.length;
+        replyMessage = null;
+        below = null;
+      }
+
       // Walk backwards so each file keeps its newest version in the turn.
       for (var index = messages.length - 1; index >= 0; index--) {
         var message = messages[index] as Map;
@@ -4425,6 +4478,7 @@ class LocalChatPanelState extends State<LocalChatPanel>
           messageWidgets.add(timeLine(newerAt!));
           newerLined = true;
         }
+        if (spoken && at != null) placeUnsent(at.toLocal());
         if (newTurn) {
           turnEnd = messageWidgets.length;
           newTurn = false;
@@ -4657,6 +4711,7 @@ class LocalChatPanelState extends State<LocalChatPanel>
       if (newerAt != null && !newerLined) {
         messageWidgets.add(timeLine(newerAt!));
       }
+      placeUnsent(null);
       // Rows are shown newest last. Approximate: file cards put in later can
       // shift it by a row.
       _revealRows = messageWidgets.length;
@@ -4726,7 +4781,6 @@ class LocalChatPanelState extends State<LocalChatPanel>
                             ),
                             children: [
                               ...messageWidgets.reversed,
-                              ..._unsentRows(),
                               if (host.pendingUserText.isNotEmpty &&
                                   host.activeConversationId ==
                                       widget.conversationId)
@@ -5315,9 +5369,13 @@ class _Unsent {
     required this.conversationId,
     required this.draft,
     required this.files,
+    required this.at,
   });
   final String conversationId, draft;
   final List<Map<String, dynamic>> files;
+
+  /// When the send failed: where it sits among the messages.
+  final DateTime at;
 
   /// A resend is under way.
   bool sending = false;

@@ -21,11 +21,12 @@ Map<String, dynamic> _envelope({
   String type = 'schedule',
   String? why,
   String? group,
+  String admission = 'exempt',
 }) => {
   'v': 1,
   'kind': kind,
   'source': {'type': type, 'id': 's1', 'title': '晨报'},
-  'admission': 'exempt',
+  'admission': admission,
   'urgency': urgency,
   'why_now': ?why,
   'group': ?group,
@@ -174,32 +175,40 @@ void main() {
         'id': 'p2',
         'role': 'assistant',
         'content': 'with reason',
-        'proactive': _envelope(type: 'calendar', why: '30 分钟后开始'),
+        'proactive': _envelope(
+          type: 'calendar',
+          why: '30 分钟后开始',
+          admission: 'gated',
+        ),
       },
     ]);
     expect(find.byKey(_source), findsNWidgets(2));
     // No feedback keys under a message.
     expect(find.text('有用'), findsNothing);
     expect(find.text('没用'), findsNothing);
-    // Both say only 「主动提醒」; where each came from is read out, not shown.
-    expect(find.text('主动提醒'), findsNWidgets(2));
+    // A schedule the user set up names itself; only the gated message
+    // Nova chose to send says 「主动提醒」, where it came from read out only.
+    expect(find.text('定时任务：晨报'), findsOneWidget);
+    expect(find.text('主动提醒'), findsOneWidget);
     expect(find.text('日历：晨报'), findsNothing);
     // One line of source only: the message says why now itself.
     expect(find.byKey(_why), findsNothing);
     expect(find.text('30 分钟后开始'), findsNothing);
     // Not openable without a schedule this phone has.
     expect(find.byKey(_open), findsNothing);
-    // Read aloud as sent on its own.
-    expect(
-      find.byWidgetPredicate(
-        (w) => w is Semantics && w.properties.label == '主动提醒，定时任务：晨报',
-      ),
-      findsOneWidget,
-    );
+    // Read aloud with where each came from.
+    for (final label in ['定时任务：晨报', '主动提醒，日历：晨报']) {
+      expect(
+        find.byWidgetPredicate(
+          (w) => w is Semantics && w.properties.label == label,
+        ),
+        findsOneWidget,
+      );
+    }
   });
 
   testWidgets('a task conversation shows its result as a plain reply, '
-      'without 主动提醒 (feedback 12-10)', (tester) async {
+      'without a source line (feedback 12-10)', (tester) async {
     final result = <Map<String, dynamic>>[
       {'id': 'u', 'role': 'user', 'content': '把依赖升级一下'},
       {
@@ -218,10 +227,12 @@ void main() {
     await _pump(tester, result, proactiveSource: false);
     expect(find.text('依赖都升好了，测试通过。'), findsOneWidget);
     expect(find.byKey(_source), findsNothing);
-    expect(find.text('主动提醒'), findsNothing);
-    // The main chat keeps its line for the same message.
+    expect(find.text('空间任务'), findsNothing);
+    // The main chat keeps its line for the same message: an exempt one
+    // names its source, not 「主动提醒」.
     await _pump(tester, result);
-    expect(find.text('主动提醒'), findsOneWidget);
+    expect(find.text('空间任务'), findsOneWidget);
+    expect(find.text('主动提醒'), findsNothing);
     await tester.pumpWidget(const SizedBox());
   });
 
@@ -275,7 +286,7 @@ void main() {
     await tester.tap(find.byKey(_open));
     expect(opened, ['s1']);
     // The source is one button a screen reader can activate.
-    final node = find.semantics.byLabel('主动提醒，定时任务：晨报');
+    final node = find.semantics.byLabel('定时任务：晨报');
     expect(node, findsOne);
     final data = node.evaluate().single.getSemanticsData();
     expect(data.hasAction(SemanticsAction.tap), isTrue);

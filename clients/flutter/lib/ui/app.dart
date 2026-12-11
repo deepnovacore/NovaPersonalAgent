@@ -3310,9 +3310,11 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       // Nothing to hold the text yet; say so instead of dropping the tap.
       NovaFloatingNotice.show(
         context,
-        title: _t(
-          'Nova 还在准备，稍等再点一次。',
-          'Nova is still getting ready. Tap again in a moment.',
+        title: named(
+          _t(
+            'Nova 还在准备，稍等再点一次。',
+            'Nova is still getting ready. Tap again in a moment.',
+          ),
         ),
         tone: NovaNoticeTone.warning,
       );

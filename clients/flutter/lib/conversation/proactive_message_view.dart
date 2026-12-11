@@ -21,8 +21,11 @@ const proactiveFoldLines = 16;
 
 String _t(String language, String zh, String en) => language == 'zh' ? zh : en;
 
-/// A spark and 「主动提醒」 (where it came from is read out only), and, when
-/// [onOpen] is set, a chevron that opens it.
+/// Where a message sent on its own came from, and, when [onOpen] is set, a
+/// chevron that opens it. Only a gated message (one Nova chose to send) says
+/// 「主动提醒」 with a spark, where it came from read out only; one the user
+/// set up (exempt: a schedule, a task they started) names its source, a
+/// schedule as 「定时任务：晨报」.
 class ProactiveSource extends StatelessWidget {
   const ProactiveSource({
     super.key,
@@ -37,14 +40,20 @@ class ProactiveSource extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final source = proactiveSourceLabel(envelope, language);
-    final label = _t(language, '主动提醒', 'Proactive');
+    final gated = envelope['admission'] == 'gated';
+    final label = gated ? _t(language, '主动提醒', 'Proactive') : source;
+    final icon = gated
+        ? LucideIcons.sparkles
+        : (envelope['source'] as Map)['type'] == 'schedule'
+        ? LucideIcons.calendarClock
+        : LucideIcons.bell;
     final color = Nova.tertiary;
     final row = ConstrainedBox(
       constraints: const BoxConstraints(minHeight: 28),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(LucideIcons.sparkles, size: 12, color: color),
+          Icon(icon, size: 12, color: color),
           const SizedBox(width: 4),
           Flexible(
             child: Text(
@@ -66,7 +75,7 @@ class ProactiveSource extends StatelessWidget {
       // Its own node: not read, or tapped, as part of the message below.
       container: true,
       button: onOpen != null,
-      label: _t(language, '$label，$source', '$label, $source'),
+      label: gated ? _t(language, '$label，$source', '$label, $source') : label,
       // The tap below is excluded with the row's text: offer it here.
       onTap: onOpen,
       excludeSemantics: true,

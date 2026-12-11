@@ -66,7 +66,7 @@ void main() {
     await open(tester);
     expect(find.text('工作区'), findsOneWidget);
     expect(find.text('浏览器'), findsOneWidget);
-    expect(find.text('技能是 Nova 需要时才翻开的做法说明。'), findsOneWidget);
+    expect(find.text('开着的技能才会放进上下文，用不到就关掉。'), findsOneWidget);
     expect(find.byKey(const ValueKey('skills.add')), findsOneWidget);
     expect(enabledSkillCount(store), 2);
   });

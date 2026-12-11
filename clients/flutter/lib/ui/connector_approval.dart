@@ -7,6 +7,7 @@ import '../agent_core/schedule_tools.dart' show scheduleWhen;
 import '../connectors/notion/notion_connector.dart' show notionPageId;
 import 'approval_card.dart';
 import 'tool_step.dart' show toolLabel;
+import '../persona/persona.dart' show named;
 
 /// A write to the user's GitHub or Notion, put in words for the confirm
 /// card: what happens where, the full text that will be sent, and the verb
@@ -226,7 +227,7 @@ ConnectorApproval? connectorApproval(
     ),
     'alarms.cancel' => card(
       t('取消这个闹钟？', 'Cancel this alarm?'),
-      [t('只能取消 Nova 设置的闹钟', 'Only alarms Nova set can be cancelled')],
+      [named(t('只能取消 Nova 设置的闹钟', 'Only alarms Nova set can be cancelled'))],
       '',
       t('取消闹钟', 'Cancel alarm'),
       t('闹钟', 'Alarms'),
@@ -249,7 +250,7 @@ ConnectorApproval? connectorApproval(
       args['mode'] == 'directions'
           ? t('导航到「${s('name')}」？', 'Navigate to “${s('name')}”?')
           : t('在地图中查看「${s('name')}」？', 'Show “${s('name')}” in Maps?'),
-      [t('会离开 Nova，打开地图 App', 'Leaves Nova and opens the Maps app')],
+      [named(t('会离开 Nova，打开地图 App', 'Leaves Nova and opens the Maps app'))],
       '',
       t('打开地图', 'Open Maps'),
       t('地图', 'Maps'),
@@ -467,7 +468,9 @@ ApprovalAsk approvalAskFor(
     facts: [
       (
         t('影响', 'Effect'),
-        t('Nova 会用详情里的内容执行一次', 'Nova runs it once with the details below'),
+        named(
+          t('Nova 会用详情里的内容执行一次', 'Nova runs it once with the details below'),
+        ),
       ),
     ],
     details: details,

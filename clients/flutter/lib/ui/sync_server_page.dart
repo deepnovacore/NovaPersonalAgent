@@ -10,6 +10,8 @@ import '../sync/hub_client.dart';
 import '../sync/space_sync.dart';
 import 'components.dart';
 import 'theme.dart';
+import '../persona/persona.dart'
+    show named, assistantNameIn, activeAssistantName;
 
 // Board official-hub-1205 A⑥: Devices › Advanced › Sync server. Before sync
 // is on, the encrypted server or one the user runs; after, read only.
@@ -370,9 +372,12 @@ class _SyncServerPageState extends State<SyncServerPage> {
                   ],
                   _Check.failed => [
                     Text(
-                      t(
-                        '连不上，或者这不是诺诺的同步服务器',
-                        'Can’t connect, or this isn’t a Nova sync server',
+                      named(
+                        t(
+                          '连不上，或者这不是 Nova 的同步服务器',
+                          'Can’t connect, or this isn’t a Nova sync server',
+                        ),
+                        assistantNameIn(activeAssistantName, widget.language),
                       ),
                       style: NovaText.caption.copyWith(color: Nova.red),
                     ),

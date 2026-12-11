@@ -9,6 +9,7 @@ import 'call_session.dart';
 import 'call_sheet.dart' show callReasonCopy;
 import 'call_task.dart';
 import '../ui/motion.dart';
+import '../persona/persona.dart' show named;
 
 /// Failures only the owner can fix, in the calls settings page.
 const _setupReasons = {
@@ -290,7 +291,7 @@ class _CallCardState extends State<CallCard> {
           if (s.latest case final line?) ...[
             const SizedBox(height: 8),
             Text(
-              '${line.agent ? 'Nova' : t('对方', 'Them')}：${line.text}',
+              '${line.agent ? named('Nova') : t('对方', 'Them')}：${line.text}',
               key: const ValueKey('callCard.latest'),
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
@@ -448,7 +449,7 @@ Future<void> showCallTranscript(
                       TextSpan(
                         children: [
                           TextSpan(
-                            text: line.agent ? 'Nova' : t('对方', 'Them'),
+                            text: line.agent ? named('Nova') : t('对方', 'Them'),
                             style: TextStyle(
                               color: line.agent ? Nova.voice : Nova.text,
                               fontWeight: FontWeight.w600,

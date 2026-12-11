@@ -9,6 +9,7 @@ import 'reason_copy.dart';
 import '../agent/local_agent.dart';
 import '../agent/task_todo_completion.dart';
 import '../personal/local_life.dart';
+import '../persona/persona.dart' show named;
 
 /// User-facing task phase; an unknown phase never leaks its internal key.
 String _phaseText(Object? phase, String language) {
@@ -199,7 +200,7 @@ class _LocalTasksPageState extends State<LocalTasksPage>
               NovaTile(
                 leading: NovaIconTile(LucideIcons.hand, color: Nova.amber),
                 title: t(
-                  '需要开启 Nova 无障碍服务',
+                  '需要开启 NearSide 无障碍服务',
                   'Turn on NearSide’s accessibility service',
                 ),
                 trailing: TextButton(
@@ -329,9 +330,11 @@ class _LocalTasksPageState extends State<LocalTasksPage>
                     )
                   else
                     Text(
-                      t(
-                        '可在目标 App 上的 Nova 提示中批准；回到任务页面会使原界面审批失效。',
-                        'Approve it from Nova’s prompt in the target app; coming back to this page cancels that approval.',
+                      named(
+                        t(
+                          '可在目标 App 上的 Nova 提示中批准；回到任务页面会使原界面审批失效。',
+                          'Approve it from Nova’s prompt in the target app; coming back to this page cancels that approval.',
+                        ),
                       ),
                       style: _metaStyle,
                     ),

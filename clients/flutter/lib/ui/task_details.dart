@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../personal/personal_store.dart';
 import 'strings.dart';
 import 'reason_copy.dart';
+import '../persona/persona.dart' show named;
 
 /// Reads task activity; extra instructions stay in the authorized conversation.
 class TaskDetails extends StatefulWidget {
@@ -166,7 +167,7 @@ class _TaskDetailsState extends State<TaskDetails> {
                         }
                       : null,
                   child: Text(
-                    t('在 Nova 中讨论或补充', 'Discuss / add input in Nova'),
+                    named(t('在 Nova 中讨论或补充', 'Discuss / add input in Nova')),
                   ),
                 ),
                 if (!['completed', 'cancelled'].contains(current['phase']))

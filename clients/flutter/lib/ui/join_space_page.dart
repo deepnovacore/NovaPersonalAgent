@@ -100,7 +100,12 @@ class _JoinSpacePageState extends State<_JoinSpacePage> {
     if (busy || pending != null) return;
     final invitation = JoinInvitation.decode(text.trim());
     if (invitation == null) {
-      setState(() => error = t('这不是诺诺的加入码', 'That isn’t a Nova join code'));
+      setState(
+        () => error = named(
+          t('这不是 Nova 的加入码', 'That isn’t a Nova join code'),
+          assistantNameIn(activeAssistantName, widget.language),
+        ),
+      );
       return;
     }
     setState(() {
@@ -142,7 +147,10 @@ class _JoinSpacePageState extends State<_JoinSpacePage> {
       if (!mounted) return;
       setState(() {
         busy = false;
-        error = t('这不是诺诺的加入码', 'That isn’t a Nova join code');
+        error = named(
+          t('这不是 Nova 的加入码', 'That isn’t a Nova join code'),
+          assistantNameIn(activeAssistantName, widget.language),
+        );
       });
     }
   }
@@ -530,9 +538,12 @@ class _JoinSpacePageState extends State<_JoinSpacePage> {
           padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
           children: [
             Text(
-              t(
-                '在已有诺诺的设备上打开 设置 › 设备 › 添加设备，扫那里的二维码。',
-                'On a device that has Nova, open Settings › Devices › Add device and scan the code.',
+              named(
+                t(
+                  '在已有 Nova 的设备上打开 设置 › 设备 › 添加设备，扫那里的二维码。',
+                  'On a device that has Nova, open Settings › Devices › Add device and scan the code.',
+                ),
+                assistantNameIn(activeAssistantName, widget.language),
               ),
               style: NovaText.body.copyWith(color: Nova.secondary),
             ),

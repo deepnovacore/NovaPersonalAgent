@@ -455,29 +455,36 @@ class _ConversationHomeState extends State<ConversationHome> {
   Widget _taskRow(Map<String, dynamic> row) {
     final device = widget.deviceOf?.call(row['id'] as String);
     final preview = _preview(row, t('从一句话开始', 'Start with a message'));
+    // How it is doing: a dot on the icon, its word read out.
     final status = switch (row['delegate_status']) {
-      'dispatched' => (t('进行中', 'Running'), NovaTone.active),
-      'returned' => (t('已结束', 'Finished'), NovaTone.success),
-      'cancelled' => (t('已停止', 'Stopped'), NovaTone.neutral),
-      'process_interrupted_unknown' => (
-        t('已中断', 'Interrupted'),
-        NovaTone.warning,
-      ),
-      final String _ => (t('未完成', 'Incomplete'), NovaTone.warning),
+      'dispatched' => (t('进行中', 'Running'), Nova.accent),
+      'returned' => (t('已结束', 'Finished'), Nova.ok),
+      'cancelled' => (t('已停止', 'Stopped'), Nova.tertiary),
+      'process_interrupted_unknown' => (t('已中断', 'Interrupted'), Nova.star),
+      final String _ => (t('未完成', 'Incomplete'), Nova.star),
       _ => null,
     };
+    // Where it came from, or where it runs: a to-do, a task handed over
+    // in a call, another device, or a chat of its own.
+    final (icon, hue, kind) = row['source_todo'] != null
+        ? (LucideIcons.listChecks, Nova.ok, 'todo')
+        : row['delegate_status'] is String
+        ? (LucideIcons.mic, Nova.voice, 'delegate')
+        : device != null
+        ? (
+            widget.deviceIcon?.call(device) ?? LucideIcons.laptop,
+            NovaHue.outside,
+            'device',
+          )
+        : (LucideIcons.messageSquare, Nova.accent, 'chat');
     final time = _trailingLabel(row);
     return NovaTile(
       title: _title(row, t('新任务', 'New task')),
       titleLines: 1,
-      // Status first, then where it runs, then the latest line.
+      // Where it runs, then the latest line.
       subtitle: Row(
         children: [
-          if (status case (final label, final tone)) ...[
-            NovaStatusChip(label, tone: tone),
-            const SizedBox(width: 6),
-          ],
-          if (device != null) ...[
+          if (device != null && kind != 'device') ...[
             Icon(
               widget.deviceIcon?.call(device) ?? LucideIcons.laptop,
               size: 13,
@@ -496,14 +503,41 @@ class _ConversationHomeState extends State<ConversationHome> {
           ),
         ],
       ),
-      leading: Container(
-        width: 38,
-        height: 38,
-        decoration: BoxDecoration(
-          color: Nova.accent.withValues(alpha: .08),
-          borderRadius: BorderRadius.circular(13),
+      leading: SizedBox.square(
+        key: ValueKey('task.icon.$kind'),
+        dimension: 40,
+        child: Stack(
+          clipBehavior: Clip.none,
+          children: [
+            Container(
+              width: 38,
+              height: 38,
+              decoration: BoxDecoration(
+                color: hue.withValues(alpha: Nova.dark ? .18 : .12),
+                borderRadius: BorderRadius.circular(13),
+              ),
+              child: Icon(icon, color: hue, size: 19),
+            ),
+            if (status case (final label, final color))
+              Positioned(
+                right: -1,
+                bottom: -1,
+                child: Semantics(
+                  label: label,
+                  child: Container(
+                    key: const ValueKey('task.status.dot'),
+                    width: 13,
+                    height: 13,
+                    decoration: BoxDecoration(
+                      color: color,
+                      shape: BoxShape.circle,
+                      border: Border.all(color: Nova.cell, width: 2),
+                    ),
+                  ),
+                ),
+              ),
+          ],
         ),
-        child: Icon(LucideIcons.messageSquare, color: Nova.accent, size: 19),
       ),
       trailing: time.isEmpty
           ? null

@@ -51,6 +51,15 @@ void main() {
           expect(list.toSet(), hasLength(list.length));
         }
       }
+      // A goal says how to help along and when to check in, not only what.
+      for (final line in DraftExamples.examples['goal']!['zh']!) {
+        expect(line, contains('，'), reason: line);
+        expect(line, matches(RegExp('问|看|对一下')), reason: line);
+      }
+      for (final line in DraftExamples.examples['goal']!['en']!) {
+        expect(line, contains('; '), reason: line);
+        expect(line, matches(RegExp(r'\b(ask|check|go over)\b')), reason: line);
+      }
       expect(DraftExamples.pick('goal', 'zh'), startsWith('帮我定个目标：'));
       expect(DraftExamples.pick('idea', 'zh'), startsWith('记个想法：'));
       expect(DraftExamples.pick('todo', 'zh'), startsWith('记个待办：'));

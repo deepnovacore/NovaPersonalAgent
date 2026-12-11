@@ -114,6 +114,9 @@ void main() {
     final card = find.byKey(const ValueKey('chat-goal:g1'));
     expect(card, findsOneWidget);
     expect(find.byType(GoalCard), findsOneWidget);
+    // No wider than a reply bubble may be, not the whole row.
+    final column = tester.getSize(find.byType(ListView).first).width;
+    expect(tester.getSize(card).width, lessThan(column * .85));
     expect(
       find.descendant(of: card, matching: find.text('每天健康三餐')),
       findsOneWidget,

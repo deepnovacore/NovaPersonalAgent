@@ -5,6 +5,7 @@ import '../voice/providers/realtime_socket.dart' show StreamingPcm16Resampler;
 import '../voice/voice_provider.dart';
 import 'call_platform.dart';
 import 'call_task.dart';
+import '../persona/persona.dart' show named;
 
 enum CallStage { connecting, dialing, talking, ended }
 
@@ -243,7 +244,7 @@ class CallSession extends ChangeNotifier {
       if (line == null || stage == CallStage.ended) return;
       _captionSent = DateTime.now();
       final zh = task.language == 'zh';
-      final who = line.agent ? 'Nova: ' : (zh ? '对方: ' : 'Caller: ');
+      final who = line.agent ? named('Nova: ') : (zh ? '对方: ' : 'Caller: ');
       unawaited(
         _quietly(() => platform.caption(id, '$who${line.text.trim()}')),
       );

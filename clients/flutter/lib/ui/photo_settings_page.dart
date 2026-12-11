@@ -7,6 +7,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../photos/photo_insight.dart';
 import 'components.dart';
 import 'theme.dart';
+import '../persona/persona.dart' show named;
 
 /// Connectors → Photos: how far tagging got, the scope iOS allows, whether
 /// place names are used, and disconnecting.
@@ -68,9 +69,11 @@ class PhotoSettingsPage extends StatelessWidget {
         const SizedBox(width: 10),
         Expanded(
           child: Text(
-            t(
-              '现在只能看到你选的 ${_number(photos.total)} 张',
-              'Nova sees only the ${_number(photos.total)} you picked',
+            named(
+              t(
+                '现在只能看到你选的 ${_number(photos.total)} 张',
+                'Nova sees only the ${_number(photos.total)} you picked',
+              ),
             ),
             style: TextStyle(
               color: Nova.amber,

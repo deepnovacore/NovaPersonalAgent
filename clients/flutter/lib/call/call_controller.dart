@@ -7,6 +7,7 @@ import 'call_platform.dart';
 import 'call_records.dart';
 import 'call_session.dart';
 import 'call_task.dart';
+import '../persona/persona.dart' show named;
 
 /// A call waiting for the owner's decision. Editable until confirmed.
 class CallProposal {
@@ -225,7 +226,7 @@ class CallController extends ChangeNotifier {
         result.reason != 'offer_gone') {
       // The owner let Nova answer and it could not: never leave that silent.
       await _tell(
-        zh ? 'Nova 没接上这通电话' : 'Nova could not take the call',
+        named(zh ? 'Nova 没接上这通电话' : 'Nova could not take the call'),
         zh
             ? '语音服务连接太慢或不可用，这通电话没有被接起。'
             : 'The voice service was too slow or unavailable, so the call was not picked up.',
@@ -250,10 +251,12 @@ class CallController extends ChangeNotifier {
       if (provider == null) {
         await _decline(offer);
         await _tell(
-          'Nova',
-          zh
-              ? '没有设置语音服务，Nova 没能接这通电话。请在 Nova 的语音设置里配置。'
-              : "No voice service is set up, so Nova could not answer. Set one up in Nova's voice settings.",
+          named('Nova'),
+          named(
+            zh
+                ? '没有设置语音服务，Nova 没能接这通电话。请在 Nova 的语音设置里配置。'
+                : "No voice service is set up, so Nova could not answer. Set one up in Nova's voice settings.",
+          ),
         );
         return null;
       }
@@ -299,9 +302,11 @@ class CallController extends ChangeNotifier {
     String two(int n) => n.toString().padLeft(2, '0');
     final time = '${two(at.hour)}:${two(at.minute)}';
     final lines = StringBuffer(
-      zh
-          ? '📞 Nova 替你接了一通电话 · $time · 约 $seconds 秒'
-          : '📞 Nova took a call for you · $time · about $seconds s',
+      named(
+        zh
+            ? '📞 Nova 替你接了一通电话 · $time · 约 $seconds 秒'
+            : '📞 Nova took a call for you · $time · about $seconds s',
+      ),
     );
     if (r.result.isNotEmpty) {
       lines.write('\n\n${zh ? '结果' : 'Result'}: ${r.result}');
@@ -317,7 +322,7 @@ class CallController extends ChangeNotifier {
     } else if (r.transcript.isNotEmpty) {
       lines.write('\n');
       for (final c in r.transcript) {
-        final who = c.agent ? 'Nova' : (zh ? '对方' : 'Caller');
+        final who = c.agent ? named('Nova') : (zh ? '对方' : 'Caller');
         lines.write('\n$who${zh ? '：' : ': '}${c.text.trim()}');
       }
     }
@@ -336,7 +341,10 @@ class CallController extends ChangeNotifier {
     final summary = r.result.isEmpty
         ? (zh ? '点开查看通话记录' : 'Open NearSide for the call record')
         : String.fromCharCodes(r.result.runes.take(120));
-    await _tell(zh ? 'Nova 替你接了一通电话' : 'Nova took a call for you', summary);
+    await _tell(
+      named(zh ? 'Nova 替你接了一通电话' : 'Nova took a call for you'),
+      summary,
+    );
   }
 
   Future<void> _log(

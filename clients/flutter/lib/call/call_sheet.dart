@@ -10,6 +10,7 @@ import 'call_platform.dart';
 import 'call_session.dart';
 import 'call_task.dart';
 import '../ui/motion.dart';
+import '../persona/persona.dart' show named;
 
 /// The call surface: confirm the number and purpose, listen in, read the result.
 /// It follows [calls] and closes itself once the controller is idle.
@@ -167,9 +168,11 @@ class _ConfirmFaceState extends State<_ConfirmFace> {
   }
 
   String _setupMessage(String code) => switch (code) {
-    'phone_permission_denied' => t(
-      '没有获得电话权限。请在系统设置里允许 Nova 拨打电话后再试。',
-      'Phone permission was not granted. Allow Nova to make calls in system settings and try again.',
+    'phone_permission_denied' => named(
+      t(
+        '没有获得电话权限。请在系统设置里允许 Nova 拨打电话后再试。',
+        'Phone permission was not granted. Allow Nova to make calls in system settings and try again.',
+      ),
     ),
     'companion_not_granted' || 'helper_unavailable' => t(
       '手机操作的配对还没完成，请先在「手机操作」里完成配对。',
@@ -206,9 +209,11 @@ class _ConfirmFaceState extends State<_ConfirmFace> {
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
       NovaNotice(
-        t(
-          '还没有设置语音服务，Nova 没法开口说话。',
-          'No voice service is set up yet, so Nova cannot speak on the call.',
+        named(
+          t(
+            '还没有设置语音服务，Nova 没法开口说话。',
+            'No voice service is set up yet, so Nova cannot speak on the call.',
+          ),
         ),
         tone: NovaTone.warning,
       ),
@@ -237,9 +242,11 @@ class _ConfirmFaceState extends State<_ConfirmFace> {
                   '先在「手机操作」里完成配对，才能拨打电话。',
                   'Pair in Phone control first to place calls.',
                 )
-              : t(
-                  '还需要完成一次通话设置：授权 Nova 管理通话，并允许使用电话。',
-                  'One-time call setup is needed: let Nova manage calls and allow phone access.',
+              : named(
+                  t(
+                    '还需要完成一次通话设置：授权 Nova 管理通话，并允许使用电话。',
+                    'One-time call setup is needed: let Nova manage calls and allow phone access.',
+                  ),
                 ),
           tone: NovaTone.warning,
         ),
@@ -333,7 +340,7 @@ class _ConfirmFaceState extends State<_ConfirmFace> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                _title(t('让 Nova 打这通电话？', 'Let Nova make this call?')),
+                _title(named(t('让 Nova 打这通电话？', 'Let Nova make this call?'))),
                 NovaCard(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -373,7 +380,7 @@ class _ConfirmFaceState extends State<_ConfirmFace> {
                       ),
                       _field(
                         _share,
-                        t('可以告诉对方的信息', 'What Nova may share'),
+                        named(t('可以告诉对方的信息', 'What Nova may share')),
                         lines: 2,
                         hint: t('不填就什么都不透露', 'Leave empty to share nothing'),
                       ),
@@ -401,9 +408,11 @@ class _ConfirmFaceState extends State<_ConfirmFace> {
                 Padding(
                   padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
                   child: Text(
-                    t(
-                      'Nova 会先说明自己是 AI 助手。通话声音会发送给你设置的语音服务。你可以全程旁听，随时接管或挂断。',
-                      'Nova will say it is an AI assistant first. Call audio is sent to the voice service you set up. You can listen in, take over or hang up at any time.',
+                    named(
+                      t(
+                        'Nova 会先说明自己是 AI 助手。通话声音会发送给你设置的语音服务。你可以全程旁听，随时接管或挂断。',
+                        'Nova will say it is an AI assistant first. Call audio is sent to the voice service you set up. You can listen in, take over or hang up at any time.',
+                      ),
                     ),
                     style: NovaText.caption,
                   ),
@@ -548,9 +557,11 @@ class _LiveFaceState extends State<_LiveFace> {
             ),
             if (s.stage == CallStage.talking && !s.monitorOn)
               NovaNotice(
-                t(
-                  '这台手机上听不到 Nova 的声音，可看下面的字幕',
-                  'You cannot hear Nova on this phone; follow the captions below.',
+                named(
+                  t(
+                    '这台手机上听不到 Nova 的声音，可看下面的字幕',
+                    'You cannot hear Nova on this phone; follow the captions below.',
+                  ),
                 ),
                 tone: NovaTone.warning,
               ),
@@ -631,7 +642,7 @@ class _Captions extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  line.agent ? 'Nova' : t('对方', 'Other party'),
+                  line.agent ? named('Nova') : t('对方', 'Other party'),
                   style: NovaText.group.copyWith(
                     color: line.agent ? Nova.accentInk : Nova.secondary,
                   ),
@@ -695,7 +706,7 @@ class _ResultFace extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    t('Nova 的结果', 'Result from Nova'),
+                    named(t('Nova 的结果', 'Result from Nova')),
                     style: NovaText.group,
                   ),
                   const SizedBox(height: 4),
@@ -733,26 +744,30 @@ String callReasonCopy(
     '手机操作助手没有连接。',
     'The phone helper is not connected.',
   ),
-  'companion_not_granted' => t(
-    '还没有授权 Nova 管理通话。',
-    'Nova has not been allowed to manage calls.',
+  'companion_not_granted' => named(
+    t('还没有授权 Nova 管理通话。', 'Nova has not been allowed to manage calls.'),
   ),
-  'companion_refused' => t(
-    '系统没有同意让 Nova 管理通话，可以在「手机操作」里重新配对后再试。',
-    'The system did not let Nova manage calls. Pair again in Phone control and retry.',
+  'companion_refused' => named(
+    t(
+      '系统没有同意让 Nova 管理通话，可以在「手机操作」里重新配对后再试。',
+      'The system did not let Nova manage calls. Pair again in Phone control and retry.',
+    ),
   ),
   'phone_permission_denied' => t('没有电话权限。', 'Phone permission was denied.'),
   'busy' ||
   'call_in_progress' => t('手机正在通话中。', 'The phone is already on a call.'),
-  'emergency_number' => t(
-    'Nova 不会拨打紧急号码。',
-    'Nova does not dial emergency numbers.',
+  'emergency_number' => named(
+    t('Nova 不会拨打紧急号码。', 'Nova does not dial emergency numbers.'),
   ),
-  'special_code' => t('Nova 不会拨打特殊代码。', 'Nova does not dial special codes.'),
+  'special_code' => named(
+    t('Nova 不会拨打特殊代码。', 'Nova does not dial special codes.'),
+  ),
   'invalid_number' => t('这个号码无法拨打。', 'This number cannot be dialed.'),
-  'unsupported' || 'calls_unavailable' => t(
-    '这台手机暂时不能由 Nova 打电话。',
-    'Nova cannot place calls on this phone right now.',
+  'unsupported' || 'calls_unavailable' => named(
+    t(
+      '这台手机暂时不能由 Nova 打电话。',
+      'Nova cannot place calls on this phone right now.',
+    ),
   ),
   _ => t('这边出了点岔子，过一会儿再试试。', 'Something went sideways. Try again in a bit.'),
 };

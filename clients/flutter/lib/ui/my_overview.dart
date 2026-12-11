@@ -7,6 +7,7 @@ import 'connectors_page.dart' show ConnectorItem;
 import 'motion.dart';
 import 'profile/knowledge_card.dart';
 import 'theme.dart';
+import '../persona/persona.dart' show defaultAssistantName;
 
 /// The desktop the 我的 tab's device card shows, already decided: which one
 /// (the most recently seen), and whether the hub heard from it lately.
@@ -38,7 +39,7 @@ class MyOverview extends StatelessWidget {
     super.key,
     required this.onOpen,
     this.language = 'zh',
-    this.assistantName = 'Nova',
+    this.assistantName = defaultAssistantName,
     this.device,
     this.onDevices,
     this.onConnectComputer,
@@ -302,7 +303,7 @@ class MyDeviceCard extends StatelessWidget {
     super.key,
     required this.status,
     this.language = 'zh',
-    this.assistantName = 'Nova',
+    this.assistantName = defaultAssistantName,
     this.onTap,
     this.onConnect,
     this.now,
