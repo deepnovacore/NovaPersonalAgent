@@ -593,7 +593,7 @@ void main() {
         findsNWidgets(6),
       );
       await tester.tap(find.byKey(const ValueKey('goals.starter.Money')));
-      expect(delegated.single, 'I want to set a goal for Money: ');
+      expect(delegated.single, 'I want to set a money goal: save 20,000 within six months. Every Sunday go over what I spent that week with me');
       await tester.pumpWidget(const SizedBox());
       store.setConnected(false);
       await tester.pump();
@@ -673,7 +673,7 @@ void main() {
       .5,
     );
     await tester.tap(find.byKey(const ValueKey('goals.more.Relationships')));
-    expect(delegated.single, 'I want to set a goal for Relationships: ');
+    expect(delegated.single, 'I want to set a relationships goal: call my parents every week. Remind me on Saturday evening and ask afterwards how they are');
     // The screen reader can start one too.
     final semantics = tester.ensureSemantics();
     await tester.pump();
@@ -688,7 +688,7 @@ void main() {
     tester.semantics.tap(
       find.semantics.byLabel(RegExp('Add another direction.*Money')),
     );
-    expect(delegated.last, 'I want to set a goal for Money: ');
+    expect(delegated.last, 'I want to set a money goal: save 20,000 within six months. Every Sunday go over what I spent that week with me');
     semantics.dispose();
     await tester.pumpWidget(const SizedBox());
     store.setConnected(false);

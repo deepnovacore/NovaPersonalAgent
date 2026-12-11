@@ -10,6 +10,7 @@ import 'local_dialog.dart';
 import 'nova_menu.dart';
 import 'strings.dart';
 import 'glass.dart';
+import 'home_header.dart' show novaPageBar, novaPageBody;
 import 'theme.dart';
 import 'nova_notice.dart';
 import 'date_words.dart';
@@ -1006,19 +1007,22 @@ class NovaPage extends StatelessWidget {
       decoration: contrast ? BoxDecoration(color: Nova.sheet) : novaBackground,
       child: Scaffold(
         backgroundColor: Colors.transparent,
-        appBar: AppBar(
-          backgroundColor: Colors.transparent,
-          surfaceTintColor: Colors.transparent,
-          centerTitle: true,
-          leading: leading,
-          title: Text(
-            title,
-            style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
+        appBar: novaPageBar(
+          language: Localizations.localeOf(context).languageCode,
+          AppBar(
+            backgroundColor: Colors.transparent,
+            surfaceTintColor: Colors.transparent,
+            centerTitle: true,
+            leading: leading,
+            title: Text(
+              title,
+              style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
+            ),
+            actions: actions,
           ),
-          actions: actions,
         ),
         floatingActionButton: floatingActionButton,
-        body: NovaGround(hue: hue ?? Nova.accent, child: body),
+        body: novaPageBody(NovaGround(hue: hue ?? Nova.accent, child: body)),
       ),
     );
   }

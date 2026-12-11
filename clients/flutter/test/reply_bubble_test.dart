@@ -87,6 +87,43 @@ void main() {
     expect(find.text('这条回复没说完'), findsOneWidget);
   });
 
+  testWidgets('a map card under a reply lines up with the reply card', (
+    tester,
+  ) async {
+    await _pump(tester, [
+      {
+        'role': 'assistant',
+        'content':
+            '从这里开车去深圳体育馆大约二十五分钟，现在路上有点堵，建议早十分钟出门，'
+            '路上注意安全。https://uri.amap.com/navigation?to=114.09,22.55,%E6%B7%B1%E5%9C%B3%E4%BD%93%E8%82%B2%E9%A6%86&mode=car',
+      },
+    ]);
+    final card = find.byKey(const ValueKey('appLink.amap'));
+    expect(card, findsOneWidget);
+    final bubble = tester.getRect(_bubble);
+    final link = tester.getRect(card);
+    // Same left edge and the same width as a full reply card: 84% of the
+    // column, not the whole of it.
+    expect(link.left, bubble.left);
+    expect(link.width, moreOrLessEquals(bubble.width, epsilon: 1));
+    expect(link.width, lessThan(390 * .85));
+  });
+
+  testWidgets('under a reply of a few words the map card keeps its width', (
+    tester,
+  ) async {
+    await _pump(tester, [
+      {
+        'role': 'assistant',
+        'content':
+            '好的。https://uri.amap.com/navigation?to=114.09,22.55,B&mode=car',
+      },
+    ]);
+    final link = tester.getRect(find.byKey(const ValueKey('appLink.amap')));
+    expect(link.left, tester.getRect(_bubble).left);
+    expect(link.width, greaterThanOrEqualTo(260));
+  });
+
   testWidgets('a reply with no words draws no bubble', (tester) async {
     await _pump(tester, [
       {'role': 'assistant', 'content': '', 'interrupted': true},
