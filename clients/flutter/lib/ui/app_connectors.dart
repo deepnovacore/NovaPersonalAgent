@@ -61,6 +61,7 @@ extension _ConnectorRoutes on _WorkbenchShellState {
             ?_weather,
             ?_location,
             ..._apple.values,
+            AlarmBook.shared,
             ..._accounts,
           ]),
           builder: (context, _) => ConnectorsPage(
@@ -87,6 +88,8 @@ extension _ConnectorRoutes on _WorkbenchShellState {
                 final connector = _apple[kind];
                 if (connector != null) unawaited(_connectApple(connector));
               },
+              alarms: AlarmBook.shared,
+              onOpenAlarms: _openAlarms,
             ),
             mcpHub: _mcp,
             onAddBailianKey: _addBailianKey,
@@ -203,6 +206,24 @@ extension _ConnectorRoutes on _WorkbenchShellState {
       _apple[kind] = connector;
       unawaited(connector.load());
     }
+    AlarmBook.shared.attach(_apple[AppleConnectorKind.alarms]);
+  }
+
+  /// Connectors → 闹钟, once connected: every alarm still to ring.
+  void _openAlarms() {
+    final connector = _apple[AppleConnectorKind.alarms];
+    unawaited(
+      Navigator.of(context).push<void>(
+        MaterialPageRoute(
+          builder: (_) => AlarmsPage(
+            language: language,
+            onDisconnect: connector == null
+                ? null
+                : () => unawaited(connector.disconnect()),
+          ),
+        ),
+      ),
+    );
   }
 
   /// A connector's tool runner for the chat. It always exists on this
@@ -211,9 +232,16 @@ extension _ConnectorRoutes on _WorkbenchShellState {
   /// read for every request, because the registry outlives a connect.
   Future<Map<String, dynamic>> Function(String, Map<String, dynamic>)
   _appleTool(AppleConnectorKind kind) =>
-      (tool, args) async =>
-          await _apple[kind]?.call(tool, args) ??
-          {'available': false, 'reason': '${kind.name}_not_connected'};
+      (tool, args) async {
+        final reply =
+            await _apple[kind]?.call(tool, args) ??
+            {'available': false, 'reason': '${kind.name}_not_connected'};
+        // The chat set, moved or cancelled one: 朝暮 and the cards follow.
+        if (kind == AppleConnectorKind.alarms && tool != 'list') {
+          unawaited(AlarmBook.shared.refresh());
+        }
+        return reply;
+      };
 
   /// The connectors that exist on this phone and whether each is connected:
   /// the Apple ones that this iOS supports (Alarms needs iOS 26), GitHub

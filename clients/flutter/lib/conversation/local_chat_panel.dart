@@ -1,3 +1,4 @@
+import '../ui/alarm_views.dart';
 import 'reminder_card.dart';
 import '../ui/motion.dart';
 import '../memory/memory_tool_history.dart' show receiptStatus;
@@ -3262,6 +3263,9 @@ class LocalChatPanelState extends State<LocalChatPanel>
     if (message['tool_name'] == 'reminders_save' && arguments != null) {
       return _systemReminderCard(message, arguments);
     }
+    if (message['tool_name'] == 'alarms_create' && arguments != null) {
+      return _alarmCard(message, arguments);
+    }
     if (message['tool_name'] != 'life_create' || arguments == null) return null;
     final at = arguments['remind_at'], title = arguments['title'];
     if (at is! String || title is! String) return null;
@@ -3281,6 +3285,31 @@ class LocalChatPanelState extends State<LocalChatPanel>
         remindAt: at,
         snapshot: registry.snapshot,
         mutate: registry.mutate,
+        language: widget.language,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// A completed `alarms_create`: the alarm, followed live in [AlarmBook].
+  Widget? _alarmCard(Map message, Map arguments) {
+    try {
+      final result = jsonDecode(message['content'] as String) as Map;
+      final data = result['data'] is Map ? result['data'] as Map : result;
+      final status = data['status'] ?? result['status'];
+      final id = data['alarm_id'];
+      final fire = DateTime.tryParse(
+        '${data['fire_date'] ?? arguments['fire_date']}',
+      );
+      final title = arguments['title'];
+      if (status != 'completed' && status != 'already_done') return null;
+      if (id is! String || fire == null || title is! String) return null;
+      return AlarmChatCard(
+        key: ValueKey('alarm:$id'),
+        alarmId: id,
+        title: title,
+        fire: fire.toLocal(),
         language: widget.language,
       );
     } catch (_) {
@@ -4042,6 +4071,8 @@ class LocalChatPanelState extends State<LocalChatPanel>
       final toolStepTaskIds = <String?>[];
       // Reminders the steps being gathered set, shown under their reply.
       final turnReminders = <Widget>[];
+      // The same cards when steps are hidden, for the reply being walked.
+      final hiddenCards = <Widget>[];
       final callArguments = _toolCallArguments(messages);
       var firstToolIndex = 0;
       // First [toolSteps] entry after the assistant message walked last: the
@@ -4333,7 +4364,23 @@ class LocalChatPanelState extends State<LocalChatPanel>
           }
         }
         if (!widget.showProcess) {
-          if (message['role'] == 'tool') continue;
+          if (message['role'] == 'tool') {
+            // No steps here, but an alarm or reminder the turn set still
+            // shows under its reply (walking newest first, the reply is
+            // already drawn).
+            final callId = message['tool_call_id'];
+            if (_reminderCard(message, callArguments[callId])
+                case final card?) {
+              hiddenCards.add(card);
+              if (replyMessage case final reply?) {
+                messageWidgets[replyAt] = _message(
+                  reply,
+                  after: hiddenCards.reversed.toList(),
+                );
+              }
+            }
+            continue;
+          }
           // A message Nova sent on its own is not a step of the turn
           // before it, nor does it stand in for that turn's reply.
           if (message['role'] == 'assistant' &&
@@ -4467,6 +4514,7 @@ class LocalChatPanelState extends State<LocalChatPanel>
           } else {
             replyMessage = null;
           }
+          hiddenCards.clear();
         }
       }
       flushTools();

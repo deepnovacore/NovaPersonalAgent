@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/cupertino.dart';
 
+import '../apple/alarm_book.dart';
 import '../apple/apple_connector.dart';
 import '../connectors/account_connector.dart';
 import '../mcp/mcp_hub.dart';
@@ -11,6 +12,7 @@ import '../photos/photo_insight.dart';
 import '../location/location_connector.dart';
 import '../weather/weather_connector.dart';
 import 'account_connect.dart';
+import 'alarm_views.dart';
 import 'components.dart';
 import 'connector_row.dart';
 import 'mcp_page.dart';
@@ -178,6 +180,8 @@ List<ConnectorItem> systemConnectorItems(
   VoidCallback? onConnectLocation,
   Map<AppleConnectorKind, AppleConnector> apple = const {},
   void Function(AppleConnectorKind)? onConnectApple,
+  AlarmBook? alarms,
+  VoidCallback? onOpenAlarms,
   DateTime? now,
 }) {
   String t(String zh, String en) => language == 'zh' ? zh : en;
@@ -364,6 +368,11 @@ List<ConnectorItem> systemConnectorItems(
       AppleConnectorKind.music => t('音乐', 'Music'),
       AppleConnectorKind.alarms => t('闹钟', 'Alarms'),
     };
+    final opensAlarms =
+        kind == AppleConnectorKind.alarms &&
+        access == ConnectorAccess.connected &&
+        alarms != null &&
+        onOpenAlarms != null;
     return ConnectorItem(
       id: kind.name,
       title: name,
@@ -374,7 +383,13 @@ List<ConnectorItem> systemConnectorItems(
       },
       access: access,
       purpose: connectorPurpose(kind.name, language),
+      glance: opensAlarms ? alarmsGlance(alarms, language) : null,
+      detail: opensAlarms ? alarmsGlance(alarms, language) : null,
+      // A connected Alarms row opens the alarms, with a chevron in place of
+      // 已连接; disconnect is on that page.
+      onTap: opensAlarms ? onOpenAlarms : null,
       end: switch (access) {
+        ConnectorAccess.connected when opensAlarms => null,
         ConnectorAccess.connected => connected,
         ConnectorAccess.turnedOff => ConnectorFix(turnOn, onOpenSettings),
         ConnectorAccess.restricted => restricted,

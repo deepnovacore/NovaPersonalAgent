@@ -16,8 +16,15 @@ import AlarmKit
   private var ledger = Ledger()
 
   struct Ledger: Codable {
+    /// `create` keeps the request as made (its replay fingerprint) and the
+    /// alarm's stable id; `now*` hold what a later move or rename changed,
+    /// `nowID` the AlarmKit id ringing now. `update` keeps its request
+    /// (nil for an omitted field). `move` (key `pending:<id>`) is a move
+    /// half done: recorded before the new alarm is scheduled, settled on
+    /// the next run.
     struct Entry: Codable, Equatable {
       var kind: String, title: String?, fire: String?, alarmID: String
+      var nowID: String?, nowTitle: String?, nowFire: String?
     }
     var operations: [String: Entry] = [:]
   }
@@ -74,10 +81,12 @@ import AlarmKit
     #if canImport(AlarmKit)
     if #available(iOS 26.0, *) {
       guard status == "granted" else { throw LocalAgentError("alarms_not_authorized") }
+      settleMoves()
       switch tool {
       case "create": return try await create(input)
-      case "list": return list()
+      case "list": return try list(all: input["all"] as? Bool ?? false)
       case "cancel": return try cancel(input)
+      case "update": return try await update(input)
       default: throw LocalAgentError("unsupported_command")
       }
     }
@@ -118,17 +127,34 @@ import AlarmKit
     // An offset is required: "07:30" without a zone would ring at the
     // wrong time for anyone but the model's guess.
     guard let text = input["fire_date"] as? String, let date = Self.parse(text) else { throw LocalAgentError("invalid_fire_date") }
-    guard date > Date().addingTimeInterval(5) else { throw LocalAgentError("fire_date_in_past") }
     let fire = ISO8601DateFormatter().string(from: date)
+    // A replay is answered before the time check: it may come after the
+    // alarm has rung.
     if let earlier = ledger.operations[operation] {
       guard earlier.kind == "create", earlier.title == title, earlier.fire == fire else { throw LocalAgentError("operation_conflict") }
       return ["status": "already_done", "alarm_id": earlier.alarmID, "fire_date": fire]
     }
+    guard date > Date().addingTimeInterval(5) else { throw LocalAgentError("fire_date_in_past") }
     let id = UUID().uuidString
     // Recorded before the system call: if Nova is killed in between, the
     // retry finds the entry and does not schedule a second alarm.
     ledger.operations[operation] = .init(kind: "create", title: title, fire: fire, alarmID: id)
     try save()
+    let bound = file
+    do {
+      try await schedule(UUID(uuidString: id)!, title: title, date: date)
+    } catch {
+      if file == bound {
+        ledger.operations[operation] = nil
+        try? save()
+      }
+      throw LocalAgentError("alarm_failed")
+    }
+    return ["status": "completed", "alarm_id": id, "fire_date": fire]
+  }
+
+  @available(iOS 26.0, *)
+  private func schedule(_ id: UUID, title: String, date: Date) async throws {
     let alert: AlarmPresentation.Alert
     if #available(iOS 26.1, *) {
       alert = AlarmPresentation.Alert(title: LocalizedStringResource(stringLiteral: title))
@@ -136,24 +162,117 @@ import AlarmKit
       alert = AlarmPresentation.Alert(title: LocalizedStringResource(stringLiteral: title), stopButton: AlarmButton(text: "OK", textColor: .white, systemImageName: "stop.circle"))
     }
     let attributes = AlarmAttributes(presentation: AlarmPresentation(alert: alert), metadata: NovaAlarmMetadata(), tintColor: .orange)
-    do {
-      _ = try await AlarmManager.shared.schedule(id: UUID(uuidString: id)!, configuration: .alarm(schedule: .fixed(date), attributes: attributes))
-    } catch {
-      ledger.operations[operation] = nil
-      try? save()
-      throw LocalAgentError("alarm_failed")
-    }
-    return ["status": "completed", "alarm_id": id, "fire_date": fire]
+    _ = try await AlarmManager.shared.schedule(id: id, configuration: .alarm(schedule: .fixed(date), attributes: attributes))
   }
 
+  /// The ledger key of the create entry that made this alarm.
+  private func creation(_ id: String) -> String? {
+    ledger.operations.first { $0.value.kind == "create" && $0.value.alarmID == id }?.key
+  }
+
+  /// The AlarmKit alarms scheduled now. A failed read throws rather than
+  /// pass for "none": that would mark every alarm as rung.
   @available(iOS 26.0, *)
-  private func list() -> [String: Any] {
-    let mine = Dictionary(ledger.operations.values.filter { $0.kind == "create" }.map { ($0.alarmID, $0) }, uniquingKeysWith: { first, _ in first })
-    let live = ((try? AlarmManager.shared.alarms) ?? []).map { $0.id.uuidString }
-    return ["alarms": live.compactMap { id -> [String: String]? in
-      guard let entry = mine[id] else { return nil }
-      return ["alarm_id": id, "title": entry.title ?? "", "fire_date": entry.fire ?? ""]
-    }]
+  private func liveIDs() throws -> Set<String> {
+    do { return Set(try AlarmManager.shared.alarms.map { $0.id.uuidString }) } catch {
+      throw LocalAgentError("alarm_read_failed")
+    }
+  }
+
+  /// Settles moves cut short (Nova killed between scheduling the new alarm
+  /// and recording it): the new one is ringing, so finish the move; it is
+  /// not, so drop it and the old alarm stands.
+  @available(iOS 26.0, *)
+  private func settleMoves() {
+    let pending = ledger.operations.filter { $0.value.kind == "move" }
+    guard !pending.isEmpty, let live = try? liveIDs() else { return }
+    for (key, move) in pending {
+      ledger.operations[key] = nil
+      guard let next = move.nowID, live.contains(next), let made = creation(move.alarmID),
+            var entry = ledger.operations[made] else { continue }
+      let old = entry.nowID ?? entry.alarmID
+      if old != next, let uuid = UUID(uuidString: old) { try? AlarmManager.shared.cancel(id: uuid) }
+      entry.nowID = next; entry.nowTitle = move.nowTitle; entry.nowFire = move.nowFire
+      ledger.operations[made] = entry
+    }
+    try? save()
+  }
+
+  /// Moves or renames one of Nova's alarms. The new alarm is scheduled
+  /// before the old one goes, so a failure never loses it, and the
+  /// alarm_id stays the same for the chat card and 朝暮.
+  @available(iOS 26.0, *)
+  private func update(_ input: [String: Any]) async throws -> [String: Any] {
+    let operation = try operationID(input)
+    guard let id = input["alarm_id"] as? String, UUID(uuidString: id) != nil else { throw LocalAgentError("invalid_alarm_id") }
+    var asked: String?
+    if let next = input["title"] as? String {
+      let trimmed = next.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard !trimmed.isEmpty, trimmed.count <= 100 else { throw LocalAgentError("invalid_title") }
+      asked = trimmed
+    }
+    var askedDate: Date?
+    if let text = input["fire_date"] as? String {
+      guard let parsed = Self.parse(text) else { throw LocalAgentError("invalid_fire_date") }
+      askedDate = parsed
+    }
+    let askedFire = askedDate.map { ISO8601DateFormatter().string(from: $0) }
+    guard asked != nil || askedFire != nil else { throw LocalAgentError("nothing_to_update") }
+    // Replays are answered from the receipt, before any check of the
+    // alarm as it is now.
+    if let earlier = ledger.operations[operation] {
+      guard earlier.kind == "update", earlier.alarmID == id, earlier.title == asked, earlier.fire == askedFire else { throw LocalAgentError("operation_conflict") }
+      return ["status": "already_done", "alarm_id": id]
+    }
+    guard let key = creation(id), let made = ledger.operations[key] else { throw LocalAgentError("alarm_not_owned") }
+    let title = asked ?? made.nowTitle ?? made.title ?? ""
+    let fire = askedFire ?? made.nowFire ?? made.fire ?? ""
+    guard let date = Self.parse(fire), date > Date().addingTimeInterval(5) else { throw LocalAgentError("fire_date_in_past") }
+    let old = made.nowID ?? made.alarmID
+    guard try liveIDs().contains(old), let oldUUID = UUID(uuidString: old) else { throw LocalAgentError("alarm_not_scheduled") }
+    let next = UUID()
+    let pendingKey = "pending:\(id)"
+    ledger.operations[pendingKey] = .init(kind: "move", title: nil, fire: nil, alarmID: id, nowID: next.uuidString, nowTitle: title, nowFire: fire)
+    try save()
+    let bound = file
+    do {
+      try await schedule(next, title: title, date: date)
+    } catch {
+      if file == bound {
+        ledger.operations[pendingKey] = nil
+        try? save()
+      }
+      throw LocalAgentError("alarm_failed")
+    }
+    // Another Space took over meanwhile: its next run settles this move.
+    guard file == bound else { throw LocalAgentError("space_changed") }
+    try? AlarmManager.shared.cancel(id: oldUUID)
+    var entry = made
+    entry.nowID = next.uuidString; entry.nowTitle = title; entry.nowFire = fire
+    ledger.operations[key] = entry
+    ledger.operations[pendingKey] = nil
+    ledger.operations[operation] = .init(kind: "update", title: asked, fire: askedFire, alarmID: id)
+    try save()
+    return ["status": "completed", "alarm_id": id, "title": title, "fire_date": fire]
+  }
+
+  /// Nova's alarms, by their stable alarm_id. By default only those still
+  /// scheduled (what the model sees); with `all`, also the ones that rang
+  /// (`done`) or were cancelled, so a chat card can say what became of it.
+  @available(iOS 26.0, *)
+  private func list(all: Bool) throws -> [String: Any] {
+    let live = try liveIDs()
+    let cancelled = Set(ledger.operations.values.filter { $0.kind == "cancel" }.map(\.alarmID))
+    var rows: [[String: String]] = []
+    for entry in ledger.operations.values where entry.kind == "create" {
+      let state = live.contains(entry.nowID ?? entry.alarmID) ? "scheduled" : cancelled.contains(entry.alarmID) ? "cancelled" : "done"
+      guard all || state == "scheduled" else { continue }
+      var row = ["alarm_id": entry.alarmID, "title": entry.nowTitle ?? entry.title ?? "", "fire_date": entry.nowFire ?? entry.fire ?? ""]
+      if all { row["state"] = state }
+      rows.append(row)
+    }
+    rows.sort { ($0["fire_date"] ?? "") < ($1["fire_date"] ?? "") }
+    return ["alarms": rows]
   }
 
   @available(iOS 26.0, *)
@@ -164,13 +283,14 @@ import AlarmKit
       guard earlier.kind == "cancel", earlier.alarmID == id else { throw LocalAgentError("operation_conflict") }
       return ["status": "already_done", "alarm_id": id]
     }
-    // Only alarms Nova itself made.
-    guard ledger.operations.values.contains(where: { $0.kind == "create" && $0.alarmID == id }) else {
+    // Only alarms Nova itself made; a moved one rings under its new id.
+    guard let key = creation(id), let made = ledger.operations[key] else {
       throw LocalAgentError("alarm_not_owned")
     }
+    let ringing = made.nowID.flatMap(UUID.init(uuidString:)) ?? uuid
     ledger.operations[operation] = .init(kind: "cancel", title: nil, fire: nil, alarmID: id)
     try save()
-    do { try AlarmManager.shared.cancel(id: uuid) } catch {
+    do { try AlarmManager.shared.cancel(id: ringing) } catch {
       // Already rang or was removed: the alarm is gone either way.
       return ["status": "completed", "alarm_id": id, "note": "not_scheduled"]
     }
