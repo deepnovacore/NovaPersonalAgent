@@ -132,6 +132,7 @@ Future<String> _settingsDiaryRequest(
   final completion =
       client?.call(model) ??
       ModelClient(
+        usageFeature: UsageFeature.diary,
         disableThinking: true,
         jsonObject: onText == null && model.supportsJsonObject,
       );

@@ -10,6 +10,7 @@ import '../telemetry/telemetry.dart';
 import 'components.dart';
 import 'motion.dart';
 import 'theme.dart';
+import 'usage_page.dart';
 
 // 设置 › 隐私与数据, what it sends, and the one-time question.
 
@@ -94,6 +95,34 @@ class PrivacyDataPage extends StatelessWidget {
                   surface: Nova.sheetCell,
                   value: live && telemetry.usage,
                   onChanged: live ? telemetry.setUsage : null,
+                ),
+              ],
+            ),
+            NovaSection(
+              header: _t('用量记录', 'Usage records'),
+              surface: Nova.sheetCell,
+              footer: _t(
+                '用自己的 Key 调用模型和语音服务的记录，只存在这台手机上，不上传，也不同步到电脑。',
+                'Calls made with your own keys. Kept only on this phone; never '
+                    'uploaded or synced to your computer.',
+              ),
+              children: [
+                NovaTile(
+                  key: const ValueKey('privacy.usageExport'),
+                  title: _t('导出用量记录', 'Export usage records'),
+                  subtitle: Text(_t('CSV，近 12 个月', 'CSV, last 12 months')),
+                  surface: Nova.sheetCell,
+                  trailing: const Icon(CupertinoIcons.chevron_right, size: 16),
+                  onTap: () =>
+                      unawaited(exportUsage(context, language: language)),
+                ),
+                NovaTile(
+                  key: const ValueKey('privacy.usageClear'),
+                  title: _t('清空用量记录', 'Clear usage records'),
+                  destructive: true,
+                  surface: Nova.sheetCell,
+                  onTap: () =>
+                      unawaited(clearUsage(context, language: language)),
                 ),
               ],
             ),

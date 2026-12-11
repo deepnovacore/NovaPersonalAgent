@@ -1,4 +1,6 @@
 import 'dart:async';
+import '../../usage/usage_meter.dart';
+import '../../usage/usage_record.dart';
 import 'dart:convert';
 import 'dart:typed_data';
 import '../voice_provider.dart';
@@ -546,6 +548,16 @@ class QwenRealtimeVoiceProvider extends RealtimeSocketProvider {
           type == 'response.cancelled' ||
           (response is Map && response['status'] == 'cancelled');
       final status = response is Map ? response['status'] : null;
+      recordRealtimeUsage(
+        endpoint: endpoint,
+        model: model,
+        usage: response is Map ? response['usage'] : null,
+        outcome: cancelled
+            ? UsageOutcome.cancelled
+            : status == 'failed'
+            ? UsageOutcome.error
+            : UsageOutcome.success,
+      );
       if (!_reportedCancellation.remove(id)) {
         emit(
           VoiceEvent(
