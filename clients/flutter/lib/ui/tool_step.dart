@@ -209,15 +209,22 @@ class ToolStepGroup extends StatelessWidget {
 }
 
 /// What a tool does, in words; never its raw name. Accepts the wire name
-/// (`device_run_task`) or the registry name (`device.run_task`).
+/// (`device_run_task`), the registry name (`device.run_task`) or a desktop
+/// provider's wire name (`memory__recall`, as a delegated task's steps carry
+/// it).
 String toolLabel(String raw, {String language = 'zh'}) {
   String t(String zh, String en) => language == 'zh' ? zh : en;
-  final name = raw.replaceAll('.', '_');
+  final name = raw.replaceAll('.', '_').replaceAll(RegExp('_{2,}'), '_');
   if (name.startsWith('mcp_')) return t('使用外部服务', 'Use an online service');
   return switch (name) {
     'memory_remember' => t('保存记忆', 'Save memory'),
     'memory_recall' => t('召回记忆', 'Recall memory'),
     'memory_forget' => t('忘记记忆', 'Forget memory'),
+    'memory_lookup' => t('查看记忆', 'Look up memory'),
+    'memory_evidence' => t('读取原文', 'Read the source'),
+    'search_search' => t('搜索网络', 'Search the web'),
+    'source_process' => t('处理资料', 'Process sources'),
+    'app_context' => t('读取应用上下文', 'Read app context'),
     'profile_read' => t('读取个人资料', 'Read profile'),
     'file_read' => t('读取文件', 'Read file'),
     'file_write' => t('写入文件', 'Write file'),

@@ -1,5 +1,28 @@
 import Foundation
 import MusicKit
+import UIKit
+
+/// A system error as text the model and the user can act on: its type, the
+/// MusicKit case or Apple Music API status where there is one, and the
+/// system's own description. A missing MusicKit App Service on the App ID
+/// shows up here as a developer-token failure.
+enum NativeErrorText {
+  static func describe(_ error: Error) -> String {
+    let type = String(describing: Swift.type(of: error))
+    let said = error.localizedDescription
+    switch error {
+    case let e as MusicDataRequest.Error:
+      return "MusicDataRequest.Error status=\(e.status) code=\(e.code) title=\(e.title) detail=\(e.detailText)"
+    case let e as MusicTokenRequestError:
+      return "MusicTokenRequestError.\(e): \(said)"
+    case let e as MusicSubscription.Error:
+      return "MusicSubscription.Error.\(e): \(said)"
+    default:
+      let ns = error as NSError
+      return "\(type) (\(ns.domain) \(ns.code)): \(said)"
+    }
+  }
+}
 
 /// The Apple Music connector's native half: the user's own library, a
 /// catalog search (needs an Apple Music subscription to play) and the
@@ -27,7 +50,11 @@ import MusicKit
   }
 
   static func run(_ tool: String, _ input: [String: Any]) async throws -> [String: Any] {
-    guard status == "granted" else { throw LocalAgentError("music_not_authorized") }
+    // Opening the Music app needs no MusicKit access.
+    if tool == "open" { return try open() }
+    guard status == "granted" else {
+      throw LocalAgentError("music_not_authorized", detail: "MusicAuthorization.Status.\(MusicAuthorization.currentStatus)")
+    }
     switch tool {
     case "library": return try await library(input)
     case "catalog_search": return try await catalogSearch(input)
@@ -80,10 +107,43 @@ import MusicKit
   private static func catalogSearch(_ input: [String: Any]) async throws -> [String: Any] {
     guard let query = (input["query"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
           !query.isEmpty, query.count <= 200 else { throw LocalAgentError("invalid_query") }
+    // Searching needs no subscription, only playing does: search anyway and
+    // say alongside whether the results can play. A failed check is not a
+    // reason to skip the search either.
+    var subscription: MusicSubscription?
+    var subscriptionError: String?
+    do { subscription = try await MusicSubscription.current } catch {
+      subscriptionError = NativeErrorText.describe(error)
+    }
     var request = MusicCatalogSearchRequest(term: query, types: [Song.self])
     request.limit = bounded(input, "limit", default: 10, max: 20)
-    let songs = try await request.response().songs
-    return ["items": songs.map { ["id": "catalog:song:\($0.id.rawValue)", "title": $0.title, "artist": $0.artistName, "album": $0.albumTitle ?? ""] }]
+    let songs: MusicItemCollection<Song>
+    do { songs = try await request.response().songs } catch {
+      throw LocalAgentError("music_catalog_search_failed", detail: NativeErrorText.describe(error))
+    }
+    var reply: [String: Any] = [
+      "items": songs.map { ["id": "catalog:song:\($0.id.rawValue)", "title": $0.title, "artist": $0.artistName, "album": $0.albumTitle ?? ""] },
+    ]
+    if let subscription {
+      reply["subscribed"] = subscription.canPlayCatalogContent
+      if !subscription.canPlayCatalogContent { reply["can_become_subscriber"] = subscription.canBecomeSubscriber }
+    } else if let subscriptionError {
+      reply["subscription_unknown"] = subscriptionError
+    }
+    return reply
+  }
+
+  /// Hands over to the Music app; Nova goes to the background. The reply
+  /// says the hand-off was requested, not that Music is showing.
+  private static func open() throws -> [String: Any] {
+    guard UIApplication.shared.applicationState == .active else { throw LocalAgentError("foreground_required") }
+    guard let url = URL(string: "music://") else { throw LocalAgentError("unsupported_command") }
+    // A moment later, so the reply reaches the chat before Nova leaves.
+    Task { @MainActor in
+      try? await Task.sleep(nanoseconds: 200_000_000)
+      UIApplication.shared.open(url, options: [:], completionHandler: nil)
+    }
+    return ["status": "handoff_requested"]
   }
 
   static func state() -> [String: Any] {

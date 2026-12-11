@@ -23,6 +23,7 @@ import '../agent_core/image_attachments.dart';
 import 'package:image_picker/image_picker.dart';
 import '../agent_core/model_client.dart' show ModelConfiguration;
 import '../agent_core/vision_support.dart';
+import '../agent_core/failure_detail.dart' show isQuotaFailure;
 import '../agent_core/native_item_titles.dart';
 import 'message_images.dart';
 import '../agent_core/skills.dart' show skillNeedsConnection;
@@ -2304,13 +2305,42 @@ class LocalChatPanelState extends State<LocalChatPanel>
         'local_model_unsupported',
       }.contains(code);
 
+  /// The host's error is already the line under this chat's interrupted
+  /// reply, so the bar above the input would only repeat it.
+  bool _errorShownInChat(AgentCoreHost host) =>
+      host.errorInTranscript &&
+      host.errorConversationId == widget.conversationId;
+
   /// Nothing to chat with yet: no experience code and no model of one's own.
   bool _noModelError(String code) =>
       code == 'experience_enrollment_required' ||
       code == 'experience_paused' ||
       code == 'model_settings_required';
 
-  String _error(String code) => switch (code) {
+  /// [code] in words, with the real reason ([detail]: the provider's own
+  /// code and message, an HTTP status or an exception's text) after it, so
+  /// a failure is never only "didn't finish".
+  String _error(String code, [String? detail]) {
+    detail = detail?.trim();
+    if (detail != null && (detail.isEmpty || detail == code)) detail = null;
+    final copy = _errorCopy(code, detail);
+    if (copy == null) {
+      return t(
+        '这次没做完：${detail ?? code}',
+        'I didn’t finish this time: ${detail ?? code}',
+      );
+    }
+    if (detail == null) return copy;
+    // A tool's cause is a code: words when there are some, else nothing.
+    if (RegExp(r'^[a-z][a-z0-9]*_[a-z0-9_]+$').hasMatch(detail)) {
+      return hasReasonCopy(detail)
+          ? '$copy ${reasonCopy(detail, language: widget.language)}'
+          : copy;
+    }
+    return '$copy ${t('原因：', 'Reason: ')}$detail';
+  }
+
+  String? _errorCopy(String code, String? detail) => switch (code) {
     'experience_enrollment_required' => t(
       '还没有可用的模型，去设置里添加一个。',
       'No model to chat with yet. Add one in Settings.',
@@ -2356,6 +2386,10 @@ class LocalChatPanelState extends State<LocalChatPanel>
     'experience_rate_limited' => t(
       '体验额度暂时用得差不多了，晚点再来，或者换成自己的模型服务。',
       'The trial allowance is nearly used up for now. Come back later, or switch to your own model service.',
+    ),
+    _ when !code.startsWith('experience_') && isQuotaFailure(code, detail) => t(
+      '模型服务的账户欠费或额度用完了。去服务商那里充值，或在「设置 › 模型服务」换一个模型。',
+      'The model service account is out of credit or quota. Top it up with the provider, or pick another model in Settings › Model services.',
     ),
     'provider_credential_missing' || 'invalid_model_settings' => t(
       '自配模型缺少有效密钥，请检查模型设置。',
@@ -2468,14 +2502,39 @@ class LocalChatPanelState extends State<LocalChatPanel>
       '已达到本轮操作上限，可以继续对话。',
       'This turn reached its action limit. You can continue chatting.',
     ),
+    'model_http_400' || 'invalid_request' => t(
+      '模型服务拒绝了这次请求。',
+      'The model service refused this request.',
+    ),
+    'model_http_404' => t(
+      '模型服务找不到这个模型或地址。去「设置 › 模型服务」核对模型名和地址。',
+      'The model service couldn’t find this model or address. Check them in Settings › Model services.',
+    ),
+    _ when RegExp(r'^model_http_5[0-9][0-9]$').hasMatch(code) => t(
+      '模型服务那边出错了，过一会儿再试，或者换个模型。',
+      'The model service had an error on its side. Try again later, or switch models.',
+    ),
+    'model_response_failed' => t(
+      '模型服务中途报错，这次没做完。',
+      'The model service reported an error partway through.',
+    ),
+    'model_stream_interrupted' => t(
+      '回复传到一半断了，进度都留着。说「继续」我接着来。',
+      'The reply was cut off partway. Progress is saved; say “continue” and I’ll pick it up.',
+    ),
+    'local_chat_failed' => t(
+      '这次没做完，App 里出了意外。',
+      'I didn’t finish: something unexpected went wrong in the app.',
+    ),
+    _ when code.startsWith('tool_') => t(
+      '有一步操作没有完成（${code.substring(5)}），展开下方步骤查看原因。',
+      'A step didn’t finish (${code.substring(5)}). Open the steps below to see why.',
+    ),
     _ when code.startsWith('local_model_') && hasReasonCopy(code) => reasonCopy(
       code,
       language: widget.language,
     ),
-    _ => t(
-      '这次没做完，进度都留着。说「继续」我接着来。',
-      'I didn’t finish this time, but the progress is saved. Say “continue” and I’ll pick it up.',
-    ),
+    _ => null,
   };
 
   Future<void> _openArtifact(String pathOrId) => openArtifact(
@@ -3939,7 +3998,10 @@ class LocalChatPanelState extends State<LocalChatPanel>
               padding: const EdgeInsets.only(top: 8),
               child: Text(
                 message['error'] is String
-                    ? _error(message['error'] as String)
+                    ? _error(
+                        message['error'] as String,
+                        message['error_detail'] as String?,
+                      )
                     : t('这条回复没说完', 'This reply was cut short'),
                 style: TextStyle(color: Nova.secondary, fontSize: 12),
               ),
@@ -4888,10 +4950,10 @@ class LocalChatPanelState extends State<LocalChatPanel>
                 ),
                 if (host.error != null &&
                     (widget.onTaskText == null ||
-                        (host.errorConversationId == widget.conversationId &&
-                            (_modelSetupError(host.error!) ||
-                                host.error!.startsWith('experience_') ||
-                                !host.errorInTranscript))))
+                        host.errorConversationId == widget.conversationId) &&
+                    (!_errorShownInChat(host) ||
+                        _modelSetupError(host.error!) ||
+                        host.error!.startsWith('experience_')))
                   Padding(
                     padding: const EdgeInsets.symmetric(
                       horizontal: 24,
@@ -4900,17 +4962,18 @@ class LocalChatPanelState extends State<LocalChatPanel>
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Text(
-                          key: const ValueKey('chat.error.text'),
-                          _error(
+                        // Already a line under the interrupted reply: only
+                        // the ways out stay here.
+                        if (!_errorShownInChat(host))
+                          Text(
+                            key: const ValueKey('chat.error.text'),
                             host.error == 'tool_rejected' &&
                                     host.errorDetail == 'invalid_tool_arguments'
-                                ? host.errorDetail!
-                                : host.error!,
+                                ? _error(host.errorDetail!)
+                                : _error(host.error!, host.errorDetail),
+                            textAlign: TextAlign.center,
+                            style: TextStyle(color: Nova.red, fontSize: 13),
                           ),
-                          textAlign: TextAlign.center,
-                          style: TextStyle(color: Nova.red, fontSize: 13),
-                        ),
                         // The ways out sit together on the line below.
                         TextButtonTheme(
                           data: TextButtonThemeData(

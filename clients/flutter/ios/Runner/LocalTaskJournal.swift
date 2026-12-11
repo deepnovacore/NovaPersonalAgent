@@ -2,7 +2,9 @@ import Foundation
 
 struct LocalAgentError: Error, LocalizedError {
   let code: String
-  init(_ code: String) { self.code = code }
+  /// What the system said, for the model and the user (FlutterError.details).
+  let detail: String?
+  init(_ code: String, detail: String? = nil) { self.code = code; self.detail = detail }
   var errorDescription: String? { code }
 }
 

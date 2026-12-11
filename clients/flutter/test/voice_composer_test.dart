@@ -241,7 +241,7 @@ void main() {
       );
       if (code == 'local_chat_failed') {
         expect(find.text('选择模型'), findsNothing);
-        expect(find.text('这次没做完，进度都留着。说「继续」我接着来。'), findsOneWidget);
+        expect(find.text('这次没做完，App 里出了意外。'), findsOneWidget);
       } else {
         expect(find.text('选择模型'), findsOneWidget);
       }

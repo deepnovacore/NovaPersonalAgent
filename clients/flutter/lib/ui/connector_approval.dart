@@ -245,6 +245,13 @@ ConnectorApproval? connectorApproval(
       t('播放', 'Play'),
       t('音乐', 'Music'),
     ),
+    'music.open' => card(
+      t('打开音乐 App？', 'Open the Music app?'),
+      [t('会离开 Nova，打开音乐 App', 'Leaves Nova and opens the Music app')],
+      '',
+      t('打开音乐', 'Open Music'),
+      t('音乐', 'Music'),
+    ),
     'maps.open' => card(
       args['mode'] == 'directions'
           ? t('导航到「${s('name')}」？', 'Navigate to “${s('name')}”?')

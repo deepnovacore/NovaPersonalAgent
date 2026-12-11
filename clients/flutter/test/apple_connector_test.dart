@@ -7,7 +7,9 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nova_mobile/agent/local_agent.dart';
 import 'package:nova_mobile/agent_core/agent_core_host.dart';
+import 'package:nova_mobile/agent_core/apple_tools.dart';
 import 'package:nova_mobile/agent_core/model_client.dart';
+import 'package:nova_mobile/agent_core/system_prompt.dart' show musicSkillBody;
 import 'package:nova_mobile/conversation/local_chat_panel.dart';
 import 'package:nova_mobile/conversation/local_conversation_store.dart';
 import 'package:nova_mobile/ui/connector_approval.dart';
@@ -41,13 +43,18 @@ class _Backend implements PermissionBackend {
 class _Native implements LocalAgent {
   final calls = <(String, Map<String, dynamic>)>[];
   String? failWith;
+  Object? failDetails;
+  Map<String, dynamic>? reply;
   @override
   Future<dynamic> call(
     String method, [
     Map<String, dynamic> input = const {},
   ]) async {
     calls.add((method, input));
-    if (failWith != null) throw PlatformException(code: failWith!);
+    if (failWith != null) {
+      throw PlatformException(code: failWith!, details: failDetails);
+    }
+    if (reply != null) return reply;
     return {
       'items': [
         {'name': 'Cafe'},
@@ -230,6 +237,95 @@ void main() {
     },
   );
 
+  test(
+    'a failed catalogue search carries Apple\'s own error to the model',
+    () async {
+      final (connector, _, native) = await _connector(
+        AppleConnectorKind.music,
+        {PermissionPart.music: PermissionStatus.granted},
+      );
+      await connector.connect();
+      native
+        ..failWith = 'music_catalog_search_failed'
+        ..failDetails =
+            'MusicTokenRequestError.developerTokenRequestFailed: '
+            'The operation couldn’t be completed.';
+      expect(await connector.call('catalog_search', {'query': '晴天'}), {
+        'available': true,
+        'status': 'failed',
+        'reason': 'music_catalog_search_failed',
+        'detail':
+            'MusicTokenRequestError.developerTokenRequestFailed: '
+            'The operation couldn’t be completed.',
+      });
+      // No detail from the phone: none is made up.
+      native
+        ..failWith = 'native_operation_failed'
+        ..failDetails = null;
+      expect(
+        await connector.call('catalog_search', {'query': '晴天'}),
+        isNot(contains('detail')),
+      );
+    },
+  );
+
+  test(
+    'without a subscription the search still answers, marked unplayable',
+    () async {
+      final (connector, _, native) = await _connector(
+        AppleConnectorKind.music,
+        {PermissionPart.music: PermissionStatus.granted},
+      );
+      await connector.connect();
+      final song = {
+        'id': 'catalog:song:1',
+        'title': '晴天',
+        'artist': '周杰伦',
+        'album': '叶惠美',
+      };
+      native.reply = {
+        'items': [song],
+        'subscribed': false,
+        'can_become_subscriber': true,
+      };
+      expect(await connector.call('catalog_search', {'query': '晴天'}), {
+        'available': true,
+        'items': [song],
+        'subscribed': false,
+        'can_become_subscriber': true,
+      });
+      final description = appleToolDescriptions['music.catalog_search']!;
+      expect(description, contains('subscribed false'));
+      expect(description, contains('subscription_unknown'));
+      expect(description, contains('detail'));
+      expect(musicSkillBody, contains('subscribed false'));
+      expect(musicSkillBody, contains('music_open'));
+    },
+  );
+
+  test('music_open hands over to the Music app after a confirm card', () async {
+    final seen = <String>[];
+    final registry = _registry(
+      music: (tool, args) async {
+        seen.add(tool);
+        return {'status': 'handoff_requested'};
+      },
+    );
+    final tool = registry.resolve('music_open', {});
+    expect(tool.alwaysConfirm, isTrue);
+    expect(tool.risk, 'write');
+    expect(tool.wire['function']['description'], contains('Music app'));
+    expect(await registry.execute(tool, {}, 'op'), isNotNull);
+    expect(seen, ['open']);
+    final zh = connectorApproval('music.open', {}, 'zh')!;
+    expect(zh.title, '打开音乐 App？');
+    expect(zh.verb, '打开音乐');
+    expect(
+      connectorApproval('music.open', {}, 'en')!.preview,
+      contains('Music app'),
+    );
+  });
+
   test('disconnecting stops the tools and keeps the iOS answer', () async {
     final (connector, backend, _) = await _connector(AppleConnectorKind.music, {
       PermissionPart.music: PermissionStatus.granted,
@@ -285,7 +381,13 @@ void main() {
       };
       expect(
         confirmed.where((n) => n.startsWith(RegExp('maps|music|alarms'))),
-        {'maps.open', 'music.play', 'alarms.create', 'alarms.cancel'},
+        {
+          'maps.open',
+          'music.play',
+          'music.open',
+          'alarms.create',
+          'alarms.cancel',
+        },
       );
       // The user's own plain commands: they change the phone but run at once.
       for (final plain in ['music.pause', 'music.seek']) {

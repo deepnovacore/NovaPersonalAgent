@@ -180,8 +180,11 @@ enum NovaPermissionLog {
           let input = try JSONSerialization.jsonObject(with: Data((call.arguments as? String ?? "{}").utf8)) as? [String: Any] ?? [:]
           let result = try await self.command(call.method, input)
           reply(String(decoding: try JSONSerialization.data(withJSONObject: result), as: UTF8.self))
+        } catch let error as LocalAgentError {
+          reply(FlutterError(code: error.code, message: nil, details: error.detail))
         } catch {
-          reply(FlutterError(code: (error as? LocalAgentError)?.code ?? "native_operation_failed", message: nil, details: nil))
+          // Not ours: say which system error it was rather than swallow it.
+          reply(FlutterError(code: "native_operation_failed", message: nil, details: NativeErrorText.describe(error)))
         }
       }
     }

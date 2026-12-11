@@ -9,6 +9,7 @@ import 'tool_registry.dart';
 import 'tool_owner.dart';
 import 'system_prompt.dart';
 import 'skills.dart' show Skill, loadedSkills;
+import 'failure_detail.dart';
 import 'package:flutter/foundation.dart';
 import '../space/space_storage.dart';
 import '../conversation/local_conversation_store.dart';
@@ -105,6 +106,35 @@ void _noteTurnTime(
 /// 128 KiB of JSON (deploy/novacore-beta/text.mjs), kept with some room for
 /// the request envelope.
 const _experienceRequestBytes = 120 * 1024, _experienceMessages = 128;
+
+/// The gateway answers a request offering more tools than this with 400
+/// `invalid_request` (deploy/novacore-beta/text.mjs).
+const experienceToolLimit = 64;
+
+/// The skills whose tools an experience request leaves out so it offers at
+/// most [experienceToolLimit] tools: first those loaded in earlier turns, the
+/// longest unused first ([loaded] iterates oldest first). If the request is
+/// still over, skills loaded in this turn ([earlier] does not hold them) go
+/// the same way, oldest first, but the most recently loaded skill always
+/// stays. A left-out skill is still loaded: `skill_read` brings it back.
+@visibleForTesting
+Set<String> experienceShedSkills(
+  Set<String> loaded,
+  Set<String> earlier,
+  int Function(Set<String> loaded) offered,
+) {
+  final shed = <String>{};
+  for (final id in loaded) {
+    if (offered(loaded.difference(shed)) <= experienceToolLimit) break;
+    if (earlier.contains(id)) shed.add(id);
+  }
+  final last = loaded.isEmpty ? null : loaded.last;
+  for (final id in loaded) {
+    if (offered(loaded.difference(shed)) <= experienceToolLimit) break;
+    if (id != last) shed.add(id);
+  }
+  return shed;
+}
 
 /// A single new message larger than this cannot fit beside the prompt.
 const _experienceHistoryBytes = 96 * 1024;
@@ -334,8 +364,10 @@ class AgentCoreHost extends ChangeNotifier {
     errorInTranscript = false;
   }
 
-  /// The specific reason behind a `tool_<status>` [error], such as
-  /// `invalid_tool_arguments`, when the tool result named one.
+  /// The specific reason behind [error]: for a `tool_<status>` error the
+  /// cause the tool result named (such as `invalid_tool_arguments`); for a
+  /// failed request the HTTP status and the provider's code and message, or
+  /// an unexpected exception's text (see [failureDetail]).
   String? errorDetail;
   String? activeTool;
 
@@ -753,23 +785,38 @@ class AgentCoreHost extends ChangeNotifier {
       final loaded = loadedSkills(
         store.conversation(conversationId)['messages'] as List,
       );
+      // Loaded before this turn: what an experience request may leave out.
+      final earlier = {...loaded};
       if (text.contains(localAttachmentHeader)) loaded.add('workspace');
       // Set once a personal read lands; see personalReads below.
       var fenced = false;
+      var shed = const <String>{};
       List<Map<String, dynamic>> offer() {
-        final locked = tools?.registry.lockedTools(loaded) ?? const {};
         // What the registry holds now: a skill switched off mid-turn drops
         // its tools even though the turn began with them offerable.
         final current = tools?.registry.definitions
             .map((t) => t.wireName)
             .toSet();
-        return [
-          for (final e in offerable)
-            if (!locked.contains(e['function']['name']) &&
-                (current == null || current.contains(e['function']['name'])) &&
-                !(fenced && _fencedTool(e['function']['name'] as String)))
-              e,
-        ];
+        List<Map<String, dynamic>> offeredWith(Set<String> skills) {
+          final locked = tools?.registry.lockedTools(skills) ?? const {};
+          return [
+            for (final e in offerable)
+              if (!locked.contains(e['function']['name']) &&
+                  (current == null ||
+                      current.contains(e['function']['name'])) &&
+                  !(fenced && _fencedTool(e['function']['name'] as String)))
+                e,
+          ];
+        }
+
+        shed = experience == null
+            ? const {}
+            : experienceShedSkills(
+                loaded,
+                earlier,
+                (skills) => offeredWith(skills).length,
+              );
+        return offeredWith(loaded.difference(shed));
       }
 
       var advertised = offer();
@@ -1271,7 +1318,9 @@ class AgentCoreHost extends ChangeNotifier {
                     'message': switch (tools?.registry.skillFor(
                       call['function']['name'] as String,
                     )) {
-                      final skill? when !loaded.contains(skill.id) =>
+                      final skill?
+                          when !loaded.contains(skill.id) ||
+                              shed.contains(skill.id) =>
                         'This tool is not loaded yet, so nothing ran. Call skill_read with name "${skill.id}" first, then use it from the next step.',
                       _ =>
                         'No tool with this name is available in this step, so nothing ran. Continue the task with one of available_tools.',
@@ -1313,7 +1362,11 @@ class AgentCoreHost extends ChangeNotifier {
               when call['function']['name'] == 'skill_read' &&
                   result['status'] == 'completed' &&
                   (result['data'] as Map)['available'] != false) {
-            loaded.add(id);
+            // Read again: the newest, and part of this turn.
+            loaded
+              ..remove(id)
+              ..add(id);
+            earlier.remove(id);
             skillLoaded = true;
             advertised = offer();
             // What the next request really offers from this skill. Only the
@@ -1385,7 +1438,10 @@ class AgentCoreHost extends ChangeNotifier {
           : failure is AgentFailure
           ? failure.code
           : 'local_chat_failed';
-      errorDetail = null;
+      // The code alone was all that survived before: keep what the provider
+      // or the exception said, so the chat can show the real reason.
+      errorDetail = backgroundExpired ? null : failureDetail(failure);
+      if (errorDetail != null) debugPrint('[NovaAgent] $error: $errorDetail');
       // A failed explanation must not hide why the tool stopped.
       if (explaining && stoppedError != null && !_cancelRequested) {
         error = stoppedError;
@@ -1433,6 +1489,7 @@ class AgentCoreHost extends ChangeNotifier {
               'reasoning_content': reasoning,
             'interrupted': true,
             'error': error,
+            'error_detail': ?errorDetail,
           });
           errorInTranscript = true;
         } catch (_) {

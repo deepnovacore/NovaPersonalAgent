@@ -138,8 +138,16 @@ class AppleConnector extends ChangeNotifier {
       return {'available': true, ...Map<String, dynamic>.from(reply as Map)};
     } on PlatformException catch (error) {
       if (!_wanted || started != _generation) return off;
-      debugPrint('${kind.name}.$tool failed: ${error.code}');
-      return {'available': true, 'status': 'failed', 'reason': error.code};
+      debugPrint('${kind.name}.$tool failed: ${error.code} ${error.details}');
+      // The system's own words (a MusicKit error, say), so the model can
+      // tell the user the real cause.
+      final detail = error.details;
+      return {
+        'available': true,
+        'status': 'failed',
+        'reason': error.code,
+        if (detail is String && detail.isNotEmpty) 'detail': detail,
+      };
     } catch (error) {
       debugPrint('${kind.name}.$tool failed: $error');
       return {'available': true, 'status': 'failed', 'reason': 'unavailable'};

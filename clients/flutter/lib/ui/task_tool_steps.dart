@@ -61,8 +61,9 @@ String _unfinished(TaskTimelineEnd end) => switch (end) {
   TaskTimelineEnd.stopped => 'cancelled',
 };
 
-/// Where a step acted, in a word: a file's name, or the program a command
-/// starts. Null when there is no such word.
+/// Where a step acted, in a word: a file's name, the program a command
+/// starts, or what another tool looked for (a search, an address). Null when
+/// there is no such word.
 String? _target(String tool, String? detail) {
   final d = detail?.trim();
   if (d == null || d.isEmpty) return null;
@@ -81,7 +82,7 @@ String? _target(String tool, String? detail) {
     final base = program.split('/').last.replaceAll(RegExp('''["'`]'''), '');
     return base.isEmpty ? null : _clip(base);
   }
-  return null;
+  return _clip(d.replaceAll(RegExp(r'\s+'), ' '));
 }
 
 String _clip(String s) => s.length > 32 ? '${s.substring(0, 31)}…' : s;

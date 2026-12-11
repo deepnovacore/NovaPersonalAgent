@@ -47,26 +47,47 @@ const progressTool:CascadedLlmTool={name:'space_task_progress',description:'How 
  parameters:{type:'object',properties:{task:{type:'string',minLength:1,maxLength:128,description:'The task id from space_delegate; omit for the most recent one.'}},additionalProperties:false}}
 const SPACE_ASK_SUMMARY:Record<string,string>={shell_execute:'运行命令',file_write:'写入文件',file_edit:'修改文件',file_read:'读取项目外的文件'}
 const spaceAskSummary=(name:string)=>SPACE_ASK_SUMMARY[name]??(name.startsWith('computer_')?'操作电脑':'执行操作')
-/** One step of a delegated Build as the creator sees it live ("查看进展", 15 §P4). */
-const SPACE_STEP:Record<string,string>={file_read:'读取文件',file_list:'查看目录',file_search:'搜索文件',finish_build:'收尾'}
+/**
+ * One step of a delegated Build as the creator sees it live ("查看进展", 15 §P4). The Space's own tools carry their
+ * provider wire names (`memory__recall`); the words follow the desktop chat's tool trace. An external service
+ * (`mcp__…`) and anything else unknown fall back to the approval summary.
+ */
+const SPACE_STEP:Record<string,string>={
+ file_read:'读取文件',file_list:'查看目录',file_search:'搜索文件',file_write:'写入文件',file_edit:'修改文件',finish_build:'收尾',
+ memory__recall:'检索记忆',memory__lookup:'查看记忆',memory__evidence:'读取原文',memory__remember:'更新记忆',
+ source__process:'处理资料',app__context:'读取应用上下文',search__search:'搜索网络',
+ space_delegate:'交给其他设备',space_task_progress:'查看任务进展',publish_plan:'发布计划',
+ computer_connect:'连接应用',computer_screenshot:'查看屏幕',computer_click:'点击屏幕',computer_type:'输入文字',computer_scroll:'滚动屏幕',computer_key:'按键',
+}
+const spaceStepLabel=(name:string)=>SPACE_STEP[name]??(name.startsWith('mcp__')?'使用外部服务':spaceAskSummary(name))
 /**
  * A step as the creator's timeline shows it (feedback 12-10): the tool, where it stands and its place in the run, plus
  * `text`, the one line older phones show. `index` is the call's place among this Build's calls, so its later status
- * replaces the running one even after a restart.
+ * replaces the running one even after a restart. `detail` is the command, path, search or address it worked on.
  */
 export const spaceStep=(call:Pick<WorkbenchCall,'name'|'arguments'>,status:'running'|'done'|'failed',index:number):TaskStepInput&object=>{
  const args=(call.arguments??{}) as Record<string,unknown>
- const what=SPACE_STEP[call.name]??spaceAskSummary(call.name)
- const raw=typeof args.command==='string'?args.command:typeof args.path==='string'?args.path:''
+ const what=spaceStepLabel(call.name)
+ const raw=[args.command,args.path,args.query,args.url].find((value):value is string=>typeof value==='string')??''
  const detail=raw.replace(/\s+/gu,' ').trim()
  return {text:(detail?`${what}：${detail}`:what).slice(0,200),tool:call.name,status,index,...(detail?{detail:detail.slice(0,500)}:{})}
 }
-/** Whether a finished call did what it was asked: refused, denied, stopped, unknown or a failing command is not. */
+/** Statuses and codes a call reports when it did its work; an empty search found nothing, which is still done. */
+const STEP_DONE=new Set(['completed','ok','success','succeeded','done','finished','committed','empty','accepted'])
+/**
+ * Whether a finished call did not do what it was asked: refused, denied, stopped, unknown, an error or a failing
+ * command. A Space tool's answer comes in the bridge's envelope (`{accepted, code, result}`): `accepted` decides it
+ * and the receipt inside is judged the same way; `code` there only names the acceptance (`ok`, `empty`, `committed`).
+ */
 export function spaceStepFailed(result:unknown):boolean{
  if(result===null||typeof result!=='object'||Array.isArray(result))return false
- const r=result as {status?:unknown;code?:unknown;exit_code?:unknown;state?:unknown;error?:unknown}
- if(typeof r.status==='string'&&r.status!=='completed'&&r.status!=='ok'&&r.status!=='success')return true
- return typeof r.code==='string'||r.state==='refused'||r.error!==undefined&&r.error!==null||typeof r.exit_code==='number'&&r.exit_code!==0
+ const r=result as {status?:unknown;code?:unknown;exit_code?:unknown;state?:unknown;error?:unknown;accepted?:unknown;result?:unknown}
+ if(typeof r.exit_code==='number'&&r.exit_code!==0)return true
+ if(typeof r.accepted==='boolean')return !r.accepted||spaceStepFailed(r.result)
+ if(typeof r.status==='string')return !STEP_DONE.has(r.status)
+ if(typeof r.code==='string'&&!STEP_DONE.has(r.code))return true
+ if(r.state==='refused'||r.state==='failed'||r.state==='error')return true
+ return r.error!==undefined&&r.error!==null&&r.error!==false&&r.error!==''
 }
 /**
  * Q16 critical operations, never approved by the executing device itself and never covered by an approval for the whole task:

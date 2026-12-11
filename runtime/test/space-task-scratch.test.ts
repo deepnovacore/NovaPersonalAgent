@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import {test} from 'node:test'
 import {mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync} from 'node:fs'
 import {homedir, tmpdir} from 'node:os'
+import {readFileSync} from 'node:fs'
 import {join} from 'node:path'
 import {inScratch, scratchDirs} from '../src/personal-agent/space-sandbox.js'
 import {fileOutsideProject, spaceCritical, spaceStep, spaceStepFailed} from '../src/personal-agent/workbench-runtime.js'
@@ -57,4 +58,35 @@ test('a delegated step carries its tool, status, index and the raw command as de
   assert.equal(spaceStepFailed({status: 'denied'}), true)
   assert.equal(spaceStepFailed({code: 'invalid_params'}), true)
   assert.equal(spaceStepFailed({status: 'failed', code: 'x'}), true)
+})
+
+test('a recorded desktop task reports each step as it really ended, with words for the Space\'s tools (feedback 12-10)', () => {
+  // The calls of a delegated task as the desktop executor recorded them, and the steps it reported then: five memory
+  // calls that answered `{accepted: true, code: 'ok' | 'empty'}` read as failed "执行操作".
+  const fixture = JSON.parse(readFileSync(new URL('../../test/fixtures/space-task-steps-1210.json', import.meta.url), 'utf8')) as {calls: {name: string, arguments: Record<string, unknown>, result: unknown}[], reported_steps: {tool: string, status: string}[]}
+  const steps = fixture.calls.map((call, index) => spaceStep(call as never, spaceStepFailed(call.result) ? 'failed' : 'done', index) as {text: string, status: string})
+  assert.deepEqual(fixture.reported_steps.filter(step => step.status === 'failed').map(step => step.tool),
+    ['shell_execute', 'memory__lookup', 'memory__recall', 'memory__recall', 'memory__recall', 'memory__recall'], 'what the phone was sent')
+  assert.deepEqual(steps.map(step => step.status), ['done', 'failed', 'done', 'done', 'done', 'done', 'done', 'done', 'done', 'done', 'done'],
+    'only the command that exited 1 failed')
+  assert.deepEqual(steps.slice(4, 9).map(step => step.text), ['查看记忆', '检索记忆：项目 资料', '检索记忆：项目 资料 文件夹', '检索记忆：项目', '检索记忆：项目'])
+})
+
+test('a finished call fails only when it says so', () => {
+  for (const ok of [{status: 'done'}, {status: 'succeeded'}, {code: 'ok'}, {code: 'empty'}, {error: ''}, {error: null}, {status: 'completed', code: 'x'},
+    {accepted: true, code: 'committed', delegate_id: null, result: {state: 'committed'}}, {accepted: true, code: 'empty', result: {state: 'empty', entries: []}}])
+    assert.equal(spaceStepFailed(ok), false, JSON.stringify(ok))
+  for (const failed of [{status: 'timed_out'}, {status: 'denied_previously'}, {status: 'outcome_unknown', code: 'cancelled'}, {code: 'tool_not_authorized', state: 'refused'},
+    {error: 'boom'}, {status: 'completed', exit_code: 2}, {accepted: false, code: 'refused', result: null}, {accepted: true, code: 'ok', result: {state: 'refused'}}, {state: 'failed'}])
+    assert.equal(spaceStepFailed(failed), true, JSON.stringify(failed))
+})
+
+test('steps of the Space\'s own tools and external services say what they do', () => {
+  const text = (name: string, args: Record<string, unknown> = {}) => (spaceStep({name, arguments: args as never}, 'done', 0) as {text: string}).text
+  assert.equal(text('search__search', {query: 'vitest  mock'}), '搜索网络：vitest mock')
+  assert.equal(text('memory__remember', {slot: 'preferred_name'}), '更新记忆')
+  assert.equal(text('file_write', {path: 'a.txt'}), '写入文件：a.txt')
+  assert.equal(text('computer_click'), '点击屏幕')
+  assert.equal(text('mcp__notion__search'), '使用外部服务')
+  assert.equal(text('something_new'), '执行操作')
 })
