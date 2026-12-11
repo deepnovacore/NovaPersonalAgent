@@ -63,8 +63,8 @@ void main() {
                 ),
               )
               as CascadedVoiceProvider;
-      expect(provider.asr, isA<VolcAsr>());
-      expect(provider.tts, isA<VolcTts>());
+      expect(unmetered(provider.asr), isA<VolcAsr>());
+      expect(unmetered(provider.tts), isA<VolcTts>());
       expect(provider.llm, isA<ArkResponsesCascadeLlm>());
       await provider.close();
     },
@@ -92,8 +92,8 @@ void main() {
                 ),
               )
               as CascadedVoiceProvider;
-      expect(provider.asr, isA<SelfHostedWsAsr>());
-      expect(provider.tts, isA<SelfHostedPcmTts>());
+      expect(unmetered(provider.asr), isA<SelfHostedWsAsr>());
+      expect(unmetered(provider.tts), isA<SelfHostedPcmTts>());
       expect(provider.llm, isA<ChatCompletionsCascadeLlm>());
       await provider.close();
     },
@@ -134,11 +134,13 @@ void main() {
     );
     const official = 'wss://openspeech.bytedance.com/api/v3/sauc/bigmodel';
     final flash = createVoiceAsr(volc(official), dictation: true);
-    expect(flash, isA<VolcFlashAsr>());
-    expect((flash as VolcFlashAsr).fallback, isA<VolcAsr>());
-    expect(createVoiceAsr(volc(official)), isA<VolcAsr>());
+    expect(unmetered(flash), isA<VolcFlashAsr>());
+    expect((unmetered(flash) as VolcFlashAsr).fallback, isA<VolcAsr>());
+    expect(unmetered(createVoiceAsr(volc(official))), isA<VolcAsr>());
     expect(
-      createVoiceAsr(volc('wss://proxy.example/asr'), dictation: true),
+      unmetered(
+        createVoiceAsr(volc('wss://proxy.example/asr'), dictation: true),
+      ),
       isA<VolcAsr>(),
     );
   });

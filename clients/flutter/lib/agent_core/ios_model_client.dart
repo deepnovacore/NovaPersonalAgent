@@ -3,12 +3,15 @@ import 'package:flutter/services.dart';
 import '../protocol/request_id.dart';
 import 'model_client.dart';
 import 'chatgpt_accounts.dart';
+import '../usage/usage_meter.dart';
+import '../usage/usage_record.dart';
 
 /// iOS owns the network transfer even while Flutter is suspended.
 class IosModelClient extends ModelClient {
   IosModelClient({
     super.timeout,
     super.collectUsage,
+    super.usageFeature,
     super.disableThinking,
     super.jsonObject,
     super.maxOutputTokens,
@@ -92,6 +95,11 @@ class IosModelClient extends ModelClient {
       if (_request == id) _request = _reservation = null;
     }();
     Future<void> receive() async {
+      // The usage ledger watches; it never changes what is sent or returned.
+      final metered = meteredLlmProvider(configuration);
+      final meter = LlmUsageMeter();
+      final meterAt = DateTime.now(), meterWatch = Stopwatch()..start();
+      var meterDone = false;
       final cancelGeneration = _cancelGeneration;
       final operation = operationGeneration;
       try {
@@ -114,6 +122,7 @@ class IosModelClient extends ModelClient {
           tools,
           disableThinking: disableThinking,
           jsonObject: jsonObject,
+          includeUsage: requestsUsageSafely(configuration),
           maxOutputTokens: maxOutputTokens,
         );
         submitted = true;
@@ -129,6 +138,7 @@ class IosModelClient extends ModelClient {
             'body': body,
           },
         );
+        if (value != null) meter.addResponse(value);
         if (stopped || operation != operationGeneration) return;
         if (_cancelled) throw const AgentFailure('cancelled');
         final choices = value?['choices'];
@@ -159,6 +169,7 @@ class IosModelClient extends ModelClient {
                 {...Map<String, dynamic>.from(calls[i] as Map), 'index': i},
             ],
         });
+        meterDone = true;
       } on PlatformException catch (e) {
         if (!stopped) {
           controller.addError(AgentFailure(_cancelled ? 'cancelled' : e.code));
@@ -172,6 +183,22 @@ class IosModelClient extends ModelClient {
           );
         }
       } finally {
+        if (submitted && metered != null) {
+          recordLlmUsage(
+            meter,
+            provider: metered.$1,
+            billing: metered.$2,
+            configuration: configuration,
+            feature: usageFeature,
+            at: meterAt,
+            watch: meterWatch,
+            outcome: meterDone
+                ? UsageOutcome.success
+                : stopped || _cancelled
+                ? UsageOutcome.cancelled
+                : UsageOutcome.error,
+          );
+        }
         if (!submitted && reservation != null) {
           unawaited(_cancelNative(id, reservation!));
         }

@@ -7,6 +7,8 @@ import 'cascaded/speech_adapters.dart';
 import 'cascaded/model_llm.dart';
 import 'cascaded/volc_speech.dart';
 import 'cascaded/ark_llm.dart';
+import '../usage/usage_ledger.dart';
+import '../usage/usage_meter.dart';
 import '../agent_core/model_client.dart';
 import '../local_models/local_model_client.dart';
 import '../local_models/local_runtime.dart';
@@ -134,7 +136,36 @@ void prewarmVoiceModel(
 String localTtsVoice(String voice, String language) =>
     voice.isEmpty && language != 'zh' ? '$kokoroEnglishSpeakerId' : voice;
 
-CascadeTts createVoiceTts(VoiceConfiguration config, {String language = 'zh'}) {
+/// [feature] names the calls in the usage ledger.
+CascadeTts createVoiceTts(
+  VoiceConfiguration config, {
+  String language = 'zh',
+  UsageFeature feature = UsageFeature.call,
+}) {
+  final tts = _createVoiceTts(config, language: language);
+  try {
+    final t = config.tts;
+    final metered = speechProvider(config.ttsProvider, t.endpoint);
+    if (metered == null) return tts;
+    return MeteredTts(
+      tts,
+      provider: metered.$1,
+      billing: metered.$2,
+      host: usageHost(t.endpoint),
+      model: config.ttsProvider == SpeechProvider.volcengine
+          ? t.resourceId
+          : t.model,
+      feature: feature,
+    );
+  } catch (_) {
+    return tts;
+  }
+}
+
+CascadeTts _createVoiceTts(
+  VoiceConfiguration config, {
+  String language = 'zh',
+}) {
   config.validateTts();
   final t = config.tts;
   return switch (config.ttsProvider) {
@@ -197,6 +228,39 @@ bool voiceTtsAvailable(VoiceConfiguration? config) {
 /// [dictation] is a finished recording transcribed at once (hold to talk):
 /// Doubao then uses its more accurate flash model, with streaming as fallback.
 CascadeAsr createVoiceAsr(VoiceConfiguration config, {bool dictation = false}) {
+  final asr = _createVoiceAsr(config, dictation: dictation);
+  try {
+    final a = config.asr;
+    final metered = speechProvider(config.asrProvider, a.endpoint);
+    if (metered == null) return asr;
+    return MeteredAsr(
+      asr,
+      provider: metered.$1,
+      billing: metered.$2,
+      host: usageHost(a.endpoint),
+      model: asr is VolcFlashAsr
+          ? VolcFlashAsr.resourceId
+          : config.asrProvider == SpeechProvider.volcengine
+          ? a.resourceId
+          : a.model,
+      feature: dictation ? UsageFeature.dictation : UsageFeature.call,
+    );
+  } catch (_) {
+    return asr;
+  }
+}
+
+/// The adapter inside [speech], without its usage metering.
+Object unmetered(Object speech) => switch (speech) {
+  MeteredAsr(:final inner) => inner,
+  MeteredTts(:final inner) => inner,
+  _ => speech,
+};
+
+CascadeAsr _createVoiceAsr(
+  VoiceConfiguration config, {
+  bool dictation = false,
+}) {
   config.validateAsr();
   final a = config.asr;
   if (dictation &&

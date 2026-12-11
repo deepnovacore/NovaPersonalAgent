@@ -1,4 +1,6 @@
 import 'dart:convert';
+import '../../usage/usage_meter.dart';
+import '../../usage/usage_record.dart';
 import 'dart:typed_data';
 import '../voice_provider.dart';
 import 'realtime_socket.dart';
@@ -282,9 +284,21 @@ class GeminiLiveVoiceProvider extends RealtimeSocketProvider {
     return _response!;
   }
 
+  /// The current turn's usage report, recorded at its end.
+  Object? _usage;
+
   void _terminal({bool cancelled = false, String code = 'completed'}) {
     final id = _response;
     _response = null;
+    if (id != null || _usage != null) {
+      recordRealtimeUsage(
+        endpoint: endpoint,
+        model: model,
+        usage: _usage,
+        outcome: cancelled ? UsageOutcome.cancelled : UsageOutcome.success,
+      );
+      _usage = null;
+    }
     if (id != null) {
       emit(
         VoiceEvent(
@@ -317,6 +331,8 @@ class GeminiLiveVoiceProvider extends RealtimeSocketProvider {
       fail('tool_batch_cancelled');
       return;
     }
+    // The latest report of the turn; recorded once when the turn ends.
+    if (frame['usageMetadata'] is Map) _usage = frame['usageMetadata'];
     final content = frame['serverContent'];
     if (content is Map<String, dynamic>) {
       if (content['interrupted'] == true) {

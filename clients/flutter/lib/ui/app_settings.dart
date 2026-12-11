@@ -22,6 +22,7 @@ extension _SettingsRoutes on _WorkbenchShellState {
     if (!mounted) return;
     // Read before the push, so the model line is there on the first frame.
     await _readConversationLabel();
+    _usageDetail = await usageSettingsDetail(language);
     if (!mounted) return;
     await showSettingsPage(
       context,
@@ -105,9 +106,15 @@ extension _SettingsRoutes on _WorkbenchShellState {
         [
           if (trialOpen) experience,
           ('model_services', _t('模型服务', 'Model services'), LucideIcons.server),
+          // Only once a call paid with the person's own key was recorded.
+          if (_usageDetail != null)
+            ('usage', _t('用量与费用', 'Usage and cost'), LucideIcons.receipt),
         ],
         // The model in use sits on the row's own line (模型服务 · qwen3.7-plus).
-        details: {'model_services': ?_conversationModelLabel},
+        details: {
+          'model_services': ?_conversationModelLabel,
+          'usage': ?_usageDetail,
+        },
         subtitles: {
           if (trialOpen) 'experience_code': _t('领取体验额度', 'Get trial access'),
         },
@@ -305,6 +312,10 @@ extension _SettingsRoutes on _WorkbenchShellState {
         await _languageSettings();
       case 'privacy_data':
         await openPrivacyData(context, language: language);
+      case 'usage':
+        await openUsagePage(context, language: language);
+        _usageDetail = await usageSettingsDetail(language);
+        _settingsChanges.changed();
       case 'calls':
         final calls = callController;
         if (calls != null) await _openCalls(calls);

@@ -293,6 +293,7 @@ class LocalModelClient extends ModelClient {
          maxBytes: cloud.maxBytes,
          maxOutputBytes: cloud.maxOutputBytes,
          collectUsage: cloud.collectUsage,
+         usageFeature: cloud.usageFeature,
          disableThinking: cloud.disableThinking,
          jsonObject: cloud.jsonObject,
          maxOutputTokens: cloud.maxOutputTokens,

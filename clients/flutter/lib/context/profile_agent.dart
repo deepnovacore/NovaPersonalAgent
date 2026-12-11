@@ -812,6 +812,7 @@ class ProfileAgent extends ChangeNotifier {
           ModelClient(
             timeout: const Duration(minutes: 3),
             collectUsage: budget != null || onUsage != null,
+            usageFeature: UsageFeature.profile,
             disableThinking: true,
             jsonObject: jsonObject,
             // Stages resume on their own; a failure is recorded, not retried.

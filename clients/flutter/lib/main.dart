@@ -9,6 +9,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'services/preferences.dart';
 import 'telemetry/telemetry.dart';
+import 'usage/usage_ledger.dart';
 import 'sync/device_label.dart';
 import 'ui/app.dart';
 import 'ui/appearance.dart';
@@ -37,6 +38,7 @@ Future<void> main() async {
     onTimeout: () {},
   );
   unawaited(_openTelemetry());
+  unawaited(_openUsageLedger());
   runApp(const NovaApp());
 }
 
@@ -56,6 +58,13 @@ void _countCrashes() {
     Telemetry.instance.count('crash', telemetryCrash(error, stack));
     return platformError?.call(error, stack) ?? false;
   };
+}
+
+/// The phone's record of paid calls; failing to open it only loses records.
+Future<void> _openUsageLedger() async {
+  try {
+    await UsageLedger.instance.open(await getApplicationSupportDirectory());
+  } catch (_) {}
 }
 
 Future<void> _openTelemetry() async {
