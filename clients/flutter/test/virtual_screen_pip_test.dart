@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nova_mobile/agent/phone_channel.dart';
 import 'package:nova_mobile/agent/phone_run.dart';
+import 'package:nova_mobile/ui/motion.dart';
 import 'package:nova_mobile/ui/theme.dart';
 import 'package:nova_mobile/ui/virtual_screen_pip.dart';
 import 'support/fake_phone_channel.dart';
@@ -117,6 +119,8 @@ void main() {
       await _emit(tester, h, stepEvent());
       expect(_working, findsOneWidget);
       expect(h.channel.previews, [true]);
+      // It arrives by a small scale; measure it settled.
+      await tester.pumpAndSettle();
       final rect = tester.getRect(_working);
       expect(rect.width, pipCollapsedWidth);
       // Starts in the bottom-right corner, above the composer.
@@ -390,5 +394,132 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
     expect(find.bySemanticsLabel('需要你处理'), findsOneWidget);
     semantics.dispose();
+  });
+
+  group('motion', () {
+    late List<String> haptics;
+    setUp(() {
+      haptics = [];
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(SystemChannels.platform, (call) async {
+            if (call.method == 'HapticFeedback.vibrate') {
+              haptics.add('${call.arguments}');
+            }
+            return null;
+          });
+    });
+    tearDown(() {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(SystemChannels.platform, null);
+    });
+
+    testWidgets('it arrives by a scale and a fade, and fades out when done', (
+      tester,
+    ) async {
+      final h = await _pump(tester);
+      await _emit(tester, h, stepEvent());
+      await tester.pump(const Duration(milliseconds: 40));
+      expect(tester.getRect(_working).width, lessThan(pipCollapsedWidth));
+      await tester.pumpAndSettle();
+      expect(tester.getRect(_working).width, pipCollapsedWidth);
+      await _emit(tester, h, doneEvent());
+      await tester.pump(const Duration(milliseconds: 40));
+      // Still drawn while it leaves, but no longer to be touched.
+      expect(_working, findsOneWidget);
+      await tester.pump(NovaMotion.exit(NovaMotion.base));
+      expect(_working, findsNothing);
+    });
+
+    testWidgets('it fades out on its last frame, not a placeholder', (
+      tester,
+    ) async {
+      final h = await _pump(tester);
+      await _emit(tester, h, stepEvent());
+      h.channel.frameController.add(tinyFrame);
+      await tester.runAsync(pumpEventQueue);
+      await tester.pumpAndSettle();
+      expect(find.byType(Image), findsOneWidget);
+      await _emit(tester, h, doneEvent());
+      await tester.pump(const Duration(milliseconds: 40));
+      expect(_working, findsOneWidget);
+      expect(find.byType(Image), findsOneWidget);
+      await tester.pumpAndSettle();
+      expect(_working, findsNothing);
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 50)),
+      );
+    });
+
+    testWidgets('under Reduce Motion it only fades, with no scale', (
+      tester,
+    ) async {
+      final h = await _pump(tester, reduced: true);
+      await _emit(tester, h, stepEvent());
+      await tester.pump(const Duration(milliseconds: 40));
+      expect(tester.getRect(_working).width, pipCollapsedWidth);
+      final fade = tester.widget<Opacity>(
+        find.ancestor(of: _working, matching: find.byType(Opacity)).first,
+      );
+      expect(fade.opacity, inExclusiveRange(0, 1));
+    });
+
+    testWidgets('a throw springs into the corner over time, then taps once', (
+      tester,
+    ) async {
+      final h = await _pump(tester);
+      await _emit(tester, h, stepEvent());
+      await tester.pumpAndSettle();
+      final start = tester.getRect(_working);
+      await tester.fling(_working, const Offset(-120, -200), 1500);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 32));
+      final mid = tester.getRect(_working);
+      // On its way, neither back at the start nor already in the corner.
+      expect(mid.top, lessThan(start.top - 200));
+      expect(mid.top, greaterThan(_top));
+      expect(haptics, isEmpty);
+      await tester.pumpAndSettle();
+      final end = tester.getRect(_working);
+      expect(end.left, _side);
+      expect(end.top, _top);
+      expect(haptics, ['HapticFeedbackType.lightImpact']);
+    });
+
+    testWidgets('caught mid-snap, it stays under the finger', (tester) async {
+      final h = await _pump(tester);
+      await _emit(tester, h, stepEvent());
+      await tester.pumpAndSettle();
+      await tester.fling(_working, const Offset(-120, -200), 1500);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 48));
+      final caught = tester.getRect(_working);
+      final gesture = await tester.startGesture(caught.center);
+      await gesture.moveBy(const Offset(20, 0));
+      await tester.pump();
+      final held = tester.getRect(_working);
+      // Picked up where it was drawn, not where it was headed (top left).
+      expect((held.top - caught.top).abs(), lessThan(2));
+      expect((held.left - caught.left).abs(), lessThan(24));
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(tester.getRect(_working).topLeft, held.topLeft);
+      await gesture.up();
+      await tester.pumpAndSettle();
+      expect(haptics, ['HapticFeedbackType.lightImpact']);
+    });
+
+    testWidgets('the button row opens with the window, never at full height', (
+      tester,
+    ) async {
+      final h = await _pump(tester);
+      await _emit(tester, h, stepEvent());
+      await tester.pumpAndSettle();
+      await tester.tap(_working);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 16));
+      final row = tester.getSize(find.byType(NovaPresence));
+      expect(row.height, lessThan(48));
+      await tester.pumpAndSettle();
+      expect(tester.getSize(find.byType(NovaPresence)).height, 48);
+    });
   });
 }

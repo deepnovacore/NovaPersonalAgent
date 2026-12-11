@@ -207,7 +207,7 @@ class BrowserPip extends StatefulWidget {
 }
 
 class _BrowserPipState extends State<BrowserPip>
-    with SingleTickerProviderStateMixin {
+    with TickerProviderStateMixin, PipMotion {
   late final AnimationController _breath = AnimationController(
     vsync: this,
     duration: NovaMotion.loopCalm,
@@ -234,13 +234,17 @@ class _BrowserPipState extends State<BrowserPip>
 
   /// A new size from Settings snaps the window back to its corner.
   void _resize() {
-    if (mounted) setState(() => dragTopLeft = null);
+    if (!mounted) return;
+    pipCancelSnap();
+    setState(() => dragTopLeft = null);
   }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     _reduced = MediaQuery.disableAnimationsOf(context);
+    // Turned on mid-snap: it lands at once.
+    if (_reduced) pipCancelSnap();
     _syncBreath();
   }
 
@@ -281,11 +285,19 @@ class _BrowserPipState extends State<BrowserPip>
       show(false);
     }
     if (phase == BrowserPhase.idle) {
-      expanded = false;
+      // The window shrinks back once it has faded out, not while it fades.
+      if (pipGone) expanded = false;
       _grewForYou = false;
     }
     _needs = needs;
     _syncBreath();
+    pipShow(widget.visible && _drawn(phase));
+  }
+
+  @override
+  void pipDidLeave() {
+    _lastFrame = null;
+    if (state.phase == BrowserPhase.idle) expanded = false;
   }
 
   void _syncBreath() {
@@ -337,16 +349,30 @@ class _BrowserPipState extends State<BrowserPip>
         : area.bottom - size.height,
   );
 
+  /// The last frame shown, kept for the fade out: the page's frame is
+  /// cleared as the browser rests.
+  BrowserFrame? _lastFrame;
+
   void _dragEnd(DragEndDetails details, Rect area, Size size) {
+    if (pipLeaving) {
+      setState(() {
+        dragging = false;
+        dragTopLeft = null;
+      });
+      return;
+    }
     final start = dragTopLeft ?? _cornerTopLeft(corner, area, size);
-    final end = start + details.velocity.pixelsPerSecond * .12;
+    final velocity = details.velocity.pixelsPerSecond;
+    final end = start + velocity * .12;
     final center = end + Offset(size.width / 2, size.height / 2);
     final right = center.dx > area.center.dx;
     final bottom = center.dy > area.center.dy;
+    final next = bottom
+        ? (right ? PipCorner.bottomRight : PipCorner.bottomLeft)
+        : (right ? PipCorner.topRight : PipCorner.topLeft);
+    pipSnapTo(start, _cornerTopLeft(next, area, size), velocity, _reduced);
     setState(() {
-      corner = bottom
-          ? (right ? PipCorner.bottomRight : PipCorner.bottomLeft)
-          : (right ? PipCorner.topRight : PipCorner.topLeft);
+      corner = next;
       dragging = false;
       dragTopLeft = null;
     });
@@ -356,9 +382,8 @@ class _BrowserPipState extends State<BrowserPip>
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: Listenable.merge([state, state.frame]),
     builder: (context, _) {
-      if (!widget.visible || !_drawn(state.phase)) {
-        return const SizedBox.shrink();
-      }
+      // Hidden, it stays drawn while it fades out.
+      if (pipGone) return const SizedBox.shrink();
       return LayoutBuilder(
         builder: (context, constraints) {
           final area = Rect.fromLTRB(
@@ -373,20 +398,41 @@ class _BrowserPipState extends State<BrowserPip>
               constraints.maxHeight - widget.bottomInset,
             ),
           );
-          final frame = state.frame.value;
+          final live = state.frame.value;
+          if (live != null) _lastFrame = live;
+          final frame = live ?? (pipLeaving ? _lastFrame : null);
           final size = _size(area, _frameAspect(frame, context));
-          final topLeft = dragTopLeft ?? _cornerTopLeft(corner, area, size);
-          final instant = dragging || _reduced;
           return Stack(
+            key: pipStackKey,
             children: [
-              AnimatedPositioned(
-                duration: instant ? Duration.zero : NovaMotion.base,
-                curve: NovaMotion.enter,
-                left: topLeft.dx,
-                top: topLeft.dy,
-                width: size.width,
-                height: size.height,
-                child: _body(frame, size, area),
+              AnimatedBuilder(
+                animation: pipSnapping,
+                builder: (context, child) {
+                  final snapped = pipSnapTopLeft(area, size);
+                  final topLeft =
+                      dragTopLeft ??
+                      snapped ??
+                      _cornerTopLeft(corner, area, size);
+                  // The finger and the snap spring place it themselves; a
+                  // new size or corner glides.
+                  final instant = dragging || snapped != null || _reduced;
+                  return AnimatedPositioned(
+                    duration: instant ? Duration.zero : NovaMotion.base,
+                    curve: NovaMotion.enter,
+                    left: topLeft.dx,
+                    top: topLeft.dy,
+                    width: size.width,
+                    height: size.height,
+                    child: child!,
+                  );
+                },
+                child: KeyedSubtree(
+                  key: pipBodyKey,
+                  child: pipPresence(
+                    reduced: _reduced,
+                    child: _body(frame, size, area),
+                  ),
+                ),
               ),
             ],
           );
@@ -402,7 +448,7 @@ class _BrowserPipState extends State<BrowserPip>
       onTap: expanded ? null : _enlarge,
       onPanStart: (_) => setState(() {
         dragging = true;
-        dragTopLeft = _cornerTopLeft(corner, area, size);
+        dragTopLeft = pipGrab(_cornerTopLeft(corner, area, size));
       }),
       onPanUpdate: (details) => setState(() {
         final next = (dragTopLeft ?? Offset.zero) + details.delta;
@@ -418,10 +464,21 @@ class _BrowserPipState extends State<BrowserPip>
         );
       }),
       onPanEnd: (details) => _dragEnd(details, area, size),
-      onPanCancel: () => setState(() {
-        dragging = false;
-        dragTopLeft = null;
-      }),
+      onPanCancel: () {
+        final from = dragTopLeft;
+        if (from != null) {
+          pipSnapTo(
+            from,
+            _cornerTopLeft(corner, area, size),
+            Offset.zero,
+            _reduced,
+          );
+        }
+        setState(() {
+          dragging = false;
+          dragTopLeft = null;
+        });
+      },
       child: Semantics(
         container: true,
         explicitChildNodes: true,
@@ -440,6 +497,7 @@ class _BrowserPipState extends State<BrowserPip>
             child: child!,
           ),
           child: Column(
+            key: pipContentKey,
             children: [
               Expanded(
                 child: Stack(
@@ -455,7 +513,9 @@ class _BrowserPipState extends State<BrowserPip>
                   ],
                 ),
               ),
-              if (expanded) _controls(),
+              // Opens with the window, so the picture is never squeezed by
+              // a row that is already full height.
+              NovaPresence(visible: expanded, child: _controls()),
             ],
           ),
         ),
@@ -476,22 +536,24 @@ class _BrowserPipState extends State<BrowserPip>
         key: const ValueKey('browser-pip-collapse'),
         behavior: HitTestBehavior.opaque,
         onTap: () => setState(() => expanded = false),
-        child: SizedBox(
-          width: 44,
-          height: 44,
-          child: Align(
-            alignment: Alignment.topRight,
-            child: Padding(
-              padding: EdgeInsets.all(3),
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  color: Color(0x14000000),
-                  shape: BoxShape.circle,
-                ),
-                child: SizedBox(
-                  width: 22,
-                  height: 22,
-                  child: Icon(LucideIcons.x, size: 11, color: Nova.secondary),
+        child: PipFadeIn(
+          child: SizedBox(
+            width: 44,
+            height: 44,
+            child: Align(
+              alignment: Alignment.topRight,
+              child: Padding(
+                padding: EdgeInsets.all(3),
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: Color(0x14000000),
+                    shape: BoxShape.circle,
+                  ),
+                  child: SizedBox(
+                    width: 22,
+                    height: 22,
+                    child: Icon(LucideIcons.x, size: 11, color: Nova.secondary),
+                  ),
                 ),
               ),
             ),

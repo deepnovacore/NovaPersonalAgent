@@ -1,9 +1,11 @@
 import 'dart:math' as math;
 
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart';
+import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import 'glass.dart';
@@ -1002,4 +1004,202 @@ class _NovaPressScaleState extends State<NovaPressScale>
       child: widget.child,
     ),
   );
+}
+
+/// Scrolls [controller] to [offset] the one way the app scrolls on its own:
+/// [NovaMotion.base] on [NovaMotion.standard], or a jump under Reduce Motion.
+/// The offset is clamped to the scroll extent.
+Future<void> novaScrollTo(
+  BuildContext context,
+  ScrollController controller,
+  double offset,
+) {
+  if (!controller.hasClients) return Future.value();
+  final position = controller.position;
+  final target = offset.clamp(
+    position.minScrollExtent,
+    position.maxScrollExtent,
+  );
+  if (NovaMotion.of(context).reduced) {
+    controller.jumpTo(target);
+    return Future.value();
+  }
+  return controller.animateTo(
+    target,
+    duration: NovaMotion.base,
+    curve: NovaMotion.standard,
+  );
+}
+
+/// [Scrollable.ensureVisible] on the app's scroll timing: [NovaMotion.base]
+/// on [NovaMotion.standard], at once under Reduce Motion.
+Future<void> novaEnsureVisible(
+  BuildContext target, {
+  double alignment = 0,
+}) {
+  final reduced = NovaMotion.of(target).reduced;
+  return Scrollable.ensureVisible(
+    target,
+    alignment: alignment,
+    duration: reduced ? Duration.zero : NovaMotion.base,
+    curve: NovaMotion.standard,
+  );
+}
+
+/// Something that comes and goes in a column: a row under a card, a line
+/// above the composer, an attachment. Arriving, it opens its height and
+/// fades in over [NovaMotion.base]; leaving, it fades out in the first half
+/// and closes its height in the second, so what is left never shows a
+/// half-faded row being squeezed and the content around it moves once. Once gone its child leaves the tree.
+///
+/// The tree keeps one shape at rest and moving, so a row that settles never
+/// remounts. Under Reduce Motion the height snaps and only the fade stays.
+class NovaPresence extends StatefulWidget {
+  const NovaPresence({
+    super.key,
+    required this.visible,
+    required this.child,
+    this.animateIn = true,
+    this.axisAlignment = -1,
+  });
+
+  final bool visible;
+  final Widget child;
+
+  /// Whether a child visible from the first build arrives or is simply
+  /// there. Rows rebuilt from history pass false.
+  final bool animateIn;
+
+  /// Where the child sits while its height opens: -1 the top edge, 1 the
+  /// bottom (for something that grows upward, above the composer).
+  final double axisAlignment;
+
+  @override
+  State<NovaPresence> createState() => _NovaPresenceState();
+}
+
+class _NovaPresenceState extends State<NovaPresence>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _c = AnimationController(
+    vsync: this,
+    duration: NovaMotion.base,
+    value: widget.visible && !widget.animateIn ? 1 : 0,
+    // The fade is the cue under Reduce Motion, so it keeps its length.
+    animationBehavior: AnimationBehavior.preserve,
+  );
+  late final Animation<double> _size = CurvedAnimation(
+    parent: _c,
+    curve: NovaMotion.enter,
+    // Leaving, the height holds until the fade is done, then closes.
+    reverseCurve: const Interval(0, .5, curve: NovaMotion.leave),
+  );
+  late final Animation<double> _fade = CurvedAnimation(
+    parent: _c,
+    curve: const Interval(.2, 1, curve: NovaMotion.enter),
+    // Leaving, it is gone by halfway, before the height starts to close.
+    reverseCurve: const Interval(.5, 1, curve: NovaMotion.leave),
+  );
+  late Widget _shown = widget.child;
+
+  @override
+  void initState() {
+    super.initState();
+    _c.addStatusListener(_settled);
+    if (widget.visible && widget.animateIn) _c.forward();
+  }
+
+  void _settled(AnimationStatus status) {
+    if (status == AnimationStatus.dismissed && mounted) setState(() {});
+  }
+
+  @override
+  void didUpdateWidget(covariant NovaPresence oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.visible) {
+      _shown = widget.child;
+      if (!oldWidget.visible || _c.status == AnimationStatus.reverse) {
+        _c.forward();
+      }
+    } else if (oldWidget.visible) {
+      _c.reverse();
+    }
+  }
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!widget.visible && _c.isDismissed) return const SizedBox.shrink();
+    final reduced = NovaMotion.of(context).reduced;
+    return SizeTransition(
+      sizeFactor: reduced ? kAlwaysCompleteAnimation : _size,
+      alignment: AlignmentDirectional(-1, widget.axisAlignment),
+      child: FadeTransition(
+        opacity: _fade,
+        child: _Inert(animation: _c, child: _shown),
+      ),
+    );
+  }
+}
+
+/// A disclosure chevron: it turns, it never swaps for another icon. Points
+/// down when closed and up when [open], over [NovaMotion.quick].
+class NovaChevron extends StatelessWidget {
+  const NovaChevron({
+    super.key,
+    required this.open,
+    this.size = 16,
+    this.color,
+    this.closedTurns = 0,
+    this.openTurns = .5,
+  });
+  final bool open;
+  final double size;
+  final Color? color;
+
+  /// Turns when closed and when open: the defaults point down, then up; a
+  /// row that opens sideways passes -.25 and 0.
+  final double closedTurns;
+  final double openTurns;
+
+  @override
+  Widget build(BuildContext context) => AnimatedRotation(
+    turns: open ? openTurns : closedTurns,
+    duration: NovaMotion.of(context).reduced
+        ? Duration.zero
+        : NovaMotion.quick,
+    curve: NovaMotion.standard,
+    child: Icon(LucideIcons.chevronDown, size: size, color: color),
+  );
+}
+
+/// The app's haptics, each with one meaning (HIG, Playing haptics), so a
+/// feel always says the same thing:
+///
+/// * [selection]: picking, toggling, a copy that worked.
+/// * [snap]: something settling into place (a window into its corner, a
+///   sheet onto its detent) and a decision pressed (allow, deny).
+/// * [error]: a send that failed, an error notice.
+/// * [success]: work that finished while you watched.
+///
+/// Streaming, scrolling, tab switches and ordinary presses play none.
+abstract final class NovaHaptics {
+  static const _channel = MethodChannel('nova/haptics');
+
+  static void selection() => HapticFeedback.selectionClick();
+  static void snap() => HapticFeedback.lightImpact();
+  static void success() => _notify('success');
+  static void error() => _notify('error');
+
+  static void _notify(String type) {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.iOS) {
+      HapticFeedback.mediumImpact();
+      return;
+    }
+    _channel.invokeMethod<void>(type).then((_) {}, onError: (_) {});
+  }
 }
