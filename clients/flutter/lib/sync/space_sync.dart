@@ -170,6 +170,12 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
   String? lastError;
   DateTime? lastSynced;
 
+  /// Optional logs ([optionalHubLogs]) the hub refused as unknown: a hub
+  /// older than this app. The round still reads as synced and only those
+  /// features wait, so this is their only trace; a log leaves it once it
+  /// syncs.
+  List<String> hubMissingLogs = const [];
+
   static String _key(String localSpace) => 'nova.sync.binding.$localSpace';
 
   /// The keychain entry holding a Space's credentials engine file (17 §5):
@@ -1079,23 +1085,44 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
   /// One round of every log in [logs]; the first failure, or null. A copy:
   /// logs attach and detach while a round awaits (the credentials log after
   /// its keychain read). An optional log the hub does not know yet is passed
-  /// over, so the round still reads as synced.
+  /// over, so the round still reads as synced; [missing] gains it, and
+  /// loses each log that synced.
   @visibleForTesting
   static Future<Object?> syncLogs(
     List<OpLog> logs,
-    Hub Function(String name) hub,
-  ) async {
+    Hub Function(String name) hub, {
+    Set<String>? missing,
+  }) async {
     Object? stopped;
     for (final log in logs.toList()) {
       try {
         await log.sync(hub(log.name));
+        missing?.remove(log.name);
       } on HubFailure catch (failure) {
-        if (!_optionalRefused(failure, log.name)) stopped ??= failure;
+        if (_optionalRefused(failure, log.name)) {
+          missing?.add(log.name);
+        } else {
+          stopped ??= failure;
+        }
       } catch (failure) {
         stopped ??= failure;
       }
     }
     return stopped;
+  }
+
+  /// Keeps [hubMissingLogs] and says once when it changes.
+  @visibleForTesting
+  void noteHubMissing(Set<String> missing) {
+    final next = missing.toList()..sort();
+    if (listEquals(next, hubMissingLogs)) return;
+    hubMissingLogs = List.unmodifiable(next);
+    debugPrint(
+      next.isEmpty
+          ? 'space-sync: hub_outdated cleared'
+          : 'space-sync: hub_outdated logs=${next.join(',')}',
+    );
+    notifyListeners();
   }
 
   static bool _optionalRefused(HubFailure failure, String log) =>
@@ -1148,7 +1175,11 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
       final merge = await applyPendingMerge(ledger);
       stopped = merge.stopped;
       if (merge.wrote) await ledger.runSync((engine) => engine.sync(hub));
-      stopped ??= await syncLogs(logs, session.log);
+      if (stopped == null) {
+        final missing = {...hubMissingLogs};
+        stopped = await syncLogs(logs, session.log, missing: missing);
+        noteHubMissing(missing);
+      }
       afterLogs?.call();
       await _decideOwners();
       if (stopped != null) throw stopped;

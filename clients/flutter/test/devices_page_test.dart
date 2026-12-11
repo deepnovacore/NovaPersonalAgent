@@ -14,6 +14,7 @@ import 'package:nova_mobile/ui/sync_server_page.dart';
 import 'package:nova_mobile/sync/space_sync.dart';
 import 'package:nova_mobile/ui/theme.dart';
 import 'local_life_test.dart' show MemoryLifePersistence;
+import 'support/offline_space_sync.dart';
 
 void main() {
   test('two other devices with one name are told apart by a short id', () {
@@ -81,6 +82,40 @@ void main() {
         find.byKey(const ValueKey('devices.owner.extraction')),
         findsNothing,
       );
+    });
+  }
+
+  for (final language in ['zh', 'en']) {
+    testWidgets('a sync server too old for phone sources and Days says so '
+        'in one line, and only then ($language)', (tester) async {
+      final host = LifeHost(repository: LocalLife(MemoryLifePersistence()));
+      addTearDown(host.dispose);
+      // The host disposes its link.
+      final link = (await tester.runAsync(offlineSpaceSync))!;
+      host.sync = link;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: novaTheme(),
+          home: DevicesPage(host: host, language: language),
+        ),
+      );
+      await tester.pump();
+      final line = find.byKey(const ValueKey('devices.hubOutdated'));
+      expect(line, findsNothing);
+      link.noteHubMissing({'sources', 'derived'});
+      await tester.pump();
+      expect(line, findsOneWidget);
+      expect(
+        find.text(
+          language == 'zh'
+              ? '加密服务器版本较旧：手机的原料和电脑整理的朝暮、画像暂时不能在设备之间同步，其余照常。'
+              : 'The sync server is out of date: phone sources and the computer’s Days and profile can’t sync between devices yet; everything else still syncs.',
+        ),
+        findsOneWidget,
+      );
+      link.noteHubMissing({});
+      await tester.pump();
+      expect(line, findsNothing);
     });
   }
 

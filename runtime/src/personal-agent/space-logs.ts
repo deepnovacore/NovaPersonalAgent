@@ -176,6 +176,8 @@ export interface SpaceLogsOptions {
   debounceMs?: number
   /** 17: the `credentials` log; without it the desktop does not sync credentials. */
   credentials?: SpaceCredentials
+  /** Where the one-line diagnostics go; console.error by default. */
+  diagnostic?: (line: string) => void
 }
 
 export class SpaceLogs {
@@ -197,6 +199,12 @@ export class SpaceLogs {
   #hints: BroadcastChannel | null = null
   readonly #workWatchers = new Set<() => void>()
   lastError: string | null = null
+  #hubMissing: readonly string[] = []
+  /**
+   * Optional logs (sources, derived) the hub refused as unknown: a hub older than this desktop. The round still
+   * succeeds and only those features wait, so this is the only trace; a log leaves it once it syncs.
+   */
+  get hubMissingLogs(): readonly string[] { return this.#hubMissing }
   #members: ReadonlySet<string> | null = null
   #device: string | null = null
   /** This desktop's member id as of the last round. */
@@ -353,6 +361,7 @@ export class SpaceLogs {
         this.#logs = null
         this.#workChanged()
       }
+      this.#setHubMissing([])
       return
     }
     this.#members = link.members ?? null
@@ -363,16 +372,20 @@ export class SpaceLogs {
     if (keys !== null) settings.pushLocal(keys)
     // One log stopping (capacity, a key not fetched yet) does not hold back the other.
     let failure: unknown = null
+    const missing = new Set(this.#hubMissing)
     const each: [string, OpLog][] = [['conversations', logs.conversations], ['settings', logs.settings], ['work', logs.work], ['sources', logs.sources], ['derived', logs.derived]]
     if (logs.credentials !== null && this.options.credentials?.ready()) each.push(['credentials', logs.credentials])
     for (const [name, log] of each) {
       try {
         await log.sync(link.log(name))
+        missing.delete(name)
       } catch (error) {
         // A hub that does not keep this log yet: only the feature waits, the round is fine.
-        if (!(OPTIONAL_HUB_LOGS.has(name) && error instanceof HubFailure && error.code === 'invalid_log')) failure ??= error
+        if (OPTIONAL_HUB_LOGS.has(name) && error instanceof HubFailure && error.code === 'invalid_log') missing.add(name)
+        else failure ??= error
       }
     }
+    this.#setHubMissing([...missing].sort())
     // After the sync: inputs a removed member sent before it left were read in by now.
     try {
       await this.#forgetRemoved(link, logs.sources)
@@ -381,6 +394,13 @@ export class SpaceLogs {
     }
     if (!settings.pushPending) rmSync(marker, {force: true})
     this.lastError = failure === null ? null : failure instanceof OpLogStop ? failure.reason : failure instanceof Error ? failure.message : String(failure)
+  }
+
+  #setHubMissing(next: readonly string[]): void {
+    if (next.join() === this.#hubMissing.join()) return
+    this.#hubMissing = next
+    const say = this.options.diagnostic ?? (line => { console.error(line) })
+    say(next.length > 0 ? `[space-logs] hub_outdated logs=${next.join(',')}` : '[space-logs] hub_outdated cleared')
   }
 
   /** A member no longer in the Space: its phone's inputs go from memory, then from the log's state. */

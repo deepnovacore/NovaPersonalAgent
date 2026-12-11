@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nova_mobile/ledger/ledger.dart';
 import 'package:nova_mobile/ledger/replay.dart' show Json;
@@ -12,6 +13,7 @@ import 'package:nova_mobile/sync/op_log.dart';
 import 'package:nova_mobile/sync/sources_log.dart';
 import 'package:nova_mobile/sync/space_sync.dart';
 
+import '../support/offline_space_sync.dart';
 import '../support/sync_fake_hub.dart';
 
 // Against a real relay: NOVA_TEST_HUB=http://127.0.0.1:<port>, started with
@@ -148,6 +150,54 @@ void main() {
       sources,
     ], (_) => const _Refusing('forbidden'));
     expect((other as HubFailure).code, 'forbidden');
+  });
+
+  test('a hub too old for sources and derived is remembered for the page, '
+      'once, and forgotten once they sync', () async {
+    final keys = Keyring();
+    final fake = FakeHub('s');
+    OpLog log(String name) => OpLog.open(
+      name: name,
+      space: 's',
+      model: SourcesSyncModel(read: (_) async => const {}),
+      options: OpLogOptions(identity: FakeIdentity('d1', keys), save: (_) {}),
+    );
+    final sources = log('sources'),
+        derived = log('derived'),
+        work = log('work');
+    var old = true;
+    Hub hub(String name) =>
+        old && name != 'work' ? const _Refusing('invalid_log') : fake.as('d1');
+    final missing = <String>{};
+    expect(
+      await SpaceSync.syncLogs([sources, derived, work], hub, missing: missing),
+      isNull,
+      reason: 'the round still succeeds',
+    );
+    expect(missing, {'sources', 'derived'});
+
+    final sync = await offlineSpaceSync();
+    addTearDown(sync.dispose);
+    final printed = <String?>[];
+    final saved = debugPrint;
+    debugPrint = (message, {wrapWidth}) => printed.add(message);
+    addTearDown(() => debugPrint = saved);
+    var notified = 0;
+    sync.addListener(() => notified++);
+    expect(sync.hubMissingLogs, isEmpty);
+    sync.noteHubMissing(missing);
+    sync.noteHubMissing({...missing});
+    expect(sync.hubMissingLogs, ['derived', 'sources']);
+    expect(printed, ['space-sync: hub_outdated logs=derived,sources']);
+    expect(notified, 1);
+
+    old = false;
+    await SpaceSync.syncLogs([sources, derived, work], hub, missing: missing);
+    expect(missing, isEmpty);
+    sync.noteHubMissing(missing);
+    expect(sync.hubMissingLogs, isEmpty);
+    expect(printed.last, 'space-sync: hub_outdated cleared');
+    expect(notified, 2);
   });
 
   test(

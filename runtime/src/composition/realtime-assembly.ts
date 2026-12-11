@@ -649,6 +649,9 @@ export class RealtimeAssembly {
     }
     const changed = ['create', 'admit', 'remove', 'recover', 'sync', 'leave', 'owner', 'join_resolve'].includes(String(input.action)) || (result.admitted === true && result.conflicts === undefined && result.unread === undefined && result.reading === undefined)
     if (changed && result.error === undefined) void this.#spaceLogs?.round()
+    // The logs this thread syncs (not the worker's ledger): optional ones the hub refused, because it is too old.
+    const hubOutdated = result.mode === 'synced' && result.error === undefined ? this.#spaceLogs?.hubMissingLogs ?? [] : []
+    if (hubOutdated.length > 0) result = {...result, hubOutdated: [...hubOutdated]}
     // Without memory models the ledger only syncs: the devices page says this computer learns no memories itself.
     // Every action that answers with a status says it, or the page's notice would vanish after the next change.
     if (typeof result.mode === 'string' && result.error === undefined && !learnsMemory(memory)) return {...result, memoryLearning: false, memoryReason: extractionOffReason(memory, this.core.settings)}
