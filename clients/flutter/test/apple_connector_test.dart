@@ -269,28 +269,39 @@ void main() {
     },
   );
 
-  test('no Apple Music subscription is an answer, not a failure', () async {
-    final (connector, _, native) = await _connector(AppleConnectorKind.music, {
-      PermissionPart.music: PermissionStatus.granted,
-    });
-    await connector.connect();
-    native.reply = {
-      'status': 'no_subscription',
-      'can_become_subscriber': true,
-      'items': <Object>[],
-    };
-    expect(await connector.call('catalog_search', {'query': '晴天'}), {
-      'available': true,
-      'status': 'no_subscription',
-      'can_become_subscriber': true,
-      'items': <Object>[],
-    });
-    final description = appleToolDescriptions['music.catalog_search']!;
-    expect(description, contains('no_subscription'));
-    expect(description, contains('detail'));
-    expect(musicSkillBody, contains('no_subscription'));
-    expect(musicSkillBody, contains('music_open'));
-  });
+  test(
+    'without a subscription the search still answers, marked unplayable',
+    () async {
+      final (connector, _, native) = await _connector(
+        AppleConnectorKind.music,
+        {PermissionPart.music: PermissionStatus.granted},
+      );
+      await connector.connect();
+      final song = {
+        'id': 'catalog:song:1',
+        'title': '晴天',
+        'artist': '周杰伦',
+        'album': '叶惠美',
+      };
+      native.reply = {
+        'items': [song],
+        'subscribed': false,
+        'can_become_subscriber': true,
+      };
+      expect(await connector.call('catalog_search', {'query': '晴天'}), {
+        'available': true,
+        'items': [song],
+        'subscribed': false,
+        'can_become_subscriber': true,
+      });
+      final description = appleToolDescriptions['music.catalog_search']!;
+      expect(description, contains('subscribed false'));
+      expect(description, contains('subscription_unknown'));
+      expect(description, contains('detail'));
+      expect(musicSkillBody, contains('subscribed false'));
+      expect(musicSkillBody, contains('music_open'));
+    },
+  );
 
   test('music_open hands over to the Music app after a confirm card', () async {
     final seen = <String>[];

@@ -107,14 +107,13 @@ enum NativeErrorText {
   private static func catalogSearch(_ input: [String: Any]) async throws -> [String: Any] {
     guard let query = (input["query"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
           !query.isEmpty, query.count <= 200 else { throw LocalAgentError("invalid_query") }
-    // Catalogue songs only play with a subscription: say so plainly rather
-    // than return ids that cannot play.
-    let subscription: MusicSubscription
+    // Searching needs no subscription, only playing does: search anyway and
+    // say alongside whether the results can play. A failed check is not a
+    // reason to skip the search either.
+    var subscription: MusicSubscription?
+    var subscriptionError: String?
     do { subscription = try await MusicSubscription.current } catch {
-      throw LocalAgentError("music_subscription_check_failed", detail: NativeErrorText.describe(error))
-    }
-    guard subscription.canPlayCatalogContent else {
-      return ["status": "no_subscription", "can_become_subscriber": subscription.canBecomeSubscriber, "items": [[String: Any]]()]
+      subscriptionError = NativeErrorText.describe(error)
     }
     var request = MusicCatalogSearchRequest(term: query, types: [Song.self])
     request.limit = bounded(input, "limit", default: 10, max: 20)
@@ -122,7 +121,16 @@ enum NativeErrorText {
     do { songs = try await request.response().songs } catch {
       throw LocalAgentError("music_catalog_search_failed", detail: NativeErrorText.describe(error))
     }
-    return ["items": songs.map { ["id": "catalog:song:\($0.id.rawValue)", "title": $0.title, "artist": $0.artistName, "album": $0.albumTitle ?? ""] }]
+    var reply: [String: Any] = [
+      "items": songs.map { ["id": "catalog:song:\($0.id.rawValue)", "title": $0.title, "artist": $0.artistName, "album": $0.albumTitle ?? ""] },
+    ]
+    if let subscription {
+      reply["subscribed"] = subscription.canPlayCatalogContent
+      if !subscription.canPlayCatalogContent { reply["can_become_subscriber"] = subscription.canBecomeSubscriber }
+    } else if let subscriptionError {
+      reply["subscription_unknown"] = subscriptionError
+    }
+    return reply
   }
 
   /// Hands over to the Music app; Nova goes to the background. The reply

@@ -125,7 +125,7 @@ const mapSkillBody =
 
 /// The Music skill: Apple Music through the system player.
 const musicSkillBody =
-    'The music_* tools play Apple Music on this phone. Look in the user\'s own library first (music_library); music_catalog_search finds songs in the Apple Music catalogue, which only play with a subscription, and a library id and a catalogue id are different things, so pass an id exactly as returned. music_play asks the user to confirm on screen, so do not ask in chat; started false means nothing is playing yet (for example no subscription), so say so. music_pause and music_seek act at once. If music_catalog_search says no_subscription, say the catalogue needs an Apple Music subscription and use the library instead; if it failed, pass on the reason it gave. To take the user to the Music app, call music_open instead of writing a link. ';
+    'The music_* tools play Apple Music on this phone. Look in the user\'s own library first (music_library); music_catalog_search finds songs in the Apple Music catalogue, which only play with a subscription, and a library id and a catalogue id are different things, so pass an id exactly as returned. music_play asks the user to confirm on screen, so do not ask in chat; started false means nothing is playing yet (for example no subscription), so say so. music_pause and music_seek act at once. If music_catalog_search says subscribed false, the songs it found need an Apple Music subscription to play: say so and offer the library; if it failed, pass on the reason it gave. To take the user to the Music app, call music_open instead of writing a link. ';
 
 /// The Alarms skill: one-time alarms through AlarmKit.
 const alarmsSkillBody =
