@@ -9,6 +9,29 @@ import UIKit
 @MainActor enum NovaGlass {
   static func register(_ registrar: FlutterPluginRegistrar) {
     registrar.register(NovaGlassFactory(messenger: registrar.messenger()), withId: "nova/glass")
+    NovaHaptics.install(messenger: registrar.messenger())
+  }
+}
+
+/// The notification haptics Flutter's HapticFeedback lacks: an outcome
+/// (success, warning, error) felt the way system apps play it.
+enum NovaHaptics {
+  private static var channel: FlutterMethodChannel?
+
+  static func install(messenger: FlutterBinaryMessenger) {
+    let channel = FlutterMethodChannel(name: "nova/haptics", binaryMessenger: messenger)
+    self.channel = channel
+    channel.setMethodCallHandler { call, result in
+      let type: UINotificationFeedbackGenerator.FeedbackType
+      switch call.method {
+      case "success": type = .success
+      case "warning": type = .warning
+      case "error": type = .error
+      default: result(FlutterMethodNotImplemented); return
+      }
+      UINotificationFeedbackGenerator().notificationOccurred(type)
+      result(nil)
+    }
   }
 }
 
