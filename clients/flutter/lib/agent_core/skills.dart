@@ -400,7 +400,13 @@ Set<String> loadedSkills(List<dynamic> messages) {
     }
     if (message['role'] == 'tool' && message['tool_name'] == 'skill_read') {
       final name = requested[message['tool_call_id']];
-      if (name != null && _completed(message['content'])) loaded.add(name);
+      // A later read moves the skill to the end: iteration runs from the
+      // longest unused to the most recently read.
+      if (name != null && _completed(message['content'])) {
+        loaded
+          ..remove(name)
+          ..add(name);
+      }
     }
   }
   return loaded;
