@@ -211,7 +211,9 @@ void main() {
           )
           .controller!
           .text,
-      contains('I want to set a goal for Health: '),
+      contains(
+        'I want to set a health goal: run three times a week for the next two months. Put the runs in my calendar on Monday and ask me on Sunday how many I did',
+      ),
     );
     expect(
       tester

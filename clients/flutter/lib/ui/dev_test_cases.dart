@@ -13,6 +13,8 @@ import '../agent_core/scheduled_agent_runner.dart';
 import '../dev/dev_proactive.dart';
 import '../experience/get_started.dart';
 import 'nova_notice.dart';
+import 'assistant_text.dart';
+import '../conversation/proactive_message_view.dart' show showMessageReader;
 import 'components.dart';
 import 'theme.dart';
 import 'motion.dart';
@@ -558,28 +560,58 @@ class _ScheduleRunNowState extends State<_ScheduleRunNow> {
     final id = item['id'] as String, title = '${item['title'] ?? item['goal']}';
     setState(() => _running.add(id));
     final overlay = Overlay.of(context, rootOverlay: true);
+    // The notices outlive this page: they keep these, never `widget`.
+    final runner = widget.runner, language = widget.language;
+    String say(String zh, String en) => language == 'zh' ? zh : en;
     NovaFloatingNotice.showIn(
       overlay,
       title: t('开始运行：$title', 'Running: $title'),
     );
     try {
-      final runId = await widget.runner.runNow(id);
-      final run = widget.runner.repository.run(runId);
+      final runId = await runner.runNow(id);
+      final run = runner.repository.run(runId);
       final status = '${run['status']}';
-      final answer = await widget.runner.storedResult(runId);
+      final answer = await runner.storedResult(runId);
+      if (!overlay.mounted) return;
+      final full = answer ?? (run['reason'] as String?);
+      final shown = full == null ? null : noticeLine(full);
       NovaFloatingNotice.showIn(
         overlay,
-        title: '$title · $status',
-        detail: answer ?? (run['reason'] as String?),
+        title:
+            '$title · ${switch (status) {
+              'completed' => say('已完成', 'Done'),
+              'failed' => say('没完成', 'Did not finish'),
+              'missed' => say('已错过', 'Missed'),
+              'outcome_unknown' => say('结果未知', 'Outcome unknown'),
+              'waiting_approval' => say('等你确认', 'Waiting for you'),
+              'deferred' => say('打开 App 后继续', 'Continues when you open the app'),
+              'cancelled' => say('已取消', 'Cancelled'),
+              _ => say('处理中', 'In progress'),
+            }}',
+        detail: shown,
         tone: status == 'completed'
             ? NovaNoticeTone.success
             : NovaNoticeTone.warning,
         duration: const Duration(seconds: 8),
+        // The whole result, on a page of its own.
+        onTap: full == null || full.trim().isEmpty
+            ? null
+            : () {
+                if (!overlay.mounted) return;
+                unawaited(
+                  showMessageReader(
+                    overlay.context,
+                    language: language,
+                    child: AssistantText(full),
+                  ),
+                );
+              },
       );
     } catch (e) {
+      if (!overlay.mounted) return;
       NovaFloatingNotice.showIn(
         overlay,
-        title: t('没有运行：$title', 'Did not run: $title'),
+        title: say('没有运行：$title', 'Did not run: $title'),
         detail: e is StateError ? e.message : '$e',
         tone: NovaNoticeTone.error,
       );

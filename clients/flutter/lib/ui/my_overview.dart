@@ -92,10 +92,19 @@ class MyOverview extends StatelessWidget {
       for (final item in connectors)
         if (item.connected) item,
     ];
-    final available = [
+    final connectable = [
       for (final item in connectors)
         if (item.connectable) item,
     ];
+    // Connected ones all show; of the rest only the first few, and the
+    // Connectors page holds every one (board 1211-A ⑥).
+    // Without the page to go to, every one stays here.
+    final available = onConnectors == null
+        ? connectable
+        : connectable.take(availableShown).toList();
+    final more = onConnectors == null
+        ? 0
+        : connectors.length - connected.length - available.length;
     return ListView(
       padding: EdgeInsets.fromLTRB(
         16,
@@ -142,7 +151,7 @@ class MyOverview extends StatelessWidget {
               ),
           ]),
         ],
-        if (available.isNotEmpty) ...[
+        if (available.isNotEmpty || more > 0) ...[
           const SizedBox(height: 8),
           _header(
             t('可连接', 'Available'),
@@ -158,6 +167,7 @@ class MyOverview extends StatelessWidget {
                 subtitle: item.detail ?? item.purpose,
                 end: item.end,
               ),
+            if (more > 0) _allConnectors(connectors.length),
           ]),
         ],
         const SizedBox(height: 18),
@@ -225,6 +235,34 @@ class MyOverview extends StatelessWidget {
       ],
     );
   }
+
+  /// How many 可连接 rows show before 「查看全部」.
+  static const availableShown = 3;
+
+  /// The last row of 可连接: every connector, on the Connectors page.
+  Widget _allConnectors(int count) => CupertinoButton(
+    key: const ValueKey('my-overview.all-connectors'),
+    minimumSize: const Size(0, 44),
+    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+    onPressed: onConnectors,
+    child: Row(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        Flexible(
+          child: Text(
+            t('查看全部 $count 个连接器', 'See all $count connectors'),
+            style: TextStyle(
+              color: Nova.accent,
+              fontSize: 15,
+              fontWeight: FontWeight.w500,
+            ),
+          ),
+        ),
+        const SizedBox(width: 2),
+        Icon(LucideIcons.chevronRight, size: 16, color: Nova.accent),
+      ],
+    ),
+  );
 
   Widget _section(List<Widget> children) =>
       NovaSection(margin: EdgeInsets.zero, children: children);

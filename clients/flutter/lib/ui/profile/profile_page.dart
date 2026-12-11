@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import '../glass.dart' show novaGlassAvailable;
+import '../home_header.dart' show HeaderKey, novaPageBar, novaPageBody;
 import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -48,7 +50,12 @@ class ProfilePage extends StatefulWidget {
     this.progress,
     this.photoProgress,
     this.onOpenPhotos,
+    this.ownerInfo,
   });
+
+  /// Beside the menu key: who keeps the profile updated, when this device
+  /// does not (an [OwnerGateInfo]).
+  final Widget? ownerInfo;
 
   /// Nova's line while it tags photos, apart from [progress]: that one's
   /// pause button is the profile's.
@@ -355,26 +362,31 @@ class _ProfilePageState extends State<ProfilePage> {
     final view = _view;
     return Scaffold(
       backgroundColor: Nova.page,
-      appBar: AppBar(
-        backgroundColor: Nova.page,
-        surfaceTintColor: Colors.transparent,
-        centerTitle: true,
-        title: Text(aboutUserTitle(widget.language)),
-        actions: [_menu(view)],
+      appBar: novaPageBar(
+        language: widget.language,
+        AppBar(
+          backgroundColor: Nova.page,
+          surfaceTintColor: Colors.transparent,
+          centerTitle: true,
+          title: Text(aboutUserTitle(widget.language)),
+          actions: [?widget.ownerInfo, _menu(view)],
+        ),
       ),
       // One scope for both states, so what the first round writes into an
       // empty page still counts as new.
-      body: NovaAppearScope(
-        ids: [
-          for (final item in [
-            ...view.coreTags,
-            ...view.workItems,
-            ...view.interests,
-          ])
-            item.key,
-        ],
-        live: view.fillingIn,
-        child: view.isEmpty ? _empty() : _content(view),
+      body: novaPageBody(
+        NovaAppearScope(
+          ids: [
+            for (final item in [
+              ...view.coreTags,
+              ...view.workItems,
+              ...view.interests,
+            ])
+              item.key,
+          ],
+          live: view.fillingIn,
+          child: view.isEmpty ? _empty() : _content(view),
+        ),
       ),
     );
   }
@@ -402,10 +414,7 @@ class _ProfilePageState extends State<ProfilePage> {
     ];
     if (items.isEmpty) return const SizedBox(width: 48);
     return Builder(
-      builder: (anchor) => IconButton(
-        key: const ValueKey('profile-menu'),
-        tooltip: t('更多', 'More'),
-        icon: const Icon(LucideIcons.ellipsis),
+      builder: (anchor) => _menuKey(
         onPressed: () async {
           final value = await showNovaMenu<String>(
             anchor,
@@ -432,6 +441,21 @@ class _ProfilePageState extends State<ProfilePage> {
       ),
     );
   }
+
+  /// The menu key: glass on a glass bar, a plain icon on a Material one.
+  Widget _menuKey({required VoidCallback onPressed}) => novaGlassAvailable
+      ? HeaderKey(
+          key: const ValueKey('profile-menu'),
+          tooltip: t('更多', 'More'),
+          icon: LucideIcons.ellipsis,
+          onPressed: onPressed,
+        )
+      : IconButton(
+          key: const ValueKey('profile-menu'),
+          tooltip: t('更多', 'More'),
+          icon: const Icon(LucideIcons.ellipsis),
+          onPressed: onPressed,
+        );
 
   /// Leads to what was forgotten; also on the empty page, where forgetting
   /// the last item would otherwise leave no way back.
@@ -1487,56 +1511,61 @@ class _ProfileListPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Scaffold(
     backgroundColor: Nova.page,
-    appBar: AppBar(
-      backgroundColor: Nova.page,
-      surfaceTintColor: Colors.transparent,
-      centerTitle: true,
-      title: Text(title),
-    ),
-    body: ListView(
-      padding: EdgeInsets.fromLTRB(
-        0,
-        6,
-        0,
-        32 + MediaQuery.paddingOf(context).bottom,
+    appBar: novaPageBar(
+      language: language,
+      AppBar(
+        backgroundColor: Nova.page,
+        surfaceTintColor: Colors.transparent,
+        centerTitle: true,
+        title: Text(title),
       ),
-      children: [
-        NovaSection(
-          children: [
-            for (final item in items)
-              NovaTile(
-                title: item.section == 'memory' ? item.text : item.title,
-                titleLines: 2,
-                subtitle: item.section == 'interests' && item.text.isNotEmpty
-                    ? Text(item.text)
-                    : null,
-                trailing: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (isNew(item))
-                      Padding(
-                        padding: const EdgeInsets.only(right: 6),
-                        child: Text(
-                          language == 'zh' ? '新' : 'New',
-                          style: TextStyle(
-                            color: Nova.voice,
-                            fontSize: 11,
-                            fontWeight: FontWeight.w600,
+    ),
+    body: novaPageBody(
+      ListView(
+        padding: EdgeInsets.fromLTRB(
+          0,
+          6,
+          0,
+          32 + MediaQuery.paddingOf(context).bottom,
+        ),
+        children: [
+          NovaSection(
+            children: [
+              for (final item in items)
+                NovaTile(
+                  title: item.section == 'memory' ? item.text : item.title,
+                  titleLines: 2,
+                  subtitle: item.section == 'interests' && item.text.isNotEmpty
+                      ? Text(item.text)
+                      : null,
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (isNew(item))
+                        Padding(
+                          padding: const EdgeInsets.only(right: 6),
+                          child: Text(
+                            language == 'zh' ? '新' : 'New',
+                            style: TextStyle(
+                              color: Nova.voice,
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                            ),
                           ),
                         ),
+                      Icon(
+                        LucideIcons.chevronRight,
+                        size: 16,
+                        color: Nova.tertiary,
                       ),
-                    Icon(
-                      LucideIcons.chevronRight,
-                      size: 16,
-                      color: Nova.tertiary,
-                    ),
-                  ],
+                    ],
+                  ),
+                  onTap: () => onOpen(item),
                 ),
-                onTap: () => onOpen(item),
-              ),
-          ],
-        ),
-      ],
+            ],
+          ),
+        ],
+      ),
     ),
   );
 }
