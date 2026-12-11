@@ -30,6 +30,7 @@ class SpeechAudio implements AudioPort {
     required bool capture,
     required double threshold,
     bool recordingCompatible = false,
+    bool echoCancellation = true,
   }) async {
     starts++;
     lastCapture = capture;

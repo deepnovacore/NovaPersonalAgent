@@ -8,6 +8,10 @@ abstract interface class AudioPort {
     required bool capture,
     required double threshold,
     bool recordingCompatible = false,
+
+    /// False for capture that plays nothing meanwhile (dictation): iOS then
+    /// skips voice processing, which is slow to start.
+    bool echoCancellation = true,
   });
   Future<void> enqueue(Uint8List frame);
   Future<void> terminal(String utteranceId, int epoch);

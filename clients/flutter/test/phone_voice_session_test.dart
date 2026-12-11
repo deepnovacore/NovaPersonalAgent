@@ -55,6 +55,7 @@ class VoiceAudio extends FakeAudio {
     required bool capture,
     required double threshold,
     bool recordingCompatible = false,
+    bool echoCancellation = true,
   }) async {
     this.recordingCompatible = recordingCompatible;
     this.generation = generation;

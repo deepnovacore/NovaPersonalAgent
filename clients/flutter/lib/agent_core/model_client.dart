@@ -26,6 +26,11 @@ class ModelRequestFailure extends AgentFailure {
   final String? body, requestId, parameter;
 }
 
+/// A server fault worth one more try: the provider is overloaded or its
+/// gateway lost the upstream, not a refusal of this request.
+bool _transientStatus(int status) =>
+    status == 502 || status == 503 || status == 504;
+
 ModelRequestFailure responseFailure(Map<String, dynamic> event) {
   final response = event['response'];
   final error = response is Map ? response['error'] : event['error'];
@@ -277,8 +282,14 @@ class ModelClient {
     this.disableThinking = false,
     this.jsonObject = false,
     this.maxOutputTokens,
+    this.retryDelays = const [Duration(seconds: 1), Duration(seconds: 2)],
   });
   final bool collectUsage;
+
+  /// Waits before re-sending a request the provider answered with a passing
+  /// server fault (502/503/504, for example DeepSeek's "server overloaded"),
+  /// one per retry. Nothing has streamed by then, so a retry repeats nothing.
+  final List<Duration> retryDelays;
   final bool jsonObject;
 
   /// Caps the reply (reasoning included) for short calls such as the
@@ -349,27 +360,40 @@ class ModelClient {
     receivedOutput();
     final timer = Timer(maxDuration, expire);
     try {
-      final request = await http.postUrl(configuration.requestUri);
-      request.followRedirects = false;
-      request.headers.contentType = ContentType.json;
-      configuration.authHeaders.forEach(request.headers.set);
-      request.headers.set('Accept', 'text/event-stream');
-      final sessionHeader = configuration.sessionHeader;
-      if (sessionHeader != null) request.headers.set(sessionHeader, sessionId);
-      request.write(
-        jsonEncode({
-          ...modelRequestBody(
-            configuration,
-            messages,
-            tools,
-            disableThinking: disableThinking,
-            jsonObject: jsonObject,
-            includeUsage: usage != null,
-            maxOutputTokens: maxOutputTokens,
-          ),
-        }),
-      );
-      final response = await request.close();
+      final payload = jsonEncode({
+        ...modelRequestBody(
+          configuration,
+          messages,
+          tools,
+          disableThinking: disableThinking,
+          jsonObject: jsonObject,
+          includeUsage: usage != null,
+          maxOutputTokens: maxOutputTokens,
+        ),
+      });
+      Future<HttpClientResponse> send() async {
+        final request = await http.postUrl(configuration.requestUri);
+        request.followRedirects = false;
+        request.headers.contentType = ContentType.json;
+        configuration.authHeaders.forEach(request.headers.set);
+        request.headers.set('Accept', 'text/event-stream');
+        final sessionHeader = configuration.sessionHeader;
+        if (sessionHeader != null) {
+          request.headers.set(sessionHeader, sessionId);
+        }
+        request.write(payload);
+        return request.close();
+      }
+
+      var response = await send();
+      for (final delay in retryDelays) {
+        if (!_transientStatus(response.statusCode)) break;
+        await response.drain<void>().catchError((Object _) {});
+        await Future<void>.delayed(delay);
+        if (_cancelled) throw const AgentFailure('cancelled');
+        if (expired) throw const AgentFailure('model_timeout');
+        response = await send();
+      }
       if (response.statusCode != 200) {
         var count = 0;
         final body = await utf8.decoder

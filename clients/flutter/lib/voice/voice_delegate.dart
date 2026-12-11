@@ -24,6 +24,16 @@ Future<ModelConfiguration?> taskModelRoute(ModelSettings settings) async {
   return support == null || support.isLocal ? null : support;
 }
 
+/// Told to every delegated task. Nobody watches the screen while it runs, so
+/// anything that asks for an on-screen confirmation (such as `maps_open`) is
+/// refused; navigation comes back as a link the conversation shows as a card.
+const delegateTaskNote =
+    'This task runs in the background and nobody sees the screen while it runs, so tools that need an on-screen confirmation are refused. Never call maps_open. '
+    'For navigation or directions to a place, look the destination up (maps_search or maps_geocode; the mcp_amap_* tools only when no maps_* tool is offered) and put a navigation link in the final answer instead of opening an app. '
+    'With Apple Maps write https://maps.apple.com/?daddr=<latitude>,<longitude>&q=<place name> using the coordinates the lookup returned; add &saddr=<latitude>,<longitude>&sname=<start name> only for a start the user named, never from location_now (Maps starts from the current position by itself). '
+    'When only Amap is available write https://uri.amap.com/navigation?to=<longitude>,<latitude>,<place name>&mode=car&coordinate=gaode&callnative=1 with the coordinates Amap returned. '
+    'URL-encode the names, give the link on its own line, and say in one sentence where it leads.';
+
 /// Which configured model a dispatched task runs on, decided once before it is announced.
 enum _TaskRoute { conversation, support, experience }
 
@@ -127,7 +137,12 @@ class VoiceDelegateBridge extends ChangeNotifier {
     tools: primary.tools,
     experienceModel: primary.experienceModel,
     profileAccessChanged: primary.profileAccessChanged,
-    additionalContext: primary.additionalContext,
+    additionalContext: (config) async {
+      final personal = await primary.additionalContext?.call(config) ?? '';
+      return personal.isEmpty
+          ? delegateTaskNote
+          : '$personal\n\n$delegateTaskNote';
+    },
     backgroundExecution: primary.backgroundExecution == null
         ? null
         : BackgroundExecution(),
@@ -659,6 +674,8 @@ class VoiceDelegateBridge extends ChangeNotifier {
         'delegate_id': task,
         'delegate_language': language,
         'delegate_status': status,
+        // Which slot ran it, so a failure can be traced to its provider.
+        'delegate_route': route.name,
       }, external: true);
     } catch (_) {
       result = t(

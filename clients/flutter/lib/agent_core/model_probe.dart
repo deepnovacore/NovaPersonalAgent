@@ -75,6 +75,8 @@ Future<ProbeResult> probeModelTool(
         maxDuration: timeout,
         disableThinking: true,
         maxOutputTokens: probeOutputTokens,
+        // A connection test reports what the provider said the first time.
+        retryDelays: const [],
       );
   Future<ProbeResult> run() async {
     var text = 0;

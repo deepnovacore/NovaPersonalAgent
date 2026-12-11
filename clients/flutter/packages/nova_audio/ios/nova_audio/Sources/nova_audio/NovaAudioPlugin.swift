@@ -185,7 +185,7 @@ import UIKit
                       let capture = args["capture"] as? Bool,
                       let threshold = args["threshold"] as? Double, threshold.isFinite, threshold >= 0, threshold <= 1 else { throw WireError("Invalid capture request") }
                 aoq?.stop(); aoq = nil; audio.disconnect(); handoff.reset(); generation = try Wire.integer(args["generation"])
-                try audio.start(threshold: Float(threshold), capture: capture); result(nil); return
+                try audio.start(threshold: Float(threshold), capture: capture, echoCancellation: args["echo_cancellation"] as? Bool ?? true); result(nil); return
             }
             if call.method == "disconnect" { aoq?.stop(); aoq = nil; audio.disconnect(); handoff.reset(); generation = nil; result(nil); return }
             guard let current = generation, (args["generation"] as? Int) == current else { result(nil); return }

@@ -74,7 +74,7 @@ class _HeldModel extends ModelClient {
 class _Fixture {
   _Fixture({this.voice = true, this.tool = false});
   final bool voice, tool;
-  final audio = FakeAudio();
+  final audio = LiveFakeAudio();
   final owner = AudioOwner();
   final key = GlobalKey<LocalChatPanelState>();
   late final ConversationStore store;

@@ -814,6 +814,8 @@ class ProfileAgent extends ChangeNotifier {
             collectUsage: budget != null || onUsage != null,
             disableThinking: true,
             jsonObject: jsonObject,
+            // Stages resume on their own; a failure is recorded, not retried.
+            retryDelays: const [],
           );
       _clients.add(client);
       var content = '';
