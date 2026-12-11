@@ -23,12 +23,24 @@ iOS and Android each have two widgets:
 
 Add them like any other widget: on iOS, touch and hold an empty spot on the Home Screen, tap **+** and search for NearSide; on Android, touch and hold the home screen, choose **Widgets** and find NearSide.
 
+**Settings.** A widget works as soon as it is added; change it only if you want to. On iOS, touch and hold the widget and tap **Edit Widget**. On Android 12 and later, touch and hold and tap **Settings** (before Android 12 the page opens once when you add it; leaving it as it is keeps the defaults). Changes apply at once.
+
+| Setting | Widget | Choices | Default |
+|---|---|---|---|
+| **Show** | Days | Auto · To-dos · Briefs | Auto: briefs first in the morning (5–11), to-dos first the rest of the day |
+| **Space** | both | Follow current · a Space | Follow current |
+| **Tap to** | Ask, small iOS | Type · Talk | Type |
+| **Background opacity** | both, Android only | 0–100% | 100% |
+
+A widget pinned to a Space shows what the app last wrote for that Space, so open the Space now and then to refresh it. If that Space is removed, the widget follows the open Space instead.
+
 **Where a tap goes:**
 
 - A card or a to-do: the Days page.
 - The input pill: your conversation with Nova, ready to type.
 - The microphone: a voice conversation.
 - The small iOS Days widget is a single tap target: it opens Days when there is something next, and the chat when there is not.
+- A tap opens the Space the widget shows. If another Space is open, the app switches to it first; if that Space is gone, the tap stays in the open one.
 
 **Where the data comes from:**
 
@@ -38,7 +50,7 @@ Add them like any other widget: on iOS, touch and hold an empty spot on the Home
 
 ## Limits
 
-- The widgets show only the Space that is open.
+- A widget shows the open Space unless you pin it to one in its settings.
 - Calls, memories and news are not shown.
 - Up to 8 to-dos are shown, overdue ones first; open Days to see all of them.
 

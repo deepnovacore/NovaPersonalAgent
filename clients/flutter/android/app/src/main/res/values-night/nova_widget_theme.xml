@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="NovaWidgetConfig" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/nova_widget_page</item>
+    </style>
+</resources>

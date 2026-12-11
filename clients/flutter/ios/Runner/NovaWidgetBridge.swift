@@ -8,8 +8,9 @@ import WidgetKit
 /// they show into the App Group, and a widget tap comes back as a route that
 /// Dart takes once it has somewhere to show it.
 final class NovaWidgetBridge: NSObject, FlutterSceneLifeCycleDelegate {
-  /// A tap not yet taken by Dart: "timeline", "chat" or "voice".
-  static var pendingRoute: String?
+  /// A tap not yet taken by Dart: its route ("timeline", "chat" or "voice")
+  /// and, as "space", the Space the widget showed.
+  static var pendingRoute: [String: String]?
   private static var channel: FlutterMethodChannel?
   private static let shared = NovaWidgetBridge()
 
@@ -62,16 +63,42 @@ final class NovaWidgetBridge: NSObject, FlutterSceneLifeCycleDelegate {
       switch call.method {
       case "update":
         guard let json = call.arguments as? String, let folder else { reply(nil); return }
-        try? Data(json.utf8).write(to: folder.appendingPathComponent("snapshot.json"), options: .atomic)
+        // Each Space keeps its own snapshot; `current` says which is open.
+        // An update without a Space means none is open.
+        let space = (try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])?["space"] as? String
+        if let space, Self.valid(space) {
+          try? Data(json.utf8).write(to: folder.appendingPathComponent("snapshot-\(space).json"), options: .atomic)
+          try? Data(space.utf8).write(to: folder.appendingPathComponent("current"), options: .atomic)
+        } else {
+          try? FileManager.default.removeItem(at: folder.appendingPathComponent("current"))
+        }
         WidgetCenter.shared.reloadAllTimelines()
         reply(nil)
       case "avatar":
-        guard let folder else { reply(nil); return }
-        let file = folder.appendingPathComponent("avatar.png")
-        if let png = (call.arguments as? FlutterStandardTypedData)?.data {
+        guard let folder, let args = call.arguments as? [String: Any],
+              let space = args["space"] as? String, Self.valid(space) else { reply(nil); return }
+        let file = folder.appendingPathComponent("avatar-\(space).png")
+        if let png = (args["png"] as? FlutterStandardTypedData)?.data {
           try? png.write(to: file, options: .atomic)
         } else {
           try? FileManager.default.removeItem(at: file)
+        }
+        WidgetCenter.shared.reloadAllTimelines()
+        reply(nil)
+      case "spaces":
+        guard let json = call.arguments as? String, let folder else { reply(nil); return }
+        try? Data(json.utf8).write(to: folder.appendingPathComponent("spaces.json"), options: .atomic)
+        // What the widgets hold of a Space that is gone goes with it.
+        let list = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [[String: Any]] ?? []
+        let ids = Set(list.compactMap { $0["id"] as? String })
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? [] {
+          for (prefix, suffix) in [("snapshot-", ".json"), ("avatar-", ".png")] where name.hasPrefix(prefix) && name.hasSuffix(suffix) {
+            let id = String(name.dropFirst(prefix.count).dropLast(suffix.count))
+            if !ids.contains(id) { try? FileManager.default.removeItem(at: folder.appendingPathComponent(name)) }
+          }
+        }
+        if let current = try? String(contentsOf: folder.appendingPathComponent("current"), encoding: .utf8), !ids.contains(current) {
+          try? FileManager.default.removeItem(at: folder.appendingPathComponent("current"))
         }
         WidgetCenter.shared.reloadAllTimelines()
         reply(nil)
@@ -83,6 +110,11 @@ final class NovaWidgetBridge: NSObject, FlutterSceneLifeCycleDelegate {
     }
   }
 
+  /// A Space id is a file-name part: letters, digits, `_` and `-` only.
+  private static func valid(_ id: String) -> Bool {
+    !id.isEmpty && id.count <= 200 && id.range(of: "^[A-Za-z0-9_-]+$", options: .regularExpression) != nil
+  }
+
   /// Keeps a widget's link for Dart; true when [url] was one.
   @discardableResult
   static func open(_ url: URL) -> Bool {
@@ -90,9 +122,12 @@ final class NovaWidgetBridge: NSObject, FlutterSceneLifeCycleDelegate {
           var route = url.host, ["timeline", "chat", "voice"].contains(route) else { return false }
     // Without the widgets' token the link may come from anywhere: it opens
     // the chat instead of turning the microphone on.
-    let token = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "k" }?.value
+    let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems
+    let token = items?.first { $0.name == "k" }?.value
     if route == "voice", token == nil || token != linkToken { route = "chat" }
-    pendingRoute = route
+    var tap = ["route": route]
+    if let space = items?.first(where: { $0.name == "s" })?.value, valid(space) { tap["space"] = space }
+    pendingRoute = tap
     channel?.invokeMethod("route", arguments: nil)
     return true
   }

@@ -141,12 +141,27 @@ class _SpaceRootState extends State<SpaceRoot> {
   }
 
   /// Leaves the current Space, asking first when that cuts something short.
-  Future<void> _requestSelect(String? id) async {
-    if (!await _confirmLeave()) return;
+  /// False when the user stays.
+  Future<bool> _requestSelect(String? id) async {
+    if (!await _confirmLeave()) return false;
     if (id == null) _previousId = catalog.selectedId;
     _closePages();
     await catalog.select(id, ignoreMissing: true);
+    return true;
   }
+
+  /// A widget showed Space [id]: opens it if it is still one a widget may
+  /// show. False when it is gone or the user stays where they are.
+  Future<bool> _openForWidget(String id) async {
+    if (!catalog.spaces.any((s) => s.id == id && _widgetSpace(s))) {
+      return false;
+    }
+    if (catalog.selectedId == id) return true;
+    return _requestSelect(id);
+  }
+
+  static bool _widgetSpace(SpaceRecord s) =>
+      s.mode == SpaceMode.standalone && s.personaId == null;
 
   /// A seeded demo Space (developer builds): its files are written before
   /// the catalog selects it, so no store opens on an empty snapshot first.
@@ -335,6 +350,13 @@ class _SpaceRootState extends State<SpaceRoot> {
     }
     _getStarted ??= !_startedBefore! && catalog.spaces.isEmpty;
     if (_getStarted!) return _getStartedFlow();
+    // Widgets may be pinned to these; any other Space's data leaves them.
+    unawaited(
+      HomeWidgets.syncSpaces([
+        for (final s in catalog.spaces)
+          if (_widgetSpace(s)) (id: s.id, name: s.name),
+      ]),
+    );
     final active = catalog.selected;
     final selected =
         active?.personaId != null &&
@@ -383,26 +405,30 @@ class _SpaceRootState extends State<SpaceRoot> {
               if (result.connectionState != ConnectionState.done) {
                 return const Center(child: CircularProgressIndicator());
               }
-              return SpaceLeaveScope(
-                leave: _leave,
-                child: SpaceSamplesScope(
-                  open: _samples,
-                  child: _demoSeeds(
-                    KeyedSubtree(
-                      key: ValueKey(selected.id),
-                      child: selected.mode == SpaceMode.standalone
-                          ? widget.standalonePageBuilder(
-                              selected,
-                              () => unawaited(_requestSelect(null)),
-                            )
-                          : SpaceUpgradeGuide(
-                              language: language,
-                              onScan: (context) =>
-                                  _scanToJoin(context, replace: selected),
-                              onStandalone: () => _standaloneInstead(selected),
-                              onSwitchSpace: () =>
-                                  unawaited(_requestSelect(null)),
-                            ),
+              return HomeWidgetSpaces(
+                open: _openForWidget,
+                child: SpaceLeaveScope(
+                  leave: _leave,
+                  child: SpaceSamplesScope(
+                    open: _samples,
+                    child: _demoSeeds(
+                      KeyedSubtree(
+                        key: ValueKey(selected.id),
+                        child: selected.mode == SpaceMode.standalone
+                            ? widget.standalonePageBuilder(
+                                selected,
+                                () => unawaited(_requestSelect(null)),
+                              )
+                            : SpaceUpgradeGuide(
+                                language: language,
+                                onScan: (context) =>
+                                    _scanToJoin(context, replace: selected),
+                                onStandalone: () =>
+                                    _standaloneInstead(selected),
+                                onSwitchSpace: () =>
+                                    unawaited(_requestSelect(null)),
+                              ),
+                      ),
                     ),
                   ),
                 ),

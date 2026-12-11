@@ -5,6 +5,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 
 import '../photos/photo_evidence_source.dart' show photoOnlyTimelineEntry;
 import 'timeline_briefs.dart' show timelineEntryDay;
@@ -24,6 +25,41 @@ enum HomeWidgetRoute {
   }
 }
 
+/// A widget tap: where it goes, and the Space the tapped widget showed.
+typedef HomeWidgetTap = ({HomeWidgetRoute route, String? space});
+
+/// A Space id as the widgets carry it: letters, digits, `_` and `-` only.
+final _spaceId = RegExp(r'^[A-Za-z0-9_-]{1,200}$');
+
+/// What the platform hands over for a tap: `{route, space}`, or a bare
+/// route. A malformed Space is dropped; the tap stays in the open one.
+HomeWidgetTap? parseHomeWidgetTap(Object? value) {
+  final route = HomeWidgetRoute.parse(value is Map ? value['route'] : value);
+  if (route == null) return null;
+  final space = value is Map ? value['space'] : null;
+  return (
+    route: route,
+    space: space is String && _spaceId.hasMatch(space) ? space : null,
+  );
+}
+
+/// Opens Space [id] for a widget tap; true once it is the open one. False
+/// when it is no longer the user's, or they chose to stay.
+typedef OpenWidgetSpace = Future<bool> Function(String id);
+
+/// Lets a widget tap open the Space the widget showed.
+class HomeWidgetSpaces extends InheritedWidget {
+  const HomeWidgetSpaces({super.key, required this.open, required super.child});
+
+  final OpenWidgetSpace open;
+
+  static OpenWidgetSpace? of(BuildContext context) =>
+      context.getInheritedWidgetOfExactType<HomeWidgetSpaces>()?.open;
+
+  @override
+  bool updateShouldNotify(HomeWidgetSpaces oldWidget) => false;
+}
+
 String _day(DateTime date) =>
     '${date.year.toString().padLeft(4, '0')}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}';
 
@@ -37,6 +73,7 @@ Map<String, dynamic> homeWidgetSnapshot({
   Map<String, dynamic>? timeline,
   required String assistantName,
   required String language,
+  String? space,
   DateTime? now,
 }) {
   final today = _day(now ?? DateTime.now());
@@ -118,6 +155,9 @@ Map<String, dynamic> homeWidgetSnapshot({
 
   return {
     'v': 1,
+    // Which Space this is: each keeps its own snapshot, so a widget can
+    // be pinned to one while another is open.
+    'space': ?space,
     'lang': language == 'zh' ? 'zh' : 'en',
     'assistant': assistantName,
     'todos': [for (final (_, _, row) in open.take(8)) row],
@@ -181,6 +221,7 @@ class HomeWidgets {
   /// change of [key].
   Future<void> setAvatar({
     required Object key,
+    String? space,
     String? file,
     required String asset,
     Future<ByteData> Function(String)? loadAsset,
@@ -207,7 +248,7 @@ class HomeWidgets {
       }
       // A later call took over while this one decoded: its portrait goes.
       if (request != _avatarRequest) return;
-      await _channel.invokeMethod<void>('avatar', png);
+      await _channel.invokeMethod<void>('avatar', {'space': space, 'png': png});
     } on MissingPluginException {
       _unsupported = true;
     } catch (_) {
@@ -242,13 +283,12 @@ class HomeWidgets {
     }
   }
 
-  /// Empties the widgets: no Space is open, so nothing of one may stay on
-  /// the home or lock screen.
+  /// No Space is open: widgets that follow the open Space go empty. Pinned
+  /// ones keep their Space's last snapshot, which is still its own.
   static Future<void> clear({MethodChannel? channel}) async {
     final c = channel ?? const MethodChannel('nova/widget/v1');
     try {
       await c.invokeMethod<void>('update', jsonEncode({'v': 1}));
-      await c.invokeMethod<void>('avatar', null);
     } on MissingPluginException {
       // No widgets on this platform.
     } on PlatformException {
@@ -256,12 +296,50 @@ class HomeWidgets {
     }
   }
 
+  static String? _spacesSent;
+
+  /// The Spaces a widget may be pinned to, as (id, name). What the widgets
+  /// hold of any other Space is dropped, so a removed Space leaves nothing
+  /// on the home screen. Sent only when it changes.
+  static Future<void> syncSpaces(
+    Iterable<({String id, String name})> spaces, {
+    MethodChannel? channel,
+  }) async {
+    final json = jsonEncode([
+      for (final s in spaces) {'id': s.id, 'name': s.name},
+    ]);
+    if (json == _spacesSent) return;
+    final c = channel ?? const MethodChannel('nova/widget/v1');
+    try {
+      await c.invokeMethod<void>('spaces', json);
+      _spacesSent = json;
+    } on MissingPluginException {
+      // No widgets on this platform.
+    } on PlatformException {
+      // Sent again with the next change.
+    }
+  }
+
+  @visibleForTesting
+  static void debugResetSpaces() => _spacesSent = null;
+
+  /// A tap handed from one Space's shell to the Space it came from.
+  static HomeWidgetTap? _held;
+
+  @visibleForTesting
+  static void debugResetHeld() => _held = null;
+
   /// The place a widget tap asked for while the app was closed, once.
-  Future<HomeWidgetRoute?> takeRoute() async {
+  /// [space] is the open Space: a tap held for it comes first.
+  Future<HomeWidgetTap?> takeRoute({String? space}) async {
+    if (_held case final held? when held.space == space) {
+      _held = null;
+      return held;
+    }
     if (_unsupported) return null;
     try {
-      return HomeWidgetRoute.parse(
-        await _channel.invokeMethod<String>('takeRoute'),
+      return parseHomeWidgetTap(
+        await _channel.invokeMethod<Object?>('takeRoute'),
       );
     } on MissingPluginException {
       _unsupported = true;
@@ -269,6 +347,30 @@ class HomeWidgets {
     } on PlatformException {
       return null;
     }
+  }
+
+  /// Where [tap] is followed. Shown by a Space other than [current], that
+  /// Space is opened first and its shell takes the tap: null is returned.
+  /// When it cannot open (gone, or the user stays), the tap is followed in
+  /// [current] and returned.
+  static Future<HomeWidgetTap?> follow(
+    HomeWidgetTap tap, {
+    required String? current,
+    required OpenWidgetSpace? open,
+  }) async {
+    final space = tap.space;
+    if (space == null || space == current || open == null) return tap;
+    // Held first: the next shell may ask before [open] returns.
+    _held = tap;
+    bool opened;
+    try {
+      opened = await open(space);
+    } catch (_) {
+      opened = false;
+    }
+    if (opened) return null;
+    if (identical(_held, tap)) _held = null;
+    return tap;
   }
 
   /// [listener] runs when a widget is tapped while the app is open.

@@ -61,6 +61,7 @@
 		B10000000000000000000004 /* NovaWidgets.appex in Embed */ = {isa = PBXBuildFile; fileRef = B00000000000000000000004; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		B10000000000000000000005 /* WidgetKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = B00000000000000000000005 /* WidgetKit.framework */; };
 		B10000000000000000000006 /* SwiftUI.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = B00000000000000000000006 /* SwiftUI.framework */; };
+		B10000000000000000000007 /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = B70000000000000000000001 /* Localizable.strings */; };
 		F10000000000000000000006 /* NovaShareExtension.appex in Embed */ = {isa = PBXBuildFile; fileRef = F00000000000000000000005; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		D10000000000000000000001 = {isa = PBXBuildFile; fileRef = D00000000000000000000001; };
 		E10000000000000000000001 /* InfoPlist.strings in Resources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000002 /* InfoPlist.strings */; };
@@ -161,6 +162,8 @@
 		E10000000000000000000004 /* zh-Hans */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hans"; path = "zh-Hans.lproj/InfoPlist.strings"; sourceTree = "<group>"; };
 		E10000000000000000000007 /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/Localizable.strings; sourceTree = "<group>"; };
 		E10000000000000000000008 /* zh-Hans */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hans"; path = "zh-Hans.lproj/Localizable.strings"; sourceTree = "<group>"; };
+		B70000000000000000000002 /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = NovaWidgets/en.lproj/Localizable.strings; sourceTree = "<group>"; };
+		B70000000000000000000003 /* zh-Hans */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hans"; path = "NovaWidgets/zh-Hans.lproj/Localizable.strings"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -202,6 +205,7 @@
 				F00000000000000000000004 /* ShareViewController.swift */,
 				B00000000000000000000001 /* NovaWidgets.swift */,
 				B00000000000000000000002 /* NovaWidgetViews.swift */,
+				B70000000000000000000001 /* Localizable.strings */,
 				B00000000000000000000005 /* WidgetKit.framework */,
 				B00000000000000000000006 /* SwiftUI.framework */,
 				9740EEB11CF90186004384FC /* Flutter */,
@@ -326,7 +330,7 @@
 			productType = "com.apple.product-type.application";
 		};
 		C30000000000000000000001 /* NovaNotificationService */ = {isa = PBXNativeTarget; buildConfigurationList = C50000000000000000000001; buildPhases = (C40000000000000000000002, ); buildRules = (); dependencies = (); name = NovaNotificationService; productName = NovaNotificationService; productReference = C00000000000000000000006; productType = "com.apple.product-type.app-extension"; };
-		B30000000000000000000001 /* NovaWidgets */ = {isa = PBXNativeTarget; buildConfigurationList = B50000000000000000000001; buildPhases = (B40000000000000000000001, B40000000000000000000002, ); buildRules = (); dependencies = (); name = NovaWidgets; productName = NovaWidgets; productReference = B00000000000000000000004; productType = "com.apple.product-type.app-extension"; };
+		B30000000000000000000001 /* NovaWidgets */ = {isa = PBXNativeTarget; buildConfigurationList = B50000000000000000000001; buildPhases = (B40000000000000000000001, B40000000000000000000002, B40000000000000000000003, ); buildRules = (); dependencies = (); name = NovaWidgets; productName = NovaWidgets; productReference = B00000000000000000000004; productType = "com.apple.product-type.app-extension"; };
 		F30000000000000000000001 /* NovaShareExtension */ = {isa = PBXNativeTarget; buildConfigurationList = F50000000000000000000001; buildPhases = (F40000000000000000000002, ); buildRules = (); dependencies = (); name = NovaShareExtension; productName = NovaShareExtension; productReference = F00000000000000000000005; productType = "com.apple.product-type.app-extension"; };
 /* End PBXNativeTarget section */
 
@@ -375,6 +379,14 @@
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
+		B40000000000000000000003 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B10000000000000000000007 /* Localizable.strings in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		331C807F294A63A400263BE5 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -516,6 +528,15 @@
 /* End PBXTargetDependency section */
 
 /* Begin PBXVariantGroup section */
+		B70000000000000000000001 /* Localizable.strings */ = {
+			isa = PBXVariantGroup;
+			children = (
+				B70000000000000000000002 /* en */,
+				B70000000000000000000003 /* zh-Hans */,
+			);
+			name = Localizable.strings;
+			sourceTree = "<group>";
+		};
 		97C146FA1CF9000F007C117D /* Main.storyboard */ = {
 			isa = PBXVariantGroup;
 			children = (

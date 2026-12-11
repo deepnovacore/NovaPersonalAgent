@@ -2,9 +2,16 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:nova_mobile/space/native_scope.dart';
+import 'package:nova_mobile/space/space_root.dart';
+import 'package:nova_mobile/space/space_storage.dart';
 import 'package:nova_mobile/ui/home_widgets.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'support/memory_space_persistence.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -226,6 +233,156 @@ void main() {
     expect(HomeWidgetRoute.parse(null), isNull);
   });
 
+  test('a tap carries the Space its widget showed', () {
+    expect(parseHomeWidgetTap('chat'), (
+      route: HomeWidgetRoute.chat,
+      space: null,
+    ));
+    expect(parseHomeWidgetTap({'route': 'voice', 'space': 'work_1-a'}), (
+      route: HomeWidgetRoute.voice,
+      space: 'work_1-a',
+    ));
+    // A malformed Space is dropped; the tap still goes to its route.
+    for (final bad in ['../x', '', 'a b', 'x' * 201, 7]) {
+      expect(parseHomeWidgetTap({'route': 'timeline', 'space': bad}), (
+        route: HomeWidgetRoute.timeline,
+        space: null,
+      ));
+    }
+    expect(parseHomeWidgetTap({'route': 'settings', 'space': 'a'}), isNull);
+    expect(parseHomeWidgetTap({'space': 'a'}), isNull);
+  });
+
+  group('follow', () {
+    setUp(HomeWidgets.debugResetHeld);
+
+    test('a tap from the open Space, or none, is followed here', () async {
+      var opens = 0;
+      Future<bool> open(String _) async {
+        opens++;
+        return true;
+      }
+
+      const here = (route: HomeWidgetRoute.chat, space: 'a');
+      expect(await HomeWidgets.follow(here, current: 'a', open: open), here);
+      const unpinned = (route: HomeWidgetRoute.chat, space: null);
+      expect(
+        await HomeWidgets.follow(unpinned, current: 'a', open: open),
+        unpinned,
+      );
+      expect(opens, 0);
+    });
+
+    test('another Space opens and its shell takes the tap', () async {
+      final opened = <String>[];
+      const tap = (route: HomeWidgetRoute.voice, space: 'b');
+      expect(
+        await HomeWidgets.follow(
+          tap,
+          current: 'a',
+          open: (id) async {
+            opened.add(id);
+            return true;
+          },
+        ),
+        isNull,
+      );
+      expect(opened, ['b']);
+      const channel = MethodChannel('test/widget-held');
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (_) async => null);
+      final widgets = HomeWidgets(channel: channel);
+      // Only the shell of the Space it came from gets it, once.
+      expect(await widgets.takeRoute(space: 'a'), isNull);
+      expect(await widgets.takeRoute(space: 'b'), tap);
+      expect(await widgets.takeRoute(space: 'b'), isNull);
+      widgets.dispose();
+    });
+
+    test('a Space that cannot open leaves the tap in the open one', () async {
+      const tap = (route: HomeWidgetRoute.timeline, space: 'gone');
+      expect(
+        await HomeWidgets.follow(tap, current: 'a', open: (_) async => false),
+        tap,
+      );
+      expect(
+        await HomeWidgets.follow(
+          tap,
+          current: 'a',
+          open: (_) async => throw StateError('x'),
+        ),
+        tap,
+      );
+      // Nothing is left held for a later shell.
+      const channel = MethodChannel('test/widget-held');
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (_) async => null);
+      final widgets = HomeWidgets(channel: channel);
+      expect(await widgets.takeRoute(space: 'gone'), isNull);
+      widgets.dispose();
+    });
+  });
+
+  testWidgets(
+    'SpaceRoot opens a widget\'s Space only while it is the user\'s',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({
+        'language': 'en',
+        'nova.get_started_done': true,
+      });
+      SpaceNativeScope.resetForTesting();
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+            SpaceNativeScope.channel,
+            (_) async => null,
+          );
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+            const MethodChannel('plugins.flutter.io/path_provider'),
+            (_) async => Directory.systemTemp.path,
+          );
+      addTearDown(() => SpaceStorage.active = null);
+      final catalog = SpaceCatalog(persistence: MemorySpacePersistence());
+      await catalog.open();
+      await catalog.add(
+        const SpaceRecord(id: 'home', name: 'Home', mode: SpaceMode.standalone),
+      );
+      await catalog.add(
+        const SpaceRecord(id: 'work', name: 'Work', mode: SpaceMode.standalone),
+      );
+      OpenWidgetSpace? open;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: SpaceRoot(
+            catalog: catalog,
+            standalonePageBuilder: (space, _) => Builder(
+              builder: (context) {
+                open = HomeWidgetSpaces.of(context);
+                return Text('open ${space.id}');
+              },
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('open work'), findsOneWidget);
+
+      late bool result;
+      unawaited(open!('home').then((v) => result = v));
+      await tester.pumpAndSettle();
+      expect(result, isTrue);
+      expect(find.text('open home'), findsOneWidget);
+
+      unawaited(open!('gone').then((v) => result = v));
+      await tester.pumpAndSettle();
+      expect(result, isFalse);
+      expect(find.text('open home'), findsOneWidget);
+
+      await tester.pumpWidget(const SizedBox());
+      catalog.dispose();
+    },
+  );
+
   test('publish sends once per change, built when sent', () async {
     const channel = MethodChannel('test/widget');
     final sent = <String>[];
@@ -251,9 +408,50 @@ void main() {
     expect(sent, [
       jsonEncode({'v': 1}),
     ]);
-    expect(await widgets.takeRoute(), HomeWidgetRoute.chat);
+    expect((await widgets.takeRoute())?.route, HomeWidgetRoute.chat);
     widgets.dispose();
   });
+
+  test(
+    'each Space writes its own snapshot and the widgets learn the Spaces',
+    () async {
+      expect(
+        homeWidgetSnapshot(
+          todos: const [],
+          assistantName: 'Nova',
+          language: 'en',
+          space: 'work',
+        )['space'],
+        'work',
+      );
+      expect(
+        homeWidgetSnapshot(
+          todos: const [],
+          assistantName: 'Nova',
+          language: 'en',
+        ).containsKey('space'),
+        isFalse,
+      );
+      const channel = MethodChannel('test/widget-spaces');
+      final sent = <String>[];
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+            if (call.method == 'spaces') sent.add(call.arguments as String);
+            return null;
+          });
+      HomeWidgets.debugResetSpaces();
+      const work = (id: 'work', name: '工作');
+      await HomeWidgets.syncSpaces(const [work], channel: channel);
+      await HomeWidgets.syncSpaces(const [work], channel: channel);
+      await HomeWidgets.syncSpaces(const [], channel: channel);
+      expect(sent, [
+        jsonEncode([
+          {'id': 'work', 'name': '工作'},
+        ]),
+        '[]',
+      ]);
+    },
+  );
 
   test('a slower, older portrait never lands over a newer one', () async {
     const channel = MethodChannel('test/widget-avatar');
@@ -261,7 +459,7 @@ void main() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, (call) async {
           if (call.method == 'avatar') {
-            sent.add((call.arguments as Uint8List).length);
+            sent.add(((call.arguments as Map)['png'] as Uint8List).length);
           }
           return null;
         });
@@ -274,6 +472,7 @@ void main() {
         : Future.value(ByteData.sublistView(mallow));
     {
       final first = widgets.setAvatar(
+        space: 's1',
         key: 'sprig',
         asset: 'sprig',
         loadAsset: load,
