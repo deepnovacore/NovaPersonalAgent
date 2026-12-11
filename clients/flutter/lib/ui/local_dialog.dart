@@ -2,35 +2,6 @@ import 'package:flutter/material.dart';
 
 import 'components.dart';
 
-/// Keep form controllers alive until the closing route has left the overlay.
-/// Navigator.pop resolves before the dialog's exit animation has finished.
-///
-/// With [dirty], a tap outside or the system back gesture asks first while it
-/// returns true; the dialog's own buttons close it as usual.
-Future<T?> showLocalDialog<T>({
-  required BuildContext context,
-  required WidgetBuilder builder,
-  bool Function()? dirty,
-  String language = 'zh',
-  bool useRootNavigator = true,
-}) async {
-  final navigator = Navigator.of(context, rootNavigator: useRootNavigator);
-  final route = DialogRoute<T>(
-    context: context,
-    builder: dirty == null
-        ? builder
-        : (context) => UnsavedGuard(
-            dirty: dirty,
-            language: language,
-            child: Builder(builder: builder),
-          ),
-    themes: InheritedTheme.capture(from: context, to: navigator.context),
-  );
-  final result = await navigator.push(route);
-  await route.completed;
-  return result;
-}
-
 /// Whether any of [fields], or [extra], differs from how it is now.
 bool Function() editedSince(
   List<TextEditingController> fields, [

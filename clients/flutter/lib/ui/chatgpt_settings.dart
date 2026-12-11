@@ -6,6 +6,7 @@ import '../agent_core/chatgpt_accounts.dart';
 import '../agent_core/model_client.dart';
 import '../agent_core/model_settings.dart';
 import 'components.dart';
+import 'nova_menu.dart';
 import 'model_settings_editor.dart' show AccountActivity, showChoiceSheet;
 import 'theme.dart';
 
@@ -293,32 +294,56 @@ class _ChatGptAccountPanelState extends State<ChatGptAccountPanel> {
                 ? NovaTone.success
                 : NovaTone.neutral,
           ),
-          PopupMenuButton<String>(
-            enabled: !_busy,
-            icon: Icon(LucideIcons.ellipsis, size: 20, color: Nova.secondary),
-            onSelected: (value) => switch (value) {
-              'logout' => _confirmSignOut(id),
-              'signin' => _signIn(clientId: id),
-              'enable' => _signIn(clientId: id, enablePlan: true),
-              _ => _use(id),
-            },
-            itemBuilder: (_) => [
-              if (signedIn && !current)
-                PopupMenuItem(value: 'select', child: Text(t('使用此账号', 'Use'))),
-              PopupMenuItem(
-                value: 'signin',
-                child: Text(t('重新登录', 'Sign in again')),
-              ),
-              PopupMenuItem(
-                value: 'enable',
-                child: Text(t('启用 ChatGPT 方案用量', 'Use ChatGPT plan usage')),
-              ),
-              if (signedIn)
-                PopupMenuItem(
-                  value: 'logout',
-                  child: Text(t('退出此账号', 'Sign out')),
-                ),
-            ],
+          Builder(
+            builder: (anchor) => IconButton(
+              key: ValueKey('chatgpt.account.more.$id'),
+              tooltip: t('更多', 'More'),
+              icon: Icon(LucideIcons.ellipsis, size: 20, color: Nova.secondary),
+              onPressed: _busy
+                  ? null
+                  : () async {
+                      final value = await showNovaMenu<String>(
+                        anchor,
+                        alignEnd: true,
+                        keyPrefix: 'chatgpt.account.more',
+                        items: [
+                          if (signedIn && !current)
+                            NovaMenuItem(
+                              value: 'select',
+                              title: t('使用此账号', 'Use'),
+                            ),
+                          NovaMenuItem(
+                            value: 'signin',
+                            title: t('重新登录', 'Sign in again'),
+                          ),
+                          NovaMenuItem(
+                            value: 'enable',
+                            title: t(
+                              '启用 ChatGPT 方案用量',
+                              'Use ChatGPT plan usage',
+                            ),
+                          ),
+                          if (signedIn)
+                            NovaMenuItem(
+                              value: 'logout',
+                              title: t('退出此账号', 'Sign out'),
+                              destructive: true,
+                            ),
+                        ],
+                      );
+                      if (!mounted) return;
+                      switch (value) {
+                        case 'logout':
+                          _confirmSignOut(id);
+                        case 'signin':
+                          _signIn(clientId: id);
+                        case 'enable':
+                          _signIn(clientId: id, enablePlan: true);
+                        case 'select':
+                          _use(id);
+                      }
+                    },
+            ),
           ),
         ],
       ),

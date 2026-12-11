@@ -11,8 +11,8 @@ extension _ConnectorRoutes on _WorkbenchShellState {
       await lifeHost.open();
       if (!mounted) return;
       await Navigator.of(context).push<void>(
-        MaterialPageRoute(
-          builder: (_) => FeishuDirectPage(
+        novaRoute(
+          (_) => FeishuDirectPage(
             host: connector,
             language: language,
             models: agentCore?.settings ?? ModelSettings(),
@@ -49,8 +49,8 @@ extension _ConnectorRoutes on _WorkbenchShellState {
     final connector = feishu;
     unawaited(_permissions.refresh());
     await Navigator.of(context).push<void>(
-      MaterialPageRoute(
-        builder: (_) => ListenableBuilder(
+      novaRoute(
+        (_) => ListenableBuilder(
           listenable: Listenable.merge([
             ?connector,
             ?profileGeneration,
@@ -214,8 +214,8 @@ extension _ConnectorRoutes on _WorkbenchShellState {
     final connector = _apple[AppleConnectorKind.alarms];
     unawaited(
       Navigator.of(context).push<void>(
-        MaterialPageRoute(
-          builder: (_) => AlarmsPage(
+        novaRoute(
+          (_) => AlarmsPage(
             language: language,
             onDisconnect: connector == null
                 ? null
@@ -231,17 +231,16 @@ extension _ConnectorRoutes on _WorkbenchShellState {
   /// whether the tools are defined at all is decided by [_connectorStates],
   /// read for every request, because the registry outlives a connect.
   Future<Map<String, dynamic>> Function(String, Map<String, dynamic>)
-  _appleTool(AppleConnectorKind kind) =>
-      (tool, args) async {
-        final reply =
-            await _apple[kind]?.call(tool, args) ??
-            {'available': false, 'reason': '${kind.name}_not_connected'};
-        // The chat set, moved or cancelled one: 朝暮 and the cards follow.
-        if (kind == AppleConnectorKind.alarms && tool != 'list') {
-          unawaited(AlarmBook.shared.refresh());
-        }
-        return reply;
-      };
+  _appleTool(AppleConnectorKind kind) => (tool, args) async {
+    final reply =
+        await _apple[kind]?.call(tool, args) ??
+        {'available': false, 'reason': '${kind.name}_not_connected'};
+    // The chat set, moved or cancelled one: 朝暮 and the cards follow.
+    if (kind == AppleConnectorKind.alarms && tool != 'list') {
+      unawaited(AlarmBook.shared.refresh());
+    }
+    return reply;
+  };
 
   /// The connectors that exist on this phone and whether each is connected:
   /// the Apple ones that this iOS supports (Alarms needs iOS 26), GitHub
@@ -324,8 +323,8 @@ extension _ConnectorRoutes on _WorkbenchShellState {
     if (photos == null) return;
     unawaited(
       Navigator.of(context).push<void>(
-        MaterialPageRoute(
-          builder: (_) => PhotoSettingsPage(
+        novaRoute(
+          (_) => PhotoSettingsPage(
             photos: photos,
             language: language,
             onOpenSettings: () => unawaited(openAppSystemSettings()),

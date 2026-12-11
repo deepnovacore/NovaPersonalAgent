@@ -2,6 +2,7 @@ import 'package:flutter/cupertino.dart';
 
 import '../space/notice_prefs.dart';
 import 'components.dart';
+import 'date_wheel.dart';
 import 'theme.dart';
 import 'motion.dart';
 
@@ -14,8 +15,8 @@ Future<void> openNotificationSettings(
   required String language,
   NoticePrefsStore? store,
 }) => Navigator.of(context).push<void>(
-  CupertinoPageRoute(
-    builder: (_) => NotificationSettingsPage(
+  novaRoute(
+    (_) => NotificationSettingsPage(
       store: store ?? NoticePrefsStore.shared,
       language: language,
     ),
@@ -109,26 +110,18 @@ class _QuietHoursSheet extends StatelessWidget {
   Future<void> _pick(BuildContext context, bool start) async {
     final quiet = store.quietHours ?? defaultQuietHours;
     final current = start ? quiet.start : quiet.end;
-    var picked = current;
     final parts = current.split(':').map(int.parse).toList();
-    await showCupertinoModalPopup<void>(
-      context: context,
-      builder: (popup) => Container(
-        height: 260,
-        color: Nova.sheet,
-        child: SafeArea(
-          top: false,
-          child: CupertinoDatePicker(
-            mode: CupertinoDatePickerMode.time,
-            use24hFormat: true,
-            initialDateTime: DateTime(2000, 1, 1, parts[0], parts[1]),
-            onDateTimeChanged: (t) => picked =
-                '${t.hour.toString().padLeft(2, '0')}:'
-                '${t.minute.toString().padLeft(2, '0')}',
-          ),
-        ),
-      ),
+    final t = await showNovaDateWheel(
+      context,
+      mode: CupertinoDatePickerMode.time,
+      initial: DateTime(2000, 1, 1, parts[0], parts[1]),
+      language: language,
+      doneKey: const ValueKey('quiet.wheel.done'),
     );
+    if (t == null) return;
+    final picked =
+        '${t.hour.toString().padLeft(2, '0')}:'
+        '${t.minute.toString().padLeft(2, '0')}';
     final next = start
         ? (start: picked, end: quiet.end)
         : (start: quiet.start, end: picked);

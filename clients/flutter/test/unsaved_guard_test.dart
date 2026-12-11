@@ -35,20 +35,27 @@ void main() {
         return;
       }
       final field = TextEditingController();
-      await showLocalDialog<void>(
+      final navigator = Navigator.of(context);
+      // Keep the controller alive until the dialog has left the overlay.
+      final route = DialogRoute<void>(
         context: context,
-        dirty: editedSince([field]),
-        builder: (context) => AlertDialog(
-          title: const Text('form'),
-          content: TextField(controller: field),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: const Text('取消'),
-            ),
-          ],
+        builder: (context) => UnsavedGuard(
+          dirty: editedSince([field]),
+          language: 'zh',
+          child: AlertDialog(
+            title: const Text('form'),
+            content: TextField(controller: field),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: const Text('取消'),
+              ),
+            ],
+          ),
         ),
       );
+      await navigator.push(route);
+      await route.completed;
       field.dispose();
     }
 

@@ -21,8 +21,8 @@ Future<void> openPrivacyData(
   required String language,
   Telemetry? telemetry,
 }) => Navigator.of(context).push<void>(
-  CupertinoPageRoute(
-    builder: (_) => PrivacyDataPage(
+  novaRoute(
+    (_) => PrivacyDataPage(
       telemetry: telemetry ?? Telemetry.instance,
       language: language,
     ),
@@ -35,8 +35,8 @@ Future<void> _openContent(
   String language, {
   bool asking = false,
 }) => Navigator.of(context).push<void>(
-  CupertinoPageRoute(
-    builder: (_) => TelemetryContentPage(
+  novaRoute(
+    (_) => TelemetryContentPage(
       telemetry: telemetry,
       language: language,
       asking: asking,

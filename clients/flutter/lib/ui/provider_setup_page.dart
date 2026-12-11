@@ -1823,7 +1823,8 @@ class _ProviderChip extends StatelessWidget {
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 3),
         child: AnimatedContainer(
-          duration: const Duration(milliseconds: 150),
+          duration: NovaMotion.press,
+          curve: NovaMotion.standard,
           // At least, not exactly: large text grows the chip, never clips it.
           constraints: const BoxConstraints(minHeight: 32),
           padding: EdgeInsetsDirectional.only(

@@ -1,4 +1,6 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/cupertino.dart';
+
+import '../ui/theme.dart';
 
 import 'persona.dart' show named;
 import 'user_name.dart';
@@ -10,8 +12,9 @@ Future<String?> editUserName(
   required UserNameStore store,
   required String language,
 }) async {
-  final result = await showDialog<String>(
+  final result = await showCupertinoDialog<String>(
     context: context,
+    barrierDismissible: true,
     builder: (_) => _UserNameDialog(name: store.name, zh: language == 'zh'),
   );
   if (result == null) return null;
@@ -56,33 +59,50 @@ class _UserNameDialogState extends State<_UserNameDialog> {
   @override
   Widget build(BuildContext context) {
     final zh = widget.zh;
-    return AlertDialog(
+    final error = _error;
+    return CupertinoAlertDialog(
       title: Text(named(zh ? 'Nova 怎么称呼你' : 'What Nova calls you')),
-      content: TextField(
-        key: const ValueKey('userName.field'),
-        controller: _field,
-        autofocus: true,
-        maxLength: userNameMax,
-        textInputAction: TextInputAction.done,
-        onSubmitted: (_) => _save(),
-        decoration: InputDecoration(
-          hintText: zh ? '例如：小雨' : 'For example: Sam',
-          errorText: _error,
+      content: Padding(
+        padding: const EdgeInsets.only(top: 12),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            CupertinoTextField(
+              key: const ValueKey('userName.field'),
+              controller: _field,
+              autofocus: true,
+              maxLength: userNameMax,
+              textInputAction: TextInputAction.done,
+              onSubmitted: (_) => _save(),
+              placeholder: zh ? '例如：小雨' : 'For example: Sam',
+            ),
+            if (error != null) ...[
+              const SizedBox(height: 6),
+              Text(
+                error,
+                textAlign: TextAlign.start,
+                style: TextStyle(color: Nova.red, fontSize: 13),
+              ),
+            ],
+          ],
         ),
       ),
       actions: [
         if (widget.name.isNotEmpty)
-          TextButton(
+          CupertinoDialogAction(
             key: const ValueKey('userName.clear'),
+            isDestructiveAction: true,
             onPressed: () => Navigator.pop(context, ''),
             child: Text(zh ? '不用名字' : 'Don’t use a name'),
           ),
-        TextButton(
+        CupertinoDialogAction(
           onPressed: () => Navigator.pop(context),
           child: Text(zh ? '取消' : 'Cancel'),
         ),
-        FilledButton(
+        CupertinoDialogAction(
           key: const ValueKey('userName.save'),
+          isDefaultAction: true,
           onPressed: _save,
           child: Text(zh ? '保存' : 'Save'),
         ),

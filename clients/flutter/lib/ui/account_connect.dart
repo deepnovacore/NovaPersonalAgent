@@ -9,6 +9,7 @@ import '../connectors/account_connector.dart';
 import '../connectors/github/github_connector.dart';
 import 'components.dart';
 import 'connector_row.dart';
+import 'motion.dart';
 import 'theme.dart';
 
 /// The icon of an account connector's row.
@@ -74,8 +75,10 @@ Future<bool> showGitHubConnect(
           if (open) navigator.pop(ok);
         }),
   );
-  final result = await showCupertinoModalPopup<bool>(
-    context: context,
+  final result = await showNovaSheet<bool>(
+    context,
+    // Sized by its content: the code and its steps never get cut short.
+    isScrollControlled: true,
     builder: (sheet) => _GitHubCodeSheet(
       code: code,
       language: language,
@@ -106,21 +109,11 @@ class _GitHubCodeSheet extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final secondary = Nova.secondary;
-    // A popup has no text style of its own; without one every line shows
-    // Flutter's yellow "missing style" underline.
+    // The sheet's own text style is Material's; the lines read as iOS.
     return DefaultTextStyle(
       style: CupertinoTheme.of(context).textTheme.textStyle,
-      child: Container(
-        decoration: BoxDecoration(
-          color: Nova.sheetCell,
-          borderRadius: const BorderRadius.vertical(top: Radius.circular(14)),
-        ),
-        padding: EdgeInsets.fromLTRB(
-          24,
-          28,
-          24,
-          24 + MediaQuery.of(context).padding.bottom,
-        ),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(24, 28, 24, 24),
         child: SafeArea(
           top: false,
           child: Column(

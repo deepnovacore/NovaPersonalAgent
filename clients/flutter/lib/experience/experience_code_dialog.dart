@@ -34,10 +34,9 @@ Future<bool> showExperienceCodeDialog(
   required String language,
 }) async =>
     await Navigator.of(context, rootNavigator: true).push<bool>(
-      MaterialPageRoute(
+      novaRoute(
         fullscreenDialog: true,
-        builder: (_) =>
-            _ExperienceCodePage(session: session, language: language),
+        (_) => _ExperienceCodePage(session: session, language: language),
       ),
     ) ??
     false;
@@ -51,11 +50,11 @@ class _ExperienceCodePage extends StatefulWidget {
   State<_ExperienceCodePage> createState() => _ExperienceCodePageState();
 }
 
-class _ExperienceCodePageState extends State<_ExperienceCodePage>
-    with SingleTickerProviderStateMixin {
+class _ExperienceCodePageState extends State<_ExperienceCodePage> {
   final _code = TextEditingController();
   final _focus = FocusNode();
-  late final AnimationController _shake;
+  final _codeShake = NovaShakeController();
+  final _emailShake = NovaShakeController();
   late Future<_CodeStatus> _status = _check();
   var _saving = false;
   String? _error;
@@ -76,18 +75,11 @@ class _ExperienceCodePageState extends State<_ExperienceCodePage>
   /// the form shows.
   ({String email, bool again})? _joined;
 
-  /// Which field the shared shake moves: the code or the email.
-  var _shakeEmail = false;
-
   String t(String zh, String en) => widget.language == 'zh' ? zh : en;
 
   @override
   void initState() {
     super.initState();
-    _shake = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 360),
-    );
     _code.addListener(_changed);
     _focus.addListener(_focused);
     _email.addListener(_emailChanged);
@@ -110,7 +102,6 @@ class _ExperienceCodePageState extends State<_ExperienceCodePage>
     _email.removeListener(_emailChanged);
     _email.dispose();
     _emailFocus.dispose();
-    _shake.dispose();
     super.dispose();
   }
 
@@ -203,10 +194,11 @@ class _ExperienceCodePageState extends State<_ExperienceCodePage>
     }
   }
 
+  /// The "that's not right" of a refused code or address: a shake (none
+  /// under Reduce Motion, the words below say it too) and an error tap.
   void _shakeOnce({required bool email}) {
-    if (MediaQuery.disableAnimationsOf(context)) return;
-    _shakeEmail = email;
-    _shake.forward(from: 0);
+    NovaHaptics.error();
+    (email ? _emailShake : _codeShake).shake();
   }
 
   Future<void> _join() async {
@@ -373,14 +365,7 @@ class _ExperienceCodePageState extends State<_ExperienceCodePage>
           style: TextStyle(color: Nova.secondary, fontSize: 15),
         ),
         const SizedBox(height: 28),
-        AnimatedBuilder(
-          animation: _shake,
-          builder: (context, child) => Transform.translate(
-            offset: Offset(_shakeEmail ? 0 : _shakeOffset, 0),
-            child: child,
-          ),
-          child: _field(short),
-        ),
+        NovaShake(controller: _codeShake, child: _field(short)),
         const SizedBox(height: 20),
         if (_saving)
           const Center(child: CircularProgressIndicator())
@@ -438,8 +423,6 @@ class _ExperienceCodePageState extends State<_ExperienceCodePage>
     );
   }
 
-  double get _shakeOffset => math.sin(_shake.value * math.pi * 4) * 8;
-
   BoxDecoration get _card =>
       BoxDecoration(color: Nova.cell, borderRadius: BorderRadius.circular(16));
 
@@ -479,12 +462,8 @@ class _ExperienceCodePageState extends State<_ExperienceCodePage>
             ),
           ),
           const SizedBox(height: 8),
-          AnimatedBuilder(
-            animation: _shake,
-            builder: (context, child) => Transform.translate(
-              offset: Offset(_shakeEmail ? _shakeOffset : 0, 0),
-              child: child,
-            ),
+          NovaShake(
+            controller: _emailShake,
             child: TextField(
               key: const ValueKey('waitlist.email'),
               controller: _email,

@@ -251,7 +251,7 @@ class _MeetAssistantState extends State<MeetAssistant>
       child: AnimatedBuilder(
         animation: bob,
         builder: (context, child) {
-          final lift = Curves.easeInOut.transform(bob.value);
+          final lift = NovaMotion.standard.transform(bob.value);
           return Align(
             alignment: Alignment.bottomCenter,
             child: Transform.translate(
@@ -462,8 +462,11 @@ class _MeetAssistantState extends State<MeetAssistant>
               width: 644,
               height: 644,
               child: IgnorePointer(
+                // The halo's colour follows the hero swap: a colour change,
+                // so it holds under Reduce Motion.
                 child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 500),
+                  duration: NovaMotion.base,
+                  curve: NovaMotion.standard,
                   decoration: BoxDecoration(
                     gradient: RadialGradient(
                       // Fades out inside its box, so no edge shows.
@@ -497,8 +500,9 @@ class _MeetAssistantState extends State<MeetAssistant>
         const SizedBox(height: 14),
         _title(),
         const SizedBox(height: 6),
-        AnimatedSwitcher(
+        NovaSwitcher(
           duration: NovaMotion.quick,
+          style: NovaSwitch.fade,
           child: Text(
             _line(selected.id, widget.language),
             key: ValueKey('meet.line.${selected.id}'),

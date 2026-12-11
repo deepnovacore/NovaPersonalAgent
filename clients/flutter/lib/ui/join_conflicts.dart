@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -10,6 +11,7 @@ import '../ledger/replay.dart' show Json;
 import '../sync/space_logs.dart';
 import 'join_settings.dart';
 import 'motion.dart';
+import 'nova_menu.dart';
 import 'strings.dart';
 import 'theme.dart';
 
@@ -426,9 +428,10 @@ class _JoinConflictsSheetState extends State<_JoinConflictsSheet> {
       Navigator.pop(context);
       return;
     }
-    final leave = await showDialog<bool>(
+    final leave = await showCupertinoDialog<bool>(
       context: context,
-      builder: (dialog) => AlertDialog(
+      barrierDismissible: true,
+      builder: (dialog) => CupertinoAlertDialog(
         title: Text(t('放弃加入？', 'Stop joining?')),
         content: Text(
           t(
@@ -437,14 +440,15 @@ class _JoinConflictsSheetState extends State<_JoinConflictsSheet> {
           ),
         ),
         actions: [
-          TextButton(
+          CupertinoDialogAction(
             key: const ValueKey('join.conflicts.keep'),
+            isDefaultAction: true,
             onPressed: () => Navigator.pop(dialog, false),
             child: Text(t('继续选', 'Keep choosing')),
           ),
-          TextButton(
+          CupertinoDialogAction(
             key: const ValueKey('join.conflicts.leave'),
-            style: TextButton.styleFrom(foregroundColor: Nova.red),
+            isDestructiveAction: true,
             onPressed: () => Navigator.pop(dialog, true),
             child: Text(t('放弃加入', 'Stop joining')),
           ),
@@ -728,35 +732,36 @@ class _JoinConflictsSheetState extends State<_JoinConflictsSheet> {
         Icons.call_merge_rounded,
       ),
     };
-    return PopupMenuButton<JoinSide>(
-      key: const ValueKey('join.group.all'),
-      tooltip: '',
-      position: PopupMenuPosition.under,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-      onSelected: (side) => _pick(items, side),
-      itemBuilder: (_) => [
-        for (final side in sides)
-          PopupMenuItem(
-            value: side,
-            child: Row(
-              children: [
-                Icon(labels[side]!.$2, size: 16, color: Nova.tertiary),
-                const SizedBox(width: 10),
-                Text(labels[side]!.$1),
-              ],
-            ),
-          ),
-      ],
-      // A 44 pt target (HIG accessibility), though the label is small.
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(minHeight: 44, minWidth: 44),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 8),
-          child: Center(
-            widthFactor: 1,
-            child: Text(
-              t('这一组全部…', 'All in this group…'),
-              style: TextStyle(color: Nova.accent, fontSize: 13),
+    return Builder(
+      builder: (anchor) => InkWell(
+        key: const ValueKey('join.group.all'),
+        borderRadius: BorderRadius.circular(NovaRadius.control),
+        onTap: () async {
+          final side = await showNovaMenu<JoinSide>(
+            anchor,
+            keyPrefix: 'join.group.all',
+            items: [
+              for (final side in sides)
+                NovaMenuItem(
+                  value: side,
+                  title: labels[side]!.$1,
+                  icon: labels[side]!.$2,
+                ),
+            ],
+          );
+          if (side != null) _pick(items, side);
+        },
+        // A 44 pt target (HIG accessibility), though the label is small.
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 44, minWidth: 44),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            child: Center(
+              widthFactor: 1,
+              child: Text(
+                t('这一组全部…', 'All in this group…'),
+                style: TextStyle(color: Nova.accent, fontSize: 13),
+              ),
             ),
           ),
         ),

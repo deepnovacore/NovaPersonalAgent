@@ -1,9 +1,12 @@
 import 'dart:async';
+import 'package:flutter/cupertino.dart' show CupertinoDatePickerMode;
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../agent_core/schedule_time.dart';
 import '../personal/personal_store.dart';
 import '../protocol/request_id.dart';
+import 'date_wheel.dart';
+import 'disclosure.dart';
 import 'strings.dart';
 
 /// Codes after which the same request cannot succeed: the draft is released
@@ -306,11 +309,17 @@ class _ScheduleEditorState extends State<ScheduleEditor> {
 
   Future<void> _pickTime() async {
     final parts = time.split(':');
-    final selected = await showTimePicker(
-      context: context,
-      initialTime: TimeOfDay(
-        hour: int.tryParse(parts[0]) ?? 9,
-        minute: int.tryParse(parts[1]) ?? 0,
+    final now = DateTime.now();
+    final selected = await showNovaDateWheel(
+      context,
+      mode: CupertinoDatePickerMode.time,
+      language: widget.language,
+      initial: DateTime(
+        now.year,
+        now.month,
+        now.day,
+        int.tryParse(parts[0]) ?? 9,
+        parts.length > 1 ? int.tryParse(parts[1]) ?? 0 : 0,
       ),
     );
     if (selected != null && mounted) {
@@ -323,11 +332,13 @@ class _ScheduleEditorState extends State<ScheduleEditor> {
   }
 
   Future<void> _pickDate() async {
-    final selected = await showDatePicker(
-      context: context,
-      initialDate: DateTime.tryParse(date) ?? DateTime.now(),
-      firstDate: DateTime(2020),
-      lastDate: DateTime(2100),
+    final selected = await showNovaDateWheel(
+      context,
+      mode: CupertinoDatePickerMode.date,
+      language: widget.language,
+      initial: DateTime.tryParse(date) ?? DateTime.now(),
+      minimum: DateTime(2020),
+      maximum: DateTime(2100),
     );
     if (selected != null && mounted) {
       setState(() => date = selected.toIso8601String().substring(0, 10));
@@ -489,9 +500,9 @@ class _ScheduleEditorState extends State<ScheduleEditor> {
                 ),
               ),
             ),
-            ExpansionTile(
-              tilePadding: EdgeInsets.zero,
+            NovaDisclosure(
               title: Text(t('Success criteria and data access')),
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 TextField(
                   controller: criteria,

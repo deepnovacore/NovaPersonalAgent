@@ -1,12 +1,6 @@
 import '../ui/motion.dart';
 import 'package:flutter/cupertino.dart'
-    show
-        CupertinoPageRoute,
-        CupertinoButton,
-        CupertinoDatePicker,
-        CupertinoDatePickerMode,
-        CupertinoSlidingSegmentedControl,
-        showCupertinoModalPopup;
+    show CupertinoDatePickerMode, CupertinoSlidingSegmentedControl;
 import 'package:flutter/services.dart';
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -21,6 +15,7 @@ import 'connector_approval.dart';
 import 'schedule_detail_page.dart';
 import 'goal_card.dart';
 import 'nova_notice.dart';
+import 'date_wheel.dart';
 import 'theme.dart';
 import 'reason_copy.dart';
 
@@ -211,49 +206,16 @@ Future<DateTime?> showScheduleWheel(
   CupertinoDatePickerMode mode,
   DateTime initial,
   String language,
-) {
-  String t(String zh, String en) => language == 'zh' ? zh : en;
-  var picked = initial;
-  return showCupertinoModalPopup<DateTime>(
-    context: context,
-    builder: (context) => Container(
-      height: 300,
-      color: Nova.sheet,
-      child: SafeArea(
-        top: false,
-        child: Column(
-          children: [
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                CupertinoButton(
-                  onPressed: () => Navigator.pop(context),
-                  child: Text(t('取消', 'Cancel')),
-                ),
-                CupertinoButton(
-                  key: const ValueKey('schedule.wheel.done'),
-                  onPressed: () => Navigator.pop(context, picked),
-                  child: Text(t('完成', 'Done')),
-                ),
-              ],
-            ),
-            Expanded(
-              child: CupertinoDatePicker(
-                mode: mode,
-                use24hFormat: true,
-                initialDateTime: initial,
-                minimumDate: mode == CupertinoDatePickerMode.date
-                    ? DateUtils.dateOnly(DateTime.now())
-                    : null,
-                onDateTimeChanged: (value) => picked = value,
-              ),
-            ),
-          ],
-        ),
-      ),
-    ),
-  );
-}
+) => showNovaDateWheel(
+  context,
+  mode: mode,
+  initial: initial,
+  language: language,
+  minimum: mode == CupertinoDatePickerMode.date
+      ? DateUtils.dateOnly(DateTime.now())
+      : null,
+  doneKey: const ValueKey('schedule.wheel.done'),
+);
 
 /// Standalone phone-schedule screen. Set [embedded] when the Tasks tab renders
 /// it in place: the host supplies the title and page chrome, so this page keeps
@@ -455,8 +417,8 @@ class _LocalSchedulesPageState extends State<LocalSchedulesPage> {
 
   Future<void> _open(Map<String, dynamic> item) =>
       Navigator.of(context).push<void>(
-        CupertinoPageRoute(
-          builder: (_) => ScheduleDetailPage(
+        novaRoute(
+          (_) => ScheduleDetailPage(
             runner: widget.runner,
             id: item['id'],
             space: () => _space,

@@ -4,6 +4,7 @@ import '../persona/persona.dart' show named;
 import 'dart:convert';
 import 'dart:math';
 import 'dart:typed_data';
+import 'package:flutter/cupertino.dart' show CupertinoSliverRefreshControl;
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../agent_core/agent_core_host.dart';
@@ -230,59 +231,55 @@ class _ArtifactsPageState extends State<ArtifactsPage> {
                   .contains(query),
         )
         .toList();
-    return RefreshIndicator(
-      color: Nova.accent,
-      backgroundColor: Nova.sheetCell,
-      onRefresh: _reload,
-      child: LayoutBuilder(
-        builder: (context, box) => CustomScrollView(
-          physics: const AlwaysScrollableScrollPhysics(),
-          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-          slivers: [
-            SliverToBoxAdapter(child: _typeRow(items ?? const [])),
-            if (items == null)
-              SliverToBoxAdapter(
-                child: _failed
-                    ? EmptyNote(
-                        t(
-                          '暂时无法读取作品，下拉重试',
-                          'Could not read artifacts. Pull down to retry.',
-                        ),
-                        icon: LucideIcons.layoutGrid,
-                      )
-                    : Padding(
-                        padding: const EdgeInsets.all(48),
-                        child: Center(
-                          child: CircularProgressIndicator(color: Nova.accent),
-                        ),
-                      ),
-              )
-            else if (items.isEmpty && _type == null)
-              SliverToBoxAdapter(
-                child: EmptyNote(
-                  t(
-                    named('Nova 做好的网页和文档会出现在这里'),
-                    named('Pages and documents Nova makes will appear here'),
-                  ),
-                  icon: LucideIcons.layoutGrid,
-                ),
-              )
-            else if (items.isEmpty)
-              SliverToBoxAdapter(child: _noMatch(''))
-            else ...[
-              if (_searching) SliverToBoxAdapter(child: _filters(items)),
-              if (visible.isEmpty)
-                SliverToBoxAdapter(child: _noMatch(query))
-              else
-                _grid(context, box.maxWidth, visible),
-            ],
-            SliverToBoxAdapter(
-              child: SizedBox(
-                height: 24 + MediaQuery.paddingOf(context).bottom,
-              ),
-            ),
-          ],
+    return LayoutBuilder(
+      builder: (context, box) => CustomScrollView(
+        physics: const AlwaysScrollableScrollPhysics(
+          parent: BouncingScrollPhysics(),
         ),
+        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+        slivers: [
+          CupertinoSliverRefreshControl(onRefresh: _reload),
+          SliverToBoxAdapter(child: _typeRow(items ?? const [])),
+          if (items == null)
+            SliverToBoxAdapter(
+              child: _failed
+                  ? EmptyNote(
+                      t(
+                        '暂时无法读取作品，下拉重试',
+                        'Could not read artifacts. Pull down to retry.',
+                      ),
+                      icon: LucideIcons.layoutGrid,
+                    )
+                  : Padding(
+                      padding: const EdgeInsets.all(48),
+                      child: Center(
+                        child: CircularProgressIndicator(color: Nova.accent),
+                      ),
+                    ),
+            )
+          else if (items.isEmpty && _type == null)
+            SliverToBoxAdapter(
+              child: EmptyNote(
+                t(
+                  named('Nova 做好的网页和文档会出现在这里'),
+                  named('Pages and documents Nova makes will appear here'),
+                ),
+                icon: LucideIcons.layoutGrid,
+              ),
+            )
+          else if (items.isEmpty)
+            SliverToBoxAdapter(child: _noMatch(''))
+          else ...[
+            if (_searching) SliverToBoxAdapter(child: _filters(items)),
+            if (visible.isEmpty)
+              SliverToBoxAdapter(child: _noMatch(query))
+            else
+              _grid(context, box.maxWidth, visible),
+          ],
+          SliverToBoxAdapter(
+            child: SizedBox(height: 24 + MediaQuery.paddingOf(context).bottom),
+          ),
+        ],
       ),
     );
   }
@@ -309,7 +306,10 @@ class _ArtifactsPageState extends State<ArtifactsPage> {
         excludeSemantics: true,
         onTap: () => setState(() => _type = selected ? null : type),
         child: AnimatedContainer(
-          duration: NovaMotion.quick,
+          duration: NovaMotion.of(context).reduced
+              ? Duration.zero
+              : NovaMotion.quick,
+          curve: NovaMotion.standard,
           decoration: BoxDecoration(
             color: selected ? color.withValues(alpha: 0.14) : Nova.cell,
             borderRadius: BorderRadius.circular(NovaRadius.panel),
