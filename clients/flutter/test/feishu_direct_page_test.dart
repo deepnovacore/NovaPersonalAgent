@@ -57,6 +57,17 @@ class _AcceptanceBudgetProfile extends ProfileAgent {
     ..reservedMicroyuan = 100000;
 }
 
+/// Records that generation started and returns at once.
+class _InstantProfile extends ProfileAgent {
+  _InstantProfile(super.connector, super.publication, super.models);
+  int runs = 0;
+  @override
+  Future<void> run({
+    bool savedObservationsOnly = false,
+    int? maxNewBatches,
+  }) async => runs++;
+}
+
 /// UI snapshots avoid opening the connector's shared ingestion/checkpoint queues.
 class _SyncCardAuth extends FeishuAuth {
   _SyncCardAuth() : super(MemoryLifePersistence(), FeishuApi());
@@ -107,6 +118,10 @@ class _SyncCardCollection extends FeishuCollection {
     running = false;
     notifyListeners();
   }
+
+  int startCalls = 0;
+  @override
+  Future<void> start({String? chat}) async => startCalls++;
 }
 
 class _SyncCardHost extends FeishuHost {
@@ -265,31 +280,14 @@ void main() {
       expect(find.text('近况与个人信息'), findsOneWidget);
       expect(find.widgetWithText(FilledButton, '生成近况'), findsOneWidget);
       expect(find.text('先生成已整理部分'), findsOneWidget);
-      await tester.scrollUntilVisible(find.text('模型与隐私'), 150);
-      expect(find.text('允许模型使用消息'), findsNothing);
-      await tester.tap(find.text('模型与隐私'));
-      await tester.pumpAndSettle();
-      expect(find.text('允许模型使用消息'), findsOneWidget);
+      // Connecting and syncing is the consent: no model-and-privacy card.
+      expect(find.text('模型与隐私'), findsNothing);
       await host.sources.grantProcessing(
         'https://model.example/v1|fixture',
         'profile',
         true,
       );
       await tester.pumpAndSettle();
-      await tester.ensureVisible(find.text('停止模型使用消息'));
-      await tester.tap(find.text('停止模型使用消息'));
-      await tester.pumpAndSettle();
-      expect(find.byType(CupertinoActionSheet), findsOneWidget);
-      await tester.tap(find.text('取消'));
-      await tester.pumpAndSettle();
-      expect(
-        () => host.sources.validateProcessing(
-          'https://model.example/v1|fixture',
-          'profile',
-          host.sources.processingRevision,
-        ),
-        returnsNormally,
-      );
 
       // Hold the real generation lifecycle before any model request.
       models.pendingRead = Completer<ModelConfiguration?>();
@@ -435,9 +433,42 @@ void main() {
       publication.dispose();
     },
   );
-  testWidgets('model privacy shows recorded acceptance accounting, not a cap', (
-    tester,
-  ) async {
+  testWidgets('syncing messages is the consent to use them', (tester) async {
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      const MethodChannel('plugins.it_nomads.com/flutter_secure_storage'),
+      (_) async => null,
+    );
+    final host = _SyncCardHost()..sync.running = false;
+    final publication = LocalPublicationContext(MemoryLifePersistence());
+    addTearDown(host.dispose);
+    addTearDown(publication.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: FeishuDirectPage(
+          language: 'zh',
+          host: host,
+          models: FixtureModels(),
+          publication: publication,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('同步消息'));
+    await tester.pumpAndSettle();
+    expect(find.byType(CupertinoActionSheet), findsNothing);
+    expect(host.sync.startCalls, 1);
+    expect(
+      () => host.sources.validateProcessing(
+        'https://model.example/v1|fixture',
+        'profile',
+        host.sources.processingRevision,
+      ),
+      returnsNormally,
+    );
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('the page carries no model-and-privacy card', (tester) async {
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
       const MethodChannel('plugins.it_nomads.com/flutter_secure_storage'),
       (_) async => null,
@@ -465,17 +496,8 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.scrollUntilVisible(
-      find.text('模型与隐私'),
-      200,
-      scrollable: find.byType(Scrollable).first,
-    );
-    await tester.pump();
-    await tester.tap(find.text('模型与隐私'));
-    await tester.pumpAndSettle();
-    expect(find.text('已记账（保守估算）¥0.100'), findsOneWidget);
-    expect(find.text('非账单；实际费用以模型服务账单为准。'), findsOneWidget);
-    expect(find.textContaining('本次费用上限'), findsNothing);
+    expect(find.text('模型与隐私'), findsNothing);
+    expect(find.textContaining('已记账'), findsNothing);
     await tester.pumpWidget(const SizedBox());
   });
 
@@ -606,8 +628,10 @@ void main() {
       final host = _SyncCardHost();
       final publication = LocalPublicationContext(MemoryLifePersistence());
       await publication.open();
+      final profile = _InstantProfile(host, publication, FixtureModels());
       addTearDown(host.dispose);
       addTearDown(publication.dispose);
+      addTearDown(profile.dispose);
       await tester.pumpWidget(
         MaterialApp(
           home: FeishuDirectPage(
@@ -615,6 +639,7 @@ void main() {
             host: host,
             models: FixtureModels(),
             publication: publication,
+            profileAgent: profile,
           ),
         ),
       );
@@ -647,15 +672,14 @@ void main() {
       await tester.pump();
       expect(host.sync.pauseCalls, 1);
       expect(find.byType(CupertinoActionSheet), findsNothing);
-      // The page settles: generation starts, which first asks for consent.
+      // The page settles: generation starts without a consent sheet, since
+      // syncing already granted it.
       host.sync.release();
       await tester.pumpAndSettle();
-      expect(find.byType(CupertinoActionSheet), findsOneWidget);
-      expect(hint, findsNothing);
-      await tester.tap(find.text('取消').last);
-      await tester.pumpAndSettle();
       expect(find.byType(CupertinoActionSheet), findsNothing);
+      expect(hint, findsNothing);
       expect(tester.takeException(), isNull);
+      expect(profile.runs, 1);
       await tester.pumpWidget(const SizedBox());
     },
   );

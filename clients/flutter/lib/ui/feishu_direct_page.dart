@@ -413,37 +413,34 @@ class _FeishuDirectPageState extends State<FeishuDirectPage>
   Future<void> _read(String id) async =>
       unawaited(host.collection.start(chat: id));
 
-  Future<void> _readScope() async => unawaited(host.collection.start());
+  Future<void> _readScope() async {
+    await _grantOnSync();
+    unawaited(host.collection.start());
+  }
 
   /// Generation in progress, on this page or through the coordinator: no
   /// sync may start meanwhile, since it would write what generation reads.
   bool get _generating =>
       profile.busy || widget.generation?.working == true || _pausing;
 
+  /// Connecting Feishu and tapping 「同步消息」 is the consent: the synced
+  /// text may go to the chosen model for updates and personal info. No sheet.
   Future<void> _processing() async {
     await _loadProvider();
     if (!mounted || provider == null) throw StateError('model_required');
     final selectedProvider = provider!;
-    final accepted =
-        await showNovaActions(
-          context,
-          language: widget.language,
-          title: t(
-            '所选聊天中已同步的文字消息会发送给以下模型，用于生成近况和个人信息：\n$providerLabel\n新增消息会自动继续整理，可随时停止模型使用。此操作不会发送飞书消息。',
-            'Synced text from the selected chats will be sent to this model to generate updates and personal info:\n$providerLabel\nNew messages are processed automatically. You can stop model access at any time. This does not send Feishu messages.',
-          ),
-          actions: [
-            (
-              value: 'allow',
-              label: t('同意并继续', 'Allow and continue'),
-              destructive: false,
-            ),
-          ],
-        ) ==
-        'allow';
-    if (accepted == true) {
-      await _requireProvider(selectedProvider);
-      await host.sources.grantProcessing(selectedProvider, 'profile', true);
+    await _requireProvider(selectedProvider);
+    await host.sources.grantProcessing(selectedProvider, 'profile', true);
+  }
+
+  /// Grants on sync when a model is already chosen; without one the sync
+  /// still runs and generation grants later.
+  Future<void> _grantOnSync() async {
+    if (processingAllowed) return;
+    try {
+      await _processing();
+    } on StateError catch (error) {
+      if (error.message != 'model_required') rethrow;
     }
   }
 
@@ -539,21 +536,6 @@ class _FeishuDirectPageState extends State<FeishuDirectPage>
       await host.auth.forgetApp();
       await host.synchronizeIdentity();
     });
-  }
-
-  Future<void> _revokeProcessing() async {
-    if (!await _confirm(
-      t('停止使用消息并删除生成内容？', 'Stop using messages and delete generated content?'),
-      t(
-        '将删除这台设备上生成的近况与个人信息，已同步的消息仍保留。再次生成时需要重新同意。',
-        'Generated updates and personal info will be deleted from this device. Synced messages will remain. Generating again will require your consent.',
-      ),
-      t('停止并删除', 'Stop and delete'),
-    )) {
-      return;
-    }
-    await host.sources.grantProcessing(provider!, 'profile', false);
-    await profile.repository.clear();
   }
 
   bool get processingAllowed {
@@ -1021,21 +1003,6 @@ class _FeishuDirectPageState extends State<FeishuDirectPage>
         ),
       ),
     ],
-  );
-
-  Widget _detail(String title, String body) => Padding(
-    padding: const EdgeInsets.only(bottom: 10),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(title, style: TextStyle(color: Nova.text, fontSize: 15)),
-        const SizedBox(height: 2),
-        Text(
-          body,
-          style: TextStyle(color: Nova.secondary, fontSize: 13, height: 1.45),
-        ),
-      ],
-    ),
   );
 
   final _chatSearch = TextEditingController();
@@ -1592,52 +1559,6 @@ class _FeishuDirectPageState extends State<FeishuDirectPage>
                         'This Space uses its Host to update personal info. Synced messages stay on this device.',
                       ),
                     ),
-                ],
-              ),
-              _fold(
-                icon: LucideIcons.shieldCheck,
-                title: t('模型与隐私', 'Model and privacy'),
-                subtitle: processingAllowed
-                    ? t('已允许使用消息', 'Model access allowed')
-                    : t('使用前需要同意', 'Consent required'),
-                children: [
-                  _detail(
-                    processingAllowed
-                        ? t('已允许模型使用消息', 'Model access allowed')
-                        : t('尚未允许模型使用消息', 'Model access not yet allowed'),
-                    providerLabel,
-                  ),
-                  if (profile.budget != null)
-                    _detail(
-                      t(
-                        '已记账（保守估算）¥${(profile.budget!.reservedMicroyuan / 1000000).toStringAsFixed(3)}',
-                        'Recorded (conservative estimate): ¥${(profile.budget!.reservedMicroyuan / 1000000).toStringAsFixed(3)}',
-                      ),
-                      t(
-                        '非账单；实际费用以模型服务账单为准。',
-                        'Not a bill. Actual charges are determined by your model provider.',
-                      ),
-                    ),
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: TextButton(
-                      style: processingAllowed
-                          ? TextButton.styleFrom(foregroundColor: Nova.red)
-                          : null,
-                      onPressed: busy
-                          ? null
-                          : () => _run(
-                              processingAllowed
-                                  ? _revokeProcessing
-                                  : _processing,
-                            ),
-                      child: Text(
-                        processingAllowed
-                            ? t('停止模型使用消息', 'Stop model access')
-                            : t('允许模型使用消息', 'Allow model access'),
-                      ),
-                    ),
-                  ),
                 ],
               ),
             ],
