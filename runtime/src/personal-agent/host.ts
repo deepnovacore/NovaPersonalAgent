@@ -1599,6 +1599,8 @@ export class PersonalAgentHost {
     #discoveryWindow!: DiscoveryWindow;
     /** Addressed evidence already seen; undefined until the first drain sets the baseline. */
     #addressedSeen:Set<string>|undefined;
+    /** Addressed evidence that ended a window early, carried into the next snapshot so the run sees what started it. */
+    #addressedTrigger=new Set<string>();
     #connectorsOpening:Promise<void>|undefined;
     #sourcePending={invalidated:0,ready:new Set<number>(),legacy:false};
     #sourceSeen={invalidated:0,ready:new Set<number>()};
@@ -2977,7 +2979,8 @@ export class PersonalAgentHost {
         const consumer=this.options.discoveryMemoryConsumer?.()??undefined
         const recent=memory&&this.#retrieval?(await memory.timelineEvidence?.()??[]).filter(row=>!row.history_only).sort((a,b)=>b.observed_at.localeCompare(a.observed_at)):[]
         // Messages addressed to the user always fit: they are why an immediate discovery runs.
-        const arrivals=[...new Set([...recent.filter(addressedNow).map(row=>row.id).slice(0,4),...interleave(['mail','calendar','im'].map(kind=>recent.filter(row=>row.kind===kind).map(row=>row.id)),8)])]
+        const triggers=[...this.#addressedTrigger].filter(id=>recent.some(row=>row.id===id));this.#addressedTrigger.clear()
+        const arrivals=[...new Set([...triggers.slice(0,8),...recent.filter(addressedNow).map(row=>row.id).slice(0,4),...interleave(['mail','calendar','im'].map(kind=>recent.filter(row=>row.kind===kind).map(row=>row.id)),8)])]
         const originals=this.#retrieval?await Promise.all(arrivals.map(id=>this.#retrieval!.evidence(id,{signal:this.#abort.signal,...(consumer?{consumer}:{})}))):[]
         const newest=recent.find(row=>originals.some(result=>result.evidence?.evidence_id===row.id))
         const query=(newest?originals.find(result=>result.evidence?.evidence_id===newest.id)?.evidence?.text.slice(0,200):undefined)??context?.channels.find(c=>c.name==='conversation')?.recent.map(i=>typeof i.content.text==='string'?i.content.text:'').filter(Boolean).slice(-1)[0]??now.toLocaleDateString('en-CA')
@@ -3138,7 +3141,7 @@ export class PersonalAgentHost {
                         // Empty connector polls must not keep moving the quiet-window deadline.
                         const signature=hash({refs:[...(this.#sources?.evidenceSnapshot?.()??[]).map(item=>item.ref),...(rawEvidence??[]).map(item=>item.id)].sort(),revision:rawEvidence?this.#memory.entries.map(item=>[item.id,item.version]):next.ready});
                         // A message addressed to the user (a direct @ or a review request, as the provider marked it) means someone is waiting: judge now. The first drain only learns what is already there.
-                        const addressed=(rawEvidence??[]).filter(addressedNow).map(row=>row.id),fresh=this.#addressedSeen?addressed.some(id=>!this.#addressedSeen!.has(id)):false;this.#addressedSeen=new Set(addressed);
+                        const addressed=(rawEvidence??[]).filter(addressedNow).map(row=>row.id),triggers=this.#addressedSeen?addressed.filter(id=>!this.#addressedSeen!.has(id)):[],fresh=triggers.length>0;this.#addressedSeen=new Set(addressed);for(const id of triggers)this.#addressedTrigger.add(id);
                         if(signature!==this.#sourceSignature){this.#sourceSignature=signature;if(this.#opened){if(fresh)void Promise.resolve(this.#discoveryWindow.flush()).catch(()=>{/* the next arrival or periodic discovery retries */});else await this.#discoveryWindow.touch();}}
                     }
                     this.#sourceSeen.invalidated=Math.max(this.#sourceSeen.invalidated,next.invalidated);
