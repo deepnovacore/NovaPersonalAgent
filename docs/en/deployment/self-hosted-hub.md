@@ -10,6 +10,36 @@ The hub is a blind relay: it stores only ciphertext, the member chain and device
 - A Tailscale account (the free personal plan is enough).
 - The phones and computers you want to sync.
 
+## Quickest: Docker Compose
+
+If you have Docker you can skip steps 1 to 3; the files in one directory are enough. Pick one of two variants:
+
+```bash
+git clone https://github.com/deepnovacore/NovaPersonalAgent.git
+cd NovaPersonalAgent/relay/deploy
+cp .env.example .env
+```
+
+**Tailscale variant:** create an auth key under **Settings › Keys** in the Tailscale admin console, make sure **MagicDNS** and **HTTPS Certificates** are on under **DNS**, then edit `.env` and set `TS_AUTHKEY`, `TS_HOSTNAME` and `PUBLIC_URL` (that is, `https://<TS_HOSTNAME>.<tailnet>.ts.net`):
+
+```bash
+docker compose -f compose.tailscale.yml up -d --build
+```
+
+Tailscale runs as a container that joins your tailnet and publishes the HTTPS address itself, so the host needs no Tailscale install and no open port. Phones and computers still install Tailscale and join the same tailnet (step 4).
+
+**Public variant:** for a VPS with a domain name, or if you already run a reverse tunnel. Point `HUB_DOMAIN` at the machine, open ports 80 and 443, and set `HUB_DOMAIN` in `.env`:
+
+```bash
+docker compose -f compose.public.yml up -d --build
+```
+
+Caddy gets and renews the certificate. Phones and computers need nothing installed. The hub stores only ciphertext and accepts only signed device requests, but it is reachable from the internet, so keep the image updated.
+
+Then enter the address in the app and add devices as in steps 5 and 6. The config file and bootstrap token are generated on first start and kept in the `hub-data` volume; see Backup below.
+
+To see what each step does, or to run without Docker, continue with the manual steps below.
+
 ## 1. Install Tailscale on the hub machine
 
 Install it with [Tailscale's instructions](https://tailscale.com/download) and sign in:
@@ -170,6 +200,8 @@ docker stop nova-relay
 cp -a ~/nova-hub/data ~/nova-hub-backup-$(date +%F)
 docker start nova-relay
 ```
+
+With Compose the data lives in the `hub-data` volume: `docker compose -f compose.<variant>.yml stop relay`, archive it with `docker run --rm -v <project>_hub-data:/data -v "$PWD":/backup alpine tar czf /backup/hub-data.tgz -C /data .` (find the volume name with `docker volume ls`), then `start relay`.
 
 With Option B, stop the node process before copying. Back up the bootstrap token and the config file as well.
 
