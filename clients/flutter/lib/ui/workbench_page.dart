@@ -875,13 +875,34 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
   }
 
   /// Where a first goal might come from, each with a line on what it might
-  /// be; their emoji are [goalAreaEmoji].
+  /// be and a whole example goal a tap puts in the chat (the user edits it
+  /// before sending); their emoji are [goalAreaEmoji].
   static const _goalAreas = [
-    ('Health', 'Sleep, exercise, a weight to reach'),
-    ('Relationships', 'Family, friends, the people who matter'),
-    ('Money', 'Saving, investing, a budget that holds'),
-    ('Work and study', 'A skill, an exam, the next step at work'),
-    ('Hobbies', 'Something you have wanted to try'),
+    (
+      'Health',
+      'Sleep, exercise, a weight to reach',
+      'I want to set a health goal: run three times a week for the next two months. Put the runs in my calendar on Monday and ask me on Sunday how many I did',
+    ),
+    (
+      'Relationships',
+      'Family, friends, the people who matter',
+      'I want to set a relationships goal: call my parents every week. Remind me on Saturday evening and ask afterwards how they are',
+    ),
+    (
+      'Money',
+      'Saving, investing, a budget that holds',
+      'I want to set a money goal: save 20,000 within six months. Every Sunday go over what I spent that week with me',
+    ),
+    (
+      'Work and study',
+      'A skill, an exam, the next step at work',
+      'I want to set a work and study goal: hold a casual conversation in Spanish within three months. Give me a topic to practise each day and chat with me for ten minutes every weekend',
+    ),
+    (
+      'Hobbies',
+      'Something you have wanted to try',
+      'I want to set a hobby goal: practise guitar for 20 minutes a day until the end of the year. Remind me after dinner and ask each week which song I learned',
+    ),
   ];
 
   /// The area a goal already speaks to, read from the emoji it shows.
@@ -1012,7 +1033,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                for (final (area, line) in areas)
+                for (final (area, line, example) in areas)
                   card(
                     key: ValueKey('goals.more.$area'),
                     emoji: goalAreaEmoji[area]!,
@@ -1020,7 +1041,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
                     line: t(line),
                     label: '${t('Add another direction')}$_colon${t(area)}',
                     quiet: covered.contains(area),
-                    onTap: () => discuss(t('I want to set a goal for $area: ')),
+                    onTap: () => discuss(t(example)),
                   ),
                 card(
                   key: const ValueKey('goals.more.own'),
@@ -1089,14 +1110,14 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
         Column(
           key: const ValueKey('goals.starters'),
           children: [
-            for (final (area, line) in _goalAreas)
+            for (final (area, line, example) in _goalAreas)
               GoalCard(
                 key: ValueKey('goals.starter.$area'),
                 emoji: goalAreaEmoji[area]!,
                 title: t(area),
                 line: t(line),
                 trailing: const GoalCardPlus(),
-                onTap: () => discuss(t('I want to set a goal for $area: ')),
+                onTap: () => discuss(t(example)),
               ),
             GoalCard(
               key: const ValueKey('goals.starter.own'),

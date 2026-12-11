@@ -18,6 +18,7 @@ import '../ui/shared_idea_suggestions.dart';
 import 'local_conversation_store.dart';
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 import 'package:file_picker/file_picker.dart';
 import '../agent_core/image_attachments.dart';
 import 'package:image_picker/image_picker.dart';
@@ -3634,6 +3635,9 @@ class LocalChatPanelState extends State<LocalChatPanel>
     }
   }
 
+  /// The narrowest a link card gets under a short reply.
+  static const _linkCardMinWidth = 260.0;
+
   /// [card] under a reply, no wider than a reply bubble may be.
   static Widget _replyWide(Widget card) => LayoutBuilder(
     key: card.key == null ? null : ValueKey(('reply-wide', card.key)),
@@ -4212,19 +4216,40 @@ class LocalChatPanelState extends State<LocalChatPanel>
     );
   }
 
-  static List<Widget> _linkCards(String text) {
+  /// Each as wide as the reply card above it, so their edges line up; under
+  /// a reply of a few words they keep a width a card can use.
+  List<Widget> _linkCards(String text) {
+    final words = withoutAppLinks(text);
+    Widget aligned(Widget card) => LayoutBuilder(
+      builder: (context, constraints) {
+        if (!constraints.hasBoundedWidth) return card;
+        final most = constraints.maxWidth * replyWidthShare;
+        final reply = words.trim().isEmpty
+            ? null
+            : ReplyBubble.widthFor(
+                context,
+                words,
+                maxWidth: constraints.maxWidth,
+                style: _chatWords,
+              );
+        final width = reply == null
+            ? most
+            : reply.clamp(math.min(_linkCardMinWidth, most), most).toDouble();
+        return SizedBox(width: width, child: card);
+      },
+    );
     final apps = [
       for (final link in appLinks(text))
         Padding(
           padding: const EdgeInsets.only(top: 8),
-          child: AppLinkCard(link),
+          child: aligned(AppLinkCard(link)),
         ),
     ];
     final docs = docLinks(text);
     if (docs.isEmpty) return apps;
     final card = Padding(
       padding: const EdgeInsets.only(top: 8),
-      child: DocLinksCard(docs),
+      child: aligned(DocLinksCard(docs)),
     );
     final docAt = text.indexOf('https://docs.qq.com/');
     final appAt = [
