@@ -17,7 +17,7 @@ import {localShellTreeState,type LocalShellOptions} from './local-shell.js'
 import {inScratch,shellSandboxAvailable,spaceShellSandbox} from './space-sandbox.js'
 import {approvalClasses,classDenied,commandLine,stepPhrase,workbenchCopy,DENIED_MESSAGE,DENIED_BEFORE_MESSAGE,SKIPPED_MESSAGE,DENIED_RESUME_INSTRUCTION} from './workbench-copy.js'
 import type {JsonValue} from '../core/events.js'
-import type {TaskStepInput} from './space-tasks.js'
+import type {TaskStepInput,TaskStepReason} from './space-tasks.js'
 import type {WorkbenchCall} from './workbench-store.js'
 import {MAX_WORKBENCH_THOUGHTS,MAX_WORKBENCH_THOUGHT_CODEPOINTS} from './workbench-store.js'
 import type {ComputerSession,ComputerSessionOptions} from './computer-use/session.js'
@@ -65,12 +65,12 @@ const spaceStepLabel=(name:string)=>SPACE_STEP[name]??(name.startsWith('mcp__')?
  * `text`, the one line older phones show. `index` is the call's place among this Build's calls, so its later status
  * replaces the running one even after a restart. `detail` is the command, path, search or address it worked on.
  */
-export const spaceStep=(call:Pick<WorkbenchCall,'name'|'arguments'>,status:'running'|'done'|'failed',index:number):TaskStepInput&object=>{
+export const spaceStep=(call:Pick<WorkbenchCall,'name'|'arguments'>,status:'running'|'done'|'failed',index:number,reason?:TaskStepReason):TaskStepInput&object=>{
  const args=(call.arguments??{}) as Record<string,unknown>
  const what=spaceStepLabel(call.name)
  const raw=[args.command,args.path,args.query,args.url].find((value):value is string=>typeof value==='string')??''
  const detail=raw.replace(/\s+/gu,' ').trim()
- return {text:(detail?`${what}：${detail}`:what).slice(0,200),tool:call.name,status,index,...(detail?{detail:detail.slice(0,500)}:{})}
+ return {text:(detail?`${what}：${detail}`:what).slice(0,200),tool:call.name,status,index,...(detail?{detail:detail.slice(0,500)}:{}),...(reason?{reason}:{})}
 }
 /** Statuses and codes a call reports when it did its work; an empty search found nothing, which is still done. */
 const STEP_DONE=new Set(['completed','ok','success','succeeded','done','finished','committed','empty','accepted'])
@@ -88,6 +88,26 @@ export function spaceStepFailed(result:unknown):boolean{
  if(typeof r.code==='string'&&!STEP_DONE.has(r.code))return true
  if(r.state==='refused'||r.state==='failed'||r.state==='error')return true
  return r.error!==undefined&&r.error!==null&&r.error!==false&&r.error!==''
+}
+const STEP_REASON:Record<string,TaskStepReason>={timed_out:'timeout',timeout:'timeout',cancelled:'cancelled',cancelled_before_execution:'cancelled',denied:'denied',denied_previously:'denied',refused:'denied',tool_not_authorized:'denied',outcome_unknown:'unknown'}
+/**
+ * How a finished call ends on the creator's timeline (feedback 12-11): done, or failed with why. A command that ran to its
+ * end and printed its answer but exited non-zero (typically `du` meeting folders it may not read) did its work: done with a
+ * `partial` or `no_permission` warning. A timeout, a refusal, a cancellation or an unknown outcome stays failed.
+ */
+export function spaceStepOutcome(call:Pick<WorkbenchCall,'name'|'arguments'>,result:unknown):{status:'done'|'failed';reason?:TaskStepReason}{
+ if(!spaceStepFailed(result))return {status:'done'}
+ const r=(result!==null&&typeof result==='object'&&!Array.isArray(result)?result:{}) as {status?:unknown;code?:unknown;state?:unknown;exit_code?:unknown;stdout?:unknown;stderr?:unknown;output_incomplete?:unknown;accepted?:unknown;result?:unknown}
+ if(typeof r.accepted==='boolean'&&r.accepted&&r.result!==undefined)return spaceStepOutcome(call,r.result)
+ const known=[r.status,r.code,r.state].find((value):value is string=>typeof value==='string'&&STEP_REASON[value]!==undefined)
+ if(known)return {status:'failed',reason:STEP_REASON[known]!}
+ if(typeof r.exit_code==='number'&&r.exit_code!==0&&r.status==='failed'&&typeof r.stdout==='string'&&r.stdout.trim()&&r.output_incomplete!==true){
+  const stderr=typeof r.stderr==='string'?r.stderr:'',command=typeof call.arguments?.command==='string'?call.arguments.command:''
+  // Errors thrown away (`du … 2>/dev/null`): a lone du or find failing is folders it may not read; anything chained may be something else.
+  const permission=/permission denied|operation not permitted|权限/iu.test(stderr)||!stderr.trim()&&/^\s*(du|find)\s[^;&|]*$/u.test(command.split(/;|&&|\|\|/u).filter(part=>part.trim()).at(-1)??'')
+  return {status:'done',reason:permission?'no_permission':'partial'}
+ }
+ return {status:'failed',reason:'error'}
 }
 /**
  * Q16 critical operations, never approved by the executing device itself and never covered by an approval for the whole task:
@@ -523,8 +543,9 @@ export async function createWorkbenchRuntime(options:{contextConsumer?:string|nu
       try{await runCall(call)}catch(error){threw=true;throw error}
       finally{
        if(started&&(threw||call.state==='completed')){
-        const failed=threw||spaceStepFailed(call.result)
-        try{spaceProgress()?.(spaceStep(call,failed?'failed':'done',state.calls.findIndex(item=>item.id===call.id)))}catch{/* progress is display only */}
+        // A call that recorded how it ended before throwing (cancelled before it ran) reports that end.
+        const outcome=call.state==='completed'&&call.result!==undefined?spaceStepOutcome(call,call.result):{status:'failed' as const,reason:'error' as const}
+        try{spaceProgress()?.(spaceStep(call,outcome.status,state.calls.findIndex(item=>item.id===call.id),outcome.reason))}catch{/* progress is display only */}
        }
       }
      }

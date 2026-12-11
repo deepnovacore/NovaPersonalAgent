@@ -30,8 +30,17 @@ class ToolStep extends StatelessWidget {
     this.refLabel,
     this.frame,
     this.data,
+    this.note,
   });
   final String name, status, language;
+
+  /// A short word on how the step ended beyond its status: a warning on a
+  /// completed step ("部分目录无权限"), or the cause of a failed one ("出错").
+  /// Shown in place of the generic state words.
+  final String? note;
+
+  /// Completed, but with a warning the reader should see.
+  bool get warned => completed && note != null;
   final String? completedReadPath;
 
   /// The tool message's result data, used only for its human explanation.
@@ -88,6 +97,7 @@ class ToolStep extends StatelessWidget {
     refLabel: refLabel,
     frame: frame,
     data: data,
+    note: note,
   );
   bool get completed => status == 'completed';
 
@@ -103,6 +113,8 @@ class ToolStep extends StatelessWidget {
 
   String get state {
     String t(String zh, String en) => language == 'zh' ? zh : en;
+    final note = this.note;
+    if (note != null) return completed ? t('已完成 · $note', 'Done · $note') : note;
     if (knownStepsStopped(data) &&
         ['outcome_unknown', 'failed', 'error'].contains(status)) {
       return t('中途停止', 'Stopped partway through');

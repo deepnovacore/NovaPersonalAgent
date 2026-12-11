@@ -81,9 +81,11 @@ export function mentionGoal(goal:string,history:readonly {role:'user'|'assistant
  return base+attached+(background?head+background:'')
 }
 
-/** The reply the user sees at once; the result arrives later in the same conversation. */
-export function mentionReply(goal:string,device:string,error?:string):string{
+/**
+ * The reply when a task could not be handed over. A task that was handed over gets none (feedback 12-11): its card and
+ * result say enough, and the result arrives later in the same conversation.
+ */
+export function mentionReply(goal:string,device:string,error:string):string{
  const zh=CJK.test(goal)
- if(error===undefined)return zh?`已交给 ${device}，做完后结果会回到这里。`:`Handed to ${device}. The result will come back here when it's done.`
  return zh?`没能交给 ${device}（${error}），请稍后再试。`:`Couldn't hand this to ${device} (${error}). Try again in a moment.`
 }

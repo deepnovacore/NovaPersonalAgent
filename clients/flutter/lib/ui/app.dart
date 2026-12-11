@@ -2222,6 +2222,12 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   /// Other member devices that can take a task.
   List<DelegateTarget> _delegateTargets() => delegateTargets(_spaceDevices());
 
+  /// Whether [device] of the Space is online now; true when not known.
+  bool _deviceOnlineNow(String device) {
+    final d = _spaceDevices().where((d) => d.device == device).firstOrNull;
+    return d == null || deviceOnline(d);
+  }
+
   /// "@" in the chat (board cross-device-1206 ③): the other devices, and on
   /// a phone 「本机」 too, meaning "operate this phone"; nothing while this
   /// device is alone. 「@本机 …」 names no other device, so it goes to Nova
@@ -5160,6 +5166,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                 TaskCardState.confirm,
                 TaskCardState.running,
                 TaskCardState.unknown,
+                TaskCardState.expired,
               }.contains(c.state) ||
               _tasks.seenSteps(c.task) != null))
         c.task,
@@ -5781,6 +5788,8 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                                                           .deviceNames ??
                                                       {},
                                                   language: language,
+                                                  targets: _delegateTargets,
+                                                  online: _deviceOnlineNow,
                                                 ),
                                             language: language,
                                             showProcess:
@@ -5880,13 +5889,6 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                                 ),
                               if (compactCall && !callInHeader)
                                 _compactCallPanel(),
-                              SpaceTaskCards(
-                                tasks: _tasks,
-                                names: () => _spaceLogs?.sync.deviceNames ?? {},
-                                conversation: () => chatId,
-                                targets: _delegateTargets,
-                                language: language,
-                              ),
                             ],
                           ),
                         ),

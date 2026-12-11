@@ -99,4 +99,57 @@ void main() {
     expect(toolLabel('memory.recall'), '召回记忆');
     expect(toolLabel('something__new'), '使用工具');
   });
+
+  test('a command that answered but exited non-zero reads done with a warning; a timeout says so (feedback 12-11)', () {
+    final steps = taskStepsToToolSteps(
+      _steps([
+        {
+          'text': '运行命令：du -sh ~/Library/Caches 2>/dev/null',
+          'tool': 'shell_execute',
+          'status': 'done',
+          'index': 0,
+          'detail': 'du -sh ~/Library/Caches 2>/dev/null',
+          'reason': 'no_permission',
+        },
+        {
+          'text': '运行命令：npm test',
+          'tool': 'shell_execute',
+          'status': 'failed',
+          'index': 1,
+          'detail': 'npm test',
+          'reason': 'timeout',
+        },
+        {
+          'text': '运行命令：make',
+          'tool': 'shell_execute',
+          'status': 'failed',
+          'index': 2,
+          'detail': 'make',
+          'reason': 'error',
+        },
+        {
+          'text': '运行命令：ls',
+          'tool': 'shell_execute',
+          'status': 'done',
+          'index': 3,
+          'reason': 'bogus',
+        },
+      ]),
+      end: TaskTimelineEnd.done,
+    );
+    expect(steps.map((s) => s.state).toList(), [
+      '已完成 · 部分目录无权限',
+      '已超时',
+      '出错',
+      '已完成',
+    ]);
+    expect(steps.first.completed, isTrue);
+    expect(steps.first.warned, isTrue);
+    final rows = buildToolSteps(steps);
+    expect(rows.first.subtitle, '已完成 · 部分目录无权限');
+    expect(
+      toolTimelineSummary(language: 'zh', steps: steps, incomplete: true),
+      '4 次工具调用 · 有 2 步没完成或需要你确认 · 1 步部分报错',
+    );
+  });
 }
