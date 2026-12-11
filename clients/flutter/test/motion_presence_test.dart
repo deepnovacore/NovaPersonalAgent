@@ -123,4 +123,28 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(Icon), findsOneWidget);
   });
+
+  testWidgets('iOS Reduce Motion reaches MediaQuery.disableAnimations', (
+    tester,
+  ) async {
+    bool? seen;
+    Widget app() => MediaQuery(
+      data: const MediaQueryData(),
+      child: NovaReduceMotion(
+        child: Builder(
+          builder: (context) {
+            seen = NovaMotion.of(context).reduced;
+            return const SizedBox();
+          },
+        ),
+      ),
+    );
+    await tester.pumpWidget(app());
+    expect(seen, isFalse);
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(reduceMotion: true);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    await tester.pump();
+    expect(seen, isTrue);
+  });
 }

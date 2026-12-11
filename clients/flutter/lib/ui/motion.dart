@@ -1203,3 +1203,51 @@ abstract final class NovaHaptics {
     _channel.invokeMethod<void>(type).then((_) {}, onError: (_) {});
   }
 }
+
+/// Carries iOS's Reduce Motion into [MediaQueryData.disableAnimations].
+///
+/// iOS reports the setting as [AccessibilityFeatures.reduceMotion], while
+/// [MediaQuery] (and so [NovaMotion.of] and every
+/// `MediaQuery.disableAnimationsOf` in the app) reads only
+/// [AccessibilityFeatures.disableAnimations], which iOS never sets. Placed
+/// once at the app's root, it makes the whole motion language honour the
+/// setting, and follows it when it changes while the app runs. The tree
+/// keeps one shape either way, so turning it on remounts nothing.
+class NovaReduceMotion extends StatefulWidget {
+  const NovaReduceMotion({super.key, required this.child});
+  final Widget child;
+
+  @override
+  State<NovaReduceMotion> createState() => _NovaReduceMotionState();
+}
+
+class _NovaReduceMotionState extends State<NovaReduceMotion>
+    with WidgetsBindingObserver {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didChangeAccessibilityFeatures() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final data = MediaQuery.of(context);
+    final reduce =
+        View.of(context).platformDispatcher.accessibilityFeatures.reduceMotion;
+    return MediaQuery(
+      data: data.copyWith(disableAnimations: data.disableAnimations || reduce),
+      child: widget.child,
+    );
+  }
+}

@@ -132,7 +132,6 @@ import '../telemetry/telemetry.dart';
 import 'privacy_data_page.dart';
 import 'motion.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
-import 'package:flutter/cupertino.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:nova_audio/channel_audio.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -340,12 +339,15 @@ class NovaApp extends StatelessWidget {
     // The app follows the system; a palette and the app language chosen in
     // Settings are laid over every route here, so MaterialApp itself never has
     // to be rebuilt.
-    builder: (context, child) => ValueListenableBuilder<Locale?>(
-      valueListenable: NovaAppearance.locale,
-      builder: (context, locale, _) => Localizations.override(
-        context: context,
-        locale: locale,
-        child: _appearance(NovaAppLayerHost(child: child)),
+    // iOS's Reduce Motion reaches the motion language through here.
+    builder: (context, child) => NovaReduceMotion(
+      child: ValueListenableBuilder<Locale?>(
+        valueListenable: NovaAppearance.locale,
+        builder: (context, locale, _) => Localizations.override(
+          context: context,
+          locale: locale,
+          child: _appearance(NovaAppLayerHost(child: child)),
+        ),
       ),
     ),
     home:
