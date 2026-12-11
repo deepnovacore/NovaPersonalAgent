@@ -149,7 +149,15 @@ void main() {
             EnginePhase.sendSemanticsUpdate,
             const Duration(seconds: 3),
           );
-          expect(find.byType(BottomAppBarTabs), findsNothing);
+          // The keyboard covers the bar: it has sunk and faded out.
+          expect(
+            tester
+                .widget<Opacity>(
+                  find.byKey(const ValueKey('home-tabs.keyboard')),
+                )
+                .opacity,
+            0,
+          );
           expect(editable.widget.focusNode.hasFocus, isTrue);
           tester.testTextInput.updateEditingValue(
             TextEditingValue(

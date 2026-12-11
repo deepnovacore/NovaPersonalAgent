@@ -222,11 +222,11 @@ void main() {
     expect(await outline(true), 1);
   });
 
-  testWidgets('the keyboard hides the bar without rebuilding its owner', (
-    tester,
-  ) async {
+  testWidgets('the bar sinks and fades with the keyboard, its owner not '
+      'rebuilt', (tester) async {
     addTearDown(tester.view.reset);
     var builds = 0;
+    final taps = <HomeTab>[];
     await tester.pumpWidget(
       MaterialApp(
         home: Builder(
@@ -237,24 +237,124 @@ void main() {
               body: const TextField(),
               bottomNavigationBar: HomeTabBarSlot(
                 tab: HomeTab.chat,
-                onTap: (_) {},
+                onTap: taps.add,
               ),
             );
           },
         ),
       ),
     );
-    expect(find.byType(BottomAppBarTabs), findsOneWidget);
+    final extent = homeTabBarExtent(0);
+    double opacity() => tester
+        .widget<Opacity>(find.byKey(const ValueKey('home-tabs.keyboard')))
+        .opacity;
+    double barTop() => tester.getTopLeft(find.byType(BottomAppBarTabs)).dy;
+    final restTop = barTop();
+    final restCenter = tester.getCenter(find.byType(BottomAppBarTabs));
+    final dpr = tester.view.devicePixelRatio;
+    expect(opacity(), 1);
     final before = builds;
-    for (final inset in [80.0, 200.0, 320.0]) {
-      tester.view.viewInsets = FakeViewPadding(bottom: inset);
+    // The keyboard rises frame by frame: the bar goes step by step, never
+    // all at once, and keeps its room so the composer only moves up.
+    var last = 1.0;
+    for (final inset in [extent * .25, extent * .5, extent * .75]) {
+      tester.view.viewInsets = FakeViewPadding(bottom: inset * dpr);
       await tester.pump();
-      expect(find.byType(BottomAppBarTabs), findsNothing);
+      expect(opacity(), lessThan(last));
+      expect(opacity(), greaterThan(0));
+      expect(barTop(), greaterThan(restTop));
+      last = opacity();
     }
+    tester.view.viewInsets = FakeViewPadding(bottom: 320 * dpr);
+    await tester.pump();
+    expect(opacity(), 0);
+    // Gone from view: a tap where it was reaches nothing.
+    await tester.tapAt(restCenter);
+    expect(taps, isEmpty);
     tester.view.viewInsets = FakeViewPadding.zero;
     await tester.pump();
-    expect(find.byType(BottomAppBarTabs), findsOneWidget);
+    expect(opacity(), 1);
+    expect(barTop(), restTop);
     expect(builds, before);
+  });
+
+  testWidgets('with a home indicator the composer never dips as the '
+      'keyboard comes up; Reduce Motion only fades', (tester) async {
+    addTearDown(tester.view.reset);
+    final dpr = tester.view.devicePixelRatio;
+    tester.view.padding = FakeViewPadding(bottom: 34 * dpr);
+    tester.view.viewPadding = FakeViewPadding(bottom: 34 * dpr);
+    Future<void> pump({bool reduced = false}) => tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => MediaQuery(
+            data: MediaQuery.of(context).copyWith(disableAnimations: reduced),
+            child: Scaffold(
+              extendBody: true,
+              body: Builder(
+                builder: (context) => Align(
+                  alignment: Alignment.bottomCenter,
+                  child: Padding(
+                    padding: EdgeInsets.only(
+                      bottom: MediaQuery.paddingOf(context).bottom,
+                    ),
+                    child: const SizedBox(
+                      key: ValueKey('composer'),
+                      height: 40,
+                    ),
+                  ),
+                ),
+              ),
+              bottomNavigationBar: HomeTabBarSlot(
+                tab: HomeTab.chat,
+                onTap: (_) {},
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await pump();
+    double composer() =>
+        tester.getBottomLeft(find.byKey(const ValueKey('composer'))).dy;
+    var last = composer();
+    // The keyboard eats the safe area as it rises (Flutter's padding shrinks
+    // by the inset): the composer may only ever go up.
+    for (final inset in [5.0, 15.0, 30.0, 60.0, 90.0, 200.0]) {
+      tester.view.viewInsets = FakeViewPadding(bottom: inset * dpr);
+      tester.view.padding = FakeViewPadding(
+        bottom: (34 - inset).clamp(0, 34) * dpr,
+      );
+      await tester.pump();
+      expect(composer(), lessThanOrEqualTo(last + .01));
+      last = composer();
+    }
+    // Hidden by the keyboard, its keys leave the focus order.
+    final keysFocusable = tester
+        .widgetList<ExcludeFocus>(
+          find.ancestor(
+            of: find.byType(BottomAppBarTabs),
+            matching: find.byType(ExcludeFocus),
+          ),
+        )
+        .any((e) => e.excluding);
+    expect(keysFocusable, isTrue);
+
+    // Reduce Motion: halfway up, the bar is fading but has not moved.
+    tester.view.viewInsets = FakeViewPadding.zero;
+    tester.view.padding = FakeViewPadding(bottom: 34 * dpr);
+    await pump(reduced: true);
+    final rest = tester.getTopLeft(find.byType(BottomAppBarTabs)).dy;
+    tester.view.viewInsets = FakeViewPadding(bottom: 40 * dpr);
+    tester.view.padding = FakeViewPadding.zero;
+    await tester.pump();
+    expect(tester.getTopLeft(find.byType(BottomAppBarTabs)).dy, rest);
+    expect(
+      tester
+          .widget<Opacity>(find.byKey(const ValueKey('home-tabs.keyboard')))
+          .opacity,
+      inExclusiveRange(0, 1),
+    );
   });
 
   test('reads the major version from the iOS version string', () {

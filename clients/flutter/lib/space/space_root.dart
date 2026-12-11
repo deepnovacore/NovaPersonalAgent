@@ -316,25 +316,61 @@ class _SpaceRootState extends State<SpaceRoot> {
     ),
   );
 
+  /// Getting started, the chooser and a Space crossfade into one another
+  /// (board ios-motion-1211, moment 10). An open Space never fades out: a
+  /// shell left running through the fade could tear down what the next
+  /// Space's shell just set up (shared handlers), so leaving one cuts to
+  /// what comes next, as before.
   @override
   Widget build(BuildContext context) {
+    final (stage, page) = _stage();
+    if (_lastStage == 'space' && stage != 'space') _cuts++;
+    _lastStage = stage;
+    return KeyedSubtree(
+      key: ValueKey(_cuts),
+      child: NovaSwitcher(
+        style: NovaSwitch.fade,
+        duration: NovaMotion.page,
+        child: KeyedSubtree(key: ValueKey(stage), child: page),
+      ),
+    );
+  }
+
+  /// The stage last shown, and how many times an open Space was left: each
+  /// remounts the switcher so the shell leaves the tree at once.
+  String? _lastStage;
+  int _cuts = 0;
+
+  (String, Widget) _stage() {
     if (error != null) {
-      return Scaffold(
-        body: Center(
-          child: Text(
-            t('这个空间打不开。\n详情：$error', 'This Space won’t open.\nDetails: $error'),
+      return (
+        'error',
+        Scaffold(
+          body: Center(
+            child: Text(
+              t(
+                '这个空间打不开。\n详情：$error',
+                'This Space won’t open.\nDetails: $error',
+              ),
+            ),
           ),
         ),
       );
     }
     if (!catalog.ready) {
-      return const Scaffold(body: Center(child: CircularProgressIndicator()));
+      return (
+        'loading',
+        const Scaffold(body: Center(child: CircularProgressIndicator())),
+      );
     }
     if (_startedBefore == null) {
-      return const Scaffold(body: Center(child: CircularProgressIndicator()));
+      return (
+        'loading',
+        const Scaffold(body: Center(child: CircularProgressIndicator())),
+      );
     }
     _getStarted ??= !_startedBefore! && catalog.spaces.isEmpty;
-    if (_getStarted!) return _getStartedFlow();
+    if (_getStarted!) return ('getStarted', _getStartedFlow());
     final active = catalog.selected;
     final selected =
         active?.personaId != null &&
@@ -348,13 +384,17 @@ class _SpaceRootState extends State<SpaceRoot> {
         _widgetsCleared = true;
         unawaited(HomeWidgets.clear());
       }
-      return _SpaceChooser(
-        catalog: catalog,
-        joinSpace: widget.joinSpace,
-        experienceUnavailable: experienceUnavailable,
-        onBack: _previousId == null
-            ? null
-            : () => unawaited(catalog.select(_previousId, ignoreMissing: true)),
+      return (
+        'chooser',
+        _SpaceChooser(
+          catalog: catalog,
+          joinSpace: widget.joinSpace,
+          experienceUnavailable: experienceUnavailable,
+          onBack: _previousId == null
+              ? null
+              : () =>
+                    unawaited(catalog.select(_previousId, ignoreMissing: true)),
+        ),
       );
     }
     if (selected.mode == SpaceMode.standalone) {
@@ -364,53 +404,57 @@ class _SpaceRootState extends State<SpaceRoot> {
       _widgetsCleared = true;
       unawaited(HomeWidgets.clear());
     }
-    return Column(
-      children: [
-        Expanded(
-          child: FutureBuilder<void>(
-            future: nativeScope,
-            builder: (context, result) {
-              if (result.hasError) {
-                return Center(
-                  child: Text(
-                    t(
-                      '无法切换设备空间：${result.error}',
-                      'Could not switch device space: ${result.error}',
+    return (
+      'space',
+      Column(
+        children: [
+          Expanded(
+            child: FutureBuilder<void>(
+              future: nativeScope,
+              builder: (context, result) {
+                if (result.hasError) {
+                  return Center(
+                    child: Text(
+                      t(
+                        '无法切换设备空间：${result.error}',
+                        'Could not switch device space: ${result.error}',
+                      ),
+                    ),
+                  );
+                }
+                if (result.connectionState != ConnectionState.done) {
+                  return const Center(child: CircularProgressIndicator());
+                }
+                return SpaceLeaveScope(
+                  leave: _leave,
+                  child: SpaceSamplesScope(
+                    open: _samples,
+                    child: _demoSeeds(
+                      KeyedSubtree(
+                        key: ValueKey(selected.id),
+                        child: selected.mode == SpaceMode.standalone
+                            ? widget.standalonePageBuilder(
+                                selected,
+                                () => unawaited(_requestSelect(null)),
+                              )
+                            : SpaceUpgradeGuide(
+                                language: language,
+                                onScan: (context) =>
+                                    _scanToJoin(context, replace: selected),
+                                onStandalone: () =>
+                                    _standaloneInstead(selected),
+                                onSwitchSpace: () =>
+                                    unawaited(_requestSelect(null)),
+                              ),
+                      ),
                     ),
                   ),
                 );
-              }
-              if (result.connectionState != ConnectionState.done) {
-                return const Center(child: CircularProgressIndicator());
-              }
-              return SpaceLeaveScope(
-                leave: _leave,
-                child: SpaceSamplesScope(
-                  open: _samples,
-                  child: _demoSeeds(
-                    KeyedSubtree(
-                      key: ValueKey(selected.id),
-                      child: selected.mode == SpaceMode.standalone
-                          ? widget.standalonePageBuilder(
-                              selected,
-                              () => unawaited(_requestSelect(null)),
-                            )
-                          : SpaceUpgradeGuide(
-                              language: language,
-                              onScan: (context) =>
-                                  _scanToJoin(context, replace: selected),
-                              onStandalone: () => _standaloneInstead(selected),
-                              onSwitchSpace: () =>
-                                  unawaited(_requestSelect(null)),
-                            ),
-                    ),
-                  ),
-                ),
-              );
-            },
+              },
+            ),
           ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 }
