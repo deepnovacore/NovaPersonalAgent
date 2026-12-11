@@ -3137,14 +3137,24 @@ class LocalChatPanelState extends State<LocalChatPanel>
                     style: TextStyle(color: Nova.secondary, fontSize: 12.5),
                   ),
                 ),
-                const SizedBox(width: 8),
-                LinkAction(
-                  t('去调整', 'Adjust'),
+                // Same size and centre line as the text, not LinkAction's
+                // larger, lower-set label.
+                CupertinoButton(
                   key: const ValueKey('chat.thinkingHint.adjust'),
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  minimumSize: const Size(32, 32),
                   onPressed: () {
                     unawaited(store.markThinkingHintSeen(model));
                     widget.onTuneThinking?.call();
                   },
+                  child: Text(
+                    t('去调整', 'Adjust'),
+                    style: TextStyle(
+                      color: Nova.accent,
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
                 ),
               ],
             ),
