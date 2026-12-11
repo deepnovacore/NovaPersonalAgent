@@ -34,6 +34,7 @@ import 'dart:io';
 import '../memory/local_memory_observer.dart';
 import '../memory/local_memory_store.dart';
 import '../personal/local_life.dart';
+import '../connectors/feishu/api.dart' show FeishuFailure;
 import '../connectors/feishu/host.dart';
 import '../connectors/account_connector.dart';
 import '../connectors/github/github_connector.dart';
@@ -44,6 +45,7 @@ import '../context/profile_acceptance_diagnostics.dart';
 import '../context/profile_generation_coordinator.dart';
 import '../context/profile_repository.dart';
 import '../context/profile_tool.dart';
+import '../context/messages_read.dart';
 import '../context/source_store.dart';
 import '../context/secure_persistence.dart';
 import 'feishu_direct_page.dart';
@@ -706,6 +708,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   /// The Bailian key the remote lookups last loaded with: a key saved from
   /// any screen (models, voice, settings) reconnects search and maps.
   StreamSubscription<void>? _credentialChanges;
+  StreamSubscription<void>? _modelChangesForMessages;
   StreamSubscription<LocalModelEvent>? _modelPackChanges;
 
   /// Conversation selection changes from anywhere (an Undo after the sheet
@@ -1096,6 +1099,10 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       ProviderCredentials()
           .resolve(McpHub.bailianEndpoint)
           .then((c) => _mcpKey = c?.key, onError: (Object _) => null),
+    );
+    // A computer's refusal names one model: another model may be allowed.
+    _modelChangesForMessages = ModelSettings().changes.listen(
+      (_) => _messagesRefusedBy = null,
     );
     _credentialChanges = ProviderCredentials.changes.listen((_) {
       unawaited(_mcpKeyChanged().catchError((Object _) {}));
@@ -1531,6 +1538,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                     search: (query, count) =>
                         _webSearch.search(query, count: count),
                     readProfile: _readProfileForModel,
+                    readMessages: _readMessages,
                     readPhotos: iosTasks == null
                         ? null
                         : (args) async => photoSummary(
@@ -2043,6 +2051,10 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       );
       scheduler.search = (query, count) =>
           _webSearch.search(query, count: count);
+      // Nobody asked just now: a scheduled read never widens a chat scope.
+      scheduler.readMessages = (args, provider) =>
+          _readMessages(args, provider, interactive: false);
+      scheduler.messagesAccessChanged = _profileAccessChanged;
       if (!mounted) {
         scheduler.dispose();
         return;
@@ -2763,7 +2775,11 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     _spaceSchedules = null;
     _spaceSchedulesFor = null;
     if (logs == null || runner == null) return;
-    _spaceSchedules = PhoneSpaceSchedules.attach(runner, logs);
+    _spaceSchedules = PhoneSpaceSchedules.attach(
+      runner,
+      logs,
+      readsMessages: _canReadMessages,
+    );
     _spaceSchedulesFor = (logs, runner);
   }
 
@@ -4059,6 +4075,141 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     sources.addListener(_profileAccessListener);
   }
 
+  /// `messages.read` (board connector-read-1211): this phone's own copy of
+  /// the connected messages while it collects them, else the computer's.
+  Future<Map<String, dynamic>> _readMessages(
+    Map<String, dynamic> args,
+    String? provider, {
+    bool interactive = true,
+  }) async {
+    final target = _messagesComputer(), logs = _spaceLogs;
+    var computerAnswered = false;
+    final read = await readConnectedMessages(
+      args: args,
+      provider: provider,
+      local: _localMessages(),
+      pull: _pullFeishuNow,
+      interactive: interactive,
+      onRefused: (_) => _messagesRefusedBy = target,
+      // Names kept by the store survive a restart; the live list is newer.
+      chatName: (id) =>
+          (feishu?.collection.chats
+                  .where((c) => c['chat_id'] == id)
+                  .firstOrNull?['name']
+              as String?) ??
+          feishu?.sources.chatName(id),
+      remote: target == null || logs == null
+          ? null
+          : (params) async {
+              final value = await logs.sync.callDevice(
+                target,
+                'tool.source_read',
+                params,
+                timeout: peerToolTimeout,
+              );
+              computerAnswered = true;
+              return value;
+            },
+    );
+    // Only the computer itself answering lifts its refusal; a read of this
+    // phone's own Feishu says nothing about what the computer allows.
+    if (computerAnswered && _messagesRefusedBy == target) {
+      _messagesRefusedBy = null;
+    }
+    return read;
+  }
+
+  /// The computer that last refused this phone's model for `source_read`
+  /// (its messages go only to its own model): scheduled tasks that read
+  /// messages are not taken over for it until a read succeeds again.
+  String? _messagesRefusedBy;
+
+  /// A read pulls Feishu first (12-11): this phone's collection runs up to
+  /// [_pullBudget] and goes on in the background after that. The chat scope
+  /// stays the user's: with "chosen chats" and none chosen, nothing is read.
+  static const _pullBudget = Duration(seconds: 40);
+  Future<Map<String, dynamic>> _pullFeishuNow() async {
+    const feishuId = 'feishu';
+    final host = feishu;
+    if (host == null || !host.auth.authorized) {
+      return {
+        'provider': feishuId,
+        'status': 'unavailable',
+        'code': 'login_required',
+      };
+    }
+    if (!host.sources.allAccessible && host.sources.sources.isEmpty) {
+      return {
+        'provider': feishuId,
+        'status': 'unavailable',
+        'code': 'no_chats_chosen',
+      };
+    }
+    try {
+      final done = await host.collection
+          .start()
+          .then((_) => true)
+          .timeout(_pullBudget, onTimeout: () => false);
+      if (!done) return {'provider': feishuId, 'status': 'partial'};
+      final error = host.collection.error;
+      if (error != null) {
+        return {
+          'provider': feishuId,
+          'status': 'unavailable',
+          'code': error is FeishuFailure ? error.code : 'failed',
+        };
+      }
+      final collection = host.collection;
+      // Chats that could not be read, or a scan the system paused, leave the
+      // window partly pulled.
+      return {
+        'provider': feishuId,
+        'status':
+            collection.waitingForOwner ||
+                collection.pausedBySystem ||
+                collection.failures > 0
+            ? 'partial'
+            : 'fresh',
+      };
+    } catch (_) {
+      return {'provider': feishuId, 'status': 'unavailable', 'code': 'failed'};
+    }
+  }
+
+  /// This phone's store while it collects Feishu itself: signed in, and not
+  /// left to a computer that owns background work.
+  SourceStore? _localMessages() {
+    final host = feishu;
+    if (host == null || !host.auth.authorized) return null;
+    if (_spaceLogs?.sync.feishuElsewhere == true) return null;
+    return host.sources;
+  }
+
+  /// The member that serves `source_read`, the owner of background work
+  /// first.
+  String? _messagesComputer() {
+    final logs = _spaceLogs;
+    if (logs == null) return null;
+    final self = logs.sync.device,
+        owner = logs.sync.ownerOf(BackgroundWork.all);
+    final serving = [
+      for (final e in (logs.settings?.deviceTools ?? const {}).entries)
+        if (e.key != self && e.value.tools.any((t) => t.name == 'source_read'))
+          e.key,
+    ];
+    return serving.contains(owner) ? owner : serving.firstOrNull;
+  }
+
+  /// Planner input: a task that reads connected messages is taken over only
+  /// where they can be read now.
+  bool _canReadMessages() {
+    if (_localMessages() != null) return true;
+    final target = _messagesComputer(), logs = _spaceLogs;
+    if (target != null && target == _messagesRefusedBy) return false;
+    final seen = target == null ? null : logs?.sync.seenDevices[target]?.at;
+    return seen != null && DateTime.now().difference(seen) <= onlineWithin;
+  }
+
   /// Read-only profile/timeline for model tools, checked against the model
   /// that receives the result.
   Future<Map<String, dynamic>> _readProfileForModel(
@@ -4639,6 +4790,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     _speechUsable.dispose();
     OnDeviceDot.openModels = null;
     unawaited(_credentialChanges?.cancel());
+    unawaited(_modelChangesForMessages?.cancel());
     unawaited(_modelPackChanges?.cancel());
     unawaited(_selectionChanges?.cancel());
     unawaited(_accountChanges?.cancel());

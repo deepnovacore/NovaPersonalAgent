@@ -430,13 +430,22 @@ void main() {
       life.dispose();
       await root.delete(recursive: true);
     });
-    Future<void> create(String? permission, {bool life = true}) => repo.create({
+    Future<void> create(
+      String? permission, {
+      bool life = true,
+      bool knowledge = false,
+    }) => repo.create({
       'title': 'Fixture',
       'goal': 'Work',
       'acceptance': 'Summary',
       'rule': {'kind': 'daily', 'timezone': 'UTC', 'time': '09:00'},
       'provider': 'https://model.invalid|fixture',
-      'context': {'life': life, 'web': true, 'workspace': true},
+      'context': {
+        'life': life,
+        'web': true,
+        'workspace': true,
+        if (knowledge) 'knowledge': true,
+      },
       'permission': ?permission,
     });
     ScheduledAgentRunner runner(
@@ -549,6 +558,53 @@ void main() {
       value.didChangeAppLifecycleState(AppLifecycleState.resumed);
       await value.wake();
       expect(repo.runs.last['status'], 'completed');
+    });
+    test('a task with the knowledge scope is offered messages.read, read '
+        'where they are (board connector-read-1211)', () async {
+      await create(null, knowledge: true);
+      final model = ScheduleModel()
+        ..tool = 'messages_read'
+        ..arguments = '{}';
+      String? provider;
+      final value = runner(model)
+        ..readMessages = (args, p) async {
+          provider = p;
+          return {'available': true, 'messages': const []};
+        };
+      now = DateTime.utc(2026, 10, 17, 9);
+      await value.wake();
+      expect(model.advertised, contains('messages_read'));
+      expect(provider, 'https://model.invalid|fixture');
+      expect(repo.runs.single['status'], 'completed');
+      // Without the knowledge scope a task does not read them, as on the
+      // computer.
+      await create(null);
+      final plain = ScheduleModel();
+      final other = runner(plain)..readMessages = (_, _) async => {};
+      now = DateTime.utc(2026, 10, 18, 9);
+      await other.wake();
+      expect(plain.advertised, isNot(contains('messages_read')));
+    });
+    test('the background engine, which cannot read messages, defers a task '
+        'that needs them; the app resumes it', () async {
+      await create(null, knowledge: true);
+      final background = ScheduleModel();
+      now = DateTime.utc(2026, 10, 17, 9);
+      await runner(background, headless: true).wake();
+      expect(repo.runs.single['status'], 'deferred');
+      expect(repo.runs.single['reason'], 'messages_require_foreground');
+      expect(background.advertised, isEmpty, reason: 'no request was made');
+      final front = ScheduleModel()
+        ..tool = 'messages_read'
+        ..arguments = '{}';
+      final value = runner(front)
+        ..readMessages = (_, _) async => {
+          'available': true,
+          'messages': const [],
+        };
+      await value.wake();
+      expect(front.advertised, contains('messages_read'));
+      expect(repo.runs.single['status'], 'completed');
     });
     test('read-only (the default) advertises no writing tool', () async {
       await create(null);

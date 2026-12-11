@@ -8,8 +8,8 @@ import type {DeviceInfo, DeviceTools} from './settings-sync.js'
 // the live channel (12 §7.1, method `tool.<name>`). The callee applies its own approval rules. Mirrors
 // clients/flutter/lib/sync/peer_tools.dart.
 //
-// The desktop only calls: it publishes no tools of its own. Work for the computer goes to it as a delegated task
-// (15 §P4), run by its own agent, rather than as single commands from another device.
+// The desktop publishes one read-only tool, `source_read` (source-read-peer.ts): its synced connector messages for a
+// time window. Other work for the computer goes to it as a delegated task (15 §P4), run by its own agent.
 
 /** How long a caller waits for a peer's tool (the callee's own limits are shorter). */
 export const PEER_TOOL_TIMEOUT_MS = 120_000
@@ -46,6 +46,9 @@ export function peerToolEntries(tools: Record<string, DeviceTools>, names: Recor
       ? 'Runs on that device. If it is offline the result says so at once: delegate the work or tell the user instead.'
       : '在那台设备上运行。设备不在线时立刻返回“设备不在线”，可改为委派或告诉用户。'
     for (const tool of entry.tools) {
+      // A desktop's `source_read` is reached through the reader's own messages tool, which names the receiving model
+      // and keeps the read behind the personal-data fence; it is never offered as a raw peer tool.
+      if (tool.name === 'source_read') continue
       out.push({name: peerToolName(device, tool.name), description: `${label}${language === 'en' ? ': ' : '：'}${tool.title}. ${hint} ${tool.description}`.slice(0, 1400),
         parameters: tool.parameters as CascadedLlmTool['parameters'], device, tool: tool.name, label, readonly: tool.readonly})
     }

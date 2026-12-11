@@ -5,6 +5,7 @@ import '../context/secure_persistence.dart';
 import '../conversation/local_conversation_store.dart';
 import '../personal/life_host.dart';
 import 'agent_core_host.dart';
+import '../context/messages_read.dart';
 import 'agent_workspace.dart';
 import 'workspace_shell.dart';
 import 'package:flutter/foundation.dart'
@@ -144,6 +145,18 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
   /// search so the user's key and the sources' rest periods are shared; the
   /// background engine, which has no key store open, uses the keyless ones.
   Future<Map<String, dynamic>> Function(String query, int count)? search;
+
+  /// Answers `messages.read` in runs with the knowledge scope: connected
+  /// messages read on this phone or on the computer that syncs them (board
+  /// connector-read-1211). The second argument is the `endpoint|model`. Set
+  /// by the app, never in the background engine: a run that needs it there
+  /// waits for the foreground.
+  Future<Map<String, dynamic>> Function(Map<String, dynamic>, String?)?
+  readMessages;
+
+  /// Pulses when message consent changes; a run holding messages it read is
+  /// then cut off, as in chat. Set with [readMessages].
+  Listenable? messagesAccessChanged;
   AgentCoreHost? _active;
   String? activeRun;
   ApprovalOffer? pendingApproval;
@@ -451,6 +464,21 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
     return run['run_id'] as String;
   }
 
+  /// When [scheduleId] last completed on this phone, by its slot.
+  DateTime? _lastCompleted(String? scheduleId) {
+    DateTime? last;
+    for (final r in repository.runs) {
+      if (r['schedule_id'] != scheduleId || r['status'] != 'completed') {
+        continue;
+      }
+      final at = DateTime.tryParse(
+        ((r['slot'] as Map?)?['scheduled_at'] as String?) ?? '',
+      );
+      if (at != null && (last == null || at.isAfter(last))) last = at;
+    }
+    return last;
+  }
+
   @visibleForTesting
   Future<void> executeForTest(Map<String, dynamic> run) => _execute(run);
 
@@ -540,6 +568,7 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
         return;
       }
       final scopes = definition['context'] as Map,
+          readsMessages = scopes['knowledge'] == true,
           permission = definition['permission'] ?? 'read_only',
               // Anything but the two known write modes is read-only.
               writes =
@@ -555,6 +584,9 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
         fetch: SafeWebFetch().fetch,
         guardedFetch: SafeWebFetch().fetch,
         search: search,
+        // Connected messages need the knowledge scope, as on the computer; the
+        // processing grant then decides which model receives them.
+        readMessages: readsMessages ? readMessages : null,
         workspace: workspace,
         // Each host owns cancellation; native execution coordinates the shared root.
         shell: workspace == null ? null : WorkspaceShell(workspace!),
@@ -565,6 +597,7 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
             if (lifeWrites) ...['life.create', 'life.update'],
           ],
           if (scopes['web'] == true) ...['web.search', 'web.fetch'],
+          if (readsMessages && readMessages != null) 'messages.read',
           if (scopes['workspace'] == true) ...[
             'file.read',
             if (writes) ...['file.write', 'file.edit', 'shell.execute'],
@@ -589,6 +622,7 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
                   await experienceModel!() ??
                   (throw const AgentFailure('model_settings_required')),
         experienceForUnattended: true,
+        profileAccessChanged: readsMessages ? messagesAccessChanged : null,
         beforeModel: (config) async {
           if ('${config.endpoint}|${config.model}' != bound ||
               repository.run(id)['control_revision'] != revision) {
@@ -602,10 +636,41 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
       await repository.checkpoint(id, revision, 'running');
       final language = await savedAppLanguage();
       if (await parkUnstarted()) return;
+      if (readsMessages && readMessages == null && headless) {
+        // The background engine has neither Feishu nor the Space link open:
+        // rather than run without the messages it was made for, the run waits
+        // for the app, like one that needs an approval.
+        await repository.checkpoint(
+          id,
+          revision,
+          'deferred',
+          reason: 'messages_require_foreground',
+        );
+        try {
+          await _nativeWake?.notifyWaiting();
+        } catch (_) {
+          // Picked up on the next foreground wake.
+        }
+        return;
+      }
+      // The messages window is the runtime's, not the model's guess (board
+      // connector-read-1211): since this task last completed, or one period.
+      final window = readsMessages && readMessages != null
+          ? scheduledMessagesWindow(
+              definition['rule'] as Map,
+              _lastCompleted(run['schedule_id'] as String?),
+              DateTime.now(),
+            )
+          : null;
+      final messagesLine = !readsMessages
+          ? ''
+          : window == null
+          ? '\nConnected messages cannot be read on this device now: say so in the result instead of guessing their content.'
+          : '\nConnected messages for this run: call messages.read with since=${window.since.toIso8601String()} and before=${window.before.toIso8601String()} (since this task last completed, or one period), following next_cursor. If coverage is incomplete or the messages are unavailable, say so in the result.';
       await host.send(
         taskId,
         language: language,
-        'Scheduled task authorized by the user. Goal: ${definition['goal']}\nAcceptance: ${definition['acceptance']}\nDeliver the result itself as the reply the user reads now (a lesson when the goal is a lesson, the summary when it is a summary), not a log of steps, checks or how the task was run. A denied action or unknown outcome is not success: say so plainly. Do not broaden the selected context or execution scope.',
+        'Scheduled task authorized by the user. Goal: ${definition['goal']}\nAcceptance: ${definition['acceptance']}$messagesLine\nDeliver the result itself as the reply the user reads now (a lesson when the goal is a lesson, the summary when it is a summary), not a log of steps, checks or how the task was run. A denied action or unknown outcome is not success: say so plainly. Do not broaden the selected context or execution scope.',
         userAuthored: false,
         approve: (offer) async {
           if (!foreground && !granted) {

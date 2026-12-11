@@ -399,6 +399,10 @@ class _FeishuDirectPageState extends State<FeishuDirectPage>
         chats.add(Map<String, dynamic>.from(value));
       }
     }
+    // Reads name the chats the user picks here, after a restart too.
+    await host.sources.rememberChatNames(
+      (page['items'] as List).whereType<Map>(),
+    );
     hasMoreChats = page['has_more'] == true;
     chatPage = hasMoreChats ? page['page_token'] as String? : null;
   }

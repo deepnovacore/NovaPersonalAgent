@@ -31,6 +31,8 @@ typedef SchedulePreset = ({
   String time,
   List<int> weekdays,
   bool life,
+  // Connected messages (Feishu and the like), read where they are synced.
+  bool knowledge,
   bool web,
 });
 
@@ -46,6 +48,7 @@ List<SchedulePreset> schedulePresets(String language) => language == 'zh'
           weekdays: <int>[],
           life: true,
           web: true,
+          knowledge: false,
         ),
         (
           icon: LucideIcons.languages,
@@ -57,6 +60,7 @@ List<SchedulePreset> schedulePresets(String language) => language == 'zh'
           weekdays: <int>[],
           life: false,
           web: false,
+          knowledge: false,
         ),
         (
           icon: LucideIcons.brain,
@@ -68,17 +72,19 @@ List<SchedulePreset> schedulePresets(String language) => language == 'zh'
           weekdays: <int>[],
           life: true,
           web: false,
+          knowledge: false,
         ),
         (
           icon: LucideIcons.notebookPen,
           name: '飞书周报',
-          line: '每周五 18:00，总结我的飞书周报',
-          goal: '总结我的飞书周报',
+          line: '每周五 18:00，读这周的飞书消息，帮我写周报',
+          goal: '只读这周的飞书消息，帮我写一份周报：这周做了什么、各项进展、还要跟进的事。每条写明出自哪个会话；读不全时说明缺了哪部分。',
           kind: 'weekly',
           time: '18:00',
           weekdays: <int>[5],
           life: true,
           web: false,
+          knowledge: true,
         ),
         (
           icon: LucideIcons.trendingUp,
@@ -90,6 +96,7 @@ List<SchedulePreset> schedulePresets(String language) => language == 'zh'
           weekdays: <int>[],
           life: false,
           web: true,
+          knowledge: false,
         ),
         (
           icon: LucideIcons.newspaper,
@@ -101,6 +108,7 @@ List<SchedulePreset> schedulePresets(String language) => language == 'zh'
           weekdays: <int>[],
           life: false,
           web: true,
+          knowledge: false,
         ),
       ]
     : const [
@@ -115,6 +123,7 @@ List<SchedulePreset> schedulePresets(String language) => language == 'zh'
           weekdays: <int>[],
           life: true,
           web: true,
+          knowledge: false,
         ),
         (
           icon: LucideIcons.languages,
@@ -128,6 +137,7 @@ List<SchedulePreset> schedulePresets(String language) => language == 'zh'
           weekdays: <int>[],
           life: false,
           web: false,
+          knowledge: false,
         ),
         (
           icon: LucideIcons.brain,
@@ -140,17 +150,20 @@ List<SchedulePreset> schedulePresets(String language) => language == 'zh'
           weekdays: <int>[],
           life: true,
           web: false,
+          knowledge: false,
         ),
         (
           icon: LucideIcons.notebookPen,
           name: 'Feishu weekly report',
-          line: 'Every Friday at 18:00, summarize my Feishu weekly report',
-          goal: 'Summarize my Feishu weekly report',
+          line: 'Every Friday at 18:00, draft my weekly report from Feishu',
+          goal:
+              'Read only this week\'s Feishu messages and draft my weekly report: what I did, progress on each item, and what still needs follow-up. Say which chat each point comes from; if the read is incomplete, say what is missing.',
           kind: 'weekly',
           time: '18:00',
           weekdays: <int>[5],
           life: true,
           web: false,
+          knowledge: true,
         ),
         (
           icon: LucideIcons.trendingUp,
@@ -164,6 +177,7 @@ List<SchedulePreset> schedulePresets(String language) => language == 'zh'
           weekdays: <int>[],
           life: false,
           web: true,
+          knowledge: false,
         ),
         (
           icon: LucideIcons.newspaper,
@@ -176,6 +190,7 @@ List<SchedulePreset> schedulePresets(String language) => language == 'zh'
           weekdays: <int>[],
           life: false,
           web: true,
+          knowledge: false,
         ),
       ];
 
@@ -190,7 +205,12 @@ Map<String, dynamic> schedulePresetInput(
   'title': preset.name,
   'goal': preset.goal,
   'acceptance': scheduleDefaultAcceptance,
-  'context': {'life': preset.life, 'web': preset.web, 'workspace': false},
+  'context': {
+    'life': preset.life,
+    'web': preset.web,
+    'workspace': false,
+    if (preset.knowledge) 'knowledge': true,
+  },
   'permission': 'read_only',
   'provider': provider,
   'rule': {
@@ -729,7 +749,14 @@ class _ScheduleFormState extends State<_ScheduleForm> {
     'title': title.text.trim(),
     'goal': goal.text.trim(),
     'acceptance': existing?['acceptance'] ?? scheduleDefaultAcceptance,
-    'context': {'life': life, 'web': web, 'workspace': workspace},
+    // No switch for connected messages here yet: an edit keeps what the
+    // preset or the shared definition set.
+    'context': {
+      'life': life,
+      'web': web,
+      'workspace': workspace,
+      if (scopes?['knowledge'] == true) 'knowledge': true,
+    },
     'permission': permission,
     'rule': {
       'kind': kind,

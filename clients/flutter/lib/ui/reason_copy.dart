@@ -252,6 +252,10 @@ const _reasons = <String, (String, String)>{
     '需要你确认才能继续，回到前台后会重新开始这次任务',
     'This needs your confirmation; it restarts when you return to the app',
   ),
+  'messages_require_foreground': (
+    '这项任务要读飞书等消息，后台读不到；回到前台后会重新开始这次任务',
+    'This task reads your connected messages, which the background cannot; it restarts when you return to the app',
+  ),
   'wake_expired': (
     '后台时间用完，还没开始；回到前台后会重新开始这次任务',
     'Background time ran out before it started; it restarts when you return to the app',

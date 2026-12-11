@@ -78,7 +78,7 @@ export function assertFeishuCommand(args: readonly string[]): void {
   if (key === 'auth login') {
     const device = seen.has('--device-code');
     if (!seen.has('--json') || (device ? seen.has('--scope') || seen.has('--no-wait') : !seen.has('--scope') || !seen.has('--no-wait'))) throw new Error('Invalid Feishu login command');
-    if (!device && !['offline_access','offline_access,im:chat:read,im:message:readonly,im:message.reactions:read'].includes(args[args.indexOf('--scope') + 1]??'')) throw new Error('Unsupported Feishu scope');
+    if (!device && !['offline_access','offline_access,im:chat:read,im:message:readonly,im:message.group_msg:get_as_user,im:message.p2p_msg:get_as_user,im:message.reactions:read'].includes(args[args.indexOf('--scope') + 1]??'')) throw new Error('Unsupported Feishu scope');
   }
 }
 

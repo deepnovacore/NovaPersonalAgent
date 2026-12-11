@@ -20,7 +20,7 @@ export type DigestValue=z.infer<typeof digestValueSchema>
 /** Cached digests and page sets older than this are dropped; a weekly or daily window never reaches back that far. */
 const RETENTION_MS=60*86400000
 const requestSchema=z.discriminatedUnion('action',[
- z.object({action:z.literal('read'),source_prefix:prefix,providers,since:z.iso.datetime({offset:true}),before:z.iso.datetime({offset:true}),after:position.nullable().default(null),limit:z.number().int().min(1).max(500).default(500)}).strict(),
+ z.object({action:z.literal('read'),source_prefix:prefix,providers,since:z.iso.datetime({offset:true}),before:z.iso.datetime({offset:true}),after:position.nullable().default(null),limit:z.number().int().min(1).max(500).default(500),origin:z.enum(['feishu','phone']).optional()}).strict(),
  z.object({action:z.literal('digest_get'),source_prefix:prefix,providers,keys:z.array(key).max(256)}).strict(),
  z.object({action:z.literal('digest_put'),source_prefix:prefix,key,value:digestValueSchema}).strict(),
  /** A page of digests is cited by one ref; it stays valid only while every digest in it does. */
@@ -36,7 +36,9 @@ export function windowMessage(e:EvidenceRecord):WindowMessage{
  const attribution=profileSourceInput(e).source!,system=e.source_metadata?.sender_type==='app'
  return {evidence_id:e.id,kind:e.source_kind as 'im'|'mail',observed_at:new Date(e.observed_at).toISOString(),text:e.raw_text??'',group:e.source_kind==='mail'?'mail':attribution.thread_id??e.source_id,sender:attribution.sender_name??attribution.sender_id??'unknown',sender_kind:system?'system':e.source_metadata?.sender_type==='user'?'person':'unknown',self:attribution.relation==='self'}
 }
-export interface WindowQuery {providers:readonly string[];since:string;before:string;after:{at:number;id:string}|null}
+/** Where a message came from: a Feishu connection, or a phone's synced chats with Nova. Absent: every source. */
+export type MessageOrigin='feishu'|'phone'
+export interface WindowQuery {providers:readonly string[];since:string;before:string;after:{at:number;id:string}|null;origin?:MessageOrigin;/** Rows per page (default 500). */limit?:number}
 export interface WindowResult {messages:WindowMessage[];next:{at:number;id:string}|null;omitted:number}
 /** The id of a page set: the digests it holds, in order. */
 export const digestSetKey=(keys:readonly string[])=>createHash('sha256').update(JSON.stringify(keys)).digest('hex')
@@ -87,10 +89,11 @@ export function messageWindowOperation(db:LedgerDatabase,input:unknown):unknown{
  }
  // Oldest first, keyed on (time, id) so later pages never skip or repeat a message. Times compare as instants,
  // whatever offset or precision a connector wrote them with.
+ const originPrefix=q.source_prefix+(q.origin==='feishu'?'feishu:':q.origin==='phone'?'space-source:':'')
  const rows=db.prepare(`SELECT id,at FROM (SELECT id,julianday(json_extract(payload_json,'$.observed_at')) at FROM memory_evidence
-  WHERE substr(source_id,1,?)=? AND json_extract(payload_json,'$.source_kind') IN ('im','mail'))
+  WHERE substr(source_id,1,?)=? AND json_extract(payload_json,'$.source_kind') IN ('im','mail') AND (? IS NULL OR substr(source_id,1,?)=?))
   WHERE at>=julianday(?) AND at<julianday(?) AND (at>? OR (at=? AND id>?))
-  ORDER BY at,id LIMIT ?`).all(q.source_prefix.length,q.source_prefix,q.since,q.before,q.after?.at??0,q.after?.at??0,q.after?.id??'',q.limit+1)
+  ORDER BY at,id LIMIT ?`).all(q.source_prefix.length,q.source_prefix,q.origin??null,originPrefix.length,originPrefix,q.since,q.before,q.after?.at??0,q.after?.at??0,q.after?.id??'',q.limit+1)
  const records:EvidenceRecord[]=[];let omitted=0
  for(const row of rows.slice(0,q.limit)){
   const record=readable(db,String(row.id),q.providers)

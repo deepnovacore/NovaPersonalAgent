@@ -3,7 +3,7 @@ import {createHash} from 'node:crypto'
 import {z} from 'zod'
 import {canonicalJson} from '../text/canonical-json.js'
 import {SensitiveContentPolicy} from '../memory/sensitivity.js'
-import {MAX_DIGEST_REFS,type DigestValue,type WindowMessage,type WindowQuery,type WindowResult} from '../memory-substrate/message-window.js'
+import {MAX_DIGEST_REFS,type DigestValue,type MessageOrigin,type WindowMessage,type WindowQuery,type WindowResult} from '../memory-substrate/message-window.js'
 import type {JsonValue} from '../core/events.js'
 
 export const MESSAGE_DIGEST_RECIPE='message-digest-v2'
@@ -112,10 +112,10 @@ export async function digestBatch(batch:MessageBatch,digester:MessageDigester,si
  * Read the whole window the recipients may read, fold alerts, batch, and digest each batch once: from the cache when it is
  * still authorized, otherwise with one model call while the run's budget lasts.
  */
-export async function digestWindow(input:{source:DigestSource;digester:MessageDigester;recipients:readonly string[];since:string;before:string;budget:DigestBudget;signal?:AbortSignal}):Promise<MessageDigestWindow>{
+export async function digestWindow(input:{source:DigestSource;digester:MessageDigester;recipients:readonly string[];since:string;before:string;origin?:MessageOrigin;budget:DigestBudget;signal?:AbortSignal}):Promise<MessageDigestWindow>{
  const {source,digester,budget}=input,providers=[...new Set([...input.recipients,digester.consumer])]
  const all:WindowMessage[]=[];let omitted=0,after:WindowQuery['after']=null
- do{input.signal?.throwIfAborted();const page=await source.messageWindow({providers,since:input.since,before:input.before,after});all.push(...page.messages);omitted+=page.omitted;after=page.next}while(after)
+ do{input.signal?.throwIfAborted();const page=await source.messageWindow({providers,since:input.since,before:input.before,after,...(input.origin?{origin:input.origin}:{})});all.push(...page.messages);omitted+=page.omitted;after=page.next}while(after)
  const folded=foldMessages(all),batches=batchMessages(folded.messages,digester.consumer)
  const cached:Record<string,DigestValue>={}
  for(let offset=0;offset<batches.length;offset+=256)Object.assign(cached,await source.messageDigests(batches.slice(offset,offset+256).map(b=>b.key),providers))

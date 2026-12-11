@@ -852,6 +852,7 @@ class AgentCoreHost extends ChangeNotifier {
       // read could carry that content out.
       final personalReads = {
         'profile_read',
+        'messages_read',
         'photos_summary',
         if (!allowLocalMemory) 'memory_recall',
       };
@@ -1349,7 +1350,12 @@ class AgentCoreHost extends ChangeNotifier {
           if (isLiveOnlyTool(call['function']['name']) &&
               result['status'] == 'completed') {
             personalExposed = true;
-            if (call['function']['name'] == 'profile_read') profileHeld = true;
+            // Connected messages are withdrawn with their processing consent
+            // too: the same listener fences them.
+            if (call['function']['name'] == 'profile_read' ||
+                call['function']['name'] == 'messages_read') {
+              profileHeld = true;
+            }
           }
           if (personalReads.contains(call['function']['name']) &&
               result['status'] == 'completed') {

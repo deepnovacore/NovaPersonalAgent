@@ -25,8 +25,9 @@ export function processingWithdrawn(db:LedgerDatabase,sourceId:string):boolean{
 export function allowsProcessing(db:LedgerDatabase,sourceId:string,purpose:'extraction'|'embedding'|'conversation',provider:string):boolean{
  const permitted=(grant:ProcessingGrant|null)=>purpose==='conversation'?(grant?.conversation_providers??[]).includes(provider):grant?.[purpose==='extraction'?'extraction_provider':'embedding_provider']===provider
  const grant=readProcessingGrant(db,sourceId);if(!grant)return false
- // A phone's synced source: syncing it is the consent, and the desktop extracts with whatever model it runs now.
- if(sourceId.includes(':space-source:')&&purpose==='extraction'&&grant.extraction_provider!==null)return true
+ // A phone's synced source: syncing it is the consent. While the phone allows processing, whatever model the desktop
+ // runs now may extract it and read it in a conversation or scheduled run (12-11).
+ if(/^personal:[^:]+:space-source:/u.test(sourceId)&&purpose!=='embedding'&&grant.extraction_provider!==null)return true
  if(!permitted(grant))return false
  const scope=/^(personal:[^:]+:feishu:)/u.exec(sourceId)?.[1]
  if(scope){

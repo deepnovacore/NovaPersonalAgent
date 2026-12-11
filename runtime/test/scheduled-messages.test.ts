@@ -132,7 +132,7 @@ test('a failed batch is reported and not cached',async()=>{
  assert.deepEqual(result.skipped.map(s=>s.reason),['failed']);assert.equal(result.items.length,1);assert.equal(cache.size,1)
 })
 
-test('the messages section needs knowledge scope, keeps its window across pages and stops when a digest loses authorization',async()=>{
+test('only a task with the knowledge scope reads the messages section; it keeps its window and projection across pages and stops when a digest loses authorization',async()=>{
  const dir=await mkdtemp(join(await realpath(tmpdir()),'nova-scheduled-messages-'))
  const groups=Array.from({length:25},(_,i)=>'g'+i),messages=groups.flatMap((group,i)=>[message(group+'m',group,'note '+i+'|'+'.'.repeat(2500),2*i),message(group+'n',group,'more '+i+'|'+'.'.repeat(2500),2*i+1)])
  const {source,cache}=fakeSource(messages,10),windows:{since:string;before:string}[]=[],pageSets=new Map<string,string[]>()
@@ -151,8 +151,9 @@ test('the messages section needs knowledge scope, keeps its window across pages 
   return {grant:host.scheduledRunGrant(run.run_id,new AbortController().signal,'run'),task,run}
  }
  try{await host.open()
-  const denied=await start(false)
-  await assert.rejects(host.readAppContext('messages',null,denied.grant,{digester}),/context_not_authorized/)
+  // Messages need the knowledge scope, as recent summaries and memory__evidence do.
+  const plain=await start(false)
+  await assert.rejects(host.readAppContext('messages',null,plain.grant,{digester}),/context_not_authorized/,'no knowledge scope, no messages')
   assert.equal(calls.length,0)
   const {grant,task,run}=await start(true)
   await assert.rejects(host.readAppContext('messages',null,grant),/messages_unavailable/,'no digest model, no messages')
@@ -168,9 +169,14 @@ test('the messages section needs knowledge scope, keeps its window across pages 
   for(const forged of [Buffer.from(JSON.stringify({p:widened,m:decoded.m})).toString('base64url'),Buffer.from(JSON.stringify({section:'messages',version:'v',offset:20,window:{since:'1970-01-01T00:00:00.000Z',before:'2099-01-01T00:00:00.000Z'}})).toString('base64url')])
    await assert.rejects(host.readAppContext('messages',forged,grant,{digester}),/context_cursor_invalid/)
   assert.equal(windows.length,reads,'a refused cursor reads nothing and spends nothing')
+  // A message arriving between pages (a pull still running) does not shift the second page.
+  messages.push(message('late','g0','late '+'|'+'.'.repeat(2500),3))
   const second=await host.readAppContext('messages',first.next_cursor,grant,{digester,last_days:1})
-  assert.equal(second.items.length,5);assert.equal(second.next_cursor,null);assert.equal(calls.length,25,'the second page is served from the cache')
-  assert.deepEqual(windows.at(-1),{since:first.window!.since,before:first.window!.before},'later pages keep the first page\'s window')
+  assert.equal(second.items.length,5);assert.equal(second.next_cursor,null);assert.equal(calls.length,25,'the second page is served from the first page\'s projection')
+  assert.equal(second.coverage.complete,false,'one message was not readable by the digest model')
+  assert.ok(host.appContext.personalRead(run.run_id),'reading messages fences outbound tools for the rest of the run')
+  messages.pop()
+  assert.equal(windows.length,reads,'later pages read the first page\'s projection, not the store again')
   assert.equal(host.appContext.digestCalls(run.run_id),25)
   assert.equal(await host.appContext.validateTask(task.id,'run'),true)
   cache.delete(first.items[0]!.id)

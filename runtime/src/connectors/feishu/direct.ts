@@ -116,7 +116,8 @@ export function createFeishuDirectRunner(options: FeishuDirectOptions): FeishuRu
       throw new FeishuDirectRejected()
     }
     if (status === 429) throw Error('feishu_rate_limited')
-    if (status !== 200 || body.code !== 0 || !body.data || typeof body.data !== 'object') throw Error('Invalid or failed Feishu response')
+    // The Open API code names the failure (99991400 rate limit, 99991672 missing scope); never the body itself.
+    if (status !== 200 || body.code !== 0 || !body.data || typeof body.data !== 'object') throw Error(`Invalid or failed Feishu response (status ${status}${Number.isSafeInteger(body.code) ? `, code ${String(body.code)}` : ''})`)
     return object(body.data)
   }
 
@@ -145,7 +146,8 @@ export function createFeishuDirectRunner(options: FeishuDirectOptions): FeishuRu
     if (key === 'auth logout') return JSON.stringify({ok: true})
     if (key === 'im +chat-list') {
       const page = flag(args, '--page-token')
-      return ok(await get('/open-apis/im/v1/chats', [['page_size', '50'], ['types', 'p2p,group'], ['user_id_type', 'open_id'], ...(page ? [['page_token', page] as [string, string]] : [])], signal))
+      // Most recently active first, as the CLI's `--sort active_time`: a capped read takes the chats in use.
+      return ok(await get('/open-apis/im/v1/chats', [['page_size', '50'], ['sort_type', 'ByActiveTimeDesc'], ['types', 'p2p,group'], ['user_id_type', 'open_id'], ...(page ? [['page_token', page] as [string, string]] : [])], signal))
     }
     if (key === 'im +chat-messages-list') {
       const chat = flag(args, '--chat-id'), order = flag(args, '--order'), page = flag(args, '--page-token')

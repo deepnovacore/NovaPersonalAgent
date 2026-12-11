@@ -3,10 +3,14 @@ import 'dart:convert';
 bool isMemoryTool(Object? name) =>
     const {'memory_remember', 'memory_recall', 'memory_forget'}.contains(name);
 
-/// Tools whose personal payloads exist only during the live turn: memory and
-/// the confirmed profile/timeline projection. Durable history keeps receipts.
+/// Tools whose personal payloads exist only during the live turn: memory, the
+/// confirmed profile/timeline projection and connected messages. Durable
+/// history keeps receipts.
 bool isLiveOnlyTool(Object? name) =>
-    isMemoryTool(name) || name == 'profile_read' || name == 'photos_summary';
+    isMemoryTool(name) ||
+    name == 'profile_read' ||
+    name == 'messages_read' ||
+    name == 'photos_summary';
 
 /// Durable memory receipts contain metadata only. Apply to old history too, so
 /// forgotten payloads cannot be revived from legacy tool results on restart.

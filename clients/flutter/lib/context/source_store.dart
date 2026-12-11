@@ -133,6 +133,27 @@ class SourceStore extends ChangeNotifier {
       (_data['sources'] as Map).keys.cast<String>().toList();
   bool get allAccessible => _data['chat_scope'] != 'selected';
   bool excluded(String id) => (_data['tombstones'] as Map).containsKey(id);
+
+  /// A chat's name as last listed, so a read can name it after a restart.
+  String? chatName(String id) => (_data['chat_names'] as Map?)?[id] as String?;
+
+  /// Remembers the names of listed chats (`chat_id`, `name`); bounded.
+  Future<void> rememberChatNames(Iterable<Map> chats) => _write((data) {
+    final names = Map<String, dynamic>.from(
+      data['chat_names'] as Map? ?? const {},
+    );
+    for (final chat in chats) {
+      final id = chat['chat_id'], name = chat['name'];
+      if (id is String && name is String && name.trim().isNotEmpty) {
+        names.remove(id);
+        names[id] = name.length <= 120 ? name : name.substring(0, 120);
+      }
+    }
+    final keep = names.entries.toList();
+    data['chat_names'] = Map.fromEntries(
+      keep.length <= 2000 ? keep : keep.sublist(keep.length - 2000),
+    );
+  });
   Future<void> setAllAccessible(bool value) => _write((data) {
     data['chat_scope'] = value ? 'all' : 'selected';
   });
@@ -261,6 +282,7 @@ class SourceStore extends ChangeNotifier {
       data['messages'] = {};
       data['grants'] = {};
       data['tombstones'] = {};
+      data.remove('chat_names');
       data['chat_scope'] = 'all';
       data['processing_revision'] = (data['processing_revision'] as int) + 1;
     }

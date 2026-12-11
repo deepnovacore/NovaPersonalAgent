@@ -246,6 +246,7 @@ String toolLabel(String raw, {String language = 'zh'}) {
     'source_process' => t('处理资料', 'Process sources'),
     'app_context' => t('读取应用上下文', 'Read app context'),
     'profile_read' => t('读取个人资料', 'Read profile'),
+    'messages_read' => t('读取飞书等消息', 'Read connected messages'),
     'file_read' => t('读取文件', 'Read file'),
     'file_write' => t('写入文件', 'Write file'),
     'file_edit' => t('修改文件', 'Edit file'),

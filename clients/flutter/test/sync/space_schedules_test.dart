@@ -8,6 +8,8 @@ import 'package:nova_mobile/sync/background_owner.dart';
 import 'package:nova_mobile/agent_core/schedule_time.dart';
 import 'package:nova_mobile/sync/push_notice.dart';
 import 'package:nova_mobile/sync/space_schedules.dart';
+import 'package:nova_mobile/ui/local_schedules_page.dart'
+    show schedulePresets, schedulePresetInput;
 import 'package:nova_mobile/sync/work_log.dart';
 
 import '../agent_core_test.dart' show MemoryPersistence;
@@ -54,6 +56,7 @@ class Fixture {
       members: () => members,
       presence: () => presence,
       notifyPhones: (notice, tag) async => notices.add((notice, tag)),
+      readsMessages: () => readsMessages,
       now: () => now,
     );
   }
@@ -62,6 +65,7 @@ class Fixture {
   late final PhoneSpaceSchedules space;
   final work = WorkModel('iphone');
   var members = {'mac', 'iphone'};
+  var readsMessages = true;
   ({String? owner, int? ownerSeen})? presence;
   var now = slot.millisecondsSinceEpoch - 10 * min;
   final notices = <(Notice, String)>[];
@@ -102,9 +106,9 @@ void main() {
       final item = f.repository.items.single;
       expect(item['id'], 's1');
       expect(item['acceptance'], '列出日程\n提醒带伞');
-      // Only todos (and knowledge, which the phone has not): the phone's
-      // all-records scope would be wider, so it is not granted.
-      expect(item['context'], {'life': false, 'web': false});
+      // Only todos: the phone's all-records scope would be wider, so it is
+      // not granted. Connected messages map one to one.
+      expect(item['context'], {'life': false, 'web': false, 'knowledge': true});
       expect(item['permission'], 'auto');
       expect(item['provider'], ScheduleRepository.spaceProvider);
       expect(sharedDefinition(item), desktopDef());
@@ -204,6 +208,53 @@ void main() {
       expect(f.repository.items, isEmpty);
     });
   });
+
+  test('a task that reads connected messages is not taken over by a phone '
+      'that cannot read them (board connector-read-1211)', () async {
+    await withFixture((f) async {
+      await f.remote('mac', {
+        'type': 'schedule.define',
+        'schedule': 's1',
+        'def': desktopDef(),
+      });
+      await f.space.sync();
+      // Past the takeover time, the computer unseen for 40 minutes.
+      f.now = slot.millisecondsSinceEpoch + 31 * min;
+      f.presence = (
+        owner: 'mac',
+        ownerSeen: slot.millisecondsSinceEpoch - 40 * min,
+      );
+      final run = (await f.repository.claimDue()).single;
+      f.readsMessages = false;
+      expect(await f.space.gate(run, foreground: true), 'wait');
+      expect(await f.work.changes(), isEmpty);
+      // Once it can read them (it collects Feishu itself), it takes over.
+      f.readsMessages = true;
+      expect(await f.space.gate(run, foreground: true), 'wait');
+      expect((await f.work.changes()).single['type'], 'schedule.claim');
+    });
+  });
+
+  test(
+    'the Feishu preset shares knowledge, and a later edit keeps it',
+    () async {
+      await withFixture((f) async {
+        final preset = schedulePresets(
+          'zh',
+        ).firstWhere((p) => p.name == '飞书周报');
+        final item = await f.repository.create(
+          schedulePresetInput(
+            preset,
+            time: '18:00',
+            timezone: 'UTC',
+            provider: 'https://api.example.com/v1|m1',
+          ),
+        );
+        expect((item['context'] as Map)['knowledge'], true);
+        expect((sharedDefinition(item)['context'] as Map)['knowledge'], true);
+      });
+    },
+  );
 
   test('gate: claims only in the foreground and runs once the claim is won; '
       'skips a slot another device won; missed past the window', () async {
