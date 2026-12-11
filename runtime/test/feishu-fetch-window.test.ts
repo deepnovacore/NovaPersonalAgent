@@ -74,3 +74,28 @@ test('a missing login or scope names its reason instead of throwing', async () =
     } finally { await connector.close(); await rm(directory, {recursive: true, force: true}) }
   }
 })
+
+test('with no chats chosen only the most recently active are read, and the rest are counted', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'nova-feishu-fetch-'))
+  const chats = Array.from({length: 53}, (_, i) => ({chat_id: `oc_${i}`, name: `C${i}`}))
+  const read = new Set<string>()
+  const connector = new FeishuConnector({
+    executable: 'fixture', credentialRoot: directory, statePath: join(directory, 'state.json'), now: () => NOW,
+    ingest: () => Promise.resolve(), deleteSource: () => Promise.resolve(), onAction: () => Promise.resolve(),
+    processingGrant: consent => ({revision: 1, scope_revision: 0, extraction_provider: consent ? 'model' : null, embedding_provider: null, conversation_providers: consent ? ['model'] : []}),
+    run: async args => {
+      if (args[0] === '--version') return '1.0.97'
+      if (args[1] === 'status') return JSON.stringify({appId: 'cli_fixture', identities: {user: {openId: 'ou_self', status: 'authenticated', scopes: FEISHU_SCOPES}}})
+      if (args[1] === '+chat-list') return JSON.stringify({chats, has_more: false})
+      if (args[1] === '+chat-messages-list') { read.add(args[args.indexOf('--chat-id') + 1]!); return JSON.stringify({messages: [], has_more: false}) }
+      return '{}'
+    },
+  })
+  try {
+    await connector.open()
+    const outcome = await connector.fetchWindow({since: new Date(NOW.getTime() - 86_400_000).toISOString(), before: NOW.toISOString()}, 10_000)
+    assert.deepEqual(outcome, {status: 'fresh', chats_left_out: 3})
+    assert.equal(read.size, 50)
+    assert.ok(!read.has('oc_50'), 'the list order (most recently active first) decides')
+  } finally { await connector.close(); await rm(directory, {recursive: true, force: true}) }
+})

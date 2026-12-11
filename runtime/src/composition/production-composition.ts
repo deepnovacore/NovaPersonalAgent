@@ -380,9 +380,10 @@ export async function buildProductionComposition({token, stop, ownership, onDiag
   const adoptSyncedFeishu=()=>{
     if(!syncedFeishu)return
     const chats=syncedChats.value()
-    // A login without a choice yet waits for the choice: pulling nothing must not stop the phone pulling.
-    const selection:FeishuSyncedSelection|null|undefined=syncedFeishu.stored()===null?null:chats??undefined
-    if(selection!==undefined)void feishu.adoptSynced(selection).catch(()=>{ /* Pending; the connector's tick tries again. */ })
+    // 12-11: a login without a chat choice is adopted for on-demand reads (every chat, capped); nothing is collected
+    // in the background until the phone chooses chats.
+    const selection:FeishuSyncedSelection|null=syncedFeishu.stored()===null?null:chats??{chats:[],all_history:false}
+    void feishu.adoptSynced(selection).catch(()=>{ /* Pending; the connector's tick tries again. */ })
   }
   if(syncedFeishu){ownership.own(syncedFeishu.subscribe(adoptSyncedFeishu));ownership.own(syncedChats.subscribe(adoptSyncedFeishu))}
   const syncNotificationBinding=async()=>{

@@ -102,7 +102,7 @@ export async function serveSourceRead(deps: SourceReadDeps, raw: JsonValue): Pro
     coverage: {
       // A connector that could not pull leaves the window partial; without a fresh pull, cached messages older than the
       // retention period are gone.
-      complete: !fetched.some(item => item.status !== 'fresh') && (since >= retained || pulled),
+      complete: !fetched.some(item => item.status !== 'fresh' || !!item.chats_left_out) && (since >= retained || pulled),
       ...(fetched.length ? {fetch: fetched as unknown as JsonValue} : {}),
       kept_since: new Date(retained).toISOString(),
       retention_days: MESSAGE_RETENTION_DAYS,

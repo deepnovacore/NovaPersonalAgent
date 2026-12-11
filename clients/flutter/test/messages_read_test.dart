@@ -1,4 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:nova_mobile/context/source_store.dart';
+
+import 'local_life_test.dart' show MemoryLifePersistence;
 import 'package:nova_mobile/context/messages_read.dart';
 import 'package:nova_mobile/sync/device_calls.dart';
 
@@ -112,5 +115,52 @@ void main() {
       ).since,
       now.subtract(const Duration(days: 31)),
     );
+  });
+
+  test('a local read pulls first and says when the pull fell short', () async {
+    final store = SourceStore(MemoryLifePersistence(), now: () => now);
+    await store.bind('self', 1);
+    await store.select('c', now.subtract(const Duration(days: 3)));
+    await store.grantProcessing('p|m', 'profile', true);
+    var pulls = 0;
+    Future<Map<String, dynamic>> pull(String status) async {
+      pulls++;
+      return {'provider': 'feishu', 'status': status};
+    }
+
+    final fresh = await readConnectedMessages(
+      args: {'source': 'feishu'},
+      provider: 'p|m',
+      local: store,
+      remote: null,
+      pull: () => pull('fresh'),
+      now: () => now,
+    );
+    expect(pulls, 1);
+    expect((fresh['coverage'] as Map)['fetch'], [
+      {'provider': 'feishu', 'status': 'fresh'},
+    ]);
+    expect((fresh['coverage'] as Map)['complete'], isTrue);
+
+    final partial = await readConnectedMessages(
+      args: {},
+      provider: 'p|m',
+      local: store,
+      remote: null,
+      pull: () => pull('partial'),
+      now: () => now,
+    );
+    expect((partial['coverage'] as Map)['complete'], isFalse);
+
+    // A next page reads on without pulling again.
+    await readConnectedMessages(
+      args: {'cursor': '200'},
+      provider: 'p|m',
+      local: store,
+      remote: null,
+      pull: () => pull('fresh'),
+      now: () => now,
+    );
+    expect(pulls, 2);
   });
 }

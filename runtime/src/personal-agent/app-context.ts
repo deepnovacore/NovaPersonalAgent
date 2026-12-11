@@ -82,7 +82,7 @@ export class ScheduledAppContext{
   page.evidence_refs=await refs()
   const next=offset+items.length
   if(next<projection.items.length){const payload=JSON.stringify({section,version,offset:next,...(window?{window}:{})});page.next_cursor=Buffer.from(JSON.stringify({p:payload,m:this.#sign(grant.run_id,payload)})).toString('base64url')}
-  page.coverage.complete=offset===0&&page.next_cursor===null&&page.coverage.omitted===0&&!page.coverage.truncated&&!digest?.skipped.length&&!fetched?.some(item=>item.status!=='fresh')
+  page.coverage.complete=offset===0&&page.next_cursor===null&&page.coverage.omitted===0&&!page.coverage.truncated&&!digest?.skipped.length&&!fetched?.some(item=>item.status!=='fresh'||!!item.chats_left_out)
   this.host.scheduledAuthority.assert(grant,grant.fence)
   if(!await this.validateRefs(page.evidence_refs,grant.consumer,grant.task_id))throw Error('context_authorization_changed')
   if(Buffer.byteLength(JSON.stringify(page))>32768)throw Error('context_capacity')

@@ -40,14 +40,21 @@ const _remoteFailures = {
   'timeout': '等电脑回复超时，稍后再试。',
 };
 
+/// Pulls what this phone's store lacks before a read (12-11: on demand, not
+/// only what background collection happened to fetch). Returns
+/// `{provider, status: fresh|partial|unavailable, code?}`; never throws.
+typedef LocalPull = Future<Map<String, dynamic>> Function();
+
 /// Reads one page. [provider] is the `endpoint|model` the result goes to.
-/// [local] is this phone's store while it collects the messages itself;
-/// [remote] reaches a computer that publishes `source_read`.
+/// [local] is this phone's store while it collects the messages itself, and
+/// [pull] brings it up to date on a read's first page; [remote] reaches a
+/// computer that publishes `source_read`, which pulls on its side.
 Future<Map<String, dynamic>> readConnectedMessages({
   required Map<String, dynamic> args,
   required String? provider,
   required SourceStore? local,
   required RemoteSourceRead? remote,
+  LocalPull? pull,
   DateTime Function()? now,
 }) async {
   if (provider == null || provider.isEmpty) {
@@ -68,7 +75,15 @@ Future<Map<String, dynamic>> readConnectedMessages({
   };
   // This phone's own store holds only Feishu; phone chats live on the computer it syncs to.
   if (local != null && source != 'phone') {
-    return _readLocal(local, provider, since, before, args['cursor'], at);
+    final cursor = args['cursor'];
+    final fetched = cursor == null && pull != null ? await pull() : null;
+    final read = await _readLocal(local, provider, since, before, cursor, at);
+    if (fetched != null && read['coverage'] is Map) {
+      final coverage = read['coverage'] as Map;
+      coverage['fetch'] = [fetched];
+      if (fetched['status'] != 'fresh') coverage['complete'] = false;
+    }
+    return read;
   }
   if (remote == null) {
     return _unavailable(

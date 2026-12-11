@@ -169,11 +169,11 @@ export interface PersonalSources {
     close?(): Promise<void>;
 }
 /** One connector's on-demand pull for a message window (12-11): fresh, partly done in time, or unavailable and why. */
-export interface MessageFetch { provider: string; status: 'fresh' | 'partial' | 'unavailable'; code?: string }
+export interface MessageFetch { provider: string; status: 'fresh' | 'partial' | 'unavailable'; code?: string; chats_left_out?: number }
 export interface PersonalFeishu {
     workReader?: import('../orchestration/feishu.js').FeishuUserReader;
     /** Pull what the local cache is missing for this window; never throws. */
-    fetchWindow?(window: { since: string; before: string }, budgetMs: number): Promise<{ status: 'fresh' | 'partial' } | { status: 'unavailable'; code: string }>;
+    fetchWindow?(window: { since: string; before: string }, budgetMs: number): Promise<({ status: 'fresh' | 'partial' } | { status: 'unavailable'; code: string }) & { chats_left_out?: number }>;
     snapshot(): unknown;
     restore?(): Promise<void>;
     command(method: string, params: unknown): Promise<unknown>;

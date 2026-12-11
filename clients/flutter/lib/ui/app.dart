@@ -33,6 +33,7 @@ import 'dart:io';
 import '../memory/local_memory_observer.dart';
 import '../memory/local_memory_store.dart';
 import '../personal/local_life.dart';
+import '../connectors/feishu/api.dart' show FeishuFailure;
 import '../connectors/feishu/host.dart';
 import '../connectors/account_connector.dart';
 import '../connectors/github/github_connector.dart';
@@ -4050,6 +4051,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       args: args,
       provider: provider,
       local: _localMessages(),
+      pull: _pullFeishuNow,
       remote: target == null || logs == null
           ? null
           : (params) => logs.sync.callDevice(
@@ -4059,6 +4061,46 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
               timeout: peerToolTimeout,
             ),
     );
+  }
+
+  /// A read pulls Feishu first (12-11): this phone's collection runs up to
+  /// [_pullBudget] and goes on in the background after that. No chats chosen
+  /// means every chat, as on the computer.
+  static const _pullBudget = Duration(seconds: 40);
+  Future<Map<String, dynamic>> _pullFeishuNow() async {
+    const feishuId = 'feishu';
+    final host = feishu;
+    if (host == null || !host.auth.authorized) {
+      return {
+        'provider': feishuId,
+        'status': 'unavailable',
+        'code': 'login_required',
+      };
+    }
+    try {
+      if (!host.sources.allAccessible && host.sources.sources.isEmpty) {
+        await host.sources.setAllAccessible(true);
+      }
+      final done = await host.collection
+          .start()
+          .then((_) => true)
+          .timeout(_pullBudget, onTimeout: () => false);
+      if (!done) return {'provider': feishuId, 'status': 'partial'};
+      final error = host.collection.error;
+      if (error != null) {
+        return {
+          'provider': feishuId,
+          'status': 'unavailable',
+          'code': error is FeishuFailure ? error.code : 'failed',
+        };
+      }
+      return {
+        'provider': feishuId,
+        'status': host.collection.waitingForOwner ? 'partial' : 'fresh',
+      };
+    } catch (_) {
+      return {'provider': feishuId, 'status': 'unavailable', 'code': 'failed'};
+    }
   }
 
   /// This phone's store while it collects Feishu itself: signed in, and not

@@ -73,10 +73,15 @@ interface Saved {
   coveredSince?: Record<string, string>;
   /** Per chat: an earlier start a read asked for while another backfill was still paging. */
   wantedSince?: Record<string, string>;
+  /** Chats not read because no chats were chosen and only the most recently active ones were taken. */
+  autoChatsLeftOut?: number;
 }
 /** Why an on-demand read could not refresh the cache; the reader says so and uses what is cached. */
 export type FeishuFetchCode = 'not_configured'|'paused'|'login_required'|'expired'|'missing_scopes'|'unverified'|'pulled_elsewhere'|'rate_limited'|'offline'|'failed';
-export type FeishuFetchOutcome = {status: 'fresh'} | {status: 'partial'} | {status: 'unavailable'; code: FeishuFetchCode};
+/** `chats_left_out`: with no chats chosen, only the most recently active ones are read; at least this many were not. */
+export type FeishuFetchOutcome = ({status: 'fresh'} | {status: 'partial'} | {status: 'unavailable'; code: FeishuFetchCode}) & {chats_left_out?: number};
+/** With no chats chosen, an on-demand read covers this many of the most recently active chats. */
+export const FEISHU_AUTO_CHATS = 50;
 export interface FeishuOptions {
   executable: string; credentialRoot: string; statePath: string;
   run?: FeishuRun;
@@ -193,6 +198,7 @@ function readSaved(value: unknown): Saved {
     const discovery=object(data.chatDiscovery);
     if (!str(discovery.page) || !Array.isArray(discovery.chats) || discovery.chats.some(chat=>!str(object(chat).id)||typeof object(chat).name!=='string')) throw new Error('Invalid Feishu chat discovery');
   }
+  if (data.autoChatsLeftOut !== undefined && (!Number.isSafeInteger(data.autoChatsLeftOut) || Number(data.autoChatsLeftOut) < 0)) throw new Error('Invalid Feishu chat scope');
   if (data.consentSince !== undefined && !Number.isFinite(Date.parse(str(data.consentSince)))) throw new Error('Invalid Feishu consent state');
   for (const from of [...Object.values(object(data.captureFrom ?? {})), ...Object.values(object(data.coveredSince ?? {})), ...Object.values(object(data.wantedSince ?? {}))]) if (!Number.isFinite(Date.parse(str(from)))) throw new Error('Invalid Feishu capture state');
   if(data.outbound!==undefined&&typeof data.outbound!=='boolean')throw Error('Invalid outbound state');
@@ -328,6 +334,8 @@ export class FeishuConnector {
     if (!this.timer) this.schedule();
     await this.status();
     if (this.view.state === 'unauthorized' || this.unverified) { this.publish(); return; }
+    // A login with no chats chosen (and none configured here): held for on-demand reads, nothing configured.
+    if (selection.chats.length === 0 && !this.saved.scopeConfigured) { this.syncedPending = undefined; this.publish(); return; }
     const selected = new Set(this.saved.selected);
     const same = this.saved.connected && !this.saved.paused && this.saved.scopeConfigured === true && (this.saved.allHistory === true) === selection.all_history
       && selected.size === selection.chats.length && selection.chats.every(id => selected.has(id)) && !this.snapshot().processing_consent_required;
@@ -674,12 +682,16 @@ export class FeishuConnector {
       if (this.view.state === 'unauthorized' || !this.saved.account) return unavailable(this.view.auth_issue === 'expired' ? 'expired' : this.view.auth_issue === 'missing_scopes' ? 'missing_scopes' : 'login_required');
       if (this.saved.connected && this.saved.paused) return unavailable('paused');
       if (!this.saved.scopeConfigured && this.saved.selected.length === 0) {
-        // 12-11: no chats chosen means all of them; connecting Feishu and asking to read is the consent.
+        // 12-11: no chats chosen means all of them, the most recently active first and capped; connecting Feishu and
+        // asking to read is the consent.
         await this.listChats();
-        if (this.saved.chatDiscovery) return {status: 'partial'};
-        await this.applyConfiguration(this.view.chats.map(chat => chat.id), false);
+        const chats = this.view.chats.map(chat => chat.id);
+        await this.applyConfiguration(chats.slice(0, FEISHU_AUTO_CHATS), false);
+        this.saved.autoChatsLeftOut = Math.max(0, chats.length - FEISHU_AUTO_CHATS) + (this.saved.chatDiscovery ? 1 : 0);
+        delete this.saved.chatDiscovery;
         await this.setProcessingConsent(true);
       }
+      const leftOut = this.saved.autoChatsLeftOut ? {chats_left_out: this.saved.autoChatsLeftOut} : {};
       if (!this.saved.connected || this.view.state !== 'ready') return unavailable('not_configured');
       const backfills = this.saved.backfills ??= {}, wanted = this.saved.wantedSince ??= {};
       for (const chat of this.saved.selected) {
@@ -696,14 +708,14 @@ export class FeishuConnector {
         const timer = new Promise<'late'>(resolve => setTimeout(() => resolve('late'), Math.max(0, deadline - Date.now())).unref?.());
         let error: unknown;
         const result = await Promise.race([round.then(() => 'done' as const, (failure: unknown) => { error = failure; return 'done' as const }), timer]);
-        if (result === 'late') return {status: 'partial'};
+        if (result === 'late') return {status: 'partial', ...leftOut};
         const caughtUp = this.saved.selected.every(chat => !this.saved.backfills?.[chat] && !this.saved.wantedSince?.[chat] && !this.saved.cursors[chat]?.end);
-        if (caughtUp && this.saved.lastSync && Date.parse(this.saved.lastSync) >= Date.parse(window.before) - 120_000) return {status: 'fresh'};
+        if (caughtUp && this.saved.lastSync && Date.parse(this.saved.lastSync) >= Date.parse(window.before) - 120_000) return {status: 'fresh', ...leftOut};
         if (error && !/后续页/u.test(error instanceof Error ? error.message : String(error))) return unavailable(fetchFailure(error));
         if (this.saved.paused || !this.saved.connected) return unavailable('paused');
-        if (!error && caughtUp) return {status: 'fresh'};
+        if (!error && caughtUp) return {status: 'fresh', ...leftOut};
       }
-      return {status: 'partial'};
+      return {status: 'partial', ...leftOut};
     } catch (error) {
       return unavailable(fetchFailure(error));
     }
