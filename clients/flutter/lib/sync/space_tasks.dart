@@ -468,8 +468,17 @@ class SpaceTasks extends ChangeNotifier {
 
   TaskProgress _saw(String task, TaskProgress got) {
     if (got.steps.isNotEmpty) {
-      _seen.remove(task);
+      final first = _seen.remove(task) == null;
       _seen[task] = List.unmodifiable(got.steps);
+      // A task that ended before any step was seen left its chat's
+      // timelines; now it has steps, the chat shows it again (and that
+      // timeline asks once more for how its steps ended). Not inside the
+      // build that asked.
+      if (first) {
+        scheduleMicrotask(() {
+          if (!_disposed) notifyListeners();
+        });
+      }
       while (_seen.length > _taskStepsTasks) {
         _seen.remove(_seen.keys.first);
       }

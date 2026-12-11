@@ -543,8 +543,8 @@ export async function createWorkbenchRuntime(options:{contextConsumer?:string|nu
       try{await runCall(call)}catch(error){threw=true;throw error}
       finally{
        if(started&&(threw||call.state==='completed')){
-        // A call that recorded how it ended before throwing (cancelled before it ran) reports that end.
-        const outcome=call.state==='completed'&&call.result!==undefined?spaceStepOutcome(call,call.result):{status:'failed' as const,reason:'error' as const}
+        // A call that recorded how it ended before throwing (cancelled before it ran) reports that end; one the stop cut short is cancelled.
+        const outcome=call.state==='completed'&&call.result!==undefined?spaceStepOutcome(call,call.result):{status:'failed' as const,reason:signal.aborted?'cancelled' as const:'error' as const}
         try{spaceProgress()?.(spaceStep(call,outcome.status,state.calls.findIndex(item=>item.id===call.id),outcome.reason))}catch{/* progress is display only */}
        }
       }

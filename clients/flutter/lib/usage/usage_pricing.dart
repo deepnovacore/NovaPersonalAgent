@@ -5,8 +5,16 @@ const usagePriceDate = '2026-12-11';
 
 /// An estimate in the vendor's own currency; never converted.
 class UsagePrice {
-  const UsagePrice({this.cny = 0, this.usd = 0, this.source});
+  const UsagePrice({
+    this.cny = 0,
+    this.usd = 0,
+    this.source,
+    this.dollars = false,
+  });
   final double cny, usd;
+
+  /// Priced in dollars, even when it comes to nothing.
+  final bool dollars;
   final String? source;
 }
 
@@ -20,6 +28,7 @@ UsagePrice? priceUsage(UsageRecord record) {
   if (usageUnbilled(record)) return null;
   if (record.provider == 'openrouter' && record.reportedCostUsd != null) {
     return UsagePrice(
+      dollars: true,
       usd: record.reportedCostUsd!,
       source: 'https://openrouter.ai/docs/use-cases/usage-accounting',
     );
@@ -52,7 +61,7 @@ UsagePrice? _tokens(
       ((input - cached) * rates.$1 + cached * rates.$2 + output * rates.$3) /
       1e6;
   return usd
-      ? UsagePrice(usd: value, source: source)
+      ? UsagePrice(usd: value, source: source, dollars: true)
       : UsagePrice(cny: value, source: source);
 }
 
@@ -348,7 +357,7 @@ UsagePrice? _asr(UsageRecord r) {
   final billed = r.provider == 'groq' && ms < 10000 ? 10000 : ms;
   final value = billed / 3600000 * rate.$1;
   return rate.$2
-      ? UsagePrice(usd: value, source: rate.$3)
+      ? UsagePrice(usd: value, source: rate.$3, dollars: true)
       : UsagePrice(cny: value, source: rate.$3);
 }
 
@@ -401,7 +410,7 @@ UsagePrice? _tts(UsageRecord r) {
   if (rate == null) return null;
   final value = chars * rate.$1 / 1e6;
   return rate.$2
-      ? UsagePrice(usd: value, source: rate.$3)
+      ? UsagePrice(usd: value, source: rate.$3, dollars: true)
       : UsagePrice(cny: value, source: rate.$3);
 }
 
@@ -458,6 +467,7 @@ UsagePrice? _realtime(UsageRecord r) {
   if (usd == null) return null;
   final rates = usd.$1;
   return UsagePrice(
+    dollars: true,
     usd:
         (inText * rates.$1 +
             inAudio * rates.$2 +

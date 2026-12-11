@@ -288,6 +288,26 @@ void main() {
       );
     });
 
+    testWidgets('nothing left to connect: no 可连接 title, still every one', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        _app(
+          MyOverview(
+            language: 'zh',
+            onOpen: (_) {},
+            onConnectors: () {},
+            connectors: [
+              item('calendar', ConnectorAccess.connected),
+              item('notifications', ConnectorAccess.askLater),
+            ],
+          ),
+        ),
+      );
+      expect(find.text('可连接'), findsNothing);
+      expect(find.text('查看全部 2 个连接器'), findsOneWidget);
+    });
+
     testWidgets('device card, knowledge, news and the experience code', (
       tester,
     ) async {

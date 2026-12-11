@@ -57,8 +57,9 @@ class TaskTimeline extends StatefulWidget {
 
 enum _Reach { asking, ok, unreachable, unsupported }
 
-/// Unknown and expired tasks put away this run of the app.
-final _dismissed = <String>{};
+/// Unknown and expired tasks put away this run of the app, per task list
+/// (a new Space or account starts with none put away).
+final _dismissedBy = Expando<Set<String>>();
 
 class _TaskTimelineState extends State<TaskTimeline> {
   List<TaskStep>? steps;
@@ -67,7 +68,12 @@ class _TaskTimelineState extends State<TaskTimeline> {
   var reach = _Reach.asking;
   Timer? timer;
   bool asking = false;
+
+  /// An ask came while one was under way: ask again when it returns, so a
+  /// task that just ended still reads its last steps.
+  bool askAgain = false;
   TaskCardState? asked;
+  Set<String> get _dismissed => _dismissedBy[widget.tasks] ??= <String>{};
   String t(String zh, String en) => widget.language == 'zh' ? zh : en;
 
   TaskCard? get card =>
@@ -84,9 +90,20 @@ class _TaskTimelineState extends State<TaskTimeline> {
   @override
   void didUpdateWidget(TaskTimeline old) {
     super.didUpdateWidget(old);
-    if (!identical(old.tasks, widget.tasks)) {
+    final sameTasks = identical(old.tasks, widget.tasks);
+    if (!sameTasks) {
       old.tasks.removeListener(_changed);
       widget.tasks.addListener(_changed);
+    }
+    if (!sameTasks || old.task != widget.task) {
+      // Another task: nothing read for the old one carries over.
+      timer?.cancel();
+      timer = null;
+      steps = widget.tasks.seenSteps(widget.task);
+      asked = null;
+      reach = _Reach.asking;
+      error = null;
+      _sync(rebuild: false);
     }
   }
 
@@ -130,17 +147,36 @@ class _TaskTimelineState extends State<TaskTimeline> {
 
   Future<void> _ask() async {
     final c = card;
-    if (c == null || asking) return;
+    if (c == null) return;
+    if (asking) {
+      askAgain = true;
+      return;
+    }
     asking = true;
+    final tasks = widget.tasks;
+    final task = widget.task;
     TaskProgress? got;
     try {
-      got = await widget.tasks.progress(c);
+      got = await tasks.progress(c);
     } catch (_) {
       got = null;
     } finally {
       asking = false;
     }
+    if (askAgain) {
+      askAgain = false;
+      if (mounted) {
+        unawaited(_ask());
+      } else {
+        // The chat let this timeline go (the task ended before any step
+        // was seen): ask anyway, so steps found bring it back.
+        final again = tasks.cards().where((c) => c.task == task).firstOrNull;
+        if (again != null) unawaited(tasks.progress(again));
+      }
+    }
     if (!mounted) return;
+    // Asked for a task this timeline no longer shows.
+    if (!identical(tasks, widget.tasks) || task != widget.task) return;
     setState(() {
       reach = got == null
           ? _Reach.unreachable

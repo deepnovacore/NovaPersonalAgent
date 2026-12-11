@@ -94,4 +94,57 @@ void main() {
     expect(find.byType(NovaNavBar), findsNothing);
     expect(find.byType(NovaTopFade), findsNothing);
   });
+
+  testWidgets('a key built for its menu anchor and the leading key turn '
+      'glass too; a rich title keeps its words', (tester) async {
+    debugNovaGlass = true;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          appBar: novaPageBar(
+            AppBar(
+              leading: IconButton(
+                key: const ValueKey('page.lead'),
+                onPressed: () {},
+                icon: const Icon(Icons.menu),
+              ),
+              title: const Text.rich(TextSpan(text: '记忆')),
+              actions: [
+                Builder(
+                  builder: (anchor) => IconButton(
+                    key: const ValueKey('page.more'),
+                    onPressed: () {},
+                    icon: const Icon(Icons.more_horiz),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          body: const SizedBox(),
+        ),
+      ),
+    );
+    for (final key in ['page.lead', 'page.more']) {
+      expect(tester.widget(find.byKey(ValueKey(key))), isA<HeaderKey>());
+    }
+    expect(find.text('记忆'), findsOneWidget);
+  });
+
+  testWidgets('a full-screen dialog closes with ✕ rather than going back', (
+    tester,
+  ) async {
+    debugNovaGlass = true;
+    await pump(tester);
+    tester
+        .state<NavigatorState>(find.byType(Navigator))
+        .push(
+          MaterialPageRoute<void>(
+            fullscreenDialog: true,
+            builder: (_) => const NovaPage(title: '编辑', body: SizedBox()),
+          ),
+        );
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Close'), findsOneWidget);
+    expect(find.byTooltip('Back'), findsNothing);
+  });
 }

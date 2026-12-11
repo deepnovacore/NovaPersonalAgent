@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -433,6 +434,146 @@ void main() {
     await tester.pump(progressRefresh * 2);
     expect(asked, before, reason: 'an ended task is not asked again');
     await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('a task that ends while an ask is under way is asked again, '
+      'so its steps do not stay at the running one', (tester) async {
+    final (model, tasks) = await _phone([
+      (_create('t1'), 'phone'),
+      ({'type': 'task.claim', 'task': 't1'}, 'mac'),
+    ]);
+    final answers = <Completer<List<TaskStep>?>>[];
+    tasks.askProgress = (_, _) {
+      final c = Completer<List<TaskStep>?>();
+      answers.add(c);
+      return c.future;
+    };
+    await pumpTimeline(tester, tasks);
+    await tester.pump();
+    expect(answers, hasLength(1));
+    // It ends before the first answer comes back.
+    await model.apply([
+      (
+        op: {
+          'type': 'task.result',
+          'task': 't1',
+          'status': 'done',
+          'result': {'text': '好了'},
+          'n': 3,
+          'at': '2026-12-04T11:00:00.000Z',
+        },
+        from: 'mac',
+        own: false,
+      ),
+    ]);
+    await tester.pump();
+    expect(answers, hasLength(1), reason: 'one ask at a time');
+    answers.single.complete(const [
+      TaskStep('运行命令：npm i', tool: 'shell_execute', status: 'running'),
+    ]);
+    await tester.pump();
+    expect(answers, hasLength(2), reason: 'the ended task is asked again');
+    answers.last.complete(const [
+      TaskStep('运行命令：npm i', tool: 'shell_execute', status: 'done'),
+    ]);
+    await tester.pumpAndSettle();
+    expect(find.text('1 次工具调用'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('a timeline handed another task forgets the old one\'s steps', (
+    tester,
+  ) async {
+    final (_, tasks) = await _phone([
+      (_create('t1'), 'phone'),
+      ({'type': 'task.claim', 'task': 't1'}, 'mac'),
+      (_create('t2'), 'phone'),
+      ({'type': 'task.claim', 'task': 't2'}, 'mac'),
+    ]);
+    tasks.askProgress = (_, task) async => [
+      TaskStep(
+        '读取文件：/w/$task.txt',
+        tool: 'file_read',
+        status: 'running',
+        detail: '/w/$task.txt',
+      ),
+    ];
+    Widget at(String task) => MaterialApp(
+      home: Scaffold(
+        body: TaskTimeline(
+          key: const ValueKey('one'),
+          tasks: tasks,
+          task: task,
+          names: () => const {'mac': 'MacBook Pro'},
+          now: () => _now,
+        ),
+      ),
+    );
+    await tester.pumpWidget(at('t1'));
+    await tester.pump();
+    expect(find.textContaining('t1.txt'), findsOneWidget);
+    await tester.pumpWidget(at('t2'));
+    await tester.pump();
+    expect(find.textContaining('t1.txt'), findsNothing);
+    expect(find.textContaining('t2.txt'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('a timeline let go before its re-ask still asks, so steps '
+      'found bring it back', (tester) async {
+    final (model, tasks) = await _phone([
+      (_create('t1'), 'phone'),
+      ({'type': 'task.claim', 'task': 't1'}, 'mac'),
+    ]);
+    final answers = <Completer<List<TaskStep>?>>[];
+    tasks.askProgress = (_, _) {
+      final c = Completer<List<TaskStep>?>();
+      answers.add(c);
+      return c.future;
+    };
+    await pumpTimeline(tester, tasks);
+    await tester.pump();
+    await model.apply([
+      (
+        op: {
+          'type': 'task.result',
+          'task': 't1',
+          'status': 'done',
+          'result': {'text': '好了'},
+          'n': 3,
+          'at': '2026-12-04T11:00:00.000Z',
+        },
+        from: 'mac',
+        own: false,
+      ),
+    ]);
+    await tester.pump();
+    // The chat drops the ended task without steps.
+    await tester.pumpWidget(const SizedBox());
+    answers.single.complete(const []);
+    await tester.pump();
+    expect(answers, hasLength(2));
+    answers.last.complete(const [TaskStep('读取文件：a', status: 'done')]);
+    await tester.pump();
+    expect(tasks.seenSteps('t1'), isNotNull);
+  });
+
+  test('the first steps seen of a task tell the chat, once', () async {
+    final (_, tasks) = await _phone([
+      (_create('t1'), 'phone'),
+      ({'type': 'task.claim', 'task': 't1'}, 'mac'),
+    ]);
+    var told = 0;
+    tasks.addListener(() => told++);
+    tasks.askProgress = (_, _) async => const [TaskStep('读取文件：a')];
+    final card = tasks.cards().single;
+    await tasks.progress(card);
+    await Future<void>.delayed(Duration.zero);
+    expect(tasks.seenSteps('t1'), isNotNull);
+    expect(told, 1);
+    await tasks.progress(card);
+    await Future<void>.delayed(Duration.zero);
+    expect(told, 1);
   });
 
   testWidgets('a hidden chat (a full-screen call) asks only once', (

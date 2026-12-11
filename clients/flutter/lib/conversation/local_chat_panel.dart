@@ -3978,7 +3978,7 @@ class LocalChatPanelState extends State<LocalChatPanel>
   /// The banner over a delegated task's messages in the chat it came from:
   /// its name and how it stands, the whole row opening the task. Like a
   /// proactive message's source line, a little louder.
-  Widget _taskBanner(Map message, String context, Map runStatus) {
+  Widget _taskBanner(Map message, String context, Map runStatus, String key) {
     final row = widget.host.store.conversations
         .where((row) => row['id'] == context)
         .firstOrNull;
@@ -4006,7 +4006,7 @@ class LocalChatPanelState extends State<LocalChatPanel>
     return Padding(
       padding: const EdgeInsets.only(bottom: 6),
       child: Semantics(
-        key: ValueKey('delegate.open:${message['delegate_id']}'),
+        key: ValueKey(key),
         container: true,
         button: true,
         label: t('任务：$title，$label', 'Task: $title, $label'),
@@ -4819,9 +4819,12 @@ class LocalChatPanelState extends State<LocalChatPanel>
       // How each delegated run last stood, as this chat recorded it.
       final runStatus = {
         for (final m in messages)
-          if (m is Map && m['delegate_id'] is String)
+          if (m is Map &&
+              m['delegate_id'] is String &&
+              m['delegate_status'] is String)
             m['delegate_id']: m['delegate_status'],
       };
+      final bannerKeys = <String>{};
       // Walk backwards so each file keeps its newest version in the turn.
       for (var index = messages.length - 1; index >= 0; index--) {
         var message = messages[index] as Map;
@@ -4879,7 +4882,17 @@ class LocalChatPanelState extends State<LocalChatPanel>
           if (older is! Map ||
               older['delegate_id'] != message['delegate_id'] ||
               older['delegate_context'] != child) {
-            messageWidgets.add(_taskBanner(message, child, runStatus));
+            // A run seen again further up (or an old one with no id)
+            // keeps its banner apart from the newest one.
+            final base = 'delegate.open:${message['delegate_id']}';
+            messageWidgets.add(
+              _taskBanner(
+                message,
+                child,
+                runStatus,
+                bannerKeys.add(base) ? base : '$base:${message['id']}:$index',
+              ),
+            );
           }
           continue;
         }
@@ -5060,7 +5073,12 @@ class LocalChatPanelState extends State<LocalChatPanel>
           }
           // The message that handed a task over is its timeline alone
           // (feedback 12-11): no "已交给 …" words above it.
-          final handOver = message['role'] == 'assistant' && task is String;
+          // Only while its timeline stands here: a task ended without
+          // steps seen (or after a restart) keeps its words.
+          final handOver =
+              message['role'] == 'assistant' &&
+              task is String &&
+              timelineTasks.contains(task);
           if (!handOver) messageWidgets.add(_message(message));
           drawn(message);
           below = message;

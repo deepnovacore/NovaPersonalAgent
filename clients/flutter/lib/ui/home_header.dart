@@ -965,9 +965,10 @@ class NovaNavBar extends StatelessWidget implements PreferredSizeWidget {
   Widget build(BuildContext context) {
     final title = this.title;
     // As AppBar: a back key only where there is somewhere to go back to.
-    final back =
-        leading == null &&
-        (ModalRoute.of(context)?.impliesAppBarDismissal ?? false);
+    final route = ModalRoute.of(context);
+    final back = leading == null && (route?.impliesAppBarDismissal ?? false);
+    // A full-screen dialog closes, as AppBar's ✕.
+    final close = route is PageRoute && route.fullscreenDialog;
     // And it set the status bar's text for the page; the theme says how.
     final overlay = Theme.of(context).appBarTheme.systemOverlayStyle;
     final bar = SafeArea(
@@ -983,9 +984,13 @@ class NovaNavBar extends StatelessWidget implements PreferredSizeWidget {
                   ? leading
                   : HeaderKey(
                       key: backKey,
-                      icon: LucideIcons.chevronLeft,
-                      tooltip: language == 'zh' ? '返回' : 'Back',
-                      mirror: Directionality.of(context) == TextDirection.rtl,
+                      icon: close ? LucideIcons.x : LucideIcons.chevronLeft,
+                      tooltip: close
+                          ? (language == 'zh' ? '关闭' : 'Close')
+                          : (language == 'zh' ? '返回' : 'Back'),
+                      mirror:
+                          !close &&
+                          Directionality.of(context) == TextDirection.rtl,
                       onPressed: () => Navigator.maybePop(context),
                     ),
               middle: title == null
@@ -1023,12 +1028,17 @@ class NovaNavBar extends StatelessWidget implements PreferredSizeWidget {
 PreferredSizeWidget novaPageBar(AppBar bar, {String language = 'zh'}) {
   if (!novaGlassAvailable) return bar;
   // A plain icon key becomes a glass one, as on the bar's other side.
+  // One built for a context (a menu's anchor) is turned once it is built.
   Widget glass(Widget action) => switch (action) {
     IconButton(:final Icon icon) when icon.icon != null => HeaderKey(
       key: action.key,
       icon: icon.icon,
       tooltip: action.tooltip ?? '',
       onPressed: action.onPressed,
+    ),
+    Builder(:final builder) => Builder(
+      key: action.key,
+      builder: (context) => glass(builder(context)),
     ),
     _ => action,
   };
@@ -1038,8 +1048,8 @@ PreferredSizeWidget novaPageBar(AppBar bar, {String language = 'zh'}) {
   ];
   final title = bar.title;
   return NovaNavBar(
-    title: title is Text ? title.data : null,
-    leading: bar.leading,
+    title: title is Text ? title.data ?? title.textSpan?.toPlainText() : null,
+    leading: bar.leading == null ? null : glass(bar.leading!),
     trailing: actions.isEmpty
         ? null
         : Row(mainAxisSize: MainAxisSize.min, spacing: 6, children: actions),

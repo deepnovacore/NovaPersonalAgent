@@ -153,10 +153,12 @@ class MyOverview extends StatelessWidget {
         ],
         if (available.isNotEmpty || more > 0) ...[
           const SizedBox(height: 8),
-          _header(
-            t('可连接', 'Available'),
-            key: const ValueKey('my-overview.available'),
-          ),
+          // Nothing left to connect: only the way to every connector.
+          if (available.isNotEmpty)
+            _header(
+              t('可连接', 'Available'),
+              key: const ValueKey('my-overview.available'),
+            ),
           _section([
             for (final item in available)
               ConnectorRow(
