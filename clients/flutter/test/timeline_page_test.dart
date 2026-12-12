@@ -136,12 +136,12 @@ void main() {
       );
       expect(find.text('已取消'), findsNothing);
       await tester.tap(
-        find.descendant(of: own, matching: find.byTooltip('处理此事')),
+        find.descendant(of: own, matching: find.byTooltip('处理')),
       );
       await tester.tap(
         find.descendant(
           of: find.byKey(const ValueKey('todo-folded-t1')),
-          matching: find.byTooltip('处理此事'),
+          matching: find.byTooltip('处理'),
         ),
       );
       expect(started, ['t2', 't1']);
@@ -166,7 +166,7 @@ void main() {
         find.descendant(of: own, matching: find.text('已完成')),
         findsOneWidget,
       );
-      expect(find.byTooltip('处理此事'), findsNothing);
+      expect(find.byTooltip('处理'), findsNothing);
     });
 
     testWidgets('without a brief list the plans keep their own section', (

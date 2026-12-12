@@ -32,11 +32,11 @@ import 'theme.dart';
 String extractionOffText(String? reason, String language) {
   String t(String zh, String en) => language == 'zh' ? zh : en;
   return switch (reason) {
-    'no_memory_key' => t('还没配记忆用的模型 key', 'No memory model key yet'),
-    'memory_off' => t('这台设备关掉了记忆', 'Memory is off there'),
+    'no_memory_key' => t('未配置记忆模型密钥', 'No memory model key configured'),
+    'memory_off' => t('本机已关闭记忆功能', 'Memory is turned off on this device'),
     'memory_remote' => t('记忆在远程服务上整理', 'Memory runs on a remote service'),
     'memory_config' => t('记忆设置有误', 'Memory settings need fixing'),
-    _ => t('这台设备整理不了记忆', "Can't sort memories there"),
+    _ => t('本机无法整理记忆', "This device can't sort memories"),
   };
 }
 
@@ -45,7 +45,7 @@ String syncFailureText(Object failure, String language) {
   if (hubWaitText(failure, language) case final wait?) return wait;
   return switch (failure) {
     HubFailure(unreachable: true) => t(
-      '连不上同步服务器，联网后再试',
+      '无法连接同步服务器，请联网后重试',
       'Can’t reach the sync server. Try again when online.',
     ),
     HubFailure(:final code) => t(
@@ -53,10 +53,10 @@ String syncFailureText(Object failure, String language) {
       'The sync server refused ($code)',
     ),
     LedgerFailure() || StateError() => t(
-      '本机数据还没准备好，稍后再试',
+      '本机数据尚未就绪，请稍后重试',
       'This device’s data isn’t ready yet. Try again shortly.',
     ),
-    _ => t('没有完成，请重试', 'That didn’t finish. Try again.'),
+    _ => t('操作未完成，请重试', 'The operation didn’t finish. Try again.'),
   };
 }
 
@@ -285,8 +285,8 @@ class _DevicesPageState extends State<DevicesPage> {
               const SizedBox(height: 8),
               Text(
                 t(
-                  '它之后读不到新的内容。它之前拿到过模型密钥和连接器授权，建议换掉。',
-                  'It can’t read anything new. It had your model keys and connector grants before, so consider replacing them.',
+                  '该设备将无法读取新内容。它曾获取的模型密钥和连接器授权建议更换。',
+                  'The device can no longer read new content. Replacing the model keys and connector grants it received is recommended.',
                 ),
                 style: NovaText.body.copyWith(color: Nova.secondary),
               ),
@@ -299,7 +299,7 @@ class _DevicesPageState extends State<DevicesPage> {
                       Navigator.pop(sheet);
                       replace();
                     },
-                    child: Text(t('去更换密钥', 'Replace keys')),
+                    child: Text(t('更换密钥', 'Replace keys')),
                   ),
                 ),
                 const SizedBox(height: 8),
@@ -333,8 +333,8 @@ class _DevicesPageState extends State<DevicesPage> {
         DateTime.now().difference(last) > const Duration(hours: 1)) {
       final hours = DateTime.now().difference(last).inHours;
       return t(
-        '连不上同步服务器（已 $hours 小时）。这台设备照常可用，联网后自动补上。',
-        'Can’t reach the sync server ($hours h). This device works as usual and catches up once online.',
+        '已 $hours 小时无法连接同步服务器。本机可正常使用，联网后自动同步。',
+        'Can’t reach the sync server for $hours h. This device works normally and syncs once online.',
       );
     }
     return null;
@@ -361,8 +361,8 @@ class _DevicesPageState extends State<DevicesPage> {
               Expanded(
                 child: Text(
                   t(
-                    '$by 把这台手机移出了“${notice.space}”',
-                    '$by removed this phone from “${notice.space}”',
+                    '$by 已将本机移出“${notice.space}”',
+                    '$by removed this device from “${notice.space}”',
                   ),
                   style: NovaText.body.copyWith(fontWeight: FontWeight.w600),
                 ),
@@ -381,8 +381,8 @@ class _DevicesPageState extends State<DevicesPage> {
           const SizedBox(height: 6),
           Text(
             t(
-              '内容都还在这台手机上，之后只留在本机。想继续同步，可以重新加入。',
-              'Everything is still on this phone and stays here from now on. To sync again, join again.',
+              '现有内容保留在本机，之后不再同步。如需同步，请重新加入。',
+              'Existing content stays on this device and no longer syncs. To sync again, rejoin.',
             ),
             style: NovaText.body.copyWith(color: Nova.secondary),
           ),
@@ -402,7 +402,7 @@ class _DevicesPageState extends State<DevicesPage> {
   Widget _thisDevice(SpaceSync? link, {required bool alone}) {
     final (label, tone) = switch (link?.health) {
       null ||
-      SyncHealth.local => (t('只在本机', 'This device only'), NovaTone.neutral),
+      SyncHealth.local => (t('仅本机', 'This device only'), NovaTone.neutral),
       SyncHealth.syncing => (t('同步中', 'Syncing'), NovaTone.active),
       SyncHealth.synced => (
         switch (link!.lastSynced) {
@@ -453,7 +453,7 @@ class _DevicesPageState extends State<DevicesPage> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          t('这台设备', 'This device'),
+                          t('本机', 'This device'),
                           style: NovaText.body.copyWith(
                             fontSize: 17,
                             fontWeight: FontWeight.w600,
@@ -472,7 +472,7 @@ class _DevicesPageState extends State<DevicesPage> {
                 const SizedBox(height: 12),
                 Text(
                   t(
-                    '和电脑或另一台手机同步对话与记忆。',
+                    '与电脑或其他手机同步对话与记忆。',
                     'Sync chats and memories with a computer or another phone.',
                   ),
                   style: NovaText.body.copyWith(
@@ -538,10 +538,10 @@ class _DevicesPageState extends State<DevicesPage> {
         final o? => Text(
           work == BackgroundWork.all
               ? t(
-                  '现在由 ${name(o)} 负责，日记和新闻也跟着它',
-                  'Now on ${name(o)}, with the diary and news',
+                  '由 ${name(o)} 执行（含日记与资讯）',
+                  'Runs on ${name(o)}, including the diary and news',
                 )
-              : t('现在由 ${name(o)} 负责', 'Now on ${name(o)}'),
+              : t('由 ${name(o)} 执行', 'Runs on ${name(o)}'),
         ),
         null => null,
       },
@@ -571,18 +571,18 @@ class _DevicesPageState extends State<DevicesPage> {
     final picked = await pickDeviceSheet(
       context,
       title: work == BackgroundWork.extraction
-          ? t('记忆整理交给', 'Memories handled by')
-          : t('定时任务交给', 'Scheduled tasks handled by'),
+          ? t('记忆整理设备', 'Memory sorting device')
+          : t('定时任务设备', 'Scheduled task device'),
       keyPrefix: 'devices.owner.${work.name}',
       current: prefs.of(work),
       footer: work == BackgroundWork.extraction
           ? t(
-              '整理记忆比较耗电，交给常开的电脑更合适。',
-              'Sorting memories uses power: an always-on computer suits it best.',
+              '记忆整理耗电较多，建议选择持续开机的电脑。',
+              'Memory sorting uses more power. An always-on computer is recommended.',
             )
           : t(
-              '单条定时任务里选「自动」的，都按这里来。',
-              'Scheduled tasks set to Automatic follow this.',
+              '定时任务选择「自动」时，使用此处设置的设备。',
+              'Scheduled tasks set to Automatic use the device set here.',
             ),
       options: [
         automaticOption(
@@ -661,8 +661,8 @@ class _DevicesPageState extends State<DevicesPage> {
               NovaNotice(
                 key: const ValueKey('devices.hubOutdated'),
                 t(
-                  '加密服务器版本较旧：手机的原料和电脑整理的朝暮、画像暂时不能在设备之间同步，其余照常。',
-                  'The sync server is out of date: phone sources and the computer’s Days and profile can’t sync between devices yet; everything else still syncs.',
+                  '加密服务器版本过旧：手机的原料和电脑整理的朝暮、画像暂时无法跨设备同步，其他功能不受影响。',
+                  'The sync server is out of date: phone sources and the computer’s Days and profile can’t sync across devices yet. Other features are unaffected.',
                 ),
                 tone: NovaTone.warning,
               ),
@@ -675,7 +675,10 @@ class _DevicesPageState extends State<DevicesPage> {
             if (others.isNotEmpty)
               NovaSection(
                 header: t('空间里的其他设备', 'OTHER DEVICES IN THIS SPACE'),
-                footer: t('左滑或轻点可以移除。', 'Swipe left or tap to remove one.'),
+                footer: t(
+                  '左滑或轻点可移除设备。',
+                  'Swipe left or tap to remove a device.',
+                ),
                 children: [
                   for (final d in others)
                     Dismissible(
@@ -724,12 +727,12 @@ class _DevicesPageState extends State<DevicesPage> {
             if (link != null &&
                 (hasOtherDevices(devices) || _choosesRemoved(link, devices)))
               NovaSection(
-                header: t('后台工作交给', 'BACKGROUND WORK'),
+                header: t('后台任务执行设备', 'BACKGROUND WORK'),
                 infoLabel: t('说明', 'Explain'),
                 footer: t(
-                  '选的设备离线后，其他在线设备会接手：记忆整理 30 分钟后，其余 2 天后。',
-                  'If the chosen device goes offline, another takes over: '
-                      'memories after 30 minutes, the rest after 2 days.',
+                  '所选设备离线后由其他在线设备接管：记忆整理 30 分钟后，其余任务 2 天后。',
+                  'If the chosen device goes offline, another online device takes over: '
+                      'memory sorting after 30 minutes, other tasks after 2 days.',
                 ),
                 children: [
                   _ownerTile(
@@ -846,8 +849,8 @@ Future<bool> confirmDeviceRemoval(
     context,
     language: language,
     title: t(
-      '移除「$name」？它之后读不到空间里的新内容，需要时可以重新加入。',
-      'Remove “$name”? It won’t see anything new in this Space until it joins again.',
+      '移除「$name」？移除后该设备无法读取空间内的新内容，可随时重新加入。',
+      'Remove “$name”? It will no longer read new content in this Space. It can rejoin at any time.',
     ),
     actions: [(value: 'remove', label: t('移除', 'Remove'), destructive: true)],
     cancelLabel: t('取消', 'Cancel'),

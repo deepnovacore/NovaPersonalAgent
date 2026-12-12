@@ -46,7 +46,7 @@ void main() {
       ),
     );
     expect(strip, findsOneWidget);
-    expect(find.text('Nova 在等你：需要登录后才能继续'), findsOneWidget);
+    expect(find.text('需要你操作：需要登录后才能继续'), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('phone-handover-take-over')));
     expect(channel.calls.where((c) => c.startsWith('takeover:')), hasLength(1));
     await emit(tester, channel, takeoverEvent(TakeoverState.active));
@@ -71,6 +71,6 @@ void main() {
       ),
     );
     expect(find.textContaining('some_future_code'), findsNothing);
-    expect(find.text('Nova 在等你：有一步需要你来处理'), findsOneWidget);
+    expect(find.text('需要你操作：有一步需要你来处理'), findsOneWidget);
   });
 }

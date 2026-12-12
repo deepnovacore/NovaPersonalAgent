@@ -278,7 +278,7 @@ ConnectorApproval? connectorApproval(
         args['permission'] == 'confirm'
             ? t('要改动什么时，每次先问你', 'Asks you before changing anything')
             : t('只读，不会改动任何东西', 'Read only; changes nothing'),
-        t('每次要做：', 'Each time:'),
+        t('执行内容：', 'Instructions:'),
       ],
       s('goal'),
       t('允许', 'Allow'),

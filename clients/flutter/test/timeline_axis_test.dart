@@ -128,7 +128,7 @@ void main() {
       expect(find.text('今天'), findsOneWidget);
       expect(find.text('10月19日 · 星期一'), findsOneWidget);
       expect(find.byKey(const ValueKey('timeline-today-date')), findsOneWidget);
-      expect(find.text('今天没有安排，难得轻松'), findsOneWidget);
+      expect(find.text('今日无日程'), findsOneWidget);
       expect(
         find.byKey(const ValueKey('timeline-plans-label')),
         findsOneWidget,
@@ -354,7 +354,7 @@ void main() {
     expect(find.text('Recorded context'), findsNWidgets(2));
     await tester.tap(find.text('Discuss in chat'));
     await tester.pumpAndSettle();
-    expect(prompt, 'Let’s discuss this plan: Plan');
+    expect(prompt, 'Please help with this plan: Plan');
     expect(find.text('Recorded context'), findsOneWidget);
     expect(
       find.byWidgetPredicate(
@@ -479,7 +479,7 @@ void main() {
     await tester.ensureVisible(find.text('在对话中讨论'));
     await tester.tap(find.text('在对话中讨论'));
     await tester.pumpAndSettle();
-    expect(discussed, '一起看看这个安排：长安排');
+    expect(discussed, '请协助处理这项安排：长安排');
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
     store.dispose();

@@ -79,24 +79,24 @@ String scheduleRunName(Map definition) {
   return switch (outcome) {
     'completed' => (
       spaceText('定时任务完成：$name', 'Scheduled task done: $name'),
-      spaceText('打开 NearSide 查看结果', 'Open NearSide to see the result'),
+      spaceText('点按查看结果', 'Tap to see the result'),
     ),
     'failed' => (
-      spaceText('定时任务没完成：$name', 'Scheduled task did not finish: $name'),
-      spaceText('打开 NearSide 查看原因', 'Open NearSide to see why'),
+      spaceText('定时任务未完成：$name', 'Scheduled task did not finish: $name'),
+      spaceText('点按查看详情', 'Tap for details'),
     ),
     'missed' => (
       spaceText('定时任务已错过：$name', 'Scheduled task missed: $name'),
       spaceText(
-        '到点后两小时内没有运行，这次已错过。',
-        'It did not run within two hours of its time, so this one was missed.',
+        '计划时间后 2 小时内未执行，本次已错过。',
+        'It did not run within 2 hours of the scheduled time and was missed.',
       ),
     ),
     _ => (
       spaceText('定时任务结果未知：$name', 'Scheduled task outcome unknown: $name'),
       spaceText(
-        '部分操作可能已经执行，请打开 NearSide 核对',
-        'Some actions may have run. Open NearSide to check.',
+        '部分操作可能已执行，请核对结果',
+        'Some actions may have run. Please check the result.',
       ),
     ),
   };
@@ -209,8 +209,8 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
 
   /// A run's answer for the page; a missing result reads as a placeholder.
   Future<String> result(String runId) async => switch (await _answer(runId)) {
-    null => '尚无持久化结果。',
-    '' => '尚无完整回答；请结合任务状态核对。',
+    null => '暂无已保存的结果。',
+    '' => '暂无完整回复，请参考任务状态。',
     final text => text,
   };
 

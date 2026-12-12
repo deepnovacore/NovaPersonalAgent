@@ -386,8 +386,8 @@ class _ConversationHomeState extends State<ConversationHome> {
                                   const SizedBox(height: 12),
                                   Text(
                                     t(
-                                      '从待办里挑一件，或者开个新的，我陪你一步步做完。',
-                                      'Pick a to-do, or start a new one, and I’ll see it through with you.',
+                                      '从待办中选择一项，或新建任务。',
+                                      'Pick a to-do or start a new task.',
                                     ),
                                     textAlign: TextAlign.center,
                                     style: TextStyle(

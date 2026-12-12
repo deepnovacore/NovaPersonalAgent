@@ -266,7 +266,7 @@ const _reasons = <String, (String, String)>{
   ),
   'ran_elsewhere': ('这次由另一台设备运行', 'Another device ran this one'),
   'missed_slot': (
-    '到点后两小时内没有设备运行，这次已错过',
+    '计划时间后 2 小时内无设备执行，本次已错过',
     'No device ran it within two hours, so this one was missed',
   ),
   'superseded_by_next_slot': (

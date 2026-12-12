@@ -328,7 +328,7 @@ void main() {
         expect(await runner.storedResult(runId), isNull);
         expect(
           await runner.result(runId),
-          empty ? '尚无完整回答；请结合任务状态核对。' : '尚无持久化结果。',
+          empty ? '暂无完整回复，请参考任务状态。' : '暂无已保存的结果。',
         );
         BackgroundGate.shared = () => true;
         addTearDown(BackgroundGate.reset);

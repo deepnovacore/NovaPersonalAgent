@@ -54,10 +54,10 @@ void main() {
     final g = await gate(tester);
     final derived = DerivedResults();
     await show(tester, g, derived);
-    expect(find.text('由 Mac 负责更新'), findsOneWidget);
+    expect(find.text('由 Mac 更新'), findsOneWidget);
     // Paused here: the key wears a dot and the bubble says so.
     expect(find.byKey(OwnerGateInfo.dotKey), findsOneWidget);
-    expect(find.text('本机已暂停，省得两台设备各调一次模型'), findsOneWidget);
+    expect(find.text('本机已暂停，避免重复调用模型'), findsOneWidget);
     await close(tester);
 
     await tester.runAsync(
@@ -70,9 +70,9 @@ void main() {
     String two(int n) => n.toString().padLeft(2, '0');
     final clock = '${two(at.hour)}:${two(at.minute)}';
     expect(find.text('由 Mac 更新 · $clock'), findsOneWidget);
-    expect(find.text('由 Mac 负责更新'), findsNothing);
+    expect(find.text('由 Mac 更新'), findsNothing);
     // The way to update here stays.
-    expect(find.text('在本机也更新'), findsOneWidget);
+    expect(find.text('同时在本机更新'), findsOneWidget);
     await tester.tap(find.byKey(OwnerGateInfo.actionKey));
     await tester.pumpAndSettle();
     expect(g.runHere, isTrue);
@@ -80,15 +80,15 @@ void main() {
     expect(find.byKey(OwnerGateInfo.dotKey), findsNothing);
     await tester.tap(find.byKey(OwnerGateInfo.infoKey));
     await tester.pumpAndSettle();
-    expect(find.text('本机也在更新'), findsOneWidget);
-    expect(find.text('两台设备会各自调用模型'), findsOneWidget);
-    expect(find.text('改回暂停'), findsOneWidget);
+    expect(find.text('本机同时更新中'), findsOneWidget);
+    expect(find.text('两台设备将分别调用模型'), findsOneWidget);
+    expect(find.text('暂停本机更新'), findsOneWidget);
     await close(tester);
 
     await g.setRunHere(false);
     await show(tester, g, derived, 'en');
     expect(find.text('Updated by Mac · $clock'), findsOneWidget);
-    expect(find.text('Update here too'), findsOneWidget);
+    expect(find.text('Also update on this device'), findsOneWidget);
     g.dispose();
   });
 
@@ -99,7 +99,7 @@ void main() {
       () => DerivedResultsModel(derived).apply(confirmed(from: 'dev-other')),
     );
     await show(tester, g, derived);
-    expect(find.text('由 Mac 负责更新'), findsOneWidget);
+    expect(find.text('由 Mac 更新'), findsOneWidget);
     g.dispose();
   });
 }

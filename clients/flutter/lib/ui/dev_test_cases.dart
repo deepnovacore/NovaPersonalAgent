@@ -542,7 +542,7 @@ Future<void> previewGetStarted(BuildContext context, String language) async {
 }
 
 /// Every scheduled task on this phone, each run once now on tap. The run is
-/// recorded under the task's 「每次结果」 like a scheduled one.
+/// recorded under the task's 「执行记录」 like a scheduled one.
 class _ScheduleRunNow extends StatefulWidget {
   const _ScheduleRunNow({required this.runner, required this.language});
   final ScheduledAgentRunner runner;

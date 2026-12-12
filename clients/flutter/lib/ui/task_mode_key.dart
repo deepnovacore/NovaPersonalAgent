@@ -34,26 +34,23 @@ class TaskModeKey extends StatelessWidget {
     for (final (mode, title, detail) in [
       (
         TaskMode.auto,
-        t('直接做', 'Just do it'),
+        t('自动执行', 'Run automatically'),
         t(
-          '运行命令、改文件、上网都不问你',
-          'Runs commands, edits files and browses without asking',
+          '运行命令、修改文件、访问网页均不再确认',
+          'Runs commands, edits files and opens web pages without confirmation',
         ),
       ),
       (
         TaskMode.confirm,
-        t('改动前问我', 'Ask before changes'),
-        t(
-          '每一步要改东西前，先等你点允许',
-          'Waits for your OK before each step that changes something',
-        ),
+        t('修改前确认', 'Confirm before changes'),
+        t('每次修改前需点按「允许」', 'Each change needs a tap on Allow first'),
       ),
       (
         TaskMode.readOnly,
-        t('只看不改', "Look, don't change"),
+        t('只读', 'Read only'),
         t(
-          '只能读和查，不能改任何东西',
-          'Can only read and look things up, never change anything',
+          '仅可读取与检索，不做任何修改',
+          'Can only read and look things up; makes no changes',
         ),
       ),
     ])
@@ -75,11 +72,11 @@ class TaskModeKey extends StatelessWidget {
       alignEnd: true,
       width: 296,
       shrinkWrap: true,
-      title: t('任务怎么做', 'How tasks run'),
+      title: t('任务执行权限', 'Task permissions'),
       infoLabel: t('说明', 'Explain'),
       footer: t(
-        '删除文件、sudo、改写 git 历史，以及发消息、写 Notion 这类对外操作，总会先问你；只看不改时一律不做。对这个空间里的所有设备生效。',
-        'Deleting files, sudo, rewriting git history, and anything that reaches out, like sending messages or writing to Notion, always asks you first; in Look, don\'t change, none of it happens. Applies to every device in this Space.',
+        '删除文件、sudo、改写 git 历史，以及发消息、写 Notion 这类对外操作，始终需要确认；只读模式下一律不执行。适用于空间内所有设备。',
+        'Deleting files, sudo, rewriting git history, and outbound actions such as sending messages or writing to Notion always need confirmation. In Read only, none of them run. Applies to every device in this Space.',
       ),
     );
     if (TaskMode.parse(picked) case final mode?) unawaited(store.set(mode));

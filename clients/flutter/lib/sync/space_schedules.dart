@@ -567,7 +567,7 @@ class PhoneSpaceSchedules implements ScheduleSpaceGate {
     // Reported once the result is read: a failed read is tried next wake.
     // No stored answer reports an empty text and a not-done notice.
     final text = run['status'] == 'missed'
-        ? '到点后两小时内没有运行，这次已错过。'
+        ? '计划时间后 2 小时内未执行，本次已错过。'
         : await result() ?? '';
     _reported.add(key);
     final status = switch (run['status']) {
@@ -590,7 +590,7 @@ class PhoneSpaceSchedules implements ScheduleSpaceGate {
       Notice(
         NoticeKind.result,
         title,
-        status == 'done' && text.isNotEmpty ? text : '这次没有完成，打开 NearSide 查看。',
+        status == 'done' && text.isNotEmpty ? text : '本次未完成，点按查看详情。',
         message: scheduleNoticeMessage(
           run['run_id'] as String,
           run['status'] as String,

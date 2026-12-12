@@ -59,12 +59,12 @@ void main() {
     final problem = scheduleProblem(item, runs, space)!;
     expect(
       scheduleProblemText(item, problem, space, now, 'zh'),
-      endsWith('没做：MacBook Pro 不在线'),
+      endsWith('未执行：MacBook Pro 不在线'),
     );
     // Alone: no device to blame.
     expect(
       scheduleProblemText(item, problem, ScheduleSpaceView.alone, now, 'zh'),
-      endsWith('没做：到点时没有设备在运行'),
+      endsWith('未执行：计划时间无设备在线'),
     );
     await work.apply([
       for (final op in [
@@ -93,7 +93,7 @@ void main() {
     expect(recent.map((e) => e.text), ['ok', null]);
   });
 
-  test('a slot this phone ran for the computer is "补做"; one it skipped is '
+  test('a slot this phone ran for the computer is "补执行"; one it skipped is '
       'told by the log', () async {
     final work = WorkModel('phone');
     final space = ScheduleSpaceView(
@@ -131,13 +131,13 @@ void main() {
     ];
     final recent = scheduleRecent(item, runs, space);
     expect(recent.first.run?['run_id'], 'r-$mine');
-    expect(scheduleEntryStatus(item, recent.first, space, 'zh'), '补做');
+    expect(scheduleEntryStatus(item, recent.first, space, 'zh'), '补执行');
     expect(recent.last.device, 'mac');
     expect(recent.last.run, isNull);
-    expect(scheduleEntryStatus(item, recent.last, space, 'zh'), '完成');
+    expect(scheduleEntryStatus(item, recent.last, space, 'zh'), '已完成');
     // Claimed as the owner, not in its place: just done.
     final entry = scheduleRecent(item, [run(mine, 'completed')], space).first;
-    expect(scheduleEntryStatus(item, entry, space, 'zh'), '完成');
+    expect(scheduleEntryStatus(item, entry, space, 'zh'), '已完成');
   });
 
   test('a slot passed over leaves no run but shows; a cancelled run in the '
@@ -169,7 +169,7 @@ void main() {
         now,
         'zh',
       ),
-      endsWith('没做：到点时没有设备在运行'),
+      endsWith('未执行：计划时间无设备在线'),
     );
     // Another device claimed that slot: theirs, not a miss here.
     await work.apply([

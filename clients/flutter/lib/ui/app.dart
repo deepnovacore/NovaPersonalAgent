@@ -2479,7 +2479,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
           title: _t('自动', 'Automatic'),
           detail: auto == null
               ? null
-              : _t('会交给 ${auto.name} 做', '${auto.name} will do it'),
+              : _t('将由 ${auto.name} 执行', 'Runs on ${auto.name}'),
           divider: true,
         ),
         DeviceMenuItem(
@@ -2592,12 +2592,12 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         context,
         title: device == null
             ? _t(
-                '在本机做，换设备请新建任务',
+                '在本机执行；如需更换设备，请新建任务',
                 'Runs here. Start a new task to use another device.',
               )
             : _t(
-                '已交给 ${device.name}，换设备请新建任务',
-                'With ${device.name}. Start a new task to use another device.',
+                '已分配给 ${device.name}；如需更换设备，请新建任务',
+                'Assigned to ${device.name}. Start a new task to use another device.',
               ),
         tone: NovaNoticeTone.info,
       ),

@@ -61,7 +61,7 @@ String alarmDay(DateTime fire, DateTime now, String language) {
 /// How long until it rings, as the Clock app says it: 「9 小时 12 分后」.
 String alarmCountdown(DateTime fire, DateTime now, String language) {
   final left = fire.difference(now);
-  if (left.inMinutes < 1) return _t(language, '马上响', 'in under a minute');
+  if (left.inMinutes < 1) return _t(language, '即将响铃', 'in under a minute');
   final days = left.inDays, hours = left.inHours % 24;
   final minutes = left.inMinutes % 60;
   if (days > 0) {

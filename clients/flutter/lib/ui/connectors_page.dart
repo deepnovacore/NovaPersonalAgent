@@ -97,24 +97,21 @@ class ConnectorItem {
 String? connectorPurpose(String id, String language) {
   final zh = language == 'zh';
   return switch (id) {
-    'calendar' => zh ? '提醒行程、准备会议、规划时间' : 'Trips, meeting prep, planning',
+    'calendar' => zh ? '行程提醒、会议准备、时间规划' : 'Trips, meeting prep, planning',
     'photos' =>
-      zh ? '看懂你拍的照片，帮你回忆和整理' : 'Understands your photos to help you remember',
-    'notifications' =>
-      zh ? '有要紧的事第一时间告诉你' : 'Tells you right away when something matters',
-    'weather' => zh ? '出门前提醒你带伞加衣' : 'Reminds you of an umbrella or a coat',
-    'location' => zh ? '问到「附近」「我在哪」时用' : 'For “nearby” and “where am I”',
-    'maps' => zh ? '查路线和地点，算好出门时间' : 'Routes and places, and when to leave',
-    'music' => zh ? '按心情和场景放你爱听的歌' : 'Plays what you like for the moment',
-    'alarms' => zh ? '帮你定闹钟和计时' : 'Sets alarms and timers for you',
-    'feishu' =>
-      zh ? '读消息，帮你写周报' : 'Reads your chats, drafts your weekly report',
-    'github' =>
+      zh ? '识别照片内容，用于回顾与整理' : 'Recognizes photo content for review and sorting',
+    'notifications' => zh ? '重要事项即时通知' : 'Immediate alerts for important items',
+    'weather' => zh ? '出行前天气提醒' : 'Weather reminders before you head out',
+    'location' =>
       zh
-          ? '盯 PR 和 issue，有变化告诉你'
-          : 'Watches PRs and issues, tells you what changed',
-    'notion' =>
-      zh ? '把整理好的内容存进你的笔记' : 'Saves what we put together to your notes',
+          ? '用于「附近」「我在哪」等位置查询'
+          : 'For location questions such as “nearby” and “where am I”',
+    'maps' => zh ? '查询路线与地点，估算出发时间' : 'Routes and places, and when to leave',
+    'music' => zh ? '按场景播放音乐' : 'Plays music for the moment',
+    'alarms' => zh ? '设置闹钟与计时器' : 'Sets alarms and timers',
+    'feishu' => zh ? '读取消息并生成周报' : 'Reads chats and drafts weekly reports',
+    'github' => zh ? '跟踪 PR 与 issue 的变更' : 'Tracks changes to PRs and issues',
+    'notion' => zh ? '将整理后的内容存入笔记' : 'Saves organized content to your notes',
     _ => null,
   };
 }
@@ -214,14 +211,14 @@ List<ConnectorItem> systemConnectorItems(
           : null,
       detail: switch (access) {
         ConnectorAccess.limited => t('仅可添加日程', 'Can only add events'),
-        _ when failed => t('没连上，再试一次', 'Could not connect. Try again'),
+        _ when failed => t('连接失败，请重试', 'Could not connect. Try again'),
         _ => null,
       },
       end: switch (access) {
         ConnectorAccess.connected => connected,
         ConnectorAccess.turnedOff => ConnectorFix(turnOn, onOpenSettings),
         ConnectorAccess.limited => ConnectorFix(
-          t('去开启完整权限', 'Allow full access'),
+          t('开启完整权限', 'Allow full access'),
           onOpenSettings,
         ),
         ConnectorAccess.restricted => restricted,
@@ -286,7 +283,7 @@ List<ConnectorItem> systemConnectorItems(
         ConnectorAccess.connected => connected,
         ConnectorAccess.turnedOff => ConnectorFix(turnOn, onOpenSettings),
         ConnectorAccess.restricted => restricted,
-        _ => ConnectorState(t('有事才问', 'Asked when needed')),
+        _ => ConnectorState(t('需要时询问', 'Asked when needed')),
       },
     );
   }
@@ -628,7 +625,7 @@ class _ConnectorsPageState extends State<ConnectorsPage>
             NovaSection(
               surface: Nova.sheetCell,
               footer: t(
-                '导航卡片点开后直接进这个 App。它被卸载时改用 Apple 地图。',
+                '点按导航卡片将打开此 App；若已卸载，使用 Apple 地图。',
                 'Navigation cards open this app. If it is removed, Apple Maps opens instead.',
               ),
               children: [

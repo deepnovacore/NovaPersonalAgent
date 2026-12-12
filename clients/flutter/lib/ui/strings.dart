@@ -296,7 +296,7 @@ const _zh = <String, String>{
   'No open todos': '没有未完成的待办',
   'No ideas yet': '灵感还空着',
   'No goals yet': '还没定目标呢',
-  'All clear': '手上的事都清空啦',
+  'All clear': '暂无待办',
   'Anything to remember, hand it to me and I’ll remind you when it’s time.':
       '有要记的随手丢给我，到点我提醒你。',
   'Park passing thoughts here. When you want to dig into one, we’ll talk it through.':
@@ -327,7 +327,7 @@ const _zh = <String, String>{
   'Saving, investing, a budget that holds': '存钱、投资、守得住的预算',
   'A skill, an exam, the next step at work': '一门手艺、一场考试、工作的下一步',
   'Something you have wanted to try': '一直想试试的事',
-  'Say it in a sentence; I\'ll break it into steps': '一句话说出来，我帮你拆成小步',
+  'Describe it in a sentence to split it into steps': '用一句话描述，自动拆解为步骤',
   'Paused. Tap to pick it up again': '已暂停，想继续时点开',
   'Every step is done. Tap to finish it': '每一步都做完了，点开收尾',
   'No next step yet. Tap to plan one': '还没有下一步，点开一起排',

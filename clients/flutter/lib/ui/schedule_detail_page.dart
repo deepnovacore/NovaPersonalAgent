@@ -23,7 +23,7 @@ import 'motion.dart';
 // each time, permission, which device (only with more than one), the chat it
 // was set up in, and each run with its result.
 
-/// "完成", "补做", … for one line of "最近".
+/// "已完成", "补执行", … for one line of "最近".
 String scheduleEntryStatus(
   Map<String, dynamic> item,
   ScheduleEntry entry,
@@ -32,15 +32,15 @@ String scheduleEntryStatus(
 ) {
   String t(String zh, String en) => language == 'zh' ? zh : en;
   return switch (entry.status) {
-    'completed' when scheduleTookOver(entry, space) => t('补做', 'Made up'),
-    'completed' => t('完成', 'Done'),
-    'failed' => t('没做完', 'Didn’t finish'),
+    'completed' when scheduleTookOver(entry, space) => t('补执行', 'Catch-up run'),
+    'completed' => t('已完成', 'Done'),
+    'failed' => t('未完成', 'Didn’t finish'),
     'outcome_unknown' => t('结果未知，请核对', 'Outcome unknown, please check'),
-    'missed' => t('错过', 'Missed'),
-    'skipped' => t('交给了别的设备', 'Left to another device'),
-    'running' || 'bound' => t('正在做', 'Running'),
-    'claimed' => t('等待开始', 'Queued'),
-    'waiting_approval' => t('等你确认', 'Waiting for you'),
+    'missed' => t('已错过', 'Missed'),
+    'skipped' => t('已由其他设备执行', 'Run by another device'),
+    'running' || 'bound' => t('执行中', 'Running'),
+    'claimed' => t('等待执行', 'Queued'),
+    'waiting_approval' => t('待确认', 'Awaiting confirmation'),
     'deferred' => t('打开 App 后继续', 'Continues when you open the app'),
     'cancelled' => t('已取消', 'Cancelled'),
     _ => t('处理中', 'In progress'),
@@ -64,16 +64,16 @@ String scheduleProblemText(
   final where = elsewhere ? space.name(entry.device!, language) : null;
   return switch (entry.status) {
     'missed' when space.shared && owner != null && owner != space.self => t(
-      '$when 没做：${space.name(owner, language)} 不在线',
+      '$when 未执行：${space.name(owner, language)} 不在线',
       '$when not run: ${space.name(owner, language)} was offline',
     ),
-    'missed' => t('$when 没做：到点时没有设备在运行', '$when not run in time'),
+    'missed' => t('$when 未执行：计划时间无设备在线', '$when not run: no device was online'),
     'failed' when where != null => t(
-      '$when 在 $where 上没做完',
+      '$when 在 $where 上未完成',
       '$when didn’t finish on $where',
     ),
-    'failed' => t('$when 没做完', '$when didn’t finish'),
-    'waiting_approval' => t('$when 等你确认', '$when is waiting for you'),
+    'failed' => t('$when 未完成', '$when didn’t finish'),
+    'waiting_approval' => t('$when 待确认', '$when awaiting confirmation'),
     'deferred' => t(
       '$when 打开 App 后继续',
       '$when continues when you open the app',
@@ -178,7 +178,7 @@ class _ScheduleDetailPageState extends State<ScheduleDetailPage> {
         .firstOrNull;
     final started = DateTime.tryParse('${messages.firstOrNull?['time']}');
     return NovaSection(
-      header: t('怎么定的', 'How it was set up'),
+      header: t('创建来源', 'Created from'),
       surface: Nova.sheetCell,
       children: [
         NovaTile(
@@ -223,7 +223,7 @@ class _ScheduleDetailPageState extends State<ScheduleDetailPage> {
     ),
   );
 
-  /// One run in "每次结果": when, where and how, then its result.
+  /// One run in "执行记录": when, where and how, then its result.
   Widget _entry(
     Map<String, dynamic> item,
     ScheduleEntry entry,
@@ -255,13 +255,13 @@ class _ScheduleDetailPageState extends State<ScheduleDetailPage> {
         (pending
             ? entry.device == null
                   ? t(
-                      '由另一台设备运行，结果还没同步过来',
-                      'Another device ran it; its result hasn’t arrived yet',
+                      '由其他设备执行，结果尚未同步',
+                      'Run by another device; the result hasn’t synced yet',
                     )
                   : t(
-                      '在 ${space.name(entry.device!, widget.language)} 上运行，结果还没同步过来',
+                      '已在 ${space.name(entry.device!, widget.language)} 上执行，结果尚未同步',
                       'Ran on ${space.name(entry.device!, widget.language)}; '
-                          'its result hasn’t arrived yet',
+                          'the result hasn’t synced yet',
                     )
             : null);
     return NovaTile(
@@ -329,7 +329,7 @@ class _ScheduleDetailPageState extends State<ScheduleDetailPage> {
   /// A local "立即执行" still on its way (claimed, then run to the end).
   bool _starting = false;
 
-  /// Another device accepted "立即执行": the keys "每次结果" had then, until
+  /// Another device accepted "立即执行": the keys "执行记录" had then, until
   /// a new run of that device shows there or two minutes pass.
   ({String device, Set<String>? before})? _asked;
   Timer? _askedTimer;
@@ -378,8 +378,8 @@ class _ScheduleDetailPageState extends State<ScheduleDetailPage> {
     NovaFloatingNotice.show(
       context,
       title: t(
-        '正在执行，结果会出现在「每次结果」里',
-        'Running now; the result will show under “Each run”',
+        '正在执行，结果将显示在「执行记录」中',
+        'Running. The result will appear under “Run history”.',
       ),
       duration: const Duration(seconds: 3),
     );
@@ -439,21 +439,21 @@ class _ScheduleDetailPageState extends State<ScheduleDetailPage> {
                   'unavailable',
                 }.contains(e.code)
             ? t(
-                '${space.name(device, widget.language)} 现在不在线，上线后再点一次',
-                '${space.name(device, widget.language)} is offline; try again once it is back',
+                '${space.name(device, widget.language)} 当前不在线，请在其上线后重试',
+                '${space.name(device, widget.language)} is offline. Try again once it is back online.',
               )
             // The Space moved it to another device since this page read it.
             : e is DeviceCallError && e.code == 'not_executor'
             ? t(
-                '${space.name(device, widget.language)} 已不负责这个任务，稍后再试',
-                '${space.name(device, widget.language)} no longer runs this task; try again shortly',
+                '${space.name(device, widget.language)} 已不再执行此任务，请稍后重试',
+                '${space.name(device, widget.language)} no longer runs this task. Try again shortly.',
               )
             // Pinned to another phone: phones do not take "立即执行".
             : e is DeviceCallError && e.code == 'unknown_method'
             ? t(
-                '${space.name(device, widget.language)} 不能接受立即执行，请改在这台手机上做',
-                '${space.name(device, widget.language)} can’t run it on request; '
-                    'pick this phone under “Runs on”',
+                '${space.name(device, widget.language)} 不支持立即执行，请改为在本机执行',
+                '${space.name(device, widget.language)} doesn’t support Run now. '
+                    'Choose this device under “Runs on”.',
               )
             : _failure(e);
       });
@@ -466,7 +466,7 @@ class _ScheduleDetailPageState extends State<ScheduleDetailPage> {
     ScheduleSpaceView space,
     List<ScheduleEntry> recent,
   ) {
-    // The run asked of another device has reached "每次结果".
+    // The run asked of another device has reached "执行记录".
     // Not while the call is out: nothing to compare with yet.
     final asked = _asked, before = asked?.before;
     if (asked != null &&
@@ -535,13 +535,13 @@ class _ScheduleDetailPageState extends State<ScheduleDetailPage> {
         child: Text(
           device == null
               ? t(
-                  '在这台手机上马上跑一次，不影响到点运行',
-                  'Runs once now on this phone; the schedule is unchanged',
+                  '在本机立即执行一次，不影响计划执行',
+                  'Runs once now on this device. The schedule is unchanged.',
                 )
               : t(
-                  '让 ${space.name(device, widget.language)} 马上跑一次，结果会同步过来',
-                  'Asks ${space.name(device, widget.language)} to run it once '
-                      'now; the result syncs here',
+                  '在 ${space.name(device, widget.language)} 上立即执行一次，结果将同步到本机',
+                  'Runs once now on ${space.name(device, widget.language)}. '
+                      'The result syncs to this device.',
                 ),
           key: const ValueKey('schedule.runNow.caption'),
           style: TextStyle(color: Nova.tertiary, fontSize: 12),
@@ -567,15 +567,15 @@ class _ScheduleDetailPageState extends State<ScheduleDetailPage> {
     if (ModalRoute.of(context)?.isCurrent ?? false) Navigator.of(context).pop();
   }
 
-  /// "自动（现在是 MacBook Pro）" or the pinned device.
+  /// "自动（当前：MacBook Pro）" or the pinned device.
   String _executorText(String executor, ScheduleSpaceView space) {
     if (executor != 'auto') return space.name(executor, widget.language);
     final owner = space.owner;
     return owner == null
         ? t('自动', 'Automatic')
         : t(
-            '自动（现在是 ${space.name(owner, widget.language)}）',
-            'Automatic (now ${space.name(owner, widget.language)})',
+            '自动（当前：${space.name(owner, widget.language)}）',
+            'Automatic (currently ${space.name(owner, widget.language)})',
           );
   }
 
@@ -591,12 +591,12 @@ class _ScheduleDetailPageState extends State<ScheduleDetailPage> {
       builder: (sheet) => Padding(
         padding: const EdgeInsets.only(top: 16, bottom: 8),
         child: NovaSection(
-          header: t('在哪台做', 'Runs on'),
+          header: t('执行设备', 'Runs on'),
           infoLabel: t('说明', 'Explain'),
           footer: t(
-            '自动：由常开的设备做，它不在线超过 30 分钟时别的设备补这一次。',
-            'Automatic: the always-on device runs it; if it is offline for '
-                'over 30 minutes another device makes up that run.',
+            '自动：由持续在线的设备执行；离线超过 30 分钟时，由其他设备补执行本次。',
+            'Automatic: an always-on device runs it. If it is offline for '
+                'over 30 minutes, another device makes up that run.',
           ),
           surface: Nova.sheetCell,
           children: [
@@ -704,7 +704,7 @@ class _ScheduleDetailPageState extends State<ScheduleDetailPage> {
                 if (goal.isNotEmpty)
                   NovaTile(
                     surface: Nova.sheetCell,
-                    title: t('每次要做', 'Each time'),
+                    title: t('执行内容', 'Instructions'),
                     titleLines: 1,
                     subtitle: Text(goal),
                   ),
@@ -722,7 +722,7 @@ class _ScheduleDetailPageState extends State<ScheduleDetailPage> {
                   NovaTile(
                     key: const ValueKey('schedule.executor'),
                     surface: Nova.sheetCell,
-                    title: t('在哪台做', 'Runs on'),
+                    title: t('执行设备', 'Runs on'),
                     // Capped, so a long device name cannot push the title
                     // off the row.
                     trailing: ConstrainedBox(
@@ -753,7 +753,7 @@ class _ScheduleDetailPageState extends State<ScheduleDetailPage> {
               children: [
                 NovaSwitchRow(
                   key: const ValueKey('schedule.enabled'),
-                  title: t('到点运行', 'Run on schedule'),
+                  title: t('按计划执行', 'Run on schedule'),
                   surface: Nova.sheetCell,
                   value: item['enabled'] == true,
                   onChanged: busy
@@ -772,7 +772,7 @@ class _ScheduleDetailPageState extends State<ScheduleDetailPage> {
             ?_setup(item),
             NovaSection(
               key: const ValueKey('schedule.results'),
-              header: t('每次结果', 'Each run'),
+              header: t('执行记录', 'Run history'),
               surface: Nova.sheetCell,
               children: [
                 for (final entry in recent) _entry(item, entry, space, now),
@@ -782,8 +782,8 @@ class _ScheduleDetailPageState extends State<ScheduleDetailPage> {
                     title: scheduleNext(item, now, widget.language),
                     subtitle: Text(
                       t(
-                        '到点后结果会出现在这里，也会提醒你。',
-                        'Results show up here when it runs, and you are notified.',
+                        '执行结果将显示在此处，并发送通知。',
+                        'Results appear here after each run, with a notification.',
                       ),
                     ),
                   ),

@@ -96,10 +96,10 @@ void main() {
     expect(phone.model.extractionOff, {'d'});
     // The reason travels with the entry, so the phone can say it plainly.
     expect(phone.model.extractionReasons, {'d': 'no_memory_key'});
-    expect(extractionOffText('no_memory_key', 'zh'), '还没配记忆用的模型 key');
+    expect(extractionOffText('no_memory_key', 'zh'), '未配置记忆模型密钥');
     expect(
       extractionOffText('something_new', 'en'),
-      "Can't sort memories there",
+      "This device can't sort memories",
     );
     expect(
       DeviceInfo.fromJson({

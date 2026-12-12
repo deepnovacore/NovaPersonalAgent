@@ -143,7 +143,7 @@ void main() {
     final h = harness(ScriptedModel(fail: StateError('boom')));
     final id = await store.create();
     await h.host.send(id, 'Book dinner');
-    expect(h.posted.single.title, '任务没完成：Book dinner');
+    expect(h.posted.single.title, '任务未完成：Book dinner');
     expect(h.posted.single.body, isNotEmpty);
   });
 

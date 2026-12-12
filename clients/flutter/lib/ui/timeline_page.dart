@@ -206,8 +206,8 @@ class TimelinePage extends StatelessWidget {
             if (todos.isEmpty)
               EmptyNote(
                 t(
-                  '今天还空着。跟我说说今天的计划，我帮你排进时间线。',
-                  'Nothing here yet. Tell me your plans for today and I’ll put them on the timeline.',
+                  '今日暂无日程。在对话中描述计划即可加入时间线。',
+                  'Nothing scheduled today. Describe your plans in chat to add them to the timeline.',
                 ),
                 glyph: DayArcIcon(color: Nova.tertiary, size: 34),
               )
@@ -251,7 +251,7 @@ class TimelinePage extends StatelessWidget {
         ),
     ];
     if (parts.isEmpty) {
-      return t('今天没有安排，难得轻松', 'A free day today');
+      return t('今日无日程', 'Nothing scheduled today');
     }
     return parts.join(' · ');
   }
@@ -427,7 +427,7 @@ class TimelinePage extends StatelessWidget {
   Widget? _startButton(BuildContext context, Map<String, dynamic> row) =>
       onStartTask != null && _open(row)
       ? IconButton(
-          tooltip: t('处理此事', 'Work on this'),
+          tooltip: t('处理', 'Work on this'),
           onPressed: () => onStartTask!(row),
           icon: Icon(
             LucideIcons.squareArrowOutUpRight,
@@ -611,7 +611,7 @@ class TimelinePage extends StatelessWidget {
                         Navigator.pop(sheet);
                         onStartTask!(row);
                       },
-                      child: Text(t('处理此事', 'Work on this')),
+                      child: Text(t('处理', 'Work on this')),
                     ),
                   ),
                 if (onDiscuss != null)
@@ -621,7 +621,7 @@ class TimelinePage extends StatelessWidget {
                       onPressed: () {
                         Navigator.pop(sheet);
                         onDiscuss!(
-                          t('一起看看这个安排：', 'Let’s discuss this plan: ') +
+                          t('请协助处理这项安排：', 'Please help with this plan: ') +
                               (row['title'] as String? ?? ''),
                         );
                       },

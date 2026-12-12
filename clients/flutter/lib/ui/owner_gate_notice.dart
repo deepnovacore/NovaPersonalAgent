@@ -40,16 +40,16 @@ class OwnerGateInfo extends StatelessWidget {
     String two(int n) => n.toString().padLeft(2, '0');
     final clock = at == null ? null : '${two(at.hour)}:${two(at.minute)}';
     if (gate.runHere) {
-      return _t('本机也在更新', 'This device is updating too');
+      return _t('本机同时更新中', 'This device is also updating');
     }
     if (clock != null) {
       return name == null
-          ? _t('由另一台设备更新 · $clock', 'Updated by another device · $clock')
+          ? _t('由其他设备更新 · $clock', 'Updated by another device · $clock')
           : _t('由 $name 更新 · $clock', 'Updated by $name · $clock');
     }
     return name == null
-        ? _t('由另一台设备负责更新', 'Another device keeps this updated')
-        : _t('由 $name 负责更新', '$name keeps this updated');
+        ? _t('由其他设备更新', 'Updated by another device')
+        : _t('由 $name 更新', 'Updated by $name');
   }
 
   Future<void> _open(BuildContext anchor) async {
@@ -61,17 +61,17 @@ class OwnerGateInfo extends StatelessWidget {
       width: 268,
       title: _title(),
       footer: on
-          ? _t('两台设备会各自调用模型', 'Both devices call the model separately')
+          ? _t('两台设备将分别调用模型', 'Both devices call the model separately')
           : _t(
-              '本机已暂停，省得两台设备各调一次模型',
-              'Paused on this device, so the model is not called twice',
+              '本机已暂停，避免重复调用模型',
+              'Paused on this device to avoid duplicate model calls',
             ),
       items: [
         NovaMenuItem(
           value: 'toggle',
           title: on
-              ? _t('改回暂停', 'Pause here')
-              : _t('在本机也更新', 'Update here too'),
+              ? _t('暂停本机更新', 'Pause on this device')
+              : _t('同时在本机更新', 'Also update on this device'),
           icon: on ? LucideIcons.pause : LucideIcons.refreshCw,
         ),
       ],
