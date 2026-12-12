@@ -132,14 +132,19 @@ class SpaceLogs {
     settingsChanges?.addListener(sync.nudge);
     // space-source-sync §1.3: once the Space is shared, whoever owns it, the
     // phone's raw sources go to the computers; opened in the round that
-    // first finds another member, as a sole Space has nobody to send to.
+    // first finds a computer among the other members, as a Space of phones
+    // has nobody to work them up.
     OpLog? sources;
     bool openSources() {
-      if (sources != null || !sync.shared) return false;
+      if (sources != null || !sync.hasComputer) return false;
       final log = open(
         'sources',
         'sources-sync.json',
-        (state, _) => SourcesSyncModel(read: readSources, state: state),
+        (state, _) => SourcesSyncModel(
+          read: readSources,
+          canSend: () => sync.hasComputer,
+          state: state,
+        ),
       );
       sources = log;
       // §3.3: what the computer made of them comes back in `derived`.

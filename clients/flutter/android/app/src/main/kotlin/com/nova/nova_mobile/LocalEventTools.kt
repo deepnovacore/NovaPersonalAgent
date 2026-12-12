@@ -248,6 +248,8 @@ class LocalEventTools(context: Context) {
         val includeCompleted = input.optBoolean("include_completed", false)
         val editable = editableCalendars()
         val rows = JSONArray()
+        // More found than `limit`: what the rows lack was not deleted (the `sources` log must not delete it).
+        var truncated = false
         if (scope == "calendar") {
             val (from, to) = LocalEventContract.window(input)
             val builder = CalendarContract.Instances.CONTENT_URI.buildUpon()
@@ -260,8 +262,9 @@ class LocalEventTools(context: Context) {
                 ?: throw LocalEventException("native_query_failed")
             val skipped = if (input.optBoolean("skip_holidays", false)) holidayCalendars() else emptySet()
             cursor.use { c ->
-                while (c.moveToNext() && rows.length() < limit) {
+                while (c.moveToNext()) {
                     if (c.getLong(5) in skipped) continue
+                    if (rows.length() >= limit) { truncated = true; break }
                     rows.put(eventRow(c, editable, c.getLong(11), c.getLong(12)))
                 }
             }
@@ -273,7 +276,8 @@ class LocalEventTools(context: Context) {
             val cursor = resolver.query(CalendarContract.Events.CONTENT_URI, eventColumns, selection, args.toTypedArray(), "${CalendarContract.Events._ID} DESC")
                 ?: throw LocalEventException("native_query_failed")
             cursor.use { c ->
-                while (c.moveToNext() && rows.length() < limit) {
+                while (c.moveToNext()) {
+                    if (rows.length() >= limit) { truncated = true; break }
                     val start = c.getLong(3)
                     val series = !c.getString(8).isNullOrEmpty() || !c.getString(9).isNullOrEmpty()
                     rows.put(LocalEventContract.reminder(c.getLong(0), c.getString(1), c.getString(2), start, if (c.isNull(4)) start else c.getLong(4),
@@ -281,7 +285,7 @@ class LocalEventTools(context: Context) {
                 }
             }
         }
-        return JSONObject().put("scope", scope).put("available", true).put("items", rows).put("limit", limit)
+        return JSONObject().put("scope", scope).put("available", true).put("items", rows).put("limit", limit).put("truncated", truncated)
             .put("window", if (scope == "calendar") "requested_range_or_next_30_days" else if (includeCompleted) "all" else "incomplete")
             .put("calendars", calendars())
     }

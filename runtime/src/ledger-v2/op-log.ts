@@ -17,8 +17,11 @@ export interface LogModel {
   readonly state: Obj
   /** Ops for local changes since the last call, without `n` and `at`; the model records them as sent. */
   changes(): Promise<Obj[]>
-  /** Confirmed ops in hub order. Unknown or stale ops are ignored. */
-  apply(ops: LoggedOp[]): Promise<void>
+  /**
+   * Confirmed ops in hub order. Unknown or stale ops are ignored. `checkpoint` saves the engine file (cursor unchanged)
+   * with the model's state as it is now, for a model whose apply hands content on in several steps.
+   */
+  apply(ops: LoggedOp[], checkpoint?: () => void): Promise<void>
   /** The formal state at the engine's cursor (14 §6). */
   snapshot(): Obj
   /**
@@ -187,7 +190,7 @@ export class OpLog {
   }
 
   async #commit(ops: LoggedOp[], reached: number, applied: Record<string, number>, readBack: Set<number>): Promise<void> {
-    if (ops.length > 0) await this.model.apply(ops)
+    if (ops.length > 0) await this.model.apply(ops, () => { this.#save() })
     this.f.applied = applied
     this.f.outbox = this.f.outbox.filter(r => !readBack.has(r.t))
     for (const o of ops) if (o.own ? this.model.erases(o.op) : this.model.erasesForeign?.(o.op) === true) this.f.compact = true

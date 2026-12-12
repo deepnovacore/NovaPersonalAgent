@@ -6,6 +6,7 @@ import 'package:nova_mobile/context/evidence_source.dart';
 import 'package:nova_mobile/ledger/replay.dart' show Json;
 import 'package:nova_mobile/sync/op_log.dart';
 import 'package:nova_mobile/sync/sources_log.dart';
+import 'package:nova_mobile/sync/space_sync.dart';
 
 import '../support/sync_fake_hub.dart';
 
@@ -74,10 +75,12 @@ SourcesSyncModel model(
   Map<String, List<Map<String, dynamic>>?> Function() read, {
   DateTime Function()? clock,
   Json? state,
+  bool Function()? canSend,
 }) {
   var n = 0;
   return SourcesSyncModel(
     read: (_) async => read(),
+    canSend: canSend,
     now: clock ?? () => now,
     state: state,
     newId: () => '00000000-0000-4000-8000-${(++n).toString().padLeft(12, '0')}',
@@ -189,6 +192,85 @@ void main() {
     // Read and empty: the record is gone.
     chat = [];
     expect((await m.changes()).single['type'], 'source.delete_fact');
+  });
+
+  test(
+    'a read that stopped short sends new records but deletes nothing',
+    () async {
+      var rows = [chatRow, calendarRow];
+      var partial = false;
+      final m = model(() {
+        final read = [...rows];
+        if (partial) partialRead[read] = true;
+        return {'calendar': read};
+      });
+      expect(await m.changes(), hasLength(3));
+      // More events than one read takes: the second one fell off the end.
+      final later = record(
+        'calendar',
+        'event:e2:2026-12-12',
+        'calendar',
+        DateTime.utc(2026, 12, 12, 9),
+        '2026-12-12 10:00 复盘',
+      );
+      rows = [chatRow, later];
+      partial = true;
+      final ops = await m.changes();
+      expect(ops.map((op) => op['type']), ['source.fact']);
+      expect(ops.single['resource_id'], later['evidence_id']);
+      // Read whole again: now its absence is a delete.
+      partial = false;
+      expect((await m.changes()).single['type'], 'source.delete_fact');
+    },
+  );
+
+  test('the truncation mark survives EvidenceHub.readSources', () async {
+    final rows = [calendarRow];
+    partialRead[rows] = true;
+    final read = await EvidenceHub.readSources([Fixed('calendar', rows)], now);
+    expect(partialRead[read['calendar']!], isTrue);
+    final whole = await EvidenceHub.readSources([
+      Fixed('calendar', [calendarRow]),
+    ], now);
+    expect(partialRead[whole['calendar']!], isNull);
+  });
+
+  test(
+    'without a computer nothing raw goes out, but deletes still do',
+    () async {
+      var computer = false;
+      List<Map<String, dynamic>> chat = [chatRow];
+      final m = model(() => {'chat': chat}, canSend: () => computer);
+      expect(await m.changes(), isEmpty);
+      expect(m.state['sent'], isEmpty);
+      expect(m.state['grants'], isEmpty);
+      computer = true;
+      expect(await m.changes(), hasLength(2));
+      // The computer left: a delete of what it was sent still goes.
+      computer = false;
+      chat = [];
+      expect((await m.changes()).single['type'], 'source.delete_fact');
+    },
+  );
+
+  test('a Space of phones has no computer; an unknown kind is none', () {
+    expect(
+      SpaceSync.computerAmong(
+        ['me', 'p2'],
+        'me',
+        {'me': 'phone', 'p2': 'phone'},
+      ),
+      isFalse,
+    );
+    expect(
+      SpaceSync.computerAmong(['me', 'p2'], 'me', {'me': 'desktop'}),
+      isFalse,
+    );
+    expect(SpaceSync.computerAmong(['me', 'p2'], 'me', const {}), isFalse);
+    expect(
+      SpaceSync.computerAmong(['me', 'mac'], 'me', {'mac': 'desktop'}),
+      isTrue,
+    );
   });
 
   test('a changed record is sent again under the same resource', () async {

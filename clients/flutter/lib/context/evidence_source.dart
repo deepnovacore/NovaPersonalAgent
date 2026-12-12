@@ -40,6 +40,11 @@ abstract interface class StrictEvidenceSource implements EvidenceSource {
   Future<List<Map<String, dynamic>>> readStrict(DateTime from, DateTime to);
 }
 
+/// Set on the rows of a read that stopped short (the source holds more than
+/// it returned): a record missing from them was not deleted, so the
+/// `sources` log sends new and changed records but no delete.
+final partialRead = Expando<bool>('partial read');
+
 /// Evidence ids of every source but Feishu start with this.
 const localEvidencePrefix = 'local:';
 
@@ -228,7 +233,7 @@ class EvidenceHub {
         continue;
       }
       final seen = <String>{};
-      out[source.id] = [
+      final kept = out[source.id] = [
         for (final row in rows)
           if (isLocalEvidence(row['evidence_id']) &&
               row['text'] is String &&
@@ -237,6 +242,7 @@ class EvidenceHub {
               seen.add(row['evidence_id'] as String))
             row,
       ];
+      if (partialRead[rows] == true) partialRead[kept] = true;
     }
     return out;
   }

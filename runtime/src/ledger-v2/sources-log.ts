@@ -105,6 +105,8 @@ export class SourcesLogModel implements LogModel {
   #sourcesPartial: boolean
   /** The latest retention cutoff a restored snapshot had: facts at or before it may be missing here, expired elsewhere. */
   #floor: number | null
+  /** Expired facts were dropped since the engine file was last saved with this state. */
+  #dirty = false
 
   constructor(readonly host: SourcesHost, readonly space: string, state?: Obj | null, private readonly now: () => number = Date.now,
     private readonly diagnostic: (line: string) => void = () => {}) {
@@ -119,6 +121,7 @@ export class SourcesLogModel implements LogModel {
     else this.#partialUntil = this.now() + PARTIAL_MS
     this.#sourcesPartial = saved !== null && (!current || saved.sources_partial === true)
     this.#floor = current && Number.isFinite(saved.floor) ? saved.floor as number : null
+    this.#expire()
   }
 
   get state(): Obj {
@@ -130,7 +133,25 @@ export class SourcesLogModel implements LogModel {
   /** After the host forgot a member's inputs. */
   drop(sender: string): void { delete this.#state.senders[sender]; delete this.#held.senders[sender] }
 
-  async changes(): Promise<Obj[]> { return [] }
+  /** This side never writes the log; it only lets what passed retention go, and saves that (PRIVACY.md). */
+  async changes(): Promise<Obj[]> {
+    this.#expire()
+    return []
+  }
+
+  unsaved(): boolean {
+    const dirty = this.#dirty
+    this.#dirty = false
+    return dirty
+  }
+
+  /** Drops the text past retention from what this desktop keeps, though no op arrives to prompt it. */
+  #expire(): void {
+    const before = entries(this.#state) + entries(this.#held)
+    this.#prune(this.#state, true)
+    this.#prune(this.#held)
+    if (entries(this.#state) + entries(this.#held) !== before) this.#dirty = true
+  }
 
   valid(op: Obj): boolean {
     if (!(op.type in KINDS) || !text(op.id, 128) || !text(op.source_id)) return false
@@ -152,13 +173,29 @@ export class SourcesLogModel implements LogModel {
    */
   erasesForeign(op: Obj): boolean { return op.type === 'source.delete_fact' || op.type === 'source.delete_source' }
 
-  async apply(ops: LoggedOp[]): Promise<void> {
+  async apply(ops: LoggedOp[], checkpoint?: () => void): Promise<void> {
     const bySender = new Map<string, Obj[]>()
     for (const {op, from, own} of ops) {
       if (own) continue
       const list = bySender.get(from) ?? []
       list.push(plain(op))
       bySender.set(from, list)
+    }
+    // What this batch hands memory is held, and saved, before any of it lands: if a later sender fails and the history
+    // is compacted before the page is read again, the restore that follows still deletes what the log withdrew meanwhile
+    // (as restore() does for what it feeds).
+    const guard = structuredClone(this.#held)
+    let guarded = false
+    for (const [sender, list] of bySender) {
+      for (const op of list) {
+        if (op.type !== 'source.grant' && op.type !== 'source.fact') continue
+        this.#record(guard, sender, op)
+        guarded = true
+      }
+    }
+    if (guarded) {
+      this.#held = guard
+      checkpoint?.()
     }
     // The state changes only once every sender's inputs were taken: a failure leaves the page for the next round, and
     // the ledger's receipts make the replay of what did land a no-op.
@@ -174,12 +211,19 @@ export class SourcesLogModel implements LogModel {
         // A held source the log speaks of again is published with the grant held for it (the phone does not resend it).
         const published = next.senders[sender]?.[op.source_id]
         if (published && source?.grant && (!published.grant || published.grant.revision < source.grant.revision)) published.grant = source.grant
+        // Published now, so no longer only held.
+        if (published?.grant && source?.grant && published.grant.revision >= source.grant.revision) source.grant = null
       }
+    }
+    for (const [sender, sources] of Object.entries(held.senders)) {
+      for (const [id, source] of Object.entries(sources)) if (!source.grant && Object.keys(source.facts).length === 0) delete sources[id]
+      if (Object.keys(sources).length === 0) delete held.senders[sender]
     }
     this.#prune(next, true)
     this.#prune(held)
     this.#state = next
     this.#held = held
+    this.#dirty = false
   }
 
   #record(state: State, sender: string, op: Obj): void {

@@ -59,10 +59,12 @@ bool _isTime(Object? v) => v is String && DateTime.tryParse(v) != null;
 class SourcesSyncModel implements LogModel, WritesNoSnapshot {
   SourcesSyncModel({
     required this.read,
+    bool Function()? canSend,
     Json? state,
     DateTime Function()? now,
     String Function()? newId,
-  }) : now = now ?? DateTime.now,
+  }) : canSend = canSend ?? _always,
+       now = now ?? DateTime.now,
        newId = newId ?? requestId {
     final saved = state ?? const <String, dynamic>{};
     _grants = {
@@ -76,6 +78,12 @@ class SourcesSyncModel implements LogModel, WritesNoSnapshot {
   }
 
   final SourcesRead read;
+
+  /// Whether a computer is there to take new records (space-source-sync
+  /// §1.3): without one, the phone's raw sources stay on it. Deletes still
+  /// go, for what an earlier computer was sent.
+  final bool Function() canSend;
+  static bool _always() => true;
   final DateTime Function() now;
   final String Function() newId;
 
@@ -108,6 +116,9 @@ class SourcesSyncModel implements LogModel, WritesNoSnapshot {
     for (final MapEntry(key: source, value: rows) in read.entries) {
       // A source that did not answer says nothing about what was deleted.
       if (rows == null || !sourceKinds.containsKey(source)) continue;
+      // Nor does one that read only part of what it holds: what it did read
+      // still goes, new or changed.
+      final complete = partialRead[rows] != true;
       final here = <String>{};
       for (final row in rows) {
         final id = row['evidence_id'] as String;
@@ -120,7 +131,10 @@ class SourcesSyncModel implements LogModel, WritesNoSnapshot {
       }
       final grant = _grants[source];
       for (final MapEntry(key: id, value: sent) in _sent.entries) {
-        if (sent['source'] == source && !here.contains(id) && grant != null) {
+        if (complete &&
+            sent['source'] == source &&
+            !here.contains(id) &&
+            grant != null) {
           deletes.add({
             'id': newId(),
             'type': 'source.delete_fact',
@@ -140,6 +154,7 @@ class SourcesSyncModel implements LogModel, WritesNoSnapshot {
       _sent.remove(op['resource_id']);
     }
     more = deletes.length > sourcesRoundOps;
+    if (!canSend()) return out;
     for (final (row, source) in facts) {
       final grant = _grants[source];
       if (out.length + (grant == null ? 2 : 1) > sourcesRoundOps) {

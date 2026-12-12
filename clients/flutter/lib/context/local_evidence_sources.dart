@@ -187,7 +187,9 @@ class CalendarEvidenceSource implements StrictEvidenceSource {
         return _noAccess.contains(result['error']) ? const [] : null;
       }
       if (result['items'] is! List) return null;
-      return (result['items'] as List).whereType<Map>().toList();
+      final rows = (result['items'] as List).whereType<Map>().toList();
+      if (result['truncated'] == true) partialRead[rows] = true;
+      return rows;
     } catch (_) {
       return null;
     }
@@ -307,6 +309,11 @@ class CalendarEvidenceSource implements StrictEvidenceSource {
       from,
       to,
     );
+    // More events or reminders than one read takes: the rows are not all.
+    if ((events != null && partialRead[events] == true) ||
+        (reminders != null && partialRead[reminders] == true)) {
+      partialRead[_latest] = true;
+    }
     _signature = [
       for (final row in _latest) '${row['evidence_id']}\n${row['text']}',
     ].join('\n\n');
