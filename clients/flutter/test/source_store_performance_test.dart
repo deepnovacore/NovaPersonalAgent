@@ -3,18 +3,23 @@ import 'dart:convert';
 import 'dart:math';
 import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:nova_mobile/connectors/feishu/api.dart';
+import 'package:nova_mobile/connectors/feishu/auth.dart';
+import 'package:nova_mobile/connectors/feishu/ingest.dart';
 import 'package:nova_mobile/context/source_store.dart';
 import 'package:nova_mobile/context/profile_evidence.dart';
 import 'package:nova_mobile/personal/life_reducer.dart';
 import 'local_life_test.dart' show MemoryLifePersistence;
 
-Future<({SourceStore store, int bytes})> largeSourceFixture() async {
+Future<({SourceStore store, int bytes})> largeSourceFixture({
+  String identity = 'fixture:person',
+}) async {
   final now = DateTime.utc(2026, 10, 29);
   final body = 'x' * 500;
   final value = <String, dynamic>{
     'version': 1,
     'history_policy': 'fetch-v1',
-    'identity': 'fixture:person',
+    'identity': identity,
     'generation': 1,
     'revision': 1,
     'processing_revision': 1,
@@ -43,7 +48,7 @@ Future<({SourceStore store, int bytes})> largeSourceFixture() async {
       for (var i = 0; i < 16800; i++)
         'e${i.toString().padLeft(63, '0')}': {
           'evidence_id': 'e${i.toString().padLeft(63, '0')}',
-          'identity': 'fixture:person',
+          'identity': identity,
           'chat_id': 'c${i % 155}',
           'message_id': 'm$i',
           'created_at': now.millisecondsSinceEpoch - i * 1000,
@@ -86,6 +91,81 @@ Future<Map<String, int>> measureSourceWork(Future<void> Function() work) async {
 }
 
 void main() {
+  test('a read over chats already chosen whole writes nothing, and new chats '
+      'are chosen in one write', () async {
+    final clock = DateTime.utc(2026, 10, 29);
+    final auth = FeishuAuth(
+      MemoryLifePersistence()
+        ..value = jsonEncode({
+          'version': 1,
+          'generation': 1,
+          'app': {
+            'brand': 'feishu',
+            'app_id': 'cli_fixture',
+            'secret': 'synthetic',
+          },
+          'identity': {'open_id': 'person'},
+          'credential': {
+            'access_token': 'synthetic',
+            'expires_at': clock
+                .add(const Duration(days: 1))
+                .millisecondsSinceEpoch,
+          },
+        }),
+      FeishuApi(transport: (m, u, h, b) async => FeishuResponse(500, {})),
+      now: () => clock,
+    );
+    await auth.open();
+    addTearDown(auth.dispose);
+    final data = await largeSourceFixture(identity: auth.identityKey!);
+    final store = data.store;
+    addTearDown(store.dispose);
+    final ingest = FeishuIngest(auth, store, now: () => clock);
+    final opened = store.writes;
+    FeishuChatDiscovery listed(int count) => FeishuChatDiscovery(
+      [
+        for (var i = 0; i < count; i++) {'chat_id': 'c$i'},
+      ],
+      auth.identityKey,
+      auth.generation,
+      auth.authorizationEpoch,
+    );
+    final unchanged = await measureSourceWork(
+      () => ingest.selectAccessible(listed(155)),
+    );
+    expect(store.writes, opened);
+    // An empty on-demand page stores nothing, yet a stale one still fails.
+    final scope = store.checkpoint('c0')['scope_revision'] as int;
+    await store.ingestWindow(
+      'c0',
+      const [],
+      expectedIdentity: store.identity,
+      expectedGeneration: store.generation,
+      expectedScopeRevision: scope,
+      request: store.nextRequest(),
+    );
+    expect(store.writes, opened);
+    await expectLater(
+      store.ingestWindow(
+        'c0',
+        const [],
+        expectedIdentity: store.identity,
+        expectedGeneration: store.generation,
+        expectedScopeRevision: scope + 1,
+        request: store.nextRequest(),
+      ),
+      throwsA(isA<StateError>()),
+    );
+    await store.remove('c1');
+    final removed = store.writes;
+    await ingest.selectAccessible(listed(158));
+    expect(store.writes - removed, 1);
+    expect(store.sources, hasLength(157));
+    expect(store.sources, isNot(contains('c1')));
+    expect(store.checkpoint('c157')['full_history'], true);
+    debugPrint('synthetic_select_unchanged chats=155 metrics=$unchanged');
+    expect(unchanged['elapsed_ms'], lessThan(100));
+  });
   test(
     'large source cursor commits keep the host event loop responsive',
     () async {
