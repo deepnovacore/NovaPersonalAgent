@@ -1,6 +1,6 @@
 # Privacy Policy · 隐私政策
 
-NearSide（NearSide 的手机和电脑客户端）· 生效日期 / Effective: 2026-12-07
+NearSide 的手机和电脑客户端 · 生效日期 / Effective: 2026-12-07
 
 [中文](#中文) · [English](#english)
 

@@ -580,10 +580,10 @@ class _PhoneVoicePanelState extends State<PhoneVoicePanel>
                   t(
                     defaultTargetPlatform == TargetPlatform.iOS
                         ? '画中画暂不可用，通话仍在继续。请稍后重试。'
-                        : '请允许 NearSide 显示在其他应用上层，然后返回点击悬浮通话。',
+                        : '请允许 {app} 显示在其他应用上层，然后返回点击悬浮通话。',
                     defaultTargetPlatform == TargetPlatform.iOS
                         ? 'Picture in Picture is unavailable. Your call continues; try again shortly.'
-                        : 'Allow NearSide to display over other apps, then return and tap Float call.',
+                        : 'Allow {app} to display over other apps, then return and tap Float call.',
                   ),
                 ),
               );

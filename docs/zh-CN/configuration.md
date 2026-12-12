@@ -25,7 +25,7 @@ npa migrate-data             # 执行迁移
 
 只要有 NearSide 进程、桌面窗口或数据锁存在，命令就会拒绝执行。它在同一卷内逐项重命名，把 `~/.nova-audio-agent` 的内容移入 `~/.nova-personal-agent`，不复制、不覆盖。数据库只与其 `-wal`、`-shm`、`-journal` 和 `.memory` 配套文件一起移动。新目录中已有内容不同的同名项，或同一数据库在两个目录中都存在时，命令会在移动任何内容之前停止；把其中一份移开后再运行即可。全部移动完成后，`~/.nova-audio-agent` 变成指向新目录的链接，旧版本和已保存的路径继续可用；指向旧目录的桌面端设置和使用现有数据的 Space 配置会被更新；最后写入 `.data-root-migrated.json` 表示完成。命令中断时会留下 `~/.nova-personal-agent/.data-root-migration.journal.json`，在你再次运行 `npa migrate-data`（继续或回滚）之前 NearSide 拒绝启动。如果回滚会覆盖文件，日志文件会保留，命令会打印具体的处理步骤。命令运行期间持有 `~/.nova-personal-agent.migration.lock`，该文件存在时 NearSide 拒绝启动。锁不会被自动接管：如果崩溃的运行遗留了它，先确认没有 `npa migrate-data` 在运行，再删除该文件。`~/.nova-personal-agent` 必须是真实目录，命令拒绝迁移到符号链接。如果数据已迁移但 `~/.nova-audio-agent` 链接缺失或指向别处，NearSide 继续使用新目录，把指向旧目录的已保存路径映射到新目录，并显示提示；运行 `npa migrate-data` 即可重建链接。
 
-已有的桌面配置目录 `NearSide Audio Agent Ambient Orb`（源码启动，或打包版只有该目录保存了设置时，为 `@nova-audio-agent/ambient-orb`）继续原地使用，已保存的设置和加密密钥保持可读：macOS 钥匙串条目、Linux Secret Service 条目和 Windows `Local State` 中的密钥都沿用原来的存储名。新安装使用 `NearSide` 配置目录（源码启动为 `@nova-personal-agent/desktop`）。`npa migrate-data` 不迁移桌面配置目录。
+已有的桌面配置目录 `Nova Audio Agent Ambient Orb`（源码启动，或打包版只有该目录保存了设置时，为 `@nova-audio-agent/ambient-orb`）继续原地使用，已保存的设置和加密密钥保持可读：macOS 钥匙串条目、Linux Secret Service 条目和 Windows `Local State` 中的密钥都沿用原来的存储名。新安装使用 `Nova Personal Agent` 配置目录（源码启动为 `@nova-personal-agent/desktop`）。`npa migrate-data` 不迁移桌面配置目录。
 
 ## 最小配置
 

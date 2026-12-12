@@ -143,7 +143,8 @@ struct NovaSnapshot: Decodable {
   init(from decoder: Decoder) throws {
     let c = try decoder.container(keyedBy: CodingKeys.self)
     if let lang = try? c.decode(String.self, forKey: .lang) { self.lang = lang }
-    if let name = try? c.decode(String.self, forKey: .assistant), !name.isEmpty { assistant = name }
+    // A snapshot from before the rename may still carry the old default name.
+    if let name = try? c.decode(String.self, forKey: .assistant), !name.isEmpty { assistant = name.lowercased() == "nova" ? "NearSide" : name }
     todos = (try? c.decode([NovaTodo].self, forKey: .todos)) ?? []
     opening = try? c.decode(NovaOpening.self, forKey: .opening)
     briefs = (try? c.decode([NovaBrief].self, forKey: .briefs)) ?? []

@@ -24,7 +24,8 @@ enum NovaInbox {
     get {
       let name = group.flatMap { UserDefaults(suiteName: $0) }?.string(forKey: "assistant_name")?
         .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-      return name.isEmpty ? "NearSide" : name
+      // Saved before the rename, the old default name still reads as NearSide.
+      return name.isEmpty || name.lowercased() == "nova" ? "NearSide" : name
     }
     set { group.flatMap { UserDefaults(suiteName: $0) }?.set(String(newValue.prefix(40)), forKey: "assistant_name") }
   }

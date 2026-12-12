@@ -37,7 +37,7 @@ test('computer point marks deduplicate action and location and keep only four en
 
 test('visor controls send mode, hide and orb commands and consume changed preferences',async()=>{
  const calls:any[]=[],api={...hostApi({preferences:{mode:'focus'}}),configure:async(value:any)=>{calls.push(value)},orb:async()=>calls.push('orb')},v=render(<VisorControlsApp api={api}/>);
- await waitFor(()=>assert.equal(v.getByText('专注').getAttribute('aria-pressed'),'true'));fireEvent.click(v.getByText('展示'));fireEvent.click(v.getByText('收起 ↘'));fireEvent.click(v.getByText('◉ NOVA'));assert.deepEqual(calls,[{mode:'showcase'},{enabled:false},'orb']);await act(async()=>api.push({preferences:{mode:'showcase'}}));assert.equal(v.getByText('展示').getAttribute('aria-pressed'),'true')
+ await waitFor(()=>assert.equal(v.getByText('专注').getAttribute('aria-pressed'),'true'));fireEvent.click(v.getByText('展示'));fireEvent.click(v.getByText('收起 ↘'));fireEvent.click(v.getByText('◉ NEARSIDE'));assert.deepEqual(calls,[{mode:'showcase'},{enabled:false},'orb']);await act(async()=>api.push({preferences:{mode:'showcase'}}));assert.equal(v.getByText('展示').getAttribute('aria-pressed'),'true')
 })
 
 const boardPayload=(extra:any={})=>({backend_generation:1,conversation_epoch:1,channels:[{name:'conversation',item_count:1,retention_revision:1,items:[{seq:1,ts:1,trust:'trusted_user',content:JSON.stringify({role:'user',text:'hello'})}],has_more:false},{name:'watch',item_count:1,items:[{seq:2,ts:2,trust:'untrusted',content:'<script>not executable</script>'}]}],diagnostics:{version:1,records:[{seq:1,ts:1,kind:'audio',payload:{active:true}}]},...extra})

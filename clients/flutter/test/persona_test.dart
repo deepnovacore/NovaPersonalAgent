@@ -38,6 +38,7 @@ void main() {
       expect(assistantNameIn('NearSide', 'zh'), 'NearSide');
       expect(assistantNameIn('NearSide', 'en'), 'NearSide');
       expect(assistantNameIn('Nova', 'zh'), 'NearSide');
+      expect(assistantNameIn('nova', 'en'), 'NearSide');
       expect(assistantNameIn(' Nova ', 'en'), 'NearSide');
       expect(assistantNameIn('芽芽', 'en'), '芽芽');
       expect(Persona.fromJson({'name': 'Nova'}).name, 'NearSide');

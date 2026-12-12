@@ -63,8 +63,8 @@ class PhoneCopy {
       t('删除配对，停止手机操作', 'Delete the pairing and stop phone control');
   String get unpairBody => named(
     t(
-      'NearSide 会删掉配对信息，停止在虚拟屏上操作 App。网页和文件类的事不受影响。以后要操作手机 App，需要重新配对一次。你也可以到系统的「无线调试 → 已配对的设备」里把 NearSide 删掉。',
-      'NearSide will delete the pairing and stop using apps on the virtual screen. Web and file tasks aren’t affected. To use apps again later you’ll need to pair once more. You can also remove NearSide under “Wireless debugging → Paired devices” in system settings.',
+      'NearSide 会删掉配对信息，停止在虚拟屏上操作 App。网页和文件类的事不受影响。以后要操作手机 App，需要重新配对一次。你也可以到系统的「无线调试 → 已配对的设备」里把 {app} 删掉。',
+      'NearSide will delete the pairing and stop using apps on the virtual screen. Web and file tasks aren’t affected. To use apps again later you’ll need to pair once more. You can also remove {app} under “Wireless debugging → Paired devices” in system settings.',
     ),
   );
   String get cancel => t('取消', 'Cancel');
@@ -274,8 +274,8 @@ class PhoneCopy {
     t('点「使用配对码配对设备」', 'Tap “Pair device with pairing code”'),
     named(
       t(
-        '屏幕顶部弹出 NearSide 的通知；没看到就下拉通知栏',
-        'NearSide’s notification pops up at the top of the screen; if not, swipe down to open the notification shade',
+        '屏幕顶部弹出 {app} 的通知；没看到就下拉通知栏',
+        '{app}’s notification pops up at the top of the screen; if not, swipe down to open the notification shade',
       ),
     ),
     t('点「填配对码」，输入 6 位数字', 'Tap “Enter code” and type the 6 digits'),
@@ -301,8 +301,8 @@ class PhoneCopy {
   String get portInvalid => t('冒号后面的数字不对', 'That number isn’t right');
   String get needNotifications => named(
     t(
-      '配对码要在通知里填，先允许 NearSide 发通知。',
-      'The pairing code goes into a notification, so allow NearSide’s notifications first.',
+      '配对码要在通知里填，先允许 {app} 发通知。',
+      'The pairing code goes into a notification, so allow {app}’s notifications first.',
     ),
   );
   String get allowNotifications => t('允许通知', 'Allow notifications');

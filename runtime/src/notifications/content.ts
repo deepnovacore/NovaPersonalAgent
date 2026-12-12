@@ -52,6 +52,6 @@ export function notificationTaskWaitingText(reason:string|null):string {
 /** Old task-status notices stay readable without rewriting delivery history. */
 export function notificationDisplayBody(notification:Pick<NotificationInput,'source'|'body'>):string {
     if(notification.source.type!=='task_waiting')return notification.body;
-    const match=/^([a-z][a-z0-9_]*)(?:\n请在 NearSide 中查看并处理。)?$/u.exec(notification.body);
+    const match=/^([a-z][a-z0-9_]*)(?:\n请在 (?:Nova|NearSide) 中查看并处理。)?$/u.exec(notification.body);
     return match&&Object.hasOwn(TASK_WAITING_TEXT,match[1]!)?notificationTaskWaitingText(match[1]!):notification.body;
 }

@@ -1656,8 +1656,8 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
               child: Text(
                 named(
                   t(
-                    '自部署服务必须兼容 NearSide 的 ASR WebSocket 协议，并可由手机直接访问。',
-                    'Self-hosted services must speak NearSide’s ASR WebSocket protocol and be reachable from this phone.',
+                    '自部署服务必须兼容 {app} 的 ASR WebSocket 协议，并可由手机直接访问。',
+                    'Self-hosted services must speak {app}’s ASR WebSocket protocol and be reachable from this phone.',
                   ),
                 ),
                 style: NovaText.caption,

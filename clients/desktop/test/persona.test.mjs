@@ -22,7 +22,7 @@ test('the templates are the four reviewed public ones, word for word as on mobil
 
 test('the default name is NearSide in every language; an old Nova reads as it; a chosen name reads the same everywhere',()=>{
  assert.equal(assistantNameIn('NearSide','zh-CN'),'NearSide');assert.equal(assistantNameIn('NearSide','en'),'NearSide')
- assert.equal(assistantNameIn('Nova','zh-CN'),'NearSide');assert.equal(assistantNameIn(' Nova ','en'),'NearSide')
+ assert.equal(assistantNameIn('Nova','zh-CN'),'NearSide');assert.equal(assistantNameIn(' Nova ','en'),'NearSide');assert.equal(assistantNameIn('NOVA','en'),'NearSide')
  assert.equal(assistantNameIn('','zh-CN'),'NearSide');assert.equal(assistantNameIn(undefined,'en'),'NearSide')
  assert.equal(assistantNameIn('芽芽','en'),'芽芽')
 })
@@ -36,6 +36,7 @@ test('the desktop ships the approved portraits byte for byte',async()=>{
 test('a persona file round-trips and is read as untrusted data',()=>{
  const text=exportPersona({name:'阿简',style:'温和幽默',avatar:PNG})
  assert.deepEqual(parsePersonaFile(text,'zh-CN'),{name:'阿简',style:'温和幽默',avatar:PNG})
+ assert.equal(parsePersonaFile(exportPersona({name:'Nova',style:''}),'en').name,'NearSide')
  const both=JSON.stringify({format:'nova-persona',version:1,name:'Ada',style:{'zh-CN':'沉稳','en':'Calm'},extra:'dropped'})
  assert.deepEqual(parsePersonaFile(both,'en'),{name:'Ada',style:'Calm'})
  for(const bad of ['not json',JSON.stringify({format:'other',version:1,name:'x'}),JSON.stringify({format:'nova-persona',version:2,name:'x'}),JSON.stringify({format:'nova-persona',version:1,name:'a​b'}),JSON.stringify({format:'nova-persona',version:1,name:'x',style:'<!-- hidden'}),JSON.stringify({format:'nova-persona',version:1,name:'A<!--'}),JSON.stringify({format:'nova-persona',version:1,name:'x',avatar:'data:image/png;base64,!'}),JSON.stringify({format:'nova-persona',version:1,name:'x',avatar:3}),JSON.stringify({format:'nova-persona',version:1,name:'x',avatar:'https://example.com/a.png'}),JSON.stringify({format:'nova-persona',version:1,name:'x',style:'字'.repeat(1001)})])

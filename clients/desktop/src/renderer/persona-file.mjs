@@ -6,7 +6,7 @@ export const LEGACY_ASSISTANT_NAME='Nova'
  * What the assistant named `name` is called in `language`: the default persona is NearSide in every language (an old
  * `Nova` reads as NearSide); any other name is the user's own and reads the same everywhere. Mirrors mobile `assistantNameIn`.
  */
-export const assistantNameIn=(name,language)=>{const value=typeof name==='string'&&name.trim()?name:DEFAULT_ASSISTANT_NAME;return value.trim()===LEGACY_ASSISTANT_NAME?DEFAULT_ASSISTANT_NAME:value}
+export const assistantNameIn=(name,language)=>{const value=typeof name==='string'&&name.trim()?name:DEFAULT_ASSISTANT_NAME;return value.trim().toLowerCase()===LEGACY_ASSISTANT_NAME.toLowerCase()?DEFAULT_ASSISTANT_NAME:value}
 /** Whether `name` is the untouched default (NearSide, the old Nova, or nothing). */
 export const isDefaultAssistantName=name=>assistantNameIn(name).trim()===DEFAULT_ASSISTANT_NAME
 
@@ -51,5 +51,5 @@ export function parsePersonaFile(text,language){
  // An avatar that is present but unusable makes the file unusable, rather than silently importing without it.
  if(raw.avatar!==undefined&&(typeof raw.avatar!=='string'||!AVATAR.test(raw.avatar)))throw Error('persona_file_invalid')
  const avatar=raw.avatar
- return {name,style:style.trim(),...(avatar?{avatar}:{})}
+ return {name:assistantNameIn(name),style:style.trim(),...(avatar?{avatar}:{})}
 }

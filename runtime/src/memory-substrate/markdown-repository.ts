@@ -348,7 +348,7 @@ export class MarkdownRepository {
    const tree=this.documentTree(new Map(journal.files.map(file=>[file.path,file.after])),head)
    const previousTree=head?this.git(['rev-parse',`${head}^{tree}`]).trim():null
    if(tree!==previousTree){
-    const commit=this.git(['commit-tree',tree,...(head?['-p',head]:[])],`NearSide understanding ${operationId}\n`).trim()
+    const commit=this.git(['commit-tree',tree,...(head?['-p',head]:[])],`Nova understanding ${operationId}\n`).trim()
     this.checkBatch(journal,true)
     this.git(['update-ref','HEAD',commit,head??'0'.repeat(40)])
    }
@@ -406,7 +406,7 @@ export class MarkdownRepository {
   const tree=this.documentTree(files)
   const head=this.head(),parents=head?this.git(['rev-list','--parents','-n','1',head]).trim().split(' '):[]
   if(!head||this.git(['rev-parse',`${head}^{tree}`]).trim()!==tree||parents.length!==1){
-   const commit=this.git(['commit-tree',tree],`NearSide permanent purge ${operationId}\n`).trim()
+   const commit=this.git(['commit-tree',tree],`Nova permanent purge ${operationId}\n`).trim()
    check();this.git(['update-ref','HEAD',commit,head??'0'.repeat(40)])
   }
   check()
@@ -513,7 +513,7 @@ export class MarkdownRepository {
   }
   const env:NodeJS.ProcessEnv={...process.env}
   for(const key of Object.keys(env))if(key.startsWith('GIT_'))delete env[key]
-  Object.assign(env,{GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:process.platform==='win32'?'NUL':'/dev/null',GIT_TERMINAL_PROMPT:'0',GIT_AUTHOR_NAME:'NearSide',GIT_AUTHOR_EMAIL:'nova@localhost',GIT_COMMITTER_NAME:'NearSide',GIT_COMMITTER_EMAIL:'nova@localhost'})
+  Object.assign(env,{GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:process.platform==='win32'?'NUL':'/dev/null',GIT_TERMINAL_PROMPT:'0',GIT_AUTHOR_NAME:'Nova',GIT_AUTHOR_EMAIL:'nova@localhost',GIT_COMMITTER_NAME:'Nova',GIT_COMMITTER_EMAIL:'nova@localhost'})
   try{const output=execFileSync('git',['-c','core.hooksPath=/dev/null','-c','core.fsmonitor=false','-c','commit.gpgSign=false','-c','gc.auto=0','-c','maintenance.auto=false','-C',this.root,...args],{input,env,timeout:15_000,maxBuffer:MAX_BATCH,stdio:['pipe','pipe','pipe']});return binary?output:output.toString('utf8')}
   catch(error){if(optional)return binary?Buffer.alloc(0):'';throw new Error('MEMORY_MARKDOWN_GIT',{cause:error})}
  }

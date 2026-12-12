@@ -22,7 +22,9 @@ const legacyAssistantName = 'Nova';
 /// persona is NearSide in every language (an old `Nova` reads as NearSide); any
 /// other name is the user's own and reads the same everywhere.
 String assistantNameIn(String name, String language) =>
-    name.trim() == legacyAssistantName ? defaultAssistantName : name;
+    name.trim().toLowerCase() == legacyAssistantName.toLowerCase()
+    ? defaultAssistantName
+    : name;
 
 final _nameWord = RegExp(r'( ?)NearSide(?![A-Za-z])( ?)');
 
@@ -429,7 +431,7 @@ class PersonaStore extends ChangeNotifier {
     }
     final previous = _persona;
     final next = Persona(
-      name: name.trim(),
+      name: assistantNameIn(name.trim(), ''),
       style: style.trim(),
       summary: summary?.trim(),
       preset: preset,

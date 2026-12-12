@@ -9,8 +9,8 @@ export type OrchCommand=(method:string,params?:Record<string,unknown>)=>Promise<
 /** UI-side mirror of `COPY` in runtime/src/orchestration/contracts.ts; a test pins them together. */
 export const COPY={run:'交给 NearSide 执行',steps:'给我行动步骤'} as const
 /** UI-only wording for the two tiers; the runtime contract keeps suggest / observe. */
-export const FEISHU_MODES={ask:'nova 让我审批',auto:'nova 直接做'} as const
-export const TIER={badge:'未自动执行',badgeHint:'这张卡来自试运行，等待你处理。',ask:'nova 每次找我审批',askHint:'有需要你处理的消息时生成待办，你点「交给 NearSide 执行」才会执行。',auto:'nova 直接帮我干活',autoHint:'符合规则的事项会在绑定工作区的独立 Git worktree 中启动，进度和结果会发到主对话。需要额外权限时会找你审批。',autoWarning:'可能会消耗大量 token',trial:'试运行'} as const
+export const FEISHU_MODES={ask:'NearSide 让我审批',auto:'NearSide 直接做'} as const
+export const TIER={badge:'未自动执行',badgeHint:'这张卡来自试运行，等待你处理。',ask:'NearSide 每次找我审批',askHint:'有需要你处理的消息时生成待办，你点「交给 NearSide 执行」才会执行。',auto:'NearSide 直接帮我干活',autoHint:'符合规则的事项会在绑定工作区的独立 Git worktree 中启动，进度和结果会发到主对话。需要额外权限时会找你审批。',autoWarning:'可能会消耗大量 token',trial:'试运行'} as const
 
 /** Command replies are not frozen beyond their meaning; accept a bare array or an object wrapping it. */
 export function unwrapList<T>(data:any,key:string):T[]{

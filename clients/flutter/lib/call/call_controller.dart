@@ -254,8 +254,8 @@ class CallController extends ChangeNotifier {
           named('NearSide'),
           named(
             zh
-                ? '没有设置语音服务，NearSide 没能接这通电话。请在 NearSide 的语音设置里配置。'
-                : "No voice service is set up, so NearSide could not answer. Set one up in NearSide's voice settings.",
+                ? '没有设置语音服务，NearSide 没能接这通电话。请在 {app} 的语音设置里配置。'
+                : "No voice service is set up, so NearSide could not answer. Set one up in {app}'s voice settings.",
           ),
         );
         return null;

@@ -24,7 +24,7 @@ test('the profile denies writes outside its paths, hides secrets and gives the p
  assert.ok(!read.writable.includes('/w/p')&&!read.writable.includes('/h/.npm'))
  assert.match(seatbeltProfile(read),/\(deny file-write\* \(subpath "\/w\/p"\)\)\n$/u)
  // The desktop app's profiles and a moved data root are hidden too; only named tool caches are writable.
- for(const dir of ['NearSide','@nova-personal-agent/desktop','NearSide Audio Agent Ambient Orb','@nova-audio-agent/ambient-orb'])assert.ok(write.deniedReads.includes(`/h/Library/Application Support/${dir}`),dir)
+ for(const dir of ['Nova Personal Agent','@nova-personal-agent/desktop','Nova Audio Agent Ambient Orb','@nova-audio-agent/ambient-orb'])assert.ok(write.deniedReads.includes(`/h/Library/Application Support/${dir}`),dir)
  assert.ok(!write.writable.includes('/h/Library/Caches')&&write.writable.includes('/h/Library/Caches/pip'))
  assert.ok(spaceShellSandbox({project:'/d/schedules/a',readOnly:false,dataRoot:'/d',home:'/h',temporary:'/t'}).deniedReads.includes('/d'))
  // A data root at or above home would hide everything: the named secret folders cover it then.

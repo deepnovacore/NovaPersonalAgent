@@ -55,7 +55,7 @@ const CACHE_DIRS=['.npm','.cache','.pnpm-store','.yarn','.bun/install/cache','.c
 /** Never readable from a delegated command: keys, cloud and git credentials, keychains, NearSide's own data. */
 const SECRET_DIRS=['.ssh','.aws','.gnupg','.kube','.docker','.config/gh','.config/gcloud','.netrc','.git-credentials','Library/Keychains','.nova-personal-agent','.nova-audio-agent','.nearside-server',
  // The desktop app's profiles (clients/desktop/src/main/desktop-identity.mjs): settings, keys in safeStorage, its runtime home.
- ...['NearSide','@nova-personal-agent/desktop','NearSide Audio Agent Ambient Orb','@nova-audio-agent/ambient-orb'].map(dir=>`Library/Application Support/${dir}`)]
+ ...['Nova Personal Agent','@nova-personal-agent/desktop','Nova Audio Agent Ambient Orb','@nova-audio-agent/ambient-orb'].map(dir=>`Library/Application Support/${dir}`)]
 
 /**
  * Where per-user toolchains keep what runs (binaries, runtimes), not what the user writes: an unattended run whose

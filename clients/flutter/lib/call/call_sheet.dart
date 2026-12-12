@@ -180,8 +180,8 @@ class _ConfirmFaceState extends State<_ConfirmFace> {
   String _setupMessage(String code) => switch (code) {
     'phone_permission_denied' => named(
       t(
-        '没有获得电话权限。请在系统设置里允许 NearSide 拨打电话后再试。',
-        'Phone permission was not granted. Allow NearSide to make calls in system settings and try again.',
+        '没有获得电话权限。请在系统设置里允许 {app} 拨打电话后再试。',
+        'Phone permission was not granted. Allow {app} to make calls in system settings and try again.',
       ),
     ),
     'companion_not_granted' || 'helper_unavailable' => t(

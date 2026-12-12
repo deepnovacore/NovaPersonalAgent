@@ -797,7 +797,7 @@ class _Bubble extends StatelessWidget {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Text(
-                    nova ? 'NOVA' : _t(context, '你', 'YOU'),
+                    nova ? 'NEARSIDE' : _t(context, '你', 'YOU'),
                     style: TextStyle(
                       fontSize: 10,
                       letterSpacing: .8,
