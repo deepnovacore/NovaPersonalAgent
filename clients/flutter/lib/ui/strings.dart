@@ -105,7 +105,7 @@ const _zh = <String, String>{
   "Paused · Active runs continue": "已暂停 · 当前运行不受影响",
   "Pause schedule": "暂停定时",
   "Resume schedule": "恢复定时",
-  "Run now": "现在运行",
+  "Run now": "立即执行",
   "View active task": "查看当前任务",
   "Stop active task": "停止当前任务",
   "Success criteria": "完成标准",

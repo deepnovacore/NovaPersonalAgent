@@ -12,6 +12,7 @@ import {SpaceApprovals} from '../personal-agent/space-approvals.js'
 import {serveForwardedCalls} from '../ledger-v2/served-calls.js'
 import {devProactiveCall, devProactiveServed} from '../personal-agent/dev-proactive.js'
 import {DeviceCallError} from '../ledger-v2/device-calls.js'
+import {serveScheduleRunNow} from '../personal-agent/schedule-api.js'
 import {SpaceTasks, fileDeliveredSet} from '../personal-agent/space-tasks.js'
 import {BuildTaskExecutor} from '../personal-agent/space-task-executor.js'
 import {SpaceSchedules} from '../personal-agent/space-schedules.js'
@@ -908,6 +909,8 @@ export class RealtimeAssembly {
                 fallbackConsumer: () => configuredMemoryRecipient(this.core.settings, 'text')?.consumer,
               }, params)
             }
+            // A phone's "立即执行" of a schedule pinned here (board schedule-run-now-1212 ④).
+            if (method === 'schedule.run_now') return serveScheduleRunNow(host, params)
             const task = params !== null && typeof params === 'object' && !Array.isArray(params) ? (params as {task?: unknown}).task : undefined
             if (method !== 'task.progress' || typeof task !== 'string') throw new DeviceCallError('unknown_method')
             const progress = this.#spaceTasks?.progressOf(task)

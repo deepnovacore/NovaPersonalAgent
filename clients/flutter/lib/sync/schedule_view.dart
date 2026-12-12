@@ -77,6 +77,20 @@ class ScheduleSpaceView {
     };
   }
 
+  /// Slots of [schedule] another device claimed and is still running, by
+  /// slot → device: a "立即执行" there has no run on this phone to show it.
+  Map<String, String> running(String schedule) {
+    final prefix = 'schedule:$schedule|';
+    return {
+      for (final e in (work?.items ?? const <String, Map>{}).entries)
+        if (e.key.startsWith(prefix) &&
+            e.value['state'] == 'running' &&
+            e.value['claimer'] is String &&
+            e.value['claimer'] != self)
+          e.key.substring(prefix.length): e.value['claimer'] as String,
+    };
+  }
+
   static const _outcomes = {
     'completed',
     'failed',
@@ -140,6 +154,7 @@ List<ScheduleEntry> scheduleRecent(
   List<Map<String, dynamic>> runs,
   ScheduleSpaceView space, {
   int limit = 10,
+  DateTime? now,
 }) {
   final id = item['id'];
   final bySlot = <String, ScheduleEntry>{};
@@ -184,6 +199,26 @@ List<ScheduleEntry> scheduleRecent(
     }
   }
   if (id is String) {
+    // Running elsewhere with no run here (another device's "立即执行"): shown
+    // as running for as long as a run may take, then left out.
+    final current = now ?? DateTime.now();
+    for (final MapEntry(key: slot, value: device)
+        in space.running(id).entries) {
+      final at = DateTime.tryParse(slot);
+      if (at == null ||
+          bySlot.containsKey(slot) ||
+          current.difference(at) > const Duration(hours: 2)) {
+        continue;
+      }
+      bySlot[slot] = (
+        at: at,
+        device: device,
+        status: 'running',
+        run: null,
+        executor: null,
+        text: null,
+      );
+    }
     for (final MapEntry(key: slot, value: r) in space.results(id).entries) {
       final at = DateTime.tryParse(slot);
       if (at == null) continue;

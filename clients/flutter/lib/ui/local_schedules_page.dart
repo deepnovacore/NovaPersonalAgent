@@ -255,8 +255,13 @@ class LocalSchedulesPage extends StatefulWidget {
     this.space,
     this.spaceChanges,
     this.permissions,
+    this.runElsewhere,
   });
   final ScheduledAgentRunner runner;
+
+  /// Asks another device of the Space to run a schedule now; null outside
+  /// a Space (see [ScheduleDetailPage.runElsewhere]).
+  final Future<void> Function(String device, String scheduleId)? runElsewhere;
 
   /// Who else is in the Space, for who ran what (board B ④); none: alone.
   final ScheduleSpaceView Function()? space;
@@ -449,6 +454,7 @@ class _LocalSchedulesPageState extends State<LocalSchedulesPage> {
             onEdit: _edit,
             conversationOf: widget.conversationOf,
             onOpenConversation: widget.onOpenConversation,
+            runElsewhere: widget.runElsewhere,
             language: widget.language,
           ),
         ),
@@ -724,6 +730,10 @@ class _ScheduleFormState extends State<_ScheduleForm> {
           _day(DateTime.now().add(const Duration(days: 1))),
       life = scopes?['life'] == true,
       web = scopes?['web'] == true,
+          // A new task may read connected messages (board schedule-run-now-1212
+          // ①); an edit keeps what it had.
+          knowledge =
+          existing == null || scopes?['knowledge'] == true,
       workspace = scopes?['workspace'] == true,
       permission = existing?['permission'] as String? ?? 'read_only';
   late final weekdays = <int>{
@@ -749,14 +759,11 @@ class _ScheduleFormState extends State<_ScheduleForm> {
     'title': title.text.trim(),
     'goal': goal.text.trim(),
     'acceptance': existing?['acceptance'] ?? scheduleDefaultAcceptance,
-    // No switch for connected messages here yet: a new task may read them
-    // (12-12 decision); an edit keeps what the preset or the shared
-    // definition set.
     'context': {
       'life': life,
       'web': web,
       'workspace': workspace,
-      if (existing == null || scopes?['knowledge'] == true) 'knowledge': true,
+      if (knowledge) 'knowledge': true,
     },
     'permission': permission,
     'rule': {
@@ -982,6 +989,17 @@ class _ScheduleFormState extends State<_ScheduleForm> {
                 ),
                 value: life,
                 onChanged: (v) => setState(() => life = v),
+              ),
+              NovaSwitchRow(
+                key: const ValueKey('schedule.knowledge'),
+                surface: Nova.sheetCell,
+                title: t('已连接的消息', 'Connected messages'),
+                subtitle: t(
+                  '飞书等来源里你选过的聊天',
+                  'Chats you picked in Feishu and other sources',
+                ),
+                value: knowledge,
+                onChanged: (v) => setState(() => knowledge = v),
               ),
               NovaSwitchRow(
                 surface: Nova.sheetCell,

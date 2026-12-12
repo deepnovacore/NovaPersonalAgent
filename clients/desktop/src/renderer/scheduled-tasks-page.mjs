@@ -35,7 +35,7 @@ export function renderScheduledTasksPage(panel,{snapshot,command,openTask,openRe
   button('编辑',async()=>edit(await command('schedules.get',{id:item.id})),actions)
   button(current.enabled?'暂停定时':'恢复定时',async()=>{local.detail=await scheduleMutation(local,command,current.enabled?'pause':'resume',{id:item.id,expected_revision:current.revision})},actions)
   const running=(snapshot?.schedules?.active_runs??[]).find(run=>run.schedule_id===item.id)
-  button('现在运行',async()=>{await scheduleMutation(local,command,'run_now',{id:item.id,expected_revision:current.revision});local.history=await command('schedules.history',{id:item.id})},actions).disabled=!connected||!!local.busy||!!running
+  button('立即执行',async()=>{await scheduleMutation(local,command,'run_now',{id:item.id,expected_revision:current.revision});local.history=await command('schedules.history',{id:item.id})},actions).disabled=!connected||!!local.busy||!!running
   if(running?.task_id){const task=snapshot.tasks?.find(task=>task.id===running.task_id);button('查看当前任务',()=>openTask(running.task_id),actions,'soft');if(task)button('停止当前任务',()=>command('tasks.cancel',{task_id:task.id,control_revision:task.control_revision,goal_revision:task.goal_revision}),actions)}
   const criteria=el('details');criteria.append(el('summary','完成标准'));const list=el('ul');for(const text of item.acceptance)list.append(el('li',text));criteria.append(list);root.append(criteria)
   const historyTitle=el('div',undefined,'schedule-section-heading');historyTitle.append(el('h3','运行记录'));button('刷新记录',async()=>{local.history=await command('schedules.history',{id:item.id})},historyTitle,'ghost');root.append(historyTitle)

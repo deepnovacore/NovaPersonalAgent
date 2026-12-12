@@ -168,9 +168,8 @@ Map<String, bool> _context(
     }
   }
   if (was.web != web) out['search'] = web;
-  // The phone has no switch to turn it off: only its presets turn it on, and
-  // otherwise the shared value stands.
-  if (knowledge) out['knowledge'] = true;
+  // The form's switch (board schedule-run-now-1212 ①): off is sent too.
+  out['knowledge'] = knowledge;
   return out;
 }
 

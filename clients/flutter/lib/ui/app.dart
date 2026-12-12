@@ -23,6 +23,7 @@ import '../conversation/proactive_inbox.dart';
 import '../space/space_storage.dart';
 import '../space/notice_prefs.dart';
 import 'notification_settings_page.dart';
+import '../sync/device_calls.dart' show DeviceCallError;
 import '../sync/space_schedules.dart';
 import '../sync/reminder_actions.dart';
 import '../sync/reminder_misses.dart';
@@ -2888,6 +2889,16 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     );
   }
 
+  /// "立即执行" of a schedule pinned to another device: that device runs it
+  /// and its result syncs here through the work log.
+  Future<void> _runScheduleElsewhere(String device, String scheduleId) async {
+    final logs = _spaceLogs;
+    if (logs == null) throw const DeviceCallError('offline');
+    await logs.sync.callDevice(device, 'schedule.run_now', {
+      'schedule': scheduleId,
+    }, timeout: peerToolTimeout);
+  }
+
   ReminderSpace _reminderSpace() {
     final logs = _spaceLogs, sync = logs?.sync, work = logs?.work;
     final device = sync?.device ?? localSchedules?.repository.deviceId ?? '';
@@ -5657,6 +5668,10 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                                             scheduleSpace: _scheduleSpace,
                                             scheduleSpaceChanges:
                                                 _scheduleSpaceChanges,
+                                            scheduleRunElsewhere:
+                                                _spaceLogs == null
+                                                ? null
+                                                : _runScheduleElsewhere,
                                             permissions: _permissions,
                                             workspace:
                                                 host.tools?.registry.workspace,
