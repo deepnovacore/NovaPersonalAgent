@@ -82,9 +82,7 @@ class UsagePublisher {
     this.settle = const Duration(seconds: 5),
     this.refresh = const Duration(hours: 12),
   }) : _ledger = ledger ?? UsageLedger.instance,
-       _now = now ?? DateTime.now {
-    _clears = _ledger.clears;
-  }
+       _now = now ?? DateTime.now;
 
   /// Hands the totals to the settings log and asks for a round.
   final void Function(DeviceUsage usage) publish;
@@ -97,8 +95,6 @@ class UsagePublisher {
 
   DateTime? _last;
 
-  /// The ledger's [UsageLedger.clears] at the last publish.
-  int _clears = 0;
   Timer? _timer;
   bool _running = false, _stopped = false;
 
@@ -150,7 +146,7 @@ class UsagePublisher {
       );
       final months = (await _ledger.months()).where((m) => !m.isBefore(oldest));
       if (_ledger.failed) return;
-      final cleared = _ledger.clears != _clears;
+      final clears = _ledger.clears, cleared = _ledger.clearPending;
       final records = <DateTime, List<UsageRecord>>{};
       final keep = <String, DeviceUsageMonth>{};
       for (var i = 0; i < DeviceUsage.maxMonths; i++) {
@@ -180,6 +176,8 @@ class UsagePublisher {
       // Unchanged totals go out again twice a day, so this device never
       // looks a day behind while it is online.
       if (space != null && usage.content == space.content) {
+        // The Space already shows the clear.
+        if (cleared) await _ledger.clearShared(clears);
         final since = now.difference(space.updatedAt);
         if (!since.isNegative && since < refresh) {
           _schedule(refresh - since);
@@ -188,7 +186,7 @@ class UsagePublisher {
       }
       publish(usage);
       _last = now;
-      _clears = _ledger.clears;
+      if (cleared) await _ledger.clearShared(clears);
       _schedule(refresh);
     } catch (_) {
       // Metering is a bystander: try again on the next change.

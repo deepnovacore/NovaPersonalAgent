@@ -62,12 +62,31 @@ class UsageLedger {
   /// Bumped by every [clear] that moved the records aside, so the shared
   /// totals may go back to nothing.
   int clears = 0;
+  int _clearsShared = 0;
+
+  /// Kept in the folder from a [clear] until the shared totals show it, so
+  /// a restart in between still lets them go back to nothing.
+  static const _clearMark = 'share.cleared';
+
+  /// A clear the shared totals do not show yet.
+  bool get clearPending => clears != _clearsShared;
+
+  /// The shared totals now show the clears up to [upTo].
+  Future<void> clearShared(int upTo) => _serial(() async {
+    if (clears != upTo || !clearPending) return;
+    _clearsShared = upTo;
+    try {
+      final mark = File('${_dir!.path}/$_clearMark');
+      if (await mark.exists()) await mark.delete();
+    } catch (_) {}
+  });
 
   Future<void> open(Directory support) async {
     try {
       final dir = Directory('${support.path}/usage');
       await dir.create(recursive: true);
       _dir = dir;
+      if (await File('${dir.path}/$_clearMark').exists()) clears++;
     } catch (_) {
       failed = true;
       return;
@@ -263,6 +282,9 @@ class UsageLedger {
       // A cleared ledger reads cleanly again, so its empty totals can sync.
       failed = false;
       clears++;
+      try {
+        await File('${dir.path}/$_clearMark').writeAsString('');
+      } catch (_) {}
       return true;
     } catch (_) {
       failed = true;
@@ -285,6 +307,7 @@ class UsageLedger {
       await for (final entity in dir.list()) {
         if (entity is! File) continue;
         final name = entity.uri.pathSegments.last;
+        if (name == _clearMark) continue;
         final kept = File('${trash.path}/$name');
         final cut = await _endsMidLine(kept);
         await kept.writeAsBytes([
@@ -294,6 +317,8 @@ class UsageLedger {
       }
       await dir.delete(recursive: true);
       await trash.rename(dir.path);
+      // The records are back: nothing to share as cleared.
+      _clearsShared = clears;
     } catch (_) {
       failed = true;
     }

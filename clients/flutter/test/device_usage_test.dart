@@ -484,10 +484,10 @@ void main() {
         ledger.record(_r(DateTime(2026, 12, 2)));
         await ledger.settle();
         // A month's file this app may not read.
-      final nov = File('${dir.path}/usage/2026-11.jsonl');
-      await nov.writeAsString('');
-      await Process.run('chmod', ['000', nov.path]);
-      final publisher = UsagePublisher(
+        final nov = File('${dir.path}/usage/2026-11.jsonl');
+        await nov.writeAsString('');
+        await Process.run('chmod', ['000', nov.path]);
+        final publisher = UsagePublisher(
           ledger: ledger,
           now: () => now,
           publish: sent.add,
@@ -498,6 +498,51 @@ void main() {
         publisher.stop();
       },
     );
+
+    test('a clear survives a restart until the totals show it', () async {
+      final now = DateTime(2026, 12, 13, 10);
+      final sent = <DeviceUsage>[];
+      DeviceUsage? space = DeviceUsage.build({
+        DateTime(2026, 12): [_r(DateTime(2026, 12, 2))],
+      }, now: now.subtract(const Duration(minutes: 10)));
+      ledger.record(_r(DateTime(2026, 12, 2)));
+      await ledger.settle();
+      // Cleared within the half hour, then the app quits before publishing.
+      expect(await ledger.clear(), isTrue);
+
+      final reopened = UsageLedger(now: () => now);
+      await reopened.open(dir);
+      expect(reopened.clearPending, isTrue);
+      final publisher = UsagePublisher(
+        ledger: reopened,
+        now: () => now.add(const Duration(minutes: 25)),
+        publish: (u) => sent.add(space = u),
+        published: () => space,
+      );
+      await publisher.check();
+      expect(sent, hasLength(1));
+      expect(sent.single.months.map((m) => m.total.calls), [0, 0, 0]);
+      expect(reopened.clearPending, isFalse);
+      publisher.stop();
+
+      // Shown now: the next start carries lost months again.
+      final again = UsageLedger(now: () => now);
+      await again.open(dir);
+      expect(again.clearPending, isFalse);
+    });
+
+    test('undoing a clear leaves nothing to share as cleared', () async {
+      ledger.record(_r(DateTime(2026, 12, 2)));
+      await ledger.settle();
+      await ledger.clear();
+      expect(ledger.clearPending, isTrue);
+      await ledger.undoClear();
+      expect(ledger.clearPending, isFalse);
+      final reopened = UsageLedger();
+      await reopened.open(dir);
+      expect(reopened.clearPending, isFalse);
+      expect(await reopened.month(DateTime(2026, 12)), hasLength(1));
+    });
 
     test('the totals are checked again once the ledger opens', () async {
       final late = UsageLedger();
