@@ -618,6 +618,43 @@ void main() {
       },
     );
 
+    test(
+      'a second clear replaces totals handed over since the first',
+      () async {
+        var now = DateTime(2026, 12, 13, 10);
+        // The log shows the zeros of an earlier clear, on the hub already.
+        DeviceUsage? written = DeviceUsage.build(
+          {},
+          now: now.subtract(const Duration(hours: 1)),
+        );
+        DeviceUsage? staged;
+        final publisher = UsagePublisher(
+          ledger: ledger,
+          now: () => now,
+          // Offline: handed over, not collected by a round yet.
+          publish: (u) => staged = u,
+          published: () => written,
+        );
+        ledger.record(_r(DateTime(2026, 12, 2)));
+        await ledger.settle();
+        await publisher.check();
+        expect(staged!.months.first.total.calls, 1);
+
+        // Cleared again before the round: the log still reads zeros.
+        await ledger.clear();
+        now = now.add(const Duration(minutes: 5));
+        await publisher.check();
+        expect(staged!.months.map((m) => m.total.calls), [0, 0, 0]);
+        expect(ledger.clearPending, isTrue);
+        // The zeros reach the log and the hub: now the mark goes.
+        written = staged;
+        now = now.add(const Duration(minutes: 31));
+        await publisher.check();
+        expect(ledger.clearPending, isFalse);
+        publisher.stop();
+      },
+    );
+
     test('undoing a clear leaves nothing to share as cleared', () async {
       ledger.record(_r(DateTime(2026, 12, 2)));
       await ledger.settle();

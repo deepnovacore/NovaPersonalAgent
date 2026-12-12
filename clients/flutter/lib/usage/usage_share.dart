@@ -102,6 +102,10 @@ class UsagePublisher {
 
   DateTime? _last;
 
+  /// What this process last handed to the settings log: it waits there for
+  /// the next round, and a clear must replace it, not only the log.
+  DeviceUsage? _handed;
+
   Timer? _timer;
   bool _running = false, _stopped = false;
 
@@ -140,7 +144,9 @@ class UsagePublisher {
         null,
         (a, b) => a == null || b.isAfter(a) ? b : a,
       );
-      if (last != null && !last.isAfter(now)) {
+      // A clear goes out at once: totals handed over before it must not
+      // wait in the log for the next round.
+      if (!_ledger.clearPending && last != null && !last.isAfter(now)) {
         final since = now.difference(last);
         if (since < interval) {
           _schedule(interval - since);
@@ -186,9 +192,13 @@ class UsagePublisher {
       final usage = DeviceUsage.build(records, now: now, keep: keep);
       // Unchanged totals go out again twice a day, so this device never
       // looks a day behind while it is online.
-      if (space != null && usage.content == space.content) {
-        // The log shows the cleared totals and the hub has them: only then
-        // is the clear safe from a quit or a lost save.
+      final staged = _handed;
+      if (space != null &&
+          usage.content == space.content &&
+          (staged == null || staged.content == usage.content)) {
+        // The log shows the cleared totals, nothing else waits to be sent
+        // in their place, and the hub has them: only then is the clear
+        // safe from a quit or a lost save.
         if (cleared && _delivered()) await _ledger.clearShared(clears);
         final since = now.difference(space.updatedAt);
         if (!since.isNegative && since < refresh) {
@@ -197,6 +207,7 @@ class UsagePublisher {
         }
       }
       publish(usage);
+      _handed = usage;
       _last = now;
       // Handed over is not yet written: the mark stays until the log shows
       // these totals, checked once the half hour allows.
