@@ -549,6 +549,75 @@ void main() {
       expect(again.clearPending, isFalse);
     });
 
+    test('the mark stays until the hub has the zeros', () async {
+      var now = DateTime(2026, 12, 13, 10);
+      var delivered = false;
+      final sent = <DeviceUsage>[];
+      DeviceUsage? written = DeviceUsage.build({
+        DateTime(2026, 12): [_r(DateTime(2026, 12, 2))],
+      }, now: now.subtract(const Duration(hours: 1)));
+      ledger.record(_r(DateTime(2026, 12, 2)));
+      await ledger.settle();
+      await ledger.clear();
+      final publisher = UsagePublisher(
+        ledger: ledger,
+        now: () => now,
+        // The log's memory takes the zeros at once; its file may not.
+        publish: (u) => sent.add(written = u),
+        published: () => written,
+        delivered: () => delivered,
+      );
+      await publisher.check();
+      expect(sent, hasLength(1));
+      now = now.add(const Duration(minutes: 31));
+      await publisher.check();
+      expect(ledger.clearPending, isTrue, reason: 'offline: not on the hub');
+      delivered = true;
+      now = now.add(const Duration(minutes: 31));
+      await publisher.check();
+      expect(ledger.clearPending, isFalse);
+      expect(sent, hasLength(1));
+      publisher.stop();
+    });
+
+    test(
+      'a clear before any write lands replaces what was handed over',
+      () async {
+        final now = DateTime(2026, 12, 13, 10);
+        DeviceUsage? staged;
+        DeviceUsage? written;
+        final publisher = UsagePublisher(
+          ledger: ledger,
+          now: () => now,
+          // Offline: handed over, never written.
+          publish: (u) => staged = u,
+          published: () => written,
+        );
+        ledger.record(_r(DateTime(2026, 12, 2)));
+        await ledger.settle();
+        await publisher.check();
+        expect(staged!.months.first.total.calls, 1);
+        await ledger.clear();
+        var at = now.add(const Duration(minutes: 31));
+        final later = UsagePublisher(
+          ledger: ledger,
+          now: () => at,
+          publish: (u) => staged = u,
+          published: () => written,
+        );
+        await later.check();
+        expect(staged!.months.map((m) => m.total.calls), [0, 0, 0]);
+        expect(ledger.clearPending, isTrue);
+        // Back online, the zeros are written: the mark goes.
+        written = staged;
+        at = at.add(const Duration(minutes: 31));
+        await later.check();
+        expect(ledger.clearPending, isFalse);
+        publisher.stop();
+        later.stop();
+      },
+    );
+
     test('undoing a clear leaves nothing to share as cleared', () async {
       ledger.record(_r(DateTime(2026, 12, 2)));
       await ledger.settle();

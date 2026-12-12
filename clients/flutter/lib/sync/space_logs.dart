@@ -218,6 +218,8 @@ class SpaceLogs {
               sync.nudge();
             },
             published: () => model.deviceUsage[sync.device],
+            delivered: () =>
+                !logs.any((l) => l.model is SettingsSyncModel && l.hasUnsent),
           )..start());
     // A first round right away: this device's entry and anything waiting.
     sync.nudge();

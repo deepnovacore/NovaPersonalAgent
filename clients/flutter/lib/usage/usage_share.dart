@@ -76,19 +76,26 @@ class UsagePublisher {
   UsagePublisher({
     required this.publish,
     required this.published,
+    bool Function()? delivered,
     UsageLedger? ledger,
     DateTime Function()? now,
     this.interval = const Duration(minutes: 30),
     this.settle = const Duration(seconds: 5),
     this.refresh = const Duration(hours: 12),
   }) : _ledger = ledger ?? UsageLedger.instance,
-       _now = now ?? DateTime.now;
+       _now = now ?? DateTime.now,
+       _delivered = delivered ?? (() => true);
 
   /// Hands the totals to the settings log and asks for a round.
   final void Function(DeviceUsage usage) publish;
 
   /// What the Space holds for this device now, if anything.
   final DeviceUsage? Function() published;
+
+  /// Whether everything handed to the settings log has reached the hub. The
+  /// log's state in memory runs ahead of its file, and a file not saved is
+  /// lost on a quit; the hub's copy comes back on the next start.
+  final bool Function() _delivered;
   final Duration interval, settle, refresh;
   final UsageLedger _ledger;
   final DateTime Function() _now;
@@ -171,17 +178,21 @@ class UsagePublisher {
         }
       }
       // Nothing recorded and nothing shown: nothing to say yet.
-      if (space == null && records.values.every((r) => r.isEmpty)) return;
+      // After a clear, zeros still go out: totals handed over before it
+      // (offline, never written) must not reach the Space later.
+      if (space == null && !cleared && records.values.every((r) => r.isEmpty)) {
+        return;
+      }
       final usage = DeviceUsage.build(records, now: now, keep: keep);
       // Unchanged totals go out again twice a day, so this device never
       // looks a day behind while it is online.
       if (space != null && usage.content == space.content) {
-        // The settings log itself shows the cleared totals now: only then
-        // is the clear safe from a quit before the round wrote it.
-        if (cleared) await _ledger.clearShared(clears);
+        // The log shows the cleared totals and the hub has them: only then
+        // is the clear safe from a quit or a lost save.
+        if (cleared && _delivered()) await _ledger.clearShared(clears);
         final since = now.difference(space.updatedAt);
         if (!since.isNegative && since < refresh) {
-          _schedule(refresh - since);
+          _schedule(_ledger.clearPending ? interval : refresh - since);
           return;
         }
       }
