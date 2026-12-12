@@ -249,6 +249,29 @@ void main() {
     );
     expect(moved['available'], isTrue);
     expect(sent.last['cursor'], isNull);
+    expect(
+      sent.last['source'],
+      'phone',
+      reason: 'the Feishu part was read already; it must not come again',
+    );
+    // Later pages of the computer's part keep both the limit and the prefix.
+    final paged = await readConnectedMessages(
+      args: {'cursor': '~R:k1'},
+      provider: 'p|m',
+      local: null,
+      remote: (params) async {
+        sent.add(params);
+        return {
+          'messages': const [],
+          'next_cursor': 'k2',
+          'coverage': {'complete': false},
+        };
+      },
+      now: () => now,
+    );
+    expect(sent.last['source'], 'phone');
+    expect(sent.last['cursor'], 'k1');
+    expect(paged['next_cursor'], '~R:k2');
   });
 
   test('a local read pulls first and says when the pull fell short', () async {

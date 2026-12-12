@@ -132,18 +132,21 @@ Future<Map<String, dynamic>> readConnectedMessages({
     }
   }
 
+  // The computer's phone chats, after this phone's Feishu part of a merged
+  // read. Still only phone chats if Feishu collection moved to the computer
+  // since: the Feishu part was already read, and must not come again.
+  if (source == null && cursor != null && cursor.startsWith(_remotePart)) {
+    final rest = cursor.substring(_remotePart.length);
+    final read = await readRemote('phone', rest.isEmpty ? null : rest);
+    if (read['next_cursor'] is String) {
+      read['next_cursor'] = '$_remotePart${read['next_cursor']}';
+    }
+    return _carryPartial(read, partial);
+  }
   // This phone's own store holds only Feishu; phone chats live on the computer
   // it syncs to, read after the local part when every source is asked for.
   if (local != null && source != 'phone') {
     final both = source == null && remote != null;
-    if (both && cursor != null && cursor.startsWith(_remotePart)) {
-      final rest = cursor.substring(_remotePart.length);
-      final read = await readRemote('phone', rest.isEmpty ? null : rest);
-      if (read['next_cursor'] is String) {
-        read['next_cursor'] = '$_remotePart${read['next_cursor']}';
-      }
-      return _carryPartial(read, partial);
-    }
     final localCursor = cursor != null && cursor.startsWith(_localPart)
         ? cursor.substring(_localPart.length)
         : cursor;
