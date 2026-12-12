@@ -7,6 +7,7 @@ import 'package:xml/xml.dart';
 import 'package:xml/xml_events.dart';
 import '../agent_core/html_text.dart';
 import 'local_life.dart';
+import 'news_ranker.dart';
 import '../sync/background_owner.dart';
 
 part 'local_news_sources.g.dart';
@@ -218,6 +219,25 @@ class LocalNews extends ChangeNotifier {
   Timer? _timer;
   bool ready = false, _disposed = false, _foreground = false;
   String? error;
+
+  /// Scores new articles with a model; null, or failing, leaves the keyword
+  /// match in charge. Set by the app once the model settings exist.
+  NewsRanker? ranker;
+
+  /// Why the last ranking round failed (runtime reason codes); null while it
+  /// works or no model is set. The page still ranks by keywords meanwhile.
+  String? rankError;
+
+  static const _cacheLimit = 4 * 1024 * 1024;
+
+  /// Completed when the profile being ranked changes, or on dispose: stops
+  /// the model request in flight.
+  Completer<void> _rankAbort = Completer<void>();
+  void _abortRanking() {
+    if (!_rankAbort.isCompleted) _rankAbort.complete();
+    _rankAbort = Completer<void>();
+  }
+
   List<NewsSource> get _sources =>
       sources.where((s) => s.language == _languageCode).toList();
   void _notify() {
@@ -229,7 +249,9 @@ class LocalNews extends ChangeNotifier {
     try {
       final raw = await persistence.read();
       if (raw != null) {
-        if (utf8.encode(raw).length > 4 * 1024 * 1024) {
+        // Writes stay under [_cacheLimit]; a larger cache from before that
+        // bound is still read (and trimmed on the next write) up to twice it.
+        if (utf8.encode(raw).length > 2 * _cacheLimit) {
           throw const FormatException('cache_too_large');
         }
         final parsed = jsonDecode(raw);
@@ -295,7 +317,17 @@ class LocalNews extends ChangeNotifier {
       if (_disposed) return;
       final state = jsonDecode(jsonEncode(_state)) as Map<String, dynamic>;
       change(state);
-      await persistence.write(jsonEncode(state));
+      var encoded = jsonEncode(state);
+      // Stay under what open() accepts, or the next launch would discard the
+      // whole cache (saved articles included): the oldest unsaved go first.
+      while (utf8.encode(encoded).length > _cacheLimit) {
+        final items = (state['items'] as List).cast<Map>();
+        final drop = items.lastIndexWhere((a) => a['saved'] != true);
+        if (drop < 0) break;
+        items.removeAt(drop);
+        encoded = jsonEncode(state);
+      }
+      await persistence.write(encoded);
       if (_disposed) return;
       _state = state;
       _notify();
@@ -421,6 +453,9 @@ class LocalNews extends ChangeNotifier {
     if (_disposed) return;
     _notify();
     error = null;
+    // Ranking serves the profile this refresh began with; a change meanwhile
+    // (news turned off included) leaves it to the next refresh.
+    final version = _state['profile_version'];
     await Future.wait(
       _sources.map((source) async {
         List<Map<String, dynamic>>? rows;
@@ -450,9 +485,11 @@ class LocalNews extends ChangeNotifier {
                   .where((item) => item['id'] == row['id'])
                   .firstOrNull;
               if (old != null) {
+                final changed = old['content_hash'] != row['content_hash'];
                 old.addAll(<String, dynamic>{
                   ...row,
                   'first_seen': old['first_seen'],
+                  if (changed) 'ranking': null,
                 });
               } else {
                 items.add({
@@ -478,6 +515,108 @@ class LocalNews extends ChangeNotifier {
         }
       }),
     );
+    await _rank(version);
+  }
+
+  /// Model scores for the newest unranked articles of the current interests:
+  /// at most 24 a refresh, 8 to a request. An unusable answer skips its batch;
+  /// a provider failure ends the round. Either way the keyword match remains.
+  Future<void> _rank(Object? version) async {
+    bool current() =>
+        !_disposed &&
+        _state['enabled'] != false &&
+        _state['profile_version'] == version;
+    final rank = ranker;
+    final interests = (_state['interests'] as List)
+        .cast<Map>()
+        .where((i) => i['id'] is String)
+        .map((i) => {'id': i['id'], 'text': i['text']})
+        .toList();
+    if (!current()) return;
+    if (rank == null || interests.isEmpty) {
+      if (rankError != null) {
+        rankError = null;
+        _notify();
+      }
+      return;
+    }
+    final scope = NewsRankScope(current, _rankAbort.future);
+    final allowed = _sources.map((s) => s.id).toSet();
+    final pending =
+        (_state['items'] as List)
+            .cast<Map>()
+            .where(
+              (a) =>
+                  allowed.contains(a['source_id']) &&
+                  (a['ranking'] as Map?)?['profile_version'] != version &&
+                  _now()
+                          .difference(
+                            DateTime.tryParse(
+                                  '${a['published_at'] ?? a['first_seen']}',
+                                ) ??
+                                _now(),
+                          )
+                          .inDays <
+                      7,
+            )
+            .toList()
+          ..sort(_compare);
+    var ranked = false;
+    String? failure;
+    for (var start = 0; start < pending.length && start < 24; start += 8) {
+      if (!current()) return;
+      final batch = pending
+          .skip(start)
+          .take(8)
+          .map(
+            (a) => <String, dynamic>{
+              'id': a['id'],
+              'title': a['title'],
+              'summary': a['summary'],
+              'content_hash': a['content_hash'],
+            },
+          )
+          .toList();
+      List<Map<String, dynamic>> scores;
+      try {
+        scores = await rank(
+          interests.cast<Map<String, dynamic>>(),
+          batch,
+          scope,
+        ).timeout(const Duration(seconds: 60));
+      } catch (e) {
+        if (!current()) return;
+        failure = e is TimeoutException
+            ? 'provider_unavailable'
+            : newsRankReason(e);
+        if (failure == 'invalid_response') continue;
+        break;
+      }
+      ranked = true;
+      try {
+        await _change((state) {
+          if (state['profile_version'] != version ||
+              state['enabled'] == false) {
+            return;
+          }
+          final items = (state['items'] as List).cast<Map>();
+          for (final score in scores) {
+            final sent = batch.firstWhere((a) => a['id'] == score['id']);
+            final row = items.where((a) => a['id'] == score['id']).firstOrNull;
+            if (row == null || row['content_hash'] != sent['content_hash']) {
+              continue;
+            }
+            row['ranking'] = {...score, 'profile_version': version};
+          }
+        });
+      } catch (_) {
+        return;
+      }
+    }
+    // Only the profile it ran for may report on ranking.
+    if (!current()) return;
+    rankError = ranked ? null : failure;
+    _notify();
   }
 
   static int _compare(Map a, Map b) {
@@ -524,6 +663,12 @@ class LocalNews extends ChangeNotifier {
       state['explore'] = params['explore'];
       state['profile_version'] = (state['profile_version'] as int) + 1;
     });
+    _abortRanking();
+    // A failure belongs to the profile it ranked for.
+    if (rankError != null) {
+      rankError = null;
+      _notify();
+    }
   }
 
   Future<void> action(Map<String, dynamic> params) async {
@@ -559,8 +704,24 @@ class LocalNews extends ChangeNotifier {
             .toList()
           ..sort(_compare);
     final interests = (_state['interests'] as List).cast<Map>();
+    final version = _state['profile_version'];
     double weight(Map item) {
+      final ranking = item['ranking'] as Map?;
       var best = 0.0;
+      // A model score for these interests replaces the keyword match.
+      if (ranking?['profile_version'] == version) {
+        for (final match in (ranking!['matches'] as List? ?? []).cast<Map>()) {
+          final interest = interests
+              .where((i) => i['id'] == match['interest_id'])
+              .firstOrNull;
+          if (interest == null) continue;
+          final score =
+              (match['score'] as num).toDouble() *
+              (interest['weight'] as num).toDouble();
+          if (score > best) best = score;
+        }
+        return best;
+      }
       for (final interest in interests) {
         final score =
             newsInterestScore(item, '${interest['text']}') *
@@ -655,10 +816,19 @@ class LocalNews extends ChangeNotifier {
             'mode': interests.isEmpty ? 'timeline' : 'personalized',
             'refreshing': _run != null,
             'error': error,
+            'rank_error': rankError,
             'total': items.length,
             'items': selected
                 .map(
-                  (a) => {...a, 'exploration': exploration.contains(a['id'])},
+                  (a) => {
+                    ...a,
+                    'ranking':
+                        (a['ranking'] as Map?)?['profile_version'] ==
+                            _state['profile_version']
+                        ? a['ranking']
+                        : null,
+                    'exploration': exploration.contains(a['id']),
+                  },
                 )
                 .toList(),
             'saved':
@@ -684,6 +854,7 @@ class LocalNews extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _abortRanking();
     _timer?.cancel();
     for (final client in _clients.toList()) {
       client.close(force: true);

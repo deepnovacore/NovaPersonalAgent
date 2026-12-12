@@ -41,7 +41,8 @@ export class ResponsesModelGateway implements ModelGateway {
       if(!completed)throw new GatewayError('protocol')
     } catch(error) {
       if(error instanceof GatewayError)throw error
-      throw new GatewayError(error instanceof ArkResponsesFailure?error.code:request.signal?.aborted?'aborted':'network')
+      // An HTTP failure keeps its status, classified as the chat-completions gateway does, so callers can tell a rejected key from an outage.
+      throw new GatewayError(error instanceof ArkResponsesFailure?(error.code==='http'&&error.statusCode!==null?`HTTPStatus${error.statusCode}`:error.code):request.signal?.aborted?'aborted':'network')
     } finally {await gateway.close()}
   }
 }

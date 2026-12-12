@@ -14,6 +14,7 @@ enum UsageFeature {
   readAloud,
   profile,
   diary,
+  news,
   probe,
   other;
 

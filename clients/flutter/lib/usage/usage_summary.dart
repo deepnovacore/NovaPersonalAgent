@@ -122,6 +122,7 @@ String usageFeatureLabel(UsageFeature f, String language) {
     UsageFeature.readAloud => zh ? '朗读' : 'Read aloud',
     UsageFeature.profile => zh ? '画像整理' : 'Profile',
     UsageFeature.diary => zh ? '每日日记' : 'Daily diary',
+    UsageFeature.news => zh ? '资讯打分' : 'News ranking',
     UsageFeature.probe => zh ? '连接测试' : 'Connection tests',
     UsageFeature.other => zh ? '其他' : 'Other',
   };
@@ -129,7 +130,9 @@ String usageFeatureLabel(UsageFeature f, String language) {
 
 /// Work the person did not start themselves.
 bool usageFeatureBackground(UsageFeature f) =>
-    f == UsageFeature.profile || f == UsageFeature.diary;
+    f == UsageFeature.profile ||
+    f == UsageFeature.diary ||
+    f == UsageFeature.news;
 
 /// One month of records, grouped every way the page shows them.
 class UsageMonth {
