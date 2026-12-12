@@ -21,7 +21,7 @@ services:
     build:
       context: ../..
       dockerfile: relay/Dockerfile
-    image: fishwowater/nearside-relay:1.2.0
+    image: fishwowater/nearside-relay:1.2.1
     restart: unless-stopped
     network_mode: service:tailscale
     depends_on: [tailscale]
