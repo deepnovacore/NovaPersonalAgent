@@ -88,20 +88,26 @@ class MyOverview extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final connected = [
+    // Connected ones with something to show (a glance) lead.
+    final allConnected = [
       for (final item in connectors)
-        if (item.connected) item,
+        if (item.connected && item.glance != null) item,
+      for (final item in connectors)
+        if (item.connected && item.glance == null) item,
     ];
     final connectable = [
       for (final item in connectors)
         if (item.connectable) item,
     ];
-    // Connected ones all show; of the rest only the first few, and the
-    // Connectors page holds every one (board 1211-A ⑥).
-    // Without the page to go to, every one stays here.
+    // Of each group only the first few show, and the Connectors page holds
+    // every one (board 1211-A ⑥, board 1212 ④). Without the page to go to,
+    // every one stays here.
+    final connected = onConnectors == null
+        ? allConnected
+        : allConnected.take(shownPerGroup).toList();
     final available = onConnectors == null
         ? connectable
-        : connectable.take(availableShown).toList();
+        : connectable.take(shownPerGroup).toList();
     final more = onConnectors == null
         ? 0
         : connectors.length - connected.length - available.length;
@@ -149,11 +155,14 @@ class MyOverview extends StatelessWidget {
                 chevron: true,
                 onTap: item.onTap ?? onConnectors,
               ),
+            // Nothing left to connect: the way to every connector closes
+            // this group.
+            if (available.isEmpty && more > 0)
+              _allConnectors(connectors.length),
           ]),
         ],
-        if (available.isNotEmpty || more > 0) ...[
+        if (available.isNotEmpty || (connected.isEmpty && more > 0)) ...[
           const SizedBox(height: 8),
-          // Nothing left to connect: only the way to every connector.
           if (available.isNotEmpty)
             _header(
               t('可连接', 'Available'),
@@ -238,10 +247,10 @@ class MyOverview extends StatelessWidget {
     );
   }
 
-  /// How many 可连接 rows show before 「查看全部」.
-  static const availableShown = 3;
+  /// How many rows of 已连接 and of 可连接 show before 「查看全部」.
+  static const shownPerGroup = 3;
 
-  /// The last row of 可连接: every connector, on the Connectors page.
+  /// The last row of the last group: every connector, on the Connectors page.
   Widget _allConnectors(int count) => CupertinoButton(
     key: const ValueKey('my-overview.all-connectors'),
     minimumSize: const Size(0, 44),

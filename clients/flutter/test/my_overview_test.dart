@@ -258,7 +258,7 @@ void main() {
           ),
         ),
       );
-      // Every connected one; of the rest the first three.
+      // The one connected; of the rest the first three.
       expect(find.byKey(const ValueKey('connector.calendar')), findsOneWidget);
       for (final id in ['photos', 'weather', 'location']) {
         expect(find.byKey(ValueKey('connector.$id')), findsOneWidget);
@@ -306,6 +306,79 @@ void main() {
       );
       expect(find.text('可连接'), findsNothing);
       expect(find.text('查看全部 2 个连接器'), findsOneWidget);
+    });
+
+    testWidgets('connected shows three, those with a glance first, and the '
+        'rest go to the same 查看全部 (board 1212 ④)', (tester) async {
+      var all = 0;
+      Future<void> pump(List<ConnectorItem> connectors) => tester.pumpWidget(
+        _app(
+          SingleChildScrollView(
+            child: SizedBox(
+              height: 1400,
+              child: MyOverview(
+                language: 'zh',
+                onOpen: (_) {},
+                onConnectors: () => all++,
+                connectors: connectors,
+              ),
+            ),
+          ),
+        ),
+      );
+      final connected = [
+        item('music', ConnectorAccess.connected),
+        item('calendar', ConnectorAccess.connected, glance: '今天 3 个日程'),
+        item('photos', ConnectorAccess.connected),
+        item('reminders', ConnectorAccess.connected, glance: '2 项今天到期'),
+        item('weather', ConnectorAccess.connected, glance: '晴 12°'),
+        item('location', ConnectorAccess.connected),
+      ];
+      await pump([
+        ...connected,
+        item('feishu', ConnectorAccess.notRequested),
+        item('github', ConnectorAccess.notRequested),
+      ]);
+      double top(String id) =>
+          tester.getTopLeft(find.byKey(ValueKey('connector.$id'))).dy;
+      for (final id in ['calendar', 'reminders', 'weather']) {
+        expect(find.byKey(ValueKey('connector.$id')), findsOneWidget);
+      }
+      for (final id in ['music', 'photos', 'location']) {
+        expect(find.byKey(ValueKey('connector.$id')), findsNothing);
+      }
+      expect(top('calendar'), lessThan(top('reminders')));
+      expect(top('reminders'), lessThan(top('weather')));
+      // Both available ones, then the one way to every connector; 管理 stays.
+      expect(top('weather'), lessThan(top('feishu')));
+      expect(find.byKey(const ValueKey('connector.github')), findsOneWidget);
+      expect(find.text('管理'), findsOneWidget);
+      expect(find.text('查看全部 8 个连接器'), findsOneWidget);
+      expect(
+        tester
+            .getTopLeft(
+              find.byKey(const ValueKey('my-overview.all-connectors')),
+            )
+            .dy,
+        greaterThan(top('github')),
+      );
+
+      // Nothing to connect: the row closes 已连接, with no 可连接 title.
+      await pump(connected);
+      expect(find.text('可连接'), findsNothing);
+      expect(find.text('查看全部 6 个连接器'), findsOneWidget);
+      expect(
+        tester
+            .getTopLeft(
+              find.byKey(const ValueKey('my-overview.all-connectors')),
+            )
+            .dy,
+        greaterThan(top('weather')),
+      );
+      await tester.tap(
+        find.byKey(const ValueKey('my-overview.all-connectors')),
+      );
+      expect(all, 1);
     });
 
     testWidgets('device card, knowledge, news and the experience code', (

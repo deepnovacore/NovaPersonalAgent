@@ -436,6 +436,56 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  testWidgets('a long task merges runs of one tool and scrolls in a card '
+      'on its newest step (board 1212 A+B)', (tester) async {
+    final (_, tasks) = await _phone([
+      (_create('t1'), 'phone'),
+      ({'type': 'task.claim', 'task': 't1'}, 'mac'),
+    ]);
+    TaskStep shell(int i, String command, {String status = 'done'}) => TaskStep(
+      '运行命令：$command',
+      tool: 'shell_execute',
+      status: status,
+      index: i,
+      detail: command,
+    );
+    TaskStep write(int i, String path) => TaskStep(
+      '写入文件：$path',
+      tool: 'file_write',
+      status: 'done',
+      index: i,
+      detail: path,
+    );
+    tasks.askProgress = (executor, task) async => [
+      shell(0, 'mkdir tetris'),
+      shell(1, 'npm init -y'),
+      write(2, '/w/tetris/index.html'),
+      write(3, '/w/tetris/style.css'),
+      write(4, '/w/tetris/tetris.js'),
+      shell(5, 'node check.js'),
+      write(6, '/w/tetris/tetris.js'),
+      shell(7, 'npm install'),
+      shell(8, 'find . -name "*.js"'),
+      shell(9, 'ls -la'),
+      write(10, '/w/tetris/README.md'),
+      shell(11, 'open index.html', status: 'running'),
+    ];
+    await pumpTimeline(tester, tasks);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('scrolling-rail')), findsOneWidget);
+    expect(find.textContaining('更早的'), findsNothing);
+    expect(find.text('执行命令 ×3 · npm, find, ls'), findsOneWidget);
+    expect(find.text('执行命令 · open'), findsOneWidget);
+    // Tapped, a merged row lists its commands.
+    await tester.tap(find.text('执行命令 ×3 · npm, find, ls'));
+    await tester.pumpAndSettle();
+    expect(
+      find.text('npm install\nfind . -name "*.js"\nls -la'),
+      findsOneWidget,
+    );
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('a task that ends while an ask is under way is asked again, '
       'so its steps do not stay at the running one', (tester) async {
     final (model, tasks) = await _phone([

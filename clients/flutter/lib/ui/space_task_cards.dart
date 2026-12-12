@@ -493,6 +493,7 @@ class _TaskTimelineState extends State<TaskTimeline> {
                   language: widget.language,
                 ),
                 running: running,
+                scrolls: true,
               ),
             if (note != null)
               Padding(
