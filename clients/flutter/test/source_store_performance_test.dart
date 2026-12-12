@@ -166,6 +166,88 @@ void main() {
     debugPrint('synthetic_select_unchanged chats=155 metrics=$unchanged');
     expect(unchanged['elapsed_ms'], lessThan(100));
   });
+  test('an empty page still prunes expired messages', () async {
+    var clock = DateTime.utc(2026, 10, 1);
+    final disk = MemoryLifePersistence();
+    final store = SourceStore(disk, now: () => clock);
+    addTearDown(store.dispose);
+    await store.bind('self', 1);
+    await store.select('c', DateTime.utc(1970));
+    final scope = store.checkpoint('c')['scope_revision'] as int;
+    Future<void> window(List<Map<String, dynamic>> items) => store.ingestWindow(
+      'c',
+      items,
+      expectedIdentity: 'self',
+      expectedGeneration: 1,
+      expectedScopeRevision: scope,
+      request: store.nextRequest(),
+    );
+    await window([
+      {
+        'message_id': 'm',
+        'create_time': '${clock.millisecondsSinceEpoch}',
+        'msg_type': 'text',
+        'body': {'content': '{"text":"会过期的原文"}'},
+      },
+    ]);
+    expect(store.messages('c'), hasLength(1));
+    clock = clock.add(const Duration(days: 31));
+    final before = store.writes;
+    await window(const []);
+    expect(store.writes - before, 1);
+    expect(store.messages('c'), isEmpty);
+    expect(disk.value, isNot(contains('会过期的原文')));
+    expect(store.checkpoint('c')['history_refresh_pending'], true);
+  });
+  test(
+    'a removal queued while choosing every chat skips that chat only',
+    () async {
+      final clock = DateTime.utc(2026, 10, 29);
+      final auth = FeishuAuth(
+        MemoryLifePersistence()
+          ..value = jsonEncode({
+            'version': 1,
+            'generation': 1,
+            'app': {
+              'brand': 'feishu',
+              'app_id': 'cli_fixture',
+              'secret': 'synthetic',
+            },
+            'identity': {'open_id': 'person'},
+            'credential': {
+              'access_token': 'synthetic',
+              'expires_at': clock
+                  .add(const Duration(days: 1))
+                  .millisecondsSinceEpoch,
+            },
+          }),
+        FeishuApi(transport: (m, u, h, b) async => FeishuResponse(500, {})),
+        now: () => clock,
+      );
+      await auth.open();
+      addTearDown(auth.dispose);
+      final store = SourceStore(MemoryLifePersistence(), now: () => clock);
+      addTearDown(store.dispose);
+      await store.bind(auth.identityKey, auth.generation);
+      await store.select('a', clock);
+      final removed = store.remove('a');
+      await FeishuIngest(auth, store, now: () => clock).selectAccessible(
+        FeishuChatDiscovery(
+          [
+            {'chat_id': 'a'},
+            {'chat_id': 'b'},
+          ],
+          auth.identityKey,
+          auth.generation,
+          auth.authorizationEpoch,
+        ),
+      );
+      await removed;
+      expect(store.sources, ['b']);
+      expect(store.excluded('a'), true);
+      expect(store.checkpoint('b')['full_history'], true);
+    },
+  );
   test(
     'large source cursor commits keep the host event loop responsive',
     () async {

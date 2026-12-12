@@ -329,6 +329,8 @@ class SourceStore extends ChangeNotifier {
     _checkSelection(data, expectedIdentity, expectedGeneration);
     var changed = false;
     for (final id in ids) {
+      // Removed by the user while this waited: leave it out, choose the rest.
+      if ((data['tombstones'] as Map).containsKey(id)) continue;
       changed = _selectInto(data, id, from, true, false) || changed;
     }
     if (changed) _selectionChanged(data);
@@ -629,7 +631,12 @@ class SourceStore extends ChangeNotifier {
       );
       final before = jsonEncode(data);
       change(data..['messages'] = <String, dynamic>{});
-      return jsonEncode(data..remove('messages')) == before;
+      // Expired messages still on disk: the write's prune must run.
+      final cutoff = _expiryCutoff();
+      return jsonEncode(data..remove('messages')) == before &&
+          !(_data['messages'] as Map).values.any(
+            (message) => sourceAccessTime(message) <= cutoff,
+          );
     });
     _tail = probe.then<void>((_) {}, onError: (Object _, StackTrace _) {});
     return probe.then((same) async {
@@ -784,10 +791,11 @@ class SourceStore extends ChangeNotifier {
     };
   }
 
+  int _expiryCutoff() =>
+      now().subtract(const Duration(days: 30)).millisecondsSinceEpoch;
+
   void _prune(Map<String, dynamic> data, {bool refreshExpired = false}) {
-    final cutoff = now()
-        .subtract(const Duration(days: 30))
-        .millisecondsSinceEpoch;
+    final cutoff = _expiryCutoff();
     final expiredChats = <String>{};
     (data['messages'] as Map).removeWhere((_, message) {
       if (sourceAccessTime(message) > cutoff) return false;
