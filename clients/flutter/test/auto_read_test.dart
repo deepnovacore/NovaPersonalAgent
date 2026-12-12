@@ -305,6 +305,25 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  testWidgets('only the reply held is read, not the whole turn (12-12)', (
+    tester,
+  ) async {
+    final chat = await _open(tester, 'unused');
+    final store = chat.host.store, id = chat.conversation.value;
+    await tester.runAsync(() async {
+      await store.append(id, {'role': 'user', 'content': 'q'});
+      await store.append(id, {'role': 'assistant', 'content': 'First part.'});
+      await store.append(id, {'role': 'assistant', 'content': 'Second part.'});
+    });
+    await tester.pumpAndSettle();
+    await tester.longPress(find.textContaining('Second part').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('message.read')));
+    await tester.pumpAndSettle();
+    expect(chat.speech.spoken, ['Second part.']);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('a reply read to the end drops its pill', (tester) async {
     final chat = await _open(tester, 'Hi there.');
     await chat.send('hello');

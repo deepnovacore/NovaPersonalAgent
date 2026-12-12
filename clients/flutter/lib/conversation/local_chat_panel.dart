@@ -3888,7 +3888,8 @@ class LocalChatPanelState extends State<LocalChatPanel>
     // A finished reply can be read aloud from its menu (board read-aloud-1212
     // A); the one being read wears a ring and a stop pill.
     final time = message['time'];
-    final readable = !user && !process && time is String && copyText.isNotEmpty;
+    // Only the reply held, not the whole turn 「复制」 takes (12-12).
+    final readable = !user && !process && time is String && text.isNotEmpty;
     final reading = readable && _readingId == time;
     final shown = parts.text;
     // A message Nova sent on its own says where it came from.
@@ -3996,7 +3997,7 @@ class LocalChatPanelState extends State<LocalChatPanel>
               onReadAloud: readable && widget.speech != null
                   ? reading
                         ? () => _stopReading(time)
-                        : () => _readMessage(time, copyText)
+                        : () => _readMessage(time, text)
                   : null,
               readingAloud: reading,
               child: sourced,
