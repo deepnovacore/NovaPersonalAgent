@@ -112,6 +112,11 @@ String? connectorPurpose(String id, String language) {
     'feishu' => zh ? '读取消息并生成周报' : 'Reads chats and drafts weekly reports',
     'github' => zh ? '跟踪 PR 与 issue 的变更' : 'Tracks changes to PRs and issues',
     'notion' => zh ? '将整理后的内容存入笔记' : 'Saves organized content to your notes',
+    'qqdocs' => zh ? '查找、阅读和创建在线文档' : 'Finds, reads and creates online docs',
+    'didi' =>
+      zh
+          ? '查询打车价格，在滴滴中填好起终点'
+          : 'Checks ride fares and fills in the trip in DiDi',
     _ => null,
   };
 }
@@ -140,6 +145,52 @@ ConnectorItem feishuConnectorItem(
         : ConnectorState(status.label),
     onTap: onOpen,
     purpose: connectorPurpose('feishu', language),
+  );
+}
+
+/// Tencent Docs or DiDi as a [ConnectorItem], for the 我的 tab: connected
+/// once its key is saved. [onConnect] opens the key form (also for a key
+/// the service refused); [onOpen] the Connectors page, where the key is
+/// changed or removed.
+ConnectorItem keyedConnectorItem(
+  McpHub hub,
+  KeyedService service, {
+  required String language,
+  VoidCallback? onConnect,
+  VoidCallback? onOpen,
+}) {
+  String t(String zh, String en) => language == 'zh' ? zh : en;
+  final status = hub.sources
+      .where((e) => e.server.builtin && e.server.id == service.id)
+      .firstOrNull
+      ?.status;
+  final keyed = hub.hasKey(service);
+  final refused = keyed && status == McpStatus.unauthorized;
+  return ConnectorItem(
+    id: service.id,
+    title: keyedServiceName(service, language),
+    icon: AppIconTile.appIcon('assets/connectors/${service.id}.png'),
+    access: !keyed
+        ? ConnectorAccess.notRequested
+        : refused
+        ? ConnectorAccess.turnedOff
+        : ConnectorAccess.connected,
+    end: !keyed
+        ? ConnectorConnect(onConnect)
+        : refused
+        ? ConnectorFix(t('重新连接', 'Reconnect'), onConnect)
+        : ConnectorState(t('已连接', 'Connected')),
+    detail: !keyed || refused
+        ? null
+        : switch (status) {
+            null ||
+            McpStatus.notEnabled ||
+            McpStatus.unreachable => t('无法连接', 'Unable to connect'),
+            McpStatus.rateLimited => t('额度已用完', 'Out of quota'),
+            _ => null,
+          },
+    onTap: onOpen,
+    purpose: connectorPurpose(service.id, language),
   );
 }
 

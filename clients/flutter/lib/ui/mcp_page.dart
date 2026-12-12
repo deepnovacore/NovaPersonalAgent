@@ -36,6 +36,15 @@ Map<String, String>? mcpAuthHeaders(String line) {
 /// Custom MCP servers on the Connectors page: their rows, adding, removing
 /// and accepting changed tools. The page owns where they sit; this owns what
 /// they do.
+/// A keyed service's name, as its rows and forms say it.
+String keyedServiceName(KeyedService service, String language) {
+  final zh = language == 'zh';
+  return switch (service) {
+    KeyedService.qqDocs => zh ? '腾讯文档' : 'Tencent Docs',
+    KeyedService.didi => zh ? '滴滴出行' : 'DiDi',
+  };
+}
+
 class McpServerRows {
   McpServerRows(this.hub, {this.language = 'zh'});
   final McpHub hub;
@@ -233,10 +242,8 @@ class McpServerRows {
     );
   }
 
-  String _serviceName(KeyedService service) => switch (service) {
-    KeyedService.qqDocs => t('腾讯文档', 'Tencent Docs'),
-    KeyedService.didi => t('滴滴出行', 'DiDi'),
-  };
+  String _serviceName(KeyedService service) =>
+      keyedServiceName(service, language);
 
   /// Tencent Docs and DiDi: each runs on a key from the user's own account.
   /// Connect opens the key form; a working row offers a new key or
