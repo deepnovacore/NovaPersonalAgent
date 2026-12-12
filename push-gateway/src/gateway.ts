@@ -16,6 +16,8 @@ export interface GatewayOptions {
  limits?:{perHandle?:number;perDevice?:number;global?:number;perHandleNotice?:number};
  /** Live handles one device token may hold (one per synced Space); the oldest is evicted beyond it. */
  handlesPerDevice?:number;registrationLimit?:number;leaseMs?:number;now?:()=>number;
+ /** One line per send the provider did not accept: provider code, environment, a device hash prefix, never a token. */
+ onEvent?:(line:string)=>void;
 }
 export interface RegistrationInput {provider:ProviderName;token:string;environment?:'sandbox'|'production';grant:string}
 export class GatewayError extends Error {constructor(readonly status:number,code:string){super(code);}}
@@ -106,11 +108,14 @@ export class Gateway {
    if(scopes.some(([scope,limit])=>this.store.quota(day,scope)>=limit))return false;
    for(const [scope] of scopes)this.store.incrementQuota(day,scope);return true;
   });
-  if(!reserved)return {status:'quota_exceeded'};
-  let status:PushStatus='unknown';
-  try{status=(await this.options.providers[registration.provider]!.send({token:registration.token,handle,...(registration.environment?{environment:registration.environment}:{}),...(notice?{notice}:{})})).status}catch{}
+  const log=(status:PushStatus,reason:string,removed=0)=>{try{this.options.onEvent?.(`push_not_accepted provider=${registration.provider} environment=${registration.environment??'production'} kind=${notice?'notice':'wake'} status=${status} reason=${reason} device=${registration.device.slice(0,12)} handles_removed=${removed}`)}catch{/* logging never fails a send */}};
+  if(!reserved){log('quota_exceeded','gateway_quota');return {status:'quota_exceeded'};}
+  let status:PushStatus='unknown',reason='send_failed';
+  try{({status,reason='none'}=await this.options.providers[registration.provider]!.send({token:registration.token,handle,...(registration.environment?{environment:registration.environment}:{}),...(notice?{notice}:{})}))}catch{}
   // Every Space's handle on that token is dead; a concurrent renew to a new token keeps its handle.
-  if(status==='invalid_token')this.store.transaction(()=>{if(this.store.registration(handle)?.device===registration.device)this.store.removeDevice(registration.device)});
+  let removed=0;
+  if(status==='invalid_token')this.store.transaction(()=>{if(this.store.registration(handle)?.device===registration.device){removed=this.store.deviceHandles(registration.device).length;this.store.removeDevice(registration.device)}});
+  if(status!=='accepted')log(status,reason,removed)
   return {status};
  }
 }

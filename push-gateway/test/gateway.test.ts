@@ -77,6 +77,46 @@ test('unregister and invalid-token feedback stop every handle of that token', as
   } finally {f.close();}
 });
 
+test('a send the provider refuses is logged with its code and what was removed, never the token', async () => {
+  const lines: string[] = [];
+  const dir = mkdtempSync(join(tmpdir(), 'nova-push-'));
+  const gateway = new Gateway({statePath: join(dir, 'state'), hubKeys: [hub.publicKey], onEvent: line => lines.push(line),
+    providers: {apns: {send: async () => ({status: 'invalid_token', reason: 'DeviceTokenNotForTopic'})}}});
+  try {
+    const a = gateway.register(g({provider: 'apns', token: 'secret-apns-token', environment: 'production'}));
+    gateway.register(g({provider: 'apns', token: 'secret-apns-token', environment: 'production'}));
+    await gateway.wake(a.handle, a.credential);
+    assert.equal(lines.length, 1);
+    assert.match(lines[0]!, /^push_not_accepted provider=apns environment=production kind=wake status=invalid_token reason=DeviceTokenNotForTopic device=[a-f0-9]{12} handles_removed=2$/);
+    assert.ok(!lines[0]!.includes('secret-apns-token'));
+  } finally {gateway.close();rmSync(dir, {recursive: true, force: true});}
+});
+
+test('a send the gateway itself holds back for quota is logged too', async () => {
+  const lines: string[] = [];
+  const f = fixture({onEvent: line => lines.push(line), limits: {perHandle: 1}});
+  try {
+    const a = f.gateway.register(g({provider: 'fcm', token: 't'}));
+    await f.gateway.wake(a.handle, a.credential);
+    assert.deepEqual(await f.gateway.wake(a.handle, a.credential), {status: 'quota_exceeded'});
+    assert.equal(lines.length, 1);
+    assert.match(lines[0]!, /status=quota_exceeded reason=gateway_quota /);
+  } finally {f.close();}
+});
+
+test('an accepted send logs nothing; a throwing log never fails the send', async () => {
+  const f = fixture({onEvent: () => {throw new Error('log down');}});
+  try {
+    const a = f.gateway.register(g({provider: 'fcm', token: 't'}));
+    assert.deepEqual(await f.gateway.wake(a.handle, a.credential), {status: 'accepted'});
+  } finally {f.close();}
+  const r = fixture({onEvent: () => {throw new Error('log down');}}, 'rejected');
+  try {
+    const a = r.gateway.register(g({provider: 'fcm', token: 't'}));
+    assert.deepEqual(await r.gateway.wake(a.handle, a.credential), {status: 'rejected'});
+  } finally {r.close();}
+});
+
 test('a device token keeps at most handlesPerDevice handles, evicting the oldest', async () => {
   let now = 1_000_000;
   const f = fixture({handlesPerDevice: 2, now: () => now});

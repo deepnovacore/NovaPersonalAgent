@@ -143,7 +143,7 @@ class SpacePush {
   final PushGatewayRequest request;
   final DateTime Function() now;
 
-  /// A registration is renewed (and the hub told again) at most this often.
+  /// The gateway lease is renewed at most this often between cold starts; the hub is told on every open.
   static const renewEvery = Duration(days: 1);
 
   static String _key(String localSpace) => 'nova.push.wake.$localSpace';
@@ -172,16 +172,18 @@ class SpacePush {
       onError: (Object _) {},
       cancelOnError: false,
     );
-    await refresh();
+    // A cold start always renews at the gateway: a handle it dropped (a dead
+    // token) is replaced now instead of after the daily renewal.
+    await refresh(renew: true);
   }
 
-  /// Registers or renews with the current token: on start and on every
-  /// return to the foreground (renewal itself is at most daily). Never throws.
-  Future<void> refresh() async {
+  /// Registers or renews with the current token: on start ([renew]) and on
+  /// every return to the foreground (there at most daily). Never throws.
+  Future<void> refresh({bool renew = false}) async {
     if (_events == null || _stopped) return;
     try {
       final token = await platform.token();
-      if (token != null) await register(token);
+      if (token != null) await register(token, renew: renew);
     } on MissingPluginException {
       /* A host without the native push channel. */
     } on PlatformException {
@@ -225,10 +227,10 @@ class SpacePush {
 
   /// Registers [token] (`{provider, token}`) with the gateway and hands the
   /// result to the hub; serialised, best effort.
-  Future<void> register(Map<String, dynamic> token) =>
-      _registering = _registering.then((_) => _register(token));
+  Future<void> register(Map<String, dynamic> token, {bool renew = false}) =>
+      _registering = _registering.then((_) => _register(token, renew));
 
-  Future<void> _register(Map<String, dynamic> token) async {
+  Future<void> _register(Map<String, dynamic> token, bool renew) async {
     final provider = token['provider'], value = token['token'];
     if (_stopped || provider is! String || value is! String) return;
     final wanted = {
@@ -248,10 +250,21 @@ class SpacePush {
       final sameToken =
           saved != null &&
           wanted.entries.every((e) => saved![e.key] == e.value);
-      if (saved != null &&
+      if (!renew &&
+          saved != null &&
           sameToken &&
           at - (saved['renewedAt'] as int? ?? 0) < renewEvery.inMilliseconds) {
-        await _noticeReady(saved['handle'] as String);
+        // The gateway lease is fresh, but the hub may have dropped its copy
+        // (a restore): hand it over again, it is cheap. The key is kept up to
+        // date whether or not the hub answers.
+        try {
+          await setHubTarget({
+            'handle': saved['handle'] as String,
+            'credential': saved['credential'] as String,
+          });
+        } finally {
+          await _noticeReady(saved['handle'] as String);
+        }
         return;
       }
       final before = saved?['handle'] as String?;
@@ -287,17 +300,22 @@ class SpacePush {
         };
       }
       saved = {...saved, ...wanted, 'gateway': gatewayUrl, 'renewedAt': at};
-      // The hub before the record: a failed hand-over is retried next open.
-      await setHubTarget({
-        'handle': saved['handle'] as String,
-        'credential': saved['credential'] as String,
-      });
-      if (!_stopped) await store.write(_key(localSpace), jsonEncode(saved));
       final handle = saved['handle'] as String;
-      if (before != null && before != handle) {
-        await platform.removeSpace(before).catchError((Object _) {});
+      // The hub before the record: a failed hand-over is retried next open.
+      // The notification key is maintained either way (a new epoch after a
+      // member left must not wait for the hub).
+      try {
+        await setHubTarget({
+          'handle': handle,
+          'credential': saved['credential'] as String,
+        });
+        if (!_stopped) await store.write(_key(localSpace), jsonEncode(saved));
+        if (before != null && before != handle) {
+          await platform.removeSpace(before).catchError((Object _) {});
+        }
+      } finally {
+        await _noticeReady(handle);
       }
-      await _noticeReady(handle);
     } catch (error) {
       debugPrint('[Nova] push wake registration skipped: $error');
     }

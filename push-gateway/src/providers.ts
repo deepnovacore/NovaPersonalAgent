@@ -5,7 +5,11 @@ export type ProviderName = 'apns' | 'fcm';
 export type PushStatus = 'accepted' | 'invalid_token' | 'quota_exceeded' | 'rejected' | 'unknown';
 /** A content-free "new data" wakeup (12-hub-spec §2.7), or with `notice` a visible encrypted notification (§2.7.1). */
 export interface WakeMessage {token:string;handle:string;environment?:'sandbox'|'production';notice?:{ciphertext:string;tag?:string}}
-export interface PushProvider {send(message:WakeMessage):Promise<{status:PushStatus}>}
+/** `reason`: the provider's own short error code (APNs `reason`, FCM `errorCode`), never a body or a token. */
+export interface SendResult {status:PushStatus;reason?:string}
+export interface PushProvider {send(message:WakeMessage):Promise<SendResult>}
+/** Only a plain code is kept: anything else is dropped rather than logged. */
+const code=(value:string|undefined)=>value&&/^[A-Za-z_]{1,64}$/u.test(value)?value:undefined;
 /** An unread body would hold its connection until garbage collection. */
 const discard=async(r:Response)=>{await r.body?.cancel().catch(()=>{});};
 /** A wakeup older than this is stale: the app syncs when opened anyway. */
@@ -18,7 +22,7 @@ export const genericNotification={title:'NearSide',body:'Open NearSide to view n
 export class ApnsProvider implements PushProvider {
  private cached: {jwt:string;until:number}|undefined;
  constructor(private readonly config:{teamId:string;keyId:string;privateKey:string;topic:string}, private readonly transport = apnsHttp2) {}
- async send(m:WakeMessage):Promise<{status:PushStatus}> {
+ async send(m:WakeMessage):Promise<SendResult> {
   if(!this.cached || this.cached.until<Date.now()) {
    const key=await importPKCS8(this.config.privateKey,'ES256');
    this.cached={jwt:await new SignJWT({}).setProtectedHeader({alg:'ES256',kid:this.config.keyId}).setIssuer(this.config.teamId).setIssuedAt().sign(key),until:Date.now()+45*60_000};
@@ -28,8 +32,9 @@ export class ApnsProvider implements PushProvider {
   const notice=m.notice,payload=notice?{aps:{alert:genericNotification,'mutable-content':1,sound:'default'},handle:m.handle,ciphertext:notice.ciphertext,...(notice.tag?{tag:notice.tag}:{})}:{aps:{'content-available':1}};
   const r=await this.transport(m.environment==='sandbox'?'https://api.sandbox.push.apple.com':'https://api.push.apple.com',`/3/device/${encodeURIComponent(m.token)}`,{'authorization':`bearer ${this.cached.jwt}`,'apns-topic':this.config.topic,'apns-push-type':notice?'alert':'background','apns-priority':notice?'10':'5','apns-expiration':String(Math.floor((Date.now()+WAKE_TTL_MS)/1000)),'apns-collapse-id':collapse(m)},JSON.stringify(payload));
   if(r.status===200)return {status:'accepted'};
-  if(r.status===410 || (r.status===400 && ['BadDeviceToken','DeviceTokenNotForTopic'].includes(r.reason))) return {status:'invalid_token'};
-  return {status:r.status===429?'quota_exceeded':r.status>=500?'unknown':'rejected'};
+  const reason=code(r.reason)??`http_${r.status}`;
+  if(r.status===410 || (r.status===400 && ['BadDeviceToken','DeviceTokenNotForTopic'].includes(r.reason))) return {status:'invalid_token',reason};
+  return {status:r.status===429?'quota_exceeded':r.status>=500?'unknown':'rejected',reason};
  }
 }
 /** One HTTP/2 connection per APNs origin, kept open as Apple asks; dropped on error, GOAWAY or idle close. */
@@ -61,14 +66,14 @@ export async function apnsHttp2(origin:string,path:string,headers:Record<string,
 export class FcmProvider implements PushProvider {
  private cached:{token:string;until:number}|undefined;
  constructor(private readonly config:{projectId:string;clientEmail:string;privateKey:string},private readonly request:typeof fetch=fetch){}
- async send(m:WakeMessage):Promise<{status:PushStatus}> {
+ async send(m:WakeMessage):Promise<SendResult> {
   if(!this.cached || this.cached.until<Date.now()) {
    const key=await importPKCS8(this.config.privateKey,'RS256');
    const assertion=await new SignJWT({scope:'https://www.googleapis.com/auth/firebase.messaging'}).setProtectedHeader({alg:'RS256'}).setIssuer(this.config.clientEmail).setSubject(this.config.clientEmail).setAudience('https://oauth2.googleapis.com/token').setIssuedAt().setExpirationTime('1h').sign(key);
    const response=await this.request('https://oauth2.googleapis.com/token',{method:'POST',headers:{'content-type':'application/x-www-form-urlencoded'},body:new URLSearchParams({grant_type:'urn:ietf:params:oauth:grant-type:jwt-bearer',assertion}),signal:AbortSignal.timeout(10_000)});
-   if(!response.ok){await discard(response);return {status:'rejected'};}
+   if(!response.ok){await discard(response);return {status:'rejected',reason:`oauth_http_${response.status}`};}
    const body=await response.json() as {access_token?:string;expires_in?:number};
-   if(!body.access_token)return {status:'rejected'};
+   if(!body.access_token)return {status:'rejected',reason:'oauth_no_token'};
    this.cached={token:body.access_token,until:Date.now()+Math.max(0,Math.min(body.expires_in??3600,3600)-60)*1000};
   }
   // Data-only and high priority, so the app's messaging service runs: a wake syncs, a notice is decrypted and shown there.
@@ -76,9 +81,10 @@ export class FcmProvider implements PushProvider {
   const payload={message:{token:m.token,data,android:{priority:'HIGH',ttl:`${WAKE_TTL_MS/1000}s`,collapse_key:collapse(m)}}};
   const response=await this.request(`https://fcm.googleapis.com/v1/projects/${encodeURIComponent(this.config.projectId)}/messages:send`,{method:'POST',headers:{authorization:`Bearer ${this.cached.token}`,'content-type':'application/json'},body:JSON.stringify(payload),signal:AbortSignal.timeout(10_000)});
   if(response.ok){await discard(response);return {status:'accepted'};}
-  let code='';try {const body=await response.json() as {error?:{details?:{errorCode?:string}[]}};code=body.error?.details?.find(x=>x.errorCode)?.errorCode??'';}catch{}
-  if(code==='UNREGISTERED')return {status:'invalid_token'};
+  let errorCode='';try {const body=await response.json() as {error?:{details?:{errorCode?:string}[]}};errorCode=body.error?.details?.find(x=>x.errorCode)?.errorCode??'';}catch{}
+  const reason=code(errorCode)??`http_${response.status}`;
+  if(errorCode==='UNREGISTERED')return {status:'invalid_token',reason};
   // INVALID_ARGUMENT can describe payload errors: never revoke a token based only on HTTP 400.
-  return {status:response.status===429?'quota_exceeded':response.status>=500?'unknown':'rejected'};
+  return {status:response.status===429?'quota_exceeded':response.status>=500?'unknown':'rejected',reason};
  }
 }
