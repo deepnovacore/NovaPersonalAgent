@@ -176,7 +176,8 @@ class UsagePublisher {
       // Unchanged totals go out again twice a day, so this device never
       // looks a day behind while it is online.
       if (space != null && usage.content == space.content) {
-        // The Space already shows the clear.
+        // The settings log itself shows the cleared totals now: only then
+        // is the clear safe from a quit before the round wrote it.
         if (cleared) await _ledger.clearShared(clears);
         final since = now.difference(space.updatedAt);
         if (!since.isNegative && since < refresh) {
@@ -186,8 +187,9 @@ class UsagePublisher {
       }
       publish(usage);
       _last = now;
-      if (cleared) await _ledger.clearShared(clears);
-      _schedule(refresh);
+      // Handed over is not yet written: the mark stays until the log shows
+      // these totals, checked once the half hour allows.
+      _schedule(cleared ? interval : refresh);
     } catch (_) {
       // Metering is a bystander: try again on the next change.
     } finally {

@@ -499,33 +499,51 @@ void main() {
       },
     );
 
-    test('a clear survives a restart until the totals show it', () async {
-      final now = DateTime(2026, 12, 13, 10);
+    test('a clear survives a restart until the log shows it', () async {
+      var now = DateTime(2026, 12, 13, 10);
       final sent = <DeviceUsage>[];
-      DeviceUsage? space = DeviceUsage.build({
+      // What the settings log holds: one call this month.
+      DeviceUsage? written = DeviceUsage.build({
         DateTime(2026, 12): [_r(DateTime(2026, 12, 2))],
-      }, now: now.subtract(const Duration(minutes: 10)));
+      }, now: now.subtract(const Duration(hours: 1)));
       ledger.record(_r(DateTime(2026, 12, 2)));
       await ledger.settle();
-      // Cleared within the half hour, then the app quits before publishing.
       expect(await ledger.clear(), isTrue);
 
+      // The zeros are handed over, but the app quits before the round
+      // writes them: the log still holds one call.
+      final first = UsagePublisher(
+        ledger: ledger,
+        now: () => now,
+        publish: sent.add,
+        published: () => written,
+      );
+      await first.check();
+      first.stop();
+      expect(sent, hasLength(1));
+      expect(sent.last.months.map((m) => m.total.calls), [0, 0, 0]);
+      expect(ledger.clearPending, isTrue);
+
+      // Reopened: the zeros go out again instead of the old call staying.
       final reopened = UsageLedger(now: () => now);
       await reopened.open(dir);
       expect(reopened.clearPending, isTrue);
-      final publisher = UsagePublisher(
+      final second = UsagePublisher(
         ledger: reopened,
-        now: () => now.add(const Duration(minutes: 25)),
-        publish: (u) => sent.add(space = u),
-        published: () => space,
+        now: () => now,
+        publish: (u) => sent.add(written = u),
+        published: () => written,
       );
-      await publisher.check();
-      expect(sent, hasLength(1));
-      expect(sent.single.months.map((m) => m.total.calls), [0, 0, 0]);
+      await second.check();
+      expect(sent, hasLength(2));
+      expect(sent.last.months.map((m) => m.total.calls), [0, 0, 0]);
+      // Written to the log now; the next check drops the mark.
+      now = now.add(const Duration(minutes: 31));
+      await second.check();
+      expect(sent, hasLength(2));
       expect(reopened.clearPending, isFalse);
-      publisher.stop();
+      second.stop();
 
-      // Shown now: the next start carries lost months again.
       final again = UsageLedger(now: () => now);
       await again.open(dir);
       expect(again.clearPending, isFalse);

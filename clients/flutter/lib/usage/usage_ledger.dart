@@ -64,8 +64,9 @@ class UsageLedger {
   int clears = 0;
   int _clearsShared = 0;
 
-  /// Kept in the folder from a [clear] until the shared totals show it, so
-  /// a restart in between still lets them go back to nothing.
+  /// Kept in the folder from a [clear] until the settings log shows the
+  /// cleared totals, so a quit before then (even after they were handed to
+  /// the log) still lets them go back to nothing on the next start.
   static const _clearMark = 'share.cleared';
 
   /// A clear the shared totals do not show yet.
