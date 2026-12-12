@@ -350,7 +350,7 @@ void main() {
             TimelineTodos(
               rows: const [],
               now: now,
-              card: (context, row) => const SizedBox.shrink(),
+              card: (context, row, {past = false}) => const SizedBox.shrink(),
               folded: (context, row) => const SizedBox.shrink(),
               child: TimelineBriefs(
                 key: UniqueKey(),

@@ -19,6 +19,7 @@ import 'schedule_time.dart';
 import 'model_client.dart';
 import 'schedule_wake.dart';
 import '../space/space_language.dart';
+import '../ui/reason_copy.dart' show humanReason;
 import '../services/preferences.dart' show savedAppLanguage;
 import '../sync/background_owner.dart';
 import '../sync/space_schedules.dart' show noticeTag;
@@ -96,6 +97,35 @@ String scheduleRunName(Map definition) {
       spaceText(
         '部分操作可能已经执行，请打开 NearSide 核对',
         'Some actions may have run. Open NearSide to check.',
+      ),
+    ),
+  };
+}
+
+/// The main-conversation wording for a run that ended with [outcome]:
+/// what the notification says, but with the reason itself instead of a
+/// pointer to the app the reader is already in (feedback 12-12 ⑤).
+String scheduleOutcomeMessage(
+  Map definition,
+  String outcome, {
+  Object? reason,
+}) {
+  final name = scheduleRunName(definition);
+  final why = humanReason(reason, language: spacePlatformLanguage());
+  String withReason(String title) =>
+      why.isEmpty ? title : '$title\n${spaceText('原因：$why', 'Reason: $why')}';
+  return switch (outcome) {
+    'failed' => withReason(
+      spaceText('定时任务未完成：$name', 'Scheduled task did not finish: $name'),
+    ),
+    'missed' => switch (scheduleOutcomeCopy(definition, outcome)) {
+      (final title, final body) => '$title\n$body',
+    },
+    _ => withReason(
+      spaceText(
+        '定时任务结果未知：$name\n部分操作可能已执行，请核对结果。',
+        'Scheduled task outcome unknown: $name\n'
+            'Some actions may have run; please check the result.',
       ),
     ),
   };

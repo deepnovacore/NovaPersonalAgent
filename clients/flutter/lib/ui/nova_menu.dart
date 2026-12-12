@@ -70,6 +70,7 @@ Future<T?> showNovaMenu<T>(
   String? footer,
   String? infoLabel,
   double width = 248,
+  bool shrinkWrap = false,
 }) {
   final navigator = Navigator.of(anchor);
   final overlay = navigator.overlay?.context.findRenderObject() as RenderBox?;
@@ -96,6 +97,7 @@ Future<T?> showNovaMenu<T>(
       footer: footer,
       infoLabel: infoLabel,
       width: width,
+      shrinkWrap: shrinkWrap,
       barrierLabel: MaterialLocalizations.of(anchor).modalBarrierDismissLabel,
     ),
   );
@@ -113,6 +115,7 @@ class _NovaMenuRoute<T> extends PopupRoute<T> {
     this.footer,
     this.infoLabel,
     this.width = 248,
+    this.shrinkWrap = false,
   });
   final Rect anchor;
   final List<NovaMenuItem<T>> items;
@@ -121,6 +124,11 @@ class _NovaMenuRoute<T> extends PopupRoute<T> {
   final bool alignEnd;
   final String? title, footer, infoLabel;
   final double width;
+
+  /// As wide as its rows need, from [minShrinkWidth] up to [width], rather
+  /// than always [width] (feedback 12-12 ④).
+  final bool shrinkWrap;
+  static const minShrinkWidth = 200.0;
 
   @override
   final String barrierLabel;
@@ -217,9 +225,24 @@ class _NovaMenuRoute<T> extends PopupRoute<T> {
         Positioned(
           top: up ? null : anchor.bottom + 6,
           bottom: up ? size.height - anchor.top + 6 : null,
-          left: left,
-          width: width,
-          child: FadeTransition(opacity: curved, child: panel),
+          left: shrinkWrap && alignEnd ? null : left,
+          // Held by its end, so a narrower menu still lines up with it.
+          right: shrinkWrap && alignEnd
+              ? (size.width - anchor.right).clamp(12.0, size.width - 12)
+              : null,
+          width: shrinkWrap ? null : width,
+          child: FadeTransition(
+            opacity: curved,
+            child: shrinkWrap
+                ? ConstrainedBox(
+                    constraints: BoxConstraints(
+                      minWidth: minShrinkWidth.clamp(0.0, width),
+                      maxWidth: width,
+                    ),
+                    child: IntrinsicWidth(child: panel),
+                  )
+                : panel,
+          ),
         ),
       ],
     );

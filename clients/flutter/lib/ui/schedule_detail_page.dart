@@ -11,6 +11,7 @@ import '../sync/device_calls.dart' show DeviceCallError;
 import '../sync/schedule_view.dart';
 import 'assistant_text.dart';
 import 'components.dart';
+import 'markdown_plain.dart';
 import 'nova_notice.dart';
 import 'pending_delete.dart';
 import 'reason_copy.dart';
@@ -272,7 +273,9 @@ class _ScheduleDetailPageState extends State<ScheduleDetailPage> {
       subtitle: shown == null
           ? null
           : Text(
-              shown,
+              // A preview: the reply's words without its markdown marks; a
+              // tap opens it rendered (board ui-walkthrough-1212 ①).
+              markdownPlain(shown).replaceAll(RegExp(r'\n+'), '\n'),
               maxLines: 3,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(

@@ -50,6 +50,7 @@ void main() {
     String zone = 'Asia/Kathmandu',
     ScheduleSpaceView Function()? space,
     DateTime Function()? now,
+    ValueNotifier<String?>? openRequest,
   }) async {
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
       ScheduleClock.channel,
@@ -87,6 +88,7 @@ void main() {
           runner: runner,
           language: language,
           space: space,
+          openRequest: openRequest,
         ),
       ),
     );
@@ -289,6 +291,33 @@ void main() {
     // The same outcome as having no model at all.
     final noModel = await attempt(_NoModel());
     expect(await attempt(_Settings(local: true)), noModel);
+  });
+
+  testWidgets('a schedule asked for from outside opens in its own page', (
+    tester,
+  ) async {
+    // Set before the list exists, as a tap in the main conversation does
+    // while the tab switches (feedback 12-12 ⑤).
+    final request = ValueNotifier<String?>(null);
+    addTearDown(request.dispose);
+    final seed = {
+      'title': 'Morning',
+      'goal': 'Read',
+      'acceptance': 'Summary',
+      'rule': {'kind': 'daily', 'timezone': 'UTC', 'time': '09:00'},
+      'provider': 'https://model.invalid|fixture',
+      'context': {'life': true, 'web': false},
+    };
+    request.value = 'missing';
+    final runner = await open(tester, seed: seed, openRequest: request);
+    await settle(tester);
+    // Gone meanwhile: the list stays.
+    expect(find.byKey(const ValueKey('schedule.results')), findsNothing);
+    expect(request.value, isNull);
+    request.value = runner.repository.items.single['id'] as String;
+    await settle(tester);
+    expect(find.byKey(const ValueKey('schedule.results')), findsOneWidget);
+    expect(request.value, isNull);
   });
 
   testWidgets('a rule is edited, paused and deleted from its detail', (

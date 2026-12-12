@@ -34,6 +34,7 @@ Future<String?> showDeviceMenu(
   String? footer,
   String? infoLabel,
   double width = 248,
+  bool shrinkWrap = false,
 }) => showNovaMenu<String>(
   anchor,
   items: items,
@@ -44,4 +45,5 @@ Future<String?> showDeviceMenu(
   footer: footer,
   infoLabel: infoLabel,
   width: width,
+  shrinkWrap: shrinkWrap,
 );

@@ -2873,6 +2873,9 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   /// Board B ④: who else is in the Space, for the schedule pages.
   final _scheduleSpaceTick = ValueNotifier<int>(0);
 
+  /// A schedule a tap in the main conversation asked to open (12-12 ⑤).
+  final _scheduleOpen = ValueNotifier<String?>(null);
+
   /// Members, names and the owner come from the Space link, results from the
   /// work log.
   Listenable get _scheduleSpaceChanges =>
@@ -4721,6 +4724,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     _reminders?.dispose();
     _remindersWork?.$2();
     _scheduleSpaceTick.dispose();
+    _scheduleOpen.dispose();
     _focusGoal.dispose();
     _topCards.dispose();
     _settingsChanges.dispose();
@@ -5672,6 +5676,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                                                 _spaceLogs == null
                                                 ? null
                                                 : _runScheduleElsewhere,
+                                            scheduleOpenRequest: _scheduleOpen,
                                             permissions: _permissions,
                                             workspace:
                                                 host.tools?.registry.workspace,
@@ -5819,12 +5824,17 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                                                 if (e['id'] is String)
                                                   e['id'] as String,
                                             },
-                                            onOpenSchedule: (_) => setState(() {
-                                              _tab = HomeTab.tasks;
-                                              _taskOpen = false;
-                                              _taskSegment =
-                                                  HomeSegment.schedules;
-                                            }),
+                                            // Its own page, over the
+                                            // schedules list (12-12 ⑤).
+                                            onOpenSchedule: (id) {
+                                              setState(() {
+                                                _tab = HomeTab.tasks;
+                                                _taskOpen = false;
+                                                _taskSegment =
+                                                    HomeSegment.schedules;
+                                              });
+                                              _scheduleOpen.value = id;
+                                            },
                                             onOpenGoal: _openGoal,
                                             onConnectWeather:
                                                 _weather == null ||

@@ -301,7 +301,7 @@ void main() {
       expect(model.calls, 2);
 
       final runId = repo.runs.single['run_id'] as String;
-      final (title, body) = scheduleOutcomeCopy(
+      final told = scheduleOutcomeMessage(
         repo.runs.single['definition'] as Map,
         'outcome_unknown',
       );
@@ -351,7 +351,7 @@ void main() {
             (store.conversation(ConversationStore.mainId)['messages'] as List)
                 .firstWhere((m) => m['id'] == 'scheduled-result:$runId');
         expect(message['proactive']['kind'], 'task_outcome');
-        expect(message['content'], '$title\n$body');
+        expect(message['content'], told);
       }
       runner.dispose();
       life.dispose();

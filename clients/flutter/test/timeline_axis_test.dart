@@ -124,8 +124,8 @@ void main() {
       );
       final header = find.byKey(const ValueKey('timeline-today-header'));
       expect(header, findsOneWidget);
-      // The page header and today's day heading.
-      expect(find.text('今天'), findsNWidgets(2));
+      // The page header; nothing is due today, so no day heading for it.
+      expect(find.text('今天'), findsOneWidget);
       expect(find.text('10月19日 · 星期一'), findsOneWidget);
       expect(find.byKey(const ValueKey('timeline-today-date')), findsOneWidget);
       expect(find.text('今天没有安排，难得轻松'), findsOneWidget);
@@ -147,40 +147,35 @@ void main() {
       );
 
       // Todos share the generated cards' day groups and card face. Overdue
-      // work is still today's: it waits under today, oldest first.
+      // work nothing brought back stays on its own day as history, newest
+      // day first (feedback 12-12 ③); none of it waits under today.
       final firstDate = find.byKey(
-        const ValueKey('brief-timeline-date-2026-10-19T00:00:00.000'),
-      );
-      final marker = find.byKey(
-        const ValueKey('brief-timeline-marker-2026-10-19T00:00:00.000'),
+        const ValueKey('brief-timeline-date-2020-01-02T00:00:00.000'),
       );
       expect(firstDate, findsOneWidget);
-      expect(find.text('今天'), findsNWidgets(2));
+      expect(find.text('今天'), findsOneWidget);
       expect(
         find.byKey(
-          const ValueKey('brief-timeline-detail-2026-10-19T00:00:00.000'),
+          const ValueKey('brief-timeline-date-2026-10-19T00:00:00.000'),
         ),
         findsNothing,
       );
-      expect(find.text('2020年1月1日'), findsNothing);
+      expect(find.text('2020年1月1日'), findsOneWidget);
       final cards = find.byType(TimelineCardFace);
       expect(cards, findsNWidgets(3));
       expect(find.text('来自事项'), findsNWidgets(3));
-      expect(find.text('已逾期 · 1月1日 周三'), findsNWidgets(2));
-      expect(find.text('已逾期 · 1月2日 周四'), findsOneWidget);
+      expect(find.textContaining('已逾期'), findsNothing);
+      expect(find.text('已过期 · 1月1日 周三'), findsNWidgets(2));
+      expect(find.text('已过期 · 1月2日 周四'), findsOneWidget);
       expect(
-        tester.getTopLeft(find.text('已逾期 · 1月1日 周三').last).dy,
-        lessThan(tester.getTopLeft(find.text('已逾期 · 1月2日 周四')).dy),
-      );
-      expect(
-        tester.getTopLeft(marker).dx,
-        lessThan(tester.getTopLeft(firstDate).dx),
+        tester.getTopLeft(find.text('已过期 · 1月2日 周四')).dy,
+        lessThan(tester.getTopLeft(find.text('已过期 · 1月1日 周三').first).dy),
       );
       // No rail: the cards run edge to edge, under their day's heading.
       expect(find.byKey(const ValueKey('brief-timeline-line')), findsNothing);
       expect(
         tester.getTopLeft(cards.first).dx,
-        lessThan(tester.getTopLeft(marker).dx),
+        lessThanOrEqualTo(tester.getTopLeft(firstDate).dx),
       );
       expect(tester.getSize(cards.first).width, lessThanOrEqualTo(width));
       expect(tester.takeException(), isNull);
@@ -347,10 +342,10 @@ void main() {
         ),
       ),
     );
-    // The page header and today's day heading.
-    expect(find.text('Today'), findsNWidgets(2));
+    // The page header; the overdue plan sits on its own day, not today.
+    expect(find.text('Today'), findsOneWidget);
     expect(find.text('Oct 19 · Monday'), findsOneWidget);
-    expect(find.text('Past due · Wed, Jan 1'), findsOneWidget);
+    expect(find.text('Expired · Wed, Jan 1'), findsOneWidget);
     expect(find.text('2026年10月19日'), findsNothing);
     // The card carries the note summary, so the sheet makes it a second copy.
     expect(find.text('Recorded context'), findsOneWidget);
@@ -408,7 +403,8 @@ void main() {
           ),
         ),
       );
-      // Open plans always show; older completed ones are one tap further.
+      // Open plans always show, the overdue one on its own day among the
+      // history; older completed ones are one tap further.
       for (final title in [
         'Past plan',
         'Future plan',
@@ -417,8 +413,8 @@ void main() {
       ]) {
         expect(find.text(title), findsOneWidget);
       }
-      await scrollToText(tester, 'Show more updates (4 left)');
-      await tester.tap(find.text('Show more updates (4 left)'));
+      await scrollToText(tester, 'Show more updates (5 left)');
+      await tester.tap(find.text('Show more updates (5 left)'));
       await tester.pump();
       for (final title in [
         'Future plan',

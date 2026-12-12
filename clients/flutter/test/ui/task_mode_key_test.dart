@@ -63,6 +63,18 @@ void main() {
     expect(find.text('直接做'), findsOneWidget);
     expect(find.text('改动前问我'), findsOneWidget);
     expect(find.text('只看不改'), findsOneWidget);
+    // As wide as its rows (feedback 12-12 ④), its end under the shield.
+    final menu = tester.getRect(
+      find
+          .ancestor(
+            of: find.byKey(const ValueKey('tasks.mode:auto')),
+            matching: find.byType(IntrinsicWidth),
+          )
+          .first,
+    );
+    expect(menu.width, lessThan(296));
+    expect(menu.width, greaterThanOrEqualTo(200));
+    expect((menu.right - shield.right).abs(), lessThan(1));
     // Explanations wait behind the ⓘ.
     expect(find.byKey(const ValueKey('tasks.mode.footer')), findsNothing);
     expect(find.text('每一步要改东西前，先等你点允许'), findsNothing);

@@ -169,6 +169,17 @@ void main() {
     expect(find.textContaining(RegExp(r'^今天 .* · 完成$')), findsOneWidget);
   });
 
+  testWidgets('a result in markdown previews as plain words', (tester) async {
+    final (runner, id, run) = await open(tester);
+    runner.answers[run['run_id']] =
+        '# 收盘分析\n\n报告已写入 `report.md`，**结论**如下';
+    await runner.cancel(run['run_id'], run['control_revision']);
+    await tester.pumpWidget(page(runner, id));
+    await settle(tester);
+    expect(find.text('收盘分析\n报告已写入 report.md，结论如下'), findsOneWidget);
+    expect(find.textContaining('#'), findsNothing);
+  });
+
   testWidgets('a run left to the computer says its result has not come yet, '
       'and opens it once the log has it', (tester) async {
     final (runner, id, run) = await open(tester);

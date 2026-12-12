@@ -1,3 +1,4 @@
+import 'dart:async';
 import '../ui/motion.dart';
 import 'package:flutter/cupertino.dart'
     show CupertinoDatePickerMode, CupertinoSlidingSegmentedControl;
@@ -256,8 +257,13 @@ class LocalSchedulesPage extends StatefulWidget {
     this.spaceChanges,
     this.permissions,
     this.runElsewhere,
+    this.openRequest,
   });
   final ScheduledAgentRunner runner;
+
+  /// A schedule to open in its own page, set from outside (a tap on a
+  /// result in the main conversation); the page clears it once opened.
+  final ValueNotifier<String?>? openRequest;
 
   /// Asks another device of the Space to run a schedule now; null outside
   /// a Space (see [ScheduleDetailPage.runElsewhere]).
@@ -282,6 +288,47 @@ class LocalSchedulesPage extends StatefulWidget {
 
 class _LocalSchedulesPageState extends State<LocalSchedulesPage> {
   String t(String zh, String en) => widget.language == 'zh' ? zh : en;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.openRequest?.addListener(_openRequested);
+    _openRequested();
+  }
+
+  @override
+  void didUpdateWidget(LocalSchedulesPage old) {
+    super.didUpdateWidget(old);
+    if (old.openRequest != widget.openRequest) {
+      old.openRequest?.removeListener(_openRequested);
+      widget.openRequest?.addListener(_openRequested);
+      _openRequested();
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.openRequest?.removeListener(_openRequested);
+    super.dispose();
+  }
+
+  /// Opens the schedule asked for after this frame; one deleted meanwhile
+  /// leaves the list showing.
+  void _openRequested() {
+    final request = widget.openRequest, id = request?.value;
+    if (request == null || id == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || request.value != id) return;
+      request.value = null;
+      final item = widget.runner.repository.items
+          .where((i) => i['id'] == id)
+          .firstOrNull;
+      if (item != null) unawaited(_open(Map<String, dynamic>.from(item)));
+    });
+    // Set between frames (a notifier, not a build): ask for one.
+    WidgetsBinding.instance.scheduleFrame();
+  }
+
   String? error;
   bool busy = false;
   Future<void> _run(Future<void> Function() action) async {

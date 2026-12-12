@@ -74,6 +74,7 @@ class TaskModeKey extends StatelessWidget {
       keyPrefix: 'tasks.mode',
       alignEnd: true,
       width: 296,
+      shrinkWrap: true,
       title: t('任务怎么做', 'How tasks run'),
       infoLabel: t('说明', 'Explain'),
       footer: t(
