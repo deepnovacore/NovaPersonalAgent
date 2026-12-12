@@ -1,8 +1,11 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show debugPrint;
+
 import '../ledger/replay.dart' show Json;
 import '../ledger/sync.dart';
+import 'hub_client.dart' show HubFailure;
 
 // 14-conversation-sync-spec.md: one engine for the `conversations` and
 // `settings` hub logs. Devices turn local changes into ops, seal them into
@@ -183,6 +186,10 @@ class OpLog {
   /// Set when another log took over this file: saves already queued by
   /// [persist] are dropped.
   bool closed = false;
+
+  /// The hub refused this device's snapshots of this log
+  /// (snapshot_not_allowed): no more tries in this process.
+  bool _snapshotRefused = false;
 
   Future<T> _exclusive<T>(Future<T> Function() run) {
     final result = _tail.then((_) => run());
@@ -454,7 +461,7 @@ class OpLog {
   // ---- snapshots (14 §6) ----
 
   Future<void> _maybeSnapshot(Hub hub) async {
-    if (model is WritesNoSnapshot) return;
+    if (model is WritesNoSnapshot || _snapshotRefused) return;
     if (_outbox.isNotEmpty || _pending.isNotEmpty) return;
     final compact = _file['compact'] == true;
     final owner = options.ownerNow?.call() ?? options.owner;
@@ -499,10 +506,18 @@ class OpLog {
       );
     }
     final unsigned = {...head, 'parts': parts};
-    await hub.putSnapshot({
-      ...unsigned,
-      'sig': _identity.signSnapshot(unsigned),
-    }, cursor);
+    try {
+      await hub.putSnapshot({
+        ...unsigned,
+        'sig': _identity.signSnapshot(unsigned),
+      }, cursor);
+    } on HubFailure catch (e) {
+      if (e.code != 'snapshot_not_allowed') rethrow;
+      // Not this device's to compact (the hub takes a `sources` snapshot from
+      // a desktop only): the round goes on, and the device that may compacts.
+      _snapshotRefused = true;
+      debugPrint('op-log: snapshot_not_allowed log=$name');
+    }
     _file['compact'] = false;
     _save();
   }

@@ -223,8 +223,13 @@ export class SpaceLogStore {
     };
   }
 
-  /** Atomically replaces the snapshot and drops records (and their dedup rows) up to compactThrough. */
-  putSnapshot(p: RelayPrincipal, log: string, snapshot: SpaceLogSnapshot, compactThrough: number): 'ok' | 'stale' {
+  /**
+   * Atomically replaces the snapshot and drops records (and their dedup rows) up to compactThrough. `kind` is what the
+   * device says it is (x-nova-device-kind): only a desktop holds the `sources` log's state (docs/specs/space-source-sync.md),
+   * so a snapshot of it from anything else (an older phone writing an empty one) would compact the phones' inputs away.
+   */
+  putSnapshot(p: RelayPrincipal, log: string, snapshot: SpaceLogSnapshot, compactThrough: number, kind: string | null = null): 'ok' | 'stale' {
+    if (log === 'sources' && kind !== 'desktop') throw new RelayError('snapshot_not_allowed');
     this.active(p, log);
     validateLogSnapshot(snapshot, p, this.limits.maxEntryBytes, Math.min(this.limits.maxSnapshotBytes, this.limits.quotaBytes));
     this.authority.assertCanWriteSnapshot(p, snapshot);

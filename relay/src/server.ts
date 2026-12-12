@@ -243,8 +243,10 @@ export class RelayServer {
           }
           case 'GET /v1/logs/:log/status': result = this.spaceLog.status(p,log);break;
           case 'PUT /v1/logs/:log/snapshot': {
+            // The kind this request stands for, read before the body arrives: another request meanwhile cannot change it.
+            const kind = this.seen.list(p)[p.device]?.kind ?? null;
             const body = await this.body(req,this.spaceLog.limits.maxSnapshotBytes+65_536);
-            result = {status:this.spaceLog.putSnapshot(p,log,body.snapshot as SpaceLogSnapshot,body.compactThrough as number)};break;
+            result = {status:this.spaceLog.putSnapshot(p,log,body.snapshot as SpaceLogSnapshot,body.compactThrough as number,kind)};break;
           }
           case 'GET /v1/logs/:log/snapshot': result = {snapshot:this.spaceLog.getSnapshot(p,log)};break;
           case 'DELETE /v1/logs/:log': result = {status:this.spaceLog.deleteLog(p,log,this.integer(url.searchParams.get('expect')) ?? 0)};break;
@@ -284,6 +286,7 @@ export class RelayServer {
     if (code === 'rate_limited') return 429;
     if (['body_too_large','message_too_large'].includes(code)) return 413;
     if (code === 'invalid_route') return 404;
+    if (code === 'snapshot_not_allowed') return 403;
     if (code === 'unavailable') return 503;
     if (['offline','id_conflict','cursor_expired','capacity_exceeded','history_capacity_exceeded','backpressure','page_too_small','snapshot_stale','chain_conflict','space_exists','device_exists','chain_capacity','last_member'].includes(code)) return 409;
     if (/auth|session|token|signature|proof|revoked|epoch|forbidden|host_required|inactive|unknown_device/.test(code)) return 401;

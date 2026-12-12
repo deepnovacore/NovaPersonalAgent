@@ -467,7 +467,7 @@ export class SpaceLogs {
       } catch {
         saved = null
       }
-      const options: OpLogOptions = {identity: link.identity, owner: link.isOwner, ownerNow: link.ownerNow,
+      const options: OpLogOptions = {identity: link.identity, owner: link.isOwner, ownerNow: link.ownerNow, diagnostic: this.options.diagnostic,
         save: (value: OpLogFile) => writeFileAtomic(path, key ? sealCredentialsFile(key, JSON.stringify({...value, device: link.device})) : JSON.stringify(value), 0o600)}
       return OpLog.open({name, space: link.hubSpace, model: model(saved?.model ?? null), options, file: saved})
     }
