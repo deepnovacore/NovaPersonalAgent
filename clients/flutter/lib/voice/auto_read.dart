@@ -17,6 +17,10 @@ class AutoRead {
 
   static final enabled = ValueNotifier<bool>(false);
 
+  /// Left by the chat's old speaker key (gone 12-12): a reader who had
+  /// muted it stays silent, so reading is switched off once instead.
+  static const _oldMuteKey = 'nova.chat.autoRead.muted.v1';
+
   static Future<void>? _loading;
 
   /// A [set] has been made: whatever [load] read before it is stale.
@@ -31,6 +35,10 @@ class AutoRead {
   static Future<void> load() => _loading ??= () async {
     try {
       final prefs = await SharedPreferences.getInstance();
+      if (prefs.getBool(_oldMuteKey) == true) {
+        await prefs.setBool(prefsKey, false);
+      }
+      if (prefs.containsKey(_oldMuteKey)) await prefs.remove(_oldMuteKey);
       if (!_touched) enabled.value = prefs.getBool(prefsKey) ?? false;
     } catch (_) {}
   }();

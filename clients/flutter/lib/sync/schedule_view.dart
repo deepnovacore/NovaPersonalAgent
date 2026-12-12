@@ -107,6 +107,9 @@ class ScheduleSpaceView {
 /// owner, or this phone while none is known.
 String scheduleRunsOn(Map<String, dynamic> item, ScheduleSpaceView space) {
   var device = (item['space'] as Map?)?['executor'] as String? ?? 'auto';
+  // A device that left the Space hands its schedules to automatic, as the
+  // scheduler does.
+  if (device != space.self && !space.members.contains(device)) device = 'auto';
   if (device == 'auto') device = space.owner ?? space.self;
   return device == space.self ? '' : device;
 }

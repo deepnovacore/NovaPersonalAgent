@@ -24,4 +24,8 @@ void main() {
     expect(scheduleRunsOn(item('auto'), alone), '');
     expect(scheduleRunsOn(item(null), ScheduleSpaceView.alone), '');
   });
+
+  test('a device that left the Space hands its schedule to automatic', () {
+    expect(scheduleRunsOn(item('gone'), space), 'mac');
+  });
 }

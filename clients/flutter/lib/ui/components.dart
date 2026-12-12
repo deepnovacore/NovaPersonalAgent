@@ -1599,6 +1599,7 @@ class ReadingPill extends StatelessWidget {
     return Semantics(
       button: true,
       label: t('停止朗读', 'Stop reading'),
+      onTap: onStop,
       excludeSemantics: true,
       child: GestureDetector(
         key: const ValueKey('message.reading.stop'),

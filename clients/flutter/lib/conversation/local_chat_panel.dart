@@ -1145,19 +1145,26 @@ class LocalChatPanelState extends State<LocalChatPanel>
     if (mounted) setState(() {});
   }
 
-  /// 「朗读」 from a message's menu, or 「停止朗读」 on the one being read.
+  /// 「朗读」 from a message's menu. Stopping is its own call, so a 「停止朗读」
+  /// tapped after the reading ended never starts it again.
   void _readMessage(String id, String text) {
     final speech = widget.speech;
     if (speech == null) return;
-    if (_readingId == id) {
-      _stopAutoRead();
-      setState(() {});
+    final pieces = AutoRead.pieces(AutoRead.spoken(text));
+    if (pieces.isEmpty) {
+      NovaFloatingNotice.show(
+        context,
+        title: t('这条回复没有可朗读的文字', 'Nothing in this reply to read aloud'),
+      );
       return;
     }
-    final pieces = AutoRead.pieces(AutoRead.spoken(text));
-    if (pieces.isEmpty) return;
     _stopAutoRead();
     unawaited(_readAloud(speech, pieces, id, manual: true));
+  }
+
+  /// 「停止朗读」 or the pill: stops [id] if it is still the one being read.
+  void _stopReading(String id) {
+    if (_readingId == id) _stopAutoRead();
   }
 
   /// A reply starting stops the last one being read; a reply finishing
@@ -1245,6 +1252,8 @@ class LocalChatPanelState extends State<LocalChatPanel>
       if (result.outcome == SpeechOutcome.completed) continue;
       // Stopped by the user or busy with a call: the rest stays unread,
       // quietly. Anything else is a failure nobody should have to guess at.
+      // A reading stopped or overtaken meanwhile is not reported.
+      if (!wanted()) return;
       if (result.outcome == SpeechOutcome.unavailable ||
           result.outcome == SpeechOutcome.failed) {
         _autoReadFailed(result, asked: manual);
@@ -1276,8 +1285,16 @@ class LocalChatPanelState extends State<LocalChatPanel>
 
   void _stopAutoRead() {
     _autoReadSeq++;
-    _readingId = null;
     _readingManual = false;
+    if (_readingId != null) {
+      _readingId = null;
+      // Called from listeners, didUpdateWidget and dispose alike: the ring
+      // and pill go on the next frame.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) setState(() {});
+      });
+      WidgetsBinding.instance.ensureVisualUpdate();
+    }
     final speech = widget.speech;
     if (speech != null && speech.tag == AutoRead.tag) {
       unawaited(speech.stop());
@@ -3924,18 +3941,22 @@ class LocalChatPanelState extends State<LocalChatPanel>
               ],
             ],
           );
-    final shownBody = !reading
+    // Always a column, so the reply below keeps its state (an open thought,
+    // a table's scroll) when the pill comes and goes.
+    final shownBody = !readable
         ? body
         : Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
             children: [
               body,
-              const SizedBox(height: 6),
-              ReadingPill(
-                language: widget.language,
-                onStop: () => _readMessage(time, copyText),
-              ),
+              if (reading) ...[
+                const SizedBox(height: 6),
+                ReadingPill(
+                  language: widget.language,
+                  onStop: () => _stopReading(time),
+                ),
+              ],
             ],
           );
     final sourced = envelope == null || !widget.proactiveSource
@@ -3973,7 +3994,9 @@ class LocalChatPanelState extends State<LocalChatPanel>
                   : null,
               onDelete: onDelete,
               onReadAloud: readable && widget.speech != null
-                  ? () => _readMessage(time, copyText)
+                  ? reading
+                        ? () => _stopReading(time)
+                        : () => _readMessage(time, copyText)
                   : null,
               readingAloud: reading,
               child: sourced,
@@ -4002,7 +4025,12 @@ class LocalChatPanelState extends State<LocalChatPanel>
         host.busy && host.activeConversationId == widget.conversationId) {
       return null;
     }
-    return () => _hide(id);
+    return () {
+      // A reply deleted while read aloud takes its pill with it: stop too.
+      final time = message['time'];
+      if (time is String) _stopReading(time);
+      _hide(id);
+    };
   }
 
   void _hide(String id) {

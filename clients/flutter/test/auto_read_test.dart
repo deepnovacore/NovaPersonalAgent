@@ -275,12 +275,33 @@ void main() {
 
     await tester.tap(find.byKey(const ValueKey('message.reading.stop')));
     await tester.pump();
+    await tester.pump();
     expect(find.byKey(const ValueKey('message.reading.stop')), findsNothing);
     gate.complete();
     await tester.pumpAndSettle();
     // The rest stays unread.
     expect(chat.speech.spoken, hasLength(1));
     expect(AutoRead.enabled.value, isFalse);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('an automatic reading switched off drops its ring and pill', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({AutoRead.prefsKey: true});
+    final chat = await _open(tester, threePieces);
+    final gate = Completer<void>();
+    chat.speech.gate = gate;
+    await chat.send('hello');
+    await tester.pump();
+    expect(find.byKey(const ValueKey('message.reading.stop')), findsOneWidget);
+    await tester.runAsync(() => AutoRead.set(false));
+    await tester.pump();
+    await tester.pump();
+    expect(find.byKey(const ValueKey('message.reading.stop')), findsNothing);
+    gate.complete();
+    await tester.pumpAndSettle();
+    expect(chat.speech.spoken, hasLength(1));
     await tester.pumpWidget(const SizedBox());
   });
 
@@ -423,6 +444,21 @@ void main() {
     expect(find.byKey(NovaFloatingNotice.key), findsNothing);
     await tester.pumpWidget(const SizedBox());
   });
+
+  test(
+    'a mute left by the old speaker key switches reading off once',
+    () async {
+      SharedPreferences.setMockInitialValues({
+        AutoRead.prefsKey: true,
+        'nova.chat.autoRead.muted.v1': true,
+      });
+      await AutoRead.load();
+      expect(AutoRead.enabled.value, isFalse);
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getBool(AutoRead.prefsKey), isFalse);
+      expect(prefs.containsKey('nova.chat.autoRead.muted.v1'), isFalse);
+    },
+  );
 
   test('a switch made before the saved one is read wins', () async {
     SharedPreferences.setMockInitialValues({AutoRead.prefsKey: false});
