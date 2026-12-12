@@ -136,6 +136,37 @@ const command = async (method, params = {}) => {
 }
 const cards = () => host.snapshot().orchestration.cards
 await wait('orchestration_ready', () => command('orch.workspace.list').then(() => true, () => false), 120_000, 1000)
+// One test push straight through the host's phone route; prints how many phones the hub took it for.
+if (flag('--push-test')) {
+  const {SpaceLogs} = await import(resolve(runtime, 'dist/src/personal-agent/space-logs.js'))
+  const original = SpaceLogs.prototype.notifyPhones
+  SpaceLogs.prototype.notifyPhones = async function (notice, tag) {
+    const keys = this.settings?.devicePush ?? {}
+    console.log('push-test: phone keys published =', JSON.stringify(Object.fromEntries(Object.entries(keys).map(([device, value]) => [device, {epoch: value.epoch ?? null, key: !!value.key}]))))
+    const {bindingLink} = await import(resolve(runtime, 'dist/src/personal-agent/space-logs.js'))
+    const link = bindingLink(this.options.directory)
+    console.log('push-test: link =', link ? {device: link.device, members: [...link.members], notify: typeof link.notify} : null)
+    const {sealNotice} = await import(resolve(runtime, 'dist/src/ledger-v2/push-notice.js'))
+    for (const [device, value] of Object.entries(keys)) {
+      if (!link || device === link.device) continue
+      try { console.log('push-test: hub status for', device, '=', await link.notify(device, sealNotice(Buffer.from(value.key, 'base64url'), {...notice, tag}), tag)) }
+      catch (error) { console.log('push-test: hub error for', device, '=', error?.code ?? '', error?.message ?? error) }
+    }
+    return 0
+  }
+  await wait('space_push_route', () => host.proactivePush, 120_000, 1000).catch(() => null)
+  if (!host.proactivePush) console.log('push-test: no proactivePush (no Space bound)')
+  else console.log('push-test: phones sent =', await host.proactivePush({kind: 'message', title: 'NearSide 验收', body: `推送通道测试（${marker}）`}, `nsl-${state.run_id}`.slice(0, 64)))
+  console.log('space devices:', JSON.stringify(host.snapshot().space_devices ?? null).slice(0, 600))
+  stop.abort(); await Promise.race([exited, new Promise(r => setTimeout(r, 20_000))]); process.exit(0)
+}
+// Read-only: what discovery would see now. Sends nothing.
+if (flag('--diagnose')) {
+  const snap = await host.discoverySnapshot()
+  console.log(JSON.stringify({evidence_refs: snap.evidence_refs, memory: snap.memory.map(m => ({id: m.id, text: String(m.text ?? m.content ?? '').slice(0, 80)})), budget: snap.daily_budget_remaining, recent_delivery: snap.recent_delivery, retrieval: JSON.stringify(snap.retrieval)?.slice(0, 1500), sources: host.snapshot().sources.map(r => [r.id, r.path]),
+    feed: host.snapshot().feed?.items?.map?.(f => [f.lifecycle, f.subject_key, f.title]) ?? null, primary: host.notifications.snapshot().primary_binding_id}, null, 1))
+  stop.abort(); await Promise.race([exited, new Promise(r => setTimeout(r, 20_000))]); process.exit(0)
+}
 
 try {
   // ============================== GitHub ==============================
@@ -309,11 +340,12 @@ try {
       await wait('phone_note_indexed', () => host.snapshot().sources.find(row => row.id === id && row.indexed >= 1), 300_000, 5000)
       const force = async action => { const {run} = host.devProactive(action); return wait('proactive_phone_' + action, () => { const s = host.devProactiveStatus(run); return s && s.state !== 'running' ? s : null }, 600_000, 5000) }
       // A just-added source is still being observed; discovery picks the matter up on a later round.
+      // What reaches the phone is the route, not the kind: a new matter, else the evening brief, else the evening digest.
       let status
-      for (let attempt = 1; attempt <= 6; attempt++) {
-        status = await force('message')
+      for (const action of ['message', 'brief:recap', 'digest:evening']) {
+        status = await force(action)
         if (status.state === 'done' && status.sent) break
-        log(`message attempt ${attempt}:`, status.note ?? status.state); await new Promise(r => setTimeout(r, 150_000))
+        log(`${action}:`, status.note ?? status.state, status.brief ?? '')
       }
       if (status.state !== 'done' || !status.sent) throw Error('phone_proactive_not_sent_' + JSON.stringify(status))
       const message = host.snapshot().conversations.items?.flatMap?.(row => row.messages ?? []).find(row => row.origin === 'proactive' && row.proactive?.group === status.group)
