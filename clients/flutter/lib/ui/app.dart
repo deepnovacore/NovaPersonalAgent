@@ -34,6 +34,7 @@ import 'dart:convert';
 import 'dart:io';
 import '../memory/local_memory_observer.dart';
 import '../memory/local_memory_store.dart';
+import '../personal/news_ranker.dart';
 import '../personal/local_life.dart';
 import '../connectors/feishu/host.dart';
 import '../connectors/account_connector.dart';
@@ -1687,6 +1688,13 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         _messageTagger = MessageTagger(
           host,
           model: settingsDiaryModel(host.settings),
+        );
+        // The news page scores articles with the same background model; the
+        // Space's switch (set on any device) can turn that off.
+        lifeHost.newsRanker = settingsNewsRanker(
+          host.settings,
+          allowed: () =>
+              _spaceLogs?.settings?.values['news_rank_fallback'] != false,
         );
         _taskNotifier = TaskOutcomeNotifier(
           host,

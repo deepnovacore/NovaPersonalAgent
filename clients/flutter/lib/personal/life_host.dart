@@ -16,6 +16,7 @@ import '../sync/background_owner.dart';
 import '../sync/removed_notice.dart';
 import '../sync/space_sync.dart';
 import 'local_news.dart';
+import 'news_ranker.dart';
 import 'personal_store.dart';
 
 /// One app-owned writer, independent of the selected page or computer session.
@@ -36,6 +37,16 @@ class LifeHost extends ChangeNotifier with WidgetsBindingObserver {
   final LocalLife? _provided;
   final LocalNews? _providedNews;
   LocalNews? news;
+
+  /// Model scoring for [news], kept here because the news repository is
+  /// created later than the model settings may arrive.
+  NewsRanker? get newsRanker => _newsRanker;
+  set newsRanker(NewsRanker? value) {
+    _newsRanker = value;
+    news?.ranker = value;
+  }
+
+  NewsRanker? _newsRanker;
   final _spaceScope = SpaceStorage.active;
   late final publication = LocalPublicationContext(
     SecureContextPersistence('nova.local.publication.v1'),
@@ -254,6 +265,7 @@ class LifeHost extends ChangeNotifier with WidgetsBindingObserver {
               ),
               language: newsLanguage,
             );
+        news!.ranker ??= _newsRanker;
         await news!.open();
         _checkActive();
       }
