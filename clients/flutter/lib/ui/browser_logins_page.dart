@@ -60,8 +60,8 @@ class _BrowserLoginsPageState extends State<BrowserLoginsPage> {
       context,
       language: widget.language,
       title: t(
-        named('退出所有网站？Nova 下次需要你重新登录。'),
-        named('Sign out of every site? Nova will need you to sign in again.'),
+        named('退出所有网站？NearSide 下次需要你重新登录。'),
+        named('Sign out of every site? NearSide will need you to sign in again.'),
       ),
       actions: [
         (value: 'clear', label: t('全部清除', 'Clear all'), destructive: true),

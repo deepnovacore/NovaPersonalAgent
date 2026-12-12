@@ -6,8 +6,8 @@ import android.os.Bundle
 
 /**
  * Where a sign-in page's `nearside://oauth-return` lands once its loopback redirect has been answered. The browser
- * starts it outside Nova's task; a second MainActivity there would take the retained FlutterEngine (see
- * ShareTargetActivity). So this invisible activity brings Nova's own task forward, clearing the Custom Tab off the
+ * starts it outside NearSide's task; a second MainActivity there would take the retained FlutterEngine (see
+ * ShareTargetActivity). So this invisible activity brings NearSide's own task forward, clearing the Custom Tab off the
  * top of it, and finishes. The sign-in result already travelled over the loopback listener; nothing is read here.
  */
 class OAuthReturnActivity : Activity() {

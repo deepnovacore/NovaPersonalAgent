@@ -37,7 +37,7 @@ test('computer point marks deduplicate action and location and keep only four en
 
 test('visor controls send mode, hide and orb commands and consume changed preferences',async()=>{
  const calls:any[]=[],api={...hostApi({preferences:{mode:'focus'}}),configure:async(value:any)=>{calls.push(value)},orb:async()=>calls.push('orb')},v=render(<VisorControlsApp api={api}/>);
- await waitFor(()=>assert.equal(v.getByText('专注').getAttribute('aria-pressed'),'true'));fireEvent.click(v.getByText('展示'));fireEvent.click(v.getByText('收起 ↘'));fireEvent.click(v.getByText('◉ NOVA'));assert.deepEqual(calls,[{mode:'showcase'},{enabled:false},'orb']);await act(async()=>api.push({preferences:{mode:'showcase'}}));assert.equal(v.getByText('展示').getAttribute('aria-pressed'),'true')
+ await waitFor(()=>assert.equal(v.getByText('专注').getAttribute('aria-pressed'),'true'));fireEvent.click(v.getByText('展示'));fireEvent.click(v.getByText('收起 ↘'));fireEvent.click(v.getByText('◉ NEARSIDE'));assert.deepEqual(calls,[{mode:'showcase'},{enabled:false},'orb']);await act(async()=>api.push({preferences:{mode:'showcase'}}));assert.equal(v.getByText('展示').getAttribute('aria-pressed'),'true')
 })
 
 const boardPayload=(extra:any={})=>({backend_generation:1,conversation_epoch:1,channels:[{name:'conversation',item_count:1,retention_revision:1,items:[{seq:1,ts:1,trust:'trusted_user',content:JSON.stringify({role:'user',text:'hello'})}],has_more:false},{name:'watch',item_count:1,items:[{seq:2,ts:2,trust:'untrusted',content:'<script>not executable</script>'}]}],diagnostics:{version:1,records:[{seq:1,ts:1,kind:'audio',payload:{active:true}}]},...extra})
@@ -63,7 +63,7 @@ test('personal memory search ignores replies for an edited query and next page c
  fireEvent.click(v.getByText('搜索',{selector:'button'}));await waitFor(()=>assert.ok(v.getByText('new query note')));assert.equal(v.queryByText('learned note'),null);fireEvent.click(v.getByText('下一页'));await waitFor(()=>assert.ok(queries.some(q=>q?.before_seq===25&&q.query==='new')))
 })
 
-function welcomeHarness(profile:any={assistantName:'Nova',permissionsSeen:true}) {
+function welcomeHarness(profile:any={assistantName:'NearSide',permissionsSeen:true}) {
  const view={profile,defaultAvatar:'data:image/png;base64,still',permissions:{}},apiHost=hostApi(view),visibility:any[]=[],get=deferred();let reads=0
  const api={welcome:{get:async()=>{if(reads++)await get.promise;return view},onChanged:apiHost.onChanged,save:async()=>view},orbMenu:{openSettings(){}},windowControls:{}}
  const screen=(stage:string)=><WelcomeScreen api={api} startup={{stage}} onProfile={()=>{}} onVisible={(value:any)=>visibility.push(value)}/>
@@ -73,7 +73,7 @@ function welcomeHarness(profile:any={assistantName:'Nova',permissionsSeen:true})
   async watch(run:()=>unknown){const phases:string[]=[],observer=new dom.window.MutationObserver(records=>{for(const record of records)phases.push(String(record.oldValue))});observer.observe(this.root(),{attributes:true,attributeOldValue:true,attributeFilter:['data-phase']});await act(async()=>{await run()});observer.disconnect();phases.push(String(this.root().dataset.phase));return phases}}
 }
 
-test('the default Nova loops while starting and keeps looping as it fades into the workbench',async context=>{
+test('the default NearSide loops while starting and keeps looping as it fades into the workbench',async context=>{
  const h=welcomeHarness()
  await waitFor(()=>assert.match(h.avatar().src,/assets\/personas\/nova\.webp$/));assert.equal(h.clip(),true)
  assert.equal(h.portrait().dataset.stage,'backend','the startup paint check finds the clip while the spinner is hidden')
@@ -127,20 +127,20 @@ test('turning on reduced motion while starting stops the clip',async()=>{
 })
 
 test('a custom avatar stays still with the progress ring, and an already started app skips the star',async()=>{
- const custom={profile:{assistantName:'Nova',permissionsSeen:true,avatar:'data:image/png;base64,custom'},defaultAvatar:'data:image/png;base64,',permissions:{}}
+ const custom={profile:{assistantName:'NearSide',permissionsSeen:true,avatar:'data:image/png;base64,custom'},defaultAvatar:'data:image/png;base64,',permissions:{}}
  const api=(view:any)=>({welcome:{get:async()=>view,onChanged:hostApi(view).onChanged,save:async()=>view},orbMenu:{openSettings(){}},windowControls:{}})
  const v=render(<WelcomeScreen api={api(custom)} startup={{stage:'backend'}} onProfile={()=>{}} onVisible={()=>{}}/>)
  await waitFor(()=>assert.equal((v.container.querySelector('[data-welcome-avatar]') as HTMLImageElement).src,'data:image/png;base64,custom'))
  assert.equal(v.container.querySelector('.welcome-portrait')?.hasAttribute('data-clip'),false);assert.equal(v.container.querySelector('.welcome-spinner')?.hasAttribute('hidden'),false)
  v.unmount()
- const fresh={...custom,profile:{assistantName:'Nova',permissionsSeen:false,meetSeen:true}},phases:string[]=[]
+ const fresh={...custom,profile:{assistantName:'NearSide',permissionsSeen:false,meetSeen:true}},phases:string[]=[]
  const w=render(<WelcomeScreen api={api(fresh)} startup={{stage:'ready'}} onProfile={()=>{}} onVisible={()=>{}}/>)
  await waitFor(()=>{phases.push((w.container.querySelector('#welcome-screen') as HTMLElement).dataset.phase!);assert.equal(phases.at(-1),'permissions')})
  assert.ok(!phases.includes('arriving'))
 })
 
 test('welcome saves consent once, keeps failed state retryable and releases listener',async()=>{
- const save=deferred(),view={profile:{assistantName:'Nova',permissionsSeen:false,meetSeen:true},defaultAvatar:'data:image/png;base64,',permissions:{microphone:'denied',screen:'granted',accessibility:'not_required'}},apiHost=hostApi(view),profiles:any[]=[],visibility:any[]=[];let saves=0
+ const save=deferred(),view={profile:{assistantName:'NearSide',permissionsSeen:false,meetSeen:true},defaultAvatar:'data:image/png;base64,',permissions:{microphone:'denied',screen:'granted',accessibility:'not_required'}},apiHost=hostApi(view),profiles:any[]=[],visibility:any[]=[];let saves=0
  const api={welcome:{get:async()=>view,onChanged:apiHost.onChanged,save:(value:any)=>{assert.deepEqual(value,{permissionsSeen:true});saves++;return save.promise}},orbMenu:{openSettings(){}},windowControls:{}}
  const v=render(<WelcomeScreen api={api} startup={{stage:'ready'}} onProfile={(p:any)=>profiles.push(p)} onVisible={(value:any)=>visibility.push(value)}/>);await waitFor(()=>assert.equal(v.container.querySelector('.welcome-permissions')?.hasAttribute('hidden'),false));fireEvent.click(v.getByText('继续'));fireEvent.click(v.getByText('继续'));assert.equal(saves,1)
  await act(async()=>save.reject(Error('settings unavailable')));assert.ok(v.getByRole('alert').textContent?.includes('暂时无法读取'));assert.equal((v.getByText('继续') as HTMLButtonElement).disabled,false);v.unmount();assert.equal(apiHost.stopped,1);assert.equal(profiles.length,1);assert.equal(visibility.at(-1),true)
@@ -148,12 +148,12 @@ test('welcome saves consent once, keeps failed state retryable and releases list
 
 
 test('a fresh profile meets the assistant first: four characters, rename in place, one save with the pick',async()=>{
- const view:any={profile:{assistantName:'Nova',permissionsSeen:false,namesMigrated:false},defaultAvatar:'data:image/png;base64,',permissions:{}},apiHost=hostApi(view),saved:any[]=[]
+ const view:any={profile:{assistantName:'NearSide',permissionsSeen:false,namesMigrated:false},defaultAvatar:'data:image/png;base64,',permissions:{}},apiHost=hostApi(view),saved:any[]=[]
  const api={welcome:{get:async()=>view,onChanged:apiHost.onChanged,save:async(value:any)=>{saved.push(value);return {...view,profile:{...view.profile,...value}}}},orbMenu:{openSettings(){}},windowControls:{}}
  const v=render(<WelcomeScreen api={api} startup={{stage:'configuration'}} onProfile={()=>{}} onVisible={()=>{}}/>)
  await waitFor(()=>assert.ok(v.container.querySelector('[data-welcome-meet]')))
- assert.deepEqual([...v.container.querySelectorAll('.welcome-meet-preset span')].map(n=>n.textContent),['诺诺','芽芽','棉棉','啾啾'])
- assert.ok(v.getByText('你好，我是诺诺'))
+ assert.deepEqual([...v.container.querySelectorAll('.welcome-meet-preset span')].map(n=>n.textContent),['NearSide','芽芽','棉棉','啾啾'])
+ assert.ok(v.getByText('你好，我是 NearSide'))
  fireEvent.click(v.getByText('芽芽'));assert.ok(v.getByText('你好，我是芽芽'))
  fireEvent.click(v.getByText('你好，我是芽芽'));fireEvent.change(v.getByLabelText('编辑名字'),{target:{value:'小芽'}});fireEvent.blur(v.getByLabelText('编辑名字'))
  // Escape puts back the name from before this edit.
@@ -161,14 +161,14 @@ test('a fresh profile meets the assistant first: four characters, rename in plac
  await act(async()=>{fireEvent.click(v.getByText('开始'))})
  assert.deepEqual(saved,[{assistantName:'小芽',preset:'sprig',meetSeen:true}])
  // Someone who went through the earlier welcome is not asked again.
- const old=render(<WelcomeScreen api={{...api,welcome:{...api.welcome,get:async()=>({...view,profile:{assistantName:'Nova',permissionsSeen:true}})}}} startup={{stage:'ready'}} onProfile={()=>{}} onVisible={()=>{}}/>)
+ const old=render(<WelcomeScreen api={{...api,welcome:{...api.welcome,get:async()=>({...view,profile:{assistantName:'NearSide',permissionsSeen:true}})}}} startup={{stage:'ready'}} onProfile={()=>{}} onVisible={()=>{}}/>)
  await waitFor(()=>assert.equal(old.container.querySelector('#welcome-screen')?.hasAttribute('hidden'),true))
  assert.equal(old.container.querySelector('[data-welcome-meet]'),null)
  v.unmount();old.unmount()
 })
 
 test('with no model the welcome offers the experience code first, the own-key window, local models and later',async()=>{
- const view:any={profile:{assistantName:'Nova',permissionsSeen:true,meetSeen:true},defaultAvatar:'data:image/png;base64,',permissions:{}},apiHost=hostApi(view),opened:any[]=[]
+ const view:any={profile:{assistantName:'NearSide',permissionsSeen:true,meetSeen:true},defaultAvatar:'data:image/png;base64,',permissions:{}},apiHost=hostApi(view),opened:any[]=[]
  const api={welcome:{localModels:true,get:async()=>view,onChanged:apiHost.onChanged,save:async()=>view},experience:{list:async()=>({available:true})},setup:{open:()=>opened.push('setup')},orbMenu:{openSettings:(category:string)=>opened.push(category)},windowControls:{}}
  const v=render(<WelcomeScreen api={api} startup={{stage:'failed',code:'configuration_required'}} onProfile={()=>{}} onVisible={()=>{}}/>)
  await waitFor(()=>assert.ok(v.container.querySelector('[data-choice="code"]')))
@@ -245,7 +245,7 @@ test('a task error already on the orb card switches language with the interface'
  let fire:any=null
  const banner=createTaskBannerController({send:()=>true,now:()=>0,schedule:(fn:any)=>{fire=fn;return 1},cancel:()=>{}})
  banner.connect()
- banner.receive({type:'executor.tasks',revision:1,active_project:'Nova',tasks:[{work_id:'a',executor:'codex',project:'Nova',title:'任务 a',phase:'working',summary:'正在验证',ts:1}]})
+ banner.receive({type:'executor.tasks',revision:1,active_project:'NearSide',tasks:[{work_id:'a',executor:'codex',project:'NearSide',title:'任务 a',phase:'working',summary:'正在验证',ts:1}]})
  banner.action('open');fire()
  const store=createShellStore({tasks:banner.state(),taskLayout:{taskHeightCss:120}} as any)
  const v=render(<DesktopTheme transparent><DesktopShell store={store} api={{}} refs={{orb:React.createRef(),canvas:React.createRef(),video:React.createRef()}}/></DesktopTheme>)
@@ -258,7 +258,7 @@ test('a task error already on the orb card switches language with the interface'
 })
 
 test('a computer with nothing to grant skips the permissions step',async()=>{
- const view:any={profile:{assistantName:'Nova',permissionsSeen:false,meetSeen:true,namesMigrated:true},defaultAvatar:'data:image/png;base64,',permissions:{microphone:'granted',screen:'not_required',accessibility:'not_required'}},apiHost=hostApi(view)
+ const view:any={profile:{assistantName:'NearSide',permissionsSeen:false,meetSeen:true,namesMigrated:true},defaultAvatar:'data:image/png;base64,',permissions:{microphone:'granted',screen:'not_required',accessibility:'not_required'}},apiHost=hostApi(view)
  const api={welcome:{get:async()=>view,onChanged:apiHost.onChanged,save:async()=>view},orbMenu:{openSettings(){}},windowControls:{}}
  const v=render(<WelcomeScreen api={api} startup={{stage:'ready'}} onProfile={()=>{}} onVisible={()=>{}}/>)
  await waitFor(()=>assert.equal(v.container.querySelector('#welcome-screen')?.hasAttribute('hidden'),true))

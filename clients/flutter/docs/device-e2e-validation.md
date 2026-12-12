@@ -21,14 +21,14 @@ B 有虚假阅读覆盖声明、B2 有不存在的引文，均 FAIL。模拟器 
 | 环境 | 系统/设备 | 独立验收包 | 安装方式/结果 |
 |---|---|---|---|
 | iPhone 真机 | 测试用 iPhone（iPhone13 Pro / iOS27.2） | `com.nova.novaMobile.thinkingAcceptance` | devicectl install：签名构建成功，但安装被拒；A/B未运行 |
-| Android 真机 | houji / Xiaomi23127PN0CC / Android14 / arm64-v8a | `com.nova.nova_mobile.autonomy`，最终标签 **Nova Accept** | `adb install` / `install -r`，最终轮只卸载自己先前安装的包后全新安装 |
+| Android 真机 | houji / Xiaomi23127PN0CC / Android14 / arm64-v8a | `com.nova.nova_mobile.autonomy`，最终标签 **NearSide Accept** | `adb install` / `install -r`，最终轮只卸载自己先前安装的包后全新安装 |
 | iOS **模拟器** | 本会话新建 iPhone15 / iOS27.2(24B8117) | `com.nova.novaMobile.thinkingAcceptance` | simctl install；UUID `FFE715B8-A30B-4637-A2C3-5E47F56E9BC4` |
 
 所有 adb 均明确 `-s adb-be785274-jcY7q3._adb-tls-connect._tcp`；另一无线 transport
 仅只读 getprop 验证同一 serial `be785274`，不操作 emulator-5580。
 安装前确认 autonomy/thinkingAcceptance 包不存在。没有安装、更新、卸载或清数据用户的
 `com.nova.nova_mobile`、`.internal`、theme/relay acceptance、`com.larus.nova`，
-也没有碰 iPhone 的日常 Nova/内网版或 AvatarForcingLab。
+也没有碰 iPhone 的日常 NearSide/内网版或 AvatarForcingLab。
 日常 Android 包13:54:54的更新不是本任务操作；本任务首次 autonomy 安装在13:55之后。
 
 ### iPhone 签名阻塞与保留工件
@@ -221,11 +221,11 @@ p9–11；抽查未见上述Android式伪造引文。此PASS不是全论文每�
 | 运行 | 钩子 | 模型循环秒 | shell 次数/累计秒/最长单次秒 | 模型脚本的字体用法 | 严格结果 |
 |---|---|---:|---|---|---|
 | old-hook/run-1（前任务者中断前遗留） | 旧 | 145.0 | 7 / 85.1 / 60.2 | 默认 Helvetica | **FAIL**：生成脚本被 60 秒默认超时杀（exit 137），无 PDF，`tool_timed_out` |
-| old-hook/run-2 | 旧 | 117.7 | 2 / 73.3 / 60.2 | 自注册 `Nova` 并用于所有样式（连自注册的脚本也被旧钩子拖慢） | **FAIL**：同样 60 秒超时（exit 137），无 PDF |
+| old-hook/run-2 | 旧 | 117.7 | 2 / 73.3 / 60.2 | 自注册 `NearSide` 并用于所有样式（连自注册的脚本也被旧钩子拖慢） | **FAIL**：同样 60 秒超时（exit 137），无 PDF |
 | fixed-hook/run-1 | 新 | 114.7 | 4 / 50.7 / 23.1 | 全默认 Helvetica/Helvetica-Bold | **FAIL（判据）**：中文/字体嵌入/无■/五城市小计均正确，但 PDF 与最终回答**都没有总额 185222**；设备内验证 exit 1，主机 `total_185222=false`。是 agent 输出缺总额，不是字体问题，**不当通过** |
 | fixed-hook/run-2 | 新 | 117.3 | 3 / 76.1 / 31.9 | 全默认 Helvetica | **PASS** |
 | fixed-hook/run-3 | 新 | 178.5 | 9 / 107.3 / 27.4 | 全默认 Helvetica | **PASS**（最长的一次 shell exit 1，模型后续恢复并最终生成正确 PDF） |
-| fixed-hook/run-4 | 新 | 119.8 | 5 / 67.5 / 26.3 | 自注册 `Nova` | **PASS** |
+| fixed-hook/run-4 | 新 | 119.8 | 5 / 67.5 / 26.3 | 自注册 `NearSide` | **PASS** |
 | fixed-hook/run-5 | 新 | 136.0 | 5 / 68.1 / 27.3 | 自注册 | **PASS** |
 | full-b/run-1 的 A 阶段 | 新 | 111.0 | 6 / 52.0 / 22.7 | 自注册 | **PASS** |
 
@@ -257,7 +257,7 @@ B/B2 回答含 `(p.N)` 页码和“已读/未读页”披露。**没有逐条核
   小米无线调试已断开，用户尚未重连/解锁。上轮还曾因息屏出现 `INSTALL_FAILED_USER_RESTRICTED`。
   本轮没有向手机发送任何唤醒/解锁/触屏输入，没有尝试安装，也没有连接 mdns 中偶现的不明设备。
   已准备完成的工件（含模型凭据，留在权限 700 的会话目录，不可分发）：
-  `$SESSION/NovaAccept-fixed-rootfs.apk`（包名 `com.nova.nova_mobile.autonomy`，标签 Nova Accept，内置上表新 Android
+  `$SESSION/NovaAccept-fixed-rootfs.apk`（包名 `com.nova.nova_mobile.autonomy`，标签 NearSide Accept，内置上表新 Android
   rootfs `4ca0d989…1023c`，经 `unzip` 核对），安装/启动/卸载命令在 `$SESSION/android-accept-install.txt`，
   `SESSION=$HOME/Library/Caches/nova-build/7cb31a9d7ee6/cjk-worker-20261104`。
   补测步骤：用户先重连无线调试、点亮并解锁、允许 USB 安装 → `adb devices -l` 确认同一台（明确 `-s`）→
@@ -302,7 +302,7 @@ B/B2 回答含 `(p.N)` 页码和“已读/未读页”披露。**没有逐条核
 
 ## UI 冒烟边界
 
-最初有其它Nova前台活动，一次试探tap后发现非验收聊天，立即停止，没有发送消息或
+最初有其它 NearSide 前台活动，一次试探tap后发现非验收聊天，立即停止，没有发送消息或
 改系统设置。协调取得用户明确的独占窗口后才恢复；此后每次input先查前台component，
 仅操作验收包或它在同一task38128直接启动的系统picker/chooser。
 
@@ -345,7 +345,7 @@ iOS真机未装；模拟器只验证到fixture真实模型/工具、PDF读回和
   只删除自己放的`/sdcard/Download/nova-device-e2e-sales-oct.xlsx`与
   `/data/local/tmp/nova-device-e2e-window.xml`，确认均不存在。
 - iPhone未成功安装任何验收包，最终devicectl确认thinkingAcceptance不存在，
-  日常Nova/内网版/AvatarForcingLab均仍在；无验收包可卸载，未动用户数据。
+  日常 NearSide/内网版/AvatarForcingLab均仍在；无验收包可卸载，未动用户数据。
 - 先卸载本会话模拟器验收包，再shutdown/delete **仅UUID FFE715B8-A30B-4637-A2C3-5E47F56E9BC4**，
   确认simctl列表无该UUID；未操作其它模拟器。含key的构建工件仍在权限700的主机会话
   输出中（用户要求保留真机补测工件），不是可发布包。工作区内含define的ignored

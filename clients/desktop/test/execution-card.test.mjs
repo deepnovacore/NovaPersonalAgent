@@ -34,7 +34,7 @@ test('choices lead with the proposal, order sessions by recency, and disable pla
  assert.equal(proposalText(proposal),'工作区「counter」· 延续会话「Add tests」')
 })
 
-test('confirming the proposal as shown confirms it; a changed place cancels it and asks Nova by display name',async()=>{
+test('confirming the proposal as shown confirms it; a changed place cancels it and asks NearSide by display name',async()=>{
  const m=mount();m.card.update(proposal,'chat');await settle();m.card.update(proposal,'chat')
  const workspace=m.find('工作区'),session=m.find('会话')
  assert.equal(workspace.value,'counter');assert.equal(session.value,'Add tests')

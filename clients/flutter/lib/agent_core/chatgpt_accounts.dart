@@ -163,7 +163,7 @@ class ChatGptAccounts {
           if (call.method == 'closed') _browserClosed();
         });
       } else {
-        // Backing out of the browser comes back to Nova with no callback.
+        // Backing out of the browser comes back to NearSide with no callback.
         backedOut = BrowserReturn.watch(_browserClosed);
       }
       listener = server.listen((incoming) async {
@@ -178,7 +178,7 @@ class ChatGptAccounts {
           incoming.response.headers.contentType = ContentType.html;
           incoming.response.headers.set('Cache-Control', 'no-store');
           incoming.response.write(
-            '<!doctype html><meta name="viewport" content="width=device-width"><p>Return to Nova Personal Agent to finish signing in.</p>',
+            '<!doctype html><meta name="viewport" content="width=device-width"><p>Return to NearSide to finish signing in.</p>',
           );
         }
         await incoming.response.close();
@@ -187,7 +187,7 @@ class ChatGptAccounts {
       final uri = Uri.parse('$_issuer/api/accounts/authorize').replace(
         queryParameters: {
           'client_id': clientId ?? 'dynamic_agent_client',
-          if (clientId == null) 'agent_name_hint': 'Nova Personal Agent',
+          if (clientId == null) 'agent_name_hint': 'NearSide',
           'ext_agent_host_id': prepared.host,
           if (account?['id_token'] is String)
             'id_token_hint': account!['id_token'] as String,
@@ -618,7 +618,7 @@ class ChatGptAccounts {
   }
 
   static Future<bool> _openBrowser(Uri uri) async {
-    // Safari View Controller keeps Nova in the foreground while the loopback
+    // Safari View Controller keeps NearSide in the foreground while the loopback
     // listener runs. Custom URI callbacks are not supported by this OAuth flow.
     if (Platform.isIOS) {
       return await const MethodChannel(

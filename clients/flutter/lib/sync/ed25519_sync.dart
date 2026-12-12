@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Adapted for Nova from package:cryptography 2.9.0 (lib/src/dart/ed25519.dart):
+// Adapted for NearSide from package:cryptography 2.9.0 (lib/src/dart/ed25519.dart):
 // the same arithmetic, made synchronous for the sync engine's identity.
 
 import 'dart:typed_data';

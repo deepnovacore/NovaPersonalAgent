@@ -10,13 +10,13 @@ import {basename,dirname,isAbsolute,join,resolve,sep} from 'node:path'
 export interface ShellSandbox {
  /** Subpaths a command may write. Everything else is read-only. */
  readonly writable:readonly string[]
- /** Subpaths a command may not read (credentials and Nova's own state). */
+ /** Subpaths a command may not read (credentials and NearSide's own state). */
  readonly deniedReads:readonly string[]
  /** Subpaths whose contents no command may read or list (an unattended run: every user's files); names stay visible. */
  readonly confinedReads?:readonly string[]
  /** Subpaths readable inside the confined ones (scratch, toolchains, tool caches); secrets and the data root stay denied. */
  readonly toolReadable?:readonly string[]
- /** Subpaths readable again inside a denied or confined one (the project, when it sits under Nova's directory). */
+ /** Subpaths readable again inside a denied or confined one (the project, when it sits under NearSide's directory). */
  readonly readable:readonly string[]
  /** The task's mode was read-only when the command started. */
  readonly readOnly:boolean
@@ -48,11 +48,11 @@ export function inScratch(resolved:string,temporary?:string):boolean{
 
 /**
  * Where package managers keep caches: a sandboxed `npm install` still needs them. Not in read-only mode. Named tool
- * caches only: the rest of ~/Library/Caches (other apps, Nova's own build caches) stays read-only.
+ * caches only: the rest of ~/Library/Caches (other apps, NearSide's own build caches) stays read-only.
  */
 const CACHE_DIRS=['.npm','.cache','.pnpm-store','.yarn','.bun/install/cache','.cargo/registry','go/pkg/mod',
  ...['pnpm','Yarn','pip','go-build','node-gyp','ms-playwright','Homebrew','CocoaPods','org.swift.swiftpm'].map(dir=>`Library/Caches/${dir}`)]
-/** Never readable from a delegated command: keys, cloud and git credentials, keychains, Nova's own data. */
+/** Never readable from a delegated command: keys, cloud and git credentials, keychains, NearSide's own data. */
 const SECRET_DIRS=['.ssh','.aws','.gnupg','.kube','.docker','.config/gh','.config/gcloud','.netrc','.git-credentials','Library/Keychains','.nova-personal-agent','.nova-audio-agent','.nearside-server',
  // The desktop app's profiles (clients/desktop/src/main/desktop-identity.mjs): settings, keys in safeStorage, its runtime home.
  ...['Nova Personal Agent','@nova-personal-agent/desktop','Nova Audio Agent Ambient Orb','@nova-audio-agent/ambient-orb'].map(dir=>`Library/Application Support/${dir}`)]

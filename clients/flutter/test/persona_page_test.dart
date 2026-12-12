@@ -58,7 +58,7 @@ void main() {
         home: PersonaPage(
           avatar: avatar,
           persona: store,
-          name: 'Nova',
+          name: 'NearSide',
           model:
               cancellable ??
               (model == null ? null : (messages, _) => model(messages)),
@@ -521,7 +521,7 @@ void main() {
     expect(names['sprig'], ('芽芽', 'Sprig'));
     expect(names['mallow'], ('棉棉', 'Mallow'));
     expect(names['pip'], ('啾啾', 'Pip'));
-    expect(names['nova'], ('诺诺', 'Nova'));
+    expect(names['nova'], ('NearSide', 'NearSide'));
   });
 
   testWidgets('a preset installs no portrait copy, and undo brings the '
@@ -549,7 +549,7 @@ void main() {
     NovaFloatingNotice.dismiss();
     await tester.pumpAndSettle();
 
-    await choose('诺诺', () => persona.persona.preset == 'nova');
+    await choose('NearSide', () => persona.persona.preset == 'nova');
     expect(persona.persona.name, defaultAssistantName);
     // The built-in default, not a copy of it.
     expect(avatar.hasCustom, isFalse);
@@ -595,7 +595,7 @@ void main() {
     expect(
       () => personaDraftMessages(
         language: 'zh',
-        assistantName: 'Nova',
+        assistantName: 'NearSide',
         hint: 'sk-proj-abcdefghijklmnopqrstuvwxyz0123456789',
       ),
       throwsArgumentError,

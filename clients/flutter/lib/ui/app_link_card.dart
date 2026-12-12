@@ -28,10 +28,10 @@ final class AppLink {
 
   final AppLinkKind kind;
 
-  /// What is opened: the link as written, without Nova's own `#` notes.
+  /// What is opened: the link as written, without NearSide's own `#` notes.
   final Uri uri;
 
-  /// DiDi: the place names and car type Nova noted after `#`; maps: the start
+  /// DiDi: the place names and car type NearSide noted after `#`; maps: the start
   /// and destination names read from the link.
   final String? from, to, car;
 
@@ -183,7 +183,7 @@ AppLink? _parse(String raw) {
       }
     }
 
-    // A link without Nova's notes: the names seen for its coordinates and
+    // A link without NearSide's notes: the names seen for its coordinates and
     // product code in this run, when there are any.
     final q = uri.queryParameters;
     String? code;

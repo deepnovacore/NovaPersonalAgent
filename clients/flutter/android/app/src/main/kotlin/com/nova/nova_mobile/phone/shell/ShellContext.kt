@@ -1,5 +1,5 @@
 // Derived from Mika (https://github.com/wangzan101/Mika, Apache-2.0, commit 5f630d9),
-// Copyright 2026 wangzan101. Modified by Nova: package names and scoped native phone integration.
+// Copyright 2026 wangzan101. Modified by NearSide: package names and scoped native phone integration.
 /*
  * Portions adapted from scrcpy (https://github.com/Genymobile/scrcpy):
  *   Copyright (C) 2018 Genymobile
@@ -30,7 +30,7 @@ import android.os.Build
 
 /**
  * shell 进程里的系统上下文。系统服务会核对「包名属于调用方 uid」,
- * 所以对外报 com.android.shell(uid 2000),而不是 Nova 自己的包名。
+ * 所以对外报 com.android.shell(uid 2000),而不是 NearSide 自己的包名。
  */
 internal class ShellContext private constructor(base: Context) : ContextWrapper(base) {
     override fun getPackageName(): String = SHELL_PACKAGE

@@ -668,7 +668,7 @@ test('published profile versions are exposed as read-only recent history while t
   const one=add('one','I lead Orchard.'),first=process({action:'claim'})!;bind(first);process({action:'read',batch_id:first.id})
   process({action:'publish',batch_id:first.id,task_id:'task:'+first.id,run_id:'run:'+first.id,expected_revision:0,refs:first.items,draft:{about:{text:'First portrait',refs:[{entry_id:one,version:'one'}]},work:[],interests:[]},products:{projects:[],suggestions:[]}})
   commit(first)
-  const two=add('two','I build Nova.'),second=process({action:'claim'})!;bind(second);process({action:'read',batch_id:second.id})
+  const two=add('two','I build NearSide.'),second=process({action:'claim'})!;bind(second);process({action:'read',batch_id:second.id})
   process({action:'publish',batch_id:second.id,task_id:'task:'+second.id,run_id:'run:'+second.id,expected_revision:1,refs:second.items,draft:{about:{text:'Second portrait',refs:[{entry_id:two,version:'two'}]},work:[],interests:[]},products:{projects:[],suggestions:[]}})
   const history=(process({action:'profile.history'}) as {items:{draft:{about:{text:string}};read_only:boolean;unavailable_sources:number}[]}).items
   assert.equal(history[0]!.draft.about.text,'Second portrait\n\nFirst portrait','newest publication first, with its retained about parts')

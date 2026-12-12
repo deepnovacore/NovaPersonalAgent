@@ -55,7 +55,7 @@ function SharedIdeas({ideas,compact=false,disabled,onSend}:{ideas:SharedIdea[],c
 }
 export function Workbench({runtime}:{runtime:WorkbenchRuntime}){
  const revision=useSyncExternalStore(runtime.subscribe,runtime.snapshot,runtime.snapshot)
- const assistantName=assistantNameIn(((runtime.controller.ordinarySpace?runtime.identityValue?.profile?.assistantName:undefined)??runtime.controller.snapshot?.soul?.assistant_name??'Nova').trim()||'Nova',currentLanguage())
+ const assistantName=assistantNameIn(((runtime.controller.ordinarySpace?runtime.identityValue?.profile?.assistantName:undefined)??runtime.controller.snapshot?.soul?.assistant_name??'NearSide').trim()||'NearSide',currentLanguage())
  const pageLabel=(id:string,label:string)=>id==='assistant'?assistantName:t(label)
  const c=runtime.controller,{api,tasks,speakingLevel}=runtime.options,run=runtime.run
  const [selected,setSelected]=useState('timeline'),[taskTab,setTaskTab]=useState('tasks'),[taskId,setTaskId]=useState<string|null>(null),[approvalFocus,setApprovalFocus]=useState(false),[scheduleId,setScheduleId]=useState<string|null>(null),[previewPlan,setPreviewPlan]=useState(false),[planPending,setPlanPending]=useState(false),[maximized,setMaximized]=useState(false),[clock,setClock]=useState(0)

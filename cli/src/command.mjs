@@ -11,8 +11,8 @@ export const HELP_TEXT = `Usage: nearside [start|config|doctor|reset-state|migra
   nearside config           Open the desktop settings window
   nearside doctor           Inspect local installation and configuration status
   nearside doctor --online  Also test voice keys set in the environment against their provider
-  nearside reset-state      Move an unreadable personal state aside (quit Nova first); prints both paths
-  nearside migrate-data     Move local data from ~/.nova-audio-agent to ~/.nova-personal-agent (optional; quit Nova first)
+  nearside reset-state      Move an unreadable personal state aside (quit NearSide first); prints both paths
+  nearside migrate-data     Move local data from ~/.nova-audio-agent to ~/.nova-personal-agent (optional; quit NearSide first)
   nearside migrate-data --dry-run  Show what would move, conflicts and sizes without changing anything`
 
 const VOICE_KEY_SOURCES = Object.freeze({settings: 'saved in settings', environment: 'set in environment', missing: 'missing'})

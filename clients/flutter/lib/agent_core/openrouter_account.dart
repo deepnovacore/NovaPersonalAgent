@@ -41,7 +41,7 @@ String _random([int count = 32]) {
       .replaceAll('=', '');
 }
 
-/// The page that asks the person to let Nova create a key on their account.
+/// The page that asks the person to let NearSide create a key on their account.
 Uri openRouterAuthorizeUri({
   required Uri callback,
   required OpenRouterPkce pkce,
@@ -52,7 +52,7 @@ Uri openRouterAuthorizeUri({
     'code_challenge': pkce.challenge,
     'code_challenge_method': 'S256',
     'state': state,
-    'key_label': 'Nova Personal Agent',
+    'key_label': 'NearSide',
   },
 );
 
@@ -90,14 +90,14 @@ String parseOpenRouterKey(Object? body) {
   return key;
 }
 
-/// One entry of OpenRouter's model catalogue that Nova can chat with.
+/// One entry of OpenRouter's model catalogue that NearSide can chat with.
 class OpenRouterModel {
   const OpenRouterModel(this.id, this.name);
   final String id, name;
 }
 
 /// Chat models from `/api/v1/models` that say they take and give text and
-/// call tools (Nova's agent needs them); a model that does not say is left
+/// call tools (NearSide's agent needs them); a model that does not say is left
 /// out rather than guessed at.
 List<OpenRouterModel> parseOpenRouterModels(Object? body) {
   final data = body is Map ? body['data'] : null;
@@ -267,7 +267,7 @@ class OpenRouterAccount {
             incoming.response.headers.contentType = ContentType.html;
             incoming.response.headers.set('Cache-Control', 'no-store');
             incoming.response.write(
-              '<!doctype html><meta name="viewport" content="width=device-width"><p>Return to Nova Personal Agent to finish signing in.</p>',
+              '<!doctype html><meta name="viewport" content="width=device-width"><p>Return to NearSide to finish signing in.</p>',
             );
           }
           await incoming.response.close();
@@ -395,7 +395,7 @@ class OpenRouterAccount {
   }
 
   static Future<bool> _openBrowser(Uri uri) async {
-    // Safari View Controller keeps Nova in the foreground, so the loopback
+    // Safari View Controller keeps NearSide in the foreground, so the loopback
     // listener keeps running while the person signs in.
     if (Platform.isIOS) {
       return await _browserChannel.invokeMethod<bool>('open', {

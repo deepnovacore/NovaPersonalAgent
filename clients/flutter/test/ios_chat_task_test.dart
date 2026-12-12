@@ -132,7 +132,7 @@ void main() {
 }
 
 /// The iOS journal record of a task that stopped at the first permission
-/// prompt because Nova left the screen: no operations, structured reason.
+/// prompt because NearSide left the screen: no operations, structured reason.
 class _PreDispatchFixture implements LocalAgent {
   var stops = 0;
   @override
@@ -150,7 +150,7 @@ class _PreDispatchFixture implements LocalAgent {
         {
           'id': 'fg-id',
           'phase': 'interrupted',
-          'summary': '没有执行：需要回到 Nova 才能继续。',
+          'summary': '没有执行：需要回到 NearSide 才能继续。',
           'reason': 'foreground_required',
           'operations': [],
           'dispatched_actions': 0,

@@ -14,7 +14,7 @@ const FEISHU_ERROR:Record<string,string>={
  workspace_chat_unbound:'此会话已取消关注或绑定已变化，请刷新后重试。',
  workspace_chat_already_bound:'此会话绑定了多个工作区，请先解决绑定冲突。',
  workspace_worktree_unavailable:'无法创建独立 Git worktree，请检查工作区配置。',
- orch_context_model_unavailable:'请先在设置中配置 Nova 模型。',
+ orch_context_model_unavailable:'请先在设置中配置 NearSide 模型。',
  feishu_card_account_mismatch:'此卡片不属于当前已授权的飞书账号。',
  feishu_user_authorization_required:'请先在连接器设置里授权飞书账号。',
  feishu_user_verification_failed:'暂时无法验证飞书账号，请稍后重试。',

@@ -102,7 +102,7 @@ class _JoinSpacePageState extends State<_JoinSpacePage> {
     if (invitation == null) {
       setState(
         () => error = named(
-          t('这不是 Nova 的加入码', 'That isn’t a Nova join code'),
+          t('这不是 NearSide 的加入码', 'That isn’t a NearSide join code'),
           assistantNameIn(activeAssistantName, widget.language),
         ),
       );
@@ -148,7 +148,7 @@ class _JoinSpacePageState extends State<_JoinSpacePage> {
       setState(() {
         busy = false;
         error = named(
-          t('这不是 Nova 的加入码', 'That isn’t a Nova join code'),
+          t('这不是 NearSide 的加入码', 'That isn’t a NearSide join code'),
           assistantNameIn(activeAssistantName, widget.language),
         );
       });
@@ -540,8 +540,8 @@ class _JoinSpacePageState extends State<_JoinSpacePage> {
             Text(
               named(
                 t(
-                  '在已有 Nova 的设备上打开 设置 › 设备 › 添加设备，扫那里的二维码。',
-                  'On a device that has Nova, open Settings › Devices › Add device and scan the code.',
+                  '在已有 NearSide 的设备上打开 设置 › 设备 › 添加设备，扫那里的二维码。',
+                  'On a device that has NearSide, open Settings › Devices › Add device and scan the code.',
                 ),
                 assistantNameIn(activeAssistantName, widget.language),
               ),

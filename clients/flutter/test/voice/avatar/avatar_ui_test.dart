@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:nova_mobile/persona/persona.dart'
+    show activeAssistantName, defaultAssistantName;
 import 'package:nova_mobile/ui/pet_avatar.dart';
 import 'package:nova_mobile/ui/theme.dart';
 import 'package:nova_mobile/voice/avatar/avatar_call_page.dart';
@@ -172,6 +174,36 @@ void main() {
     state.phase.value = AvatarCallPhase.recovering;
     await tester.pump();
     expect(find.text('Video reconnecting · voice continues'), findsOneWidget);
+  });
+
+  testWidgets('the assistant bubble is labelled with the assistant name', (
+    tester,
+  ) async {
+    addTearDown(() => activeAssistantName = defaultAssistantName);
+    final state = _State();
+    (state.turns as ValueNotifier<List<AvatarTurn>>).value = const [
+      AvatarTurn(id: 'a', role: AvatarTurnRole.nova, text: 'hi', isFinal: true),
+    ];
+    Future<void> show() => tester.pumpWidget(
+      MaterialApp(
+        home: AvatarCallPage(
+          key: UniqueKey(),
+          state: state,
+          language: 'en',
+          onLook: () {},
+          onHangUp: () {},
+        ),
+      ),
+    );
+    await show();
+    expect(find.text('NearSide'), findsWidgets);
+    activeAssistantName = 'Nova';
+    await show();
+    expect(find.text('NearSide'), findsWidgets);
+    activeAssistantName = '芽芽';
+    await show();
+    expect(find.text('芽芽'), findsOneWidget);
+    expect(find.text('NEARSIDE'), findsNothing);
   });
 
   testWidgets('framing shows with a character and switches in place', (

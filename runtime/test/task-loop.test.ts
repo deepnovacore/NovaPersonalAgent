@@ -59,7 +59,7 @@ test('Todo completion uses deterministic receipt and preserves manual changes',a
 })
 
 import {hostResponseIntentSchema} from '../src/realtime/protocol.js'
-test('Nova continuation is an explicit drafting intent, not a narrated host fact',()=>{
+test('NearSide continuation is an explicit drafting intent, not a narrated host fact',()=>{
  assert.equal(hostResponseIntentSchema.safeParse({kind:'task_continuation',item:{kind:'recovery',host_item_id:'h',event_id:'h',call_id:null,content:'authorized task'},task_summary:null,origin_spoken:false}).success,true)
 })
 
@@ -104,7 +104,7 @@ test('takeover after effect reservation is a failed preflight rather than an unk
  try{await loop.wake(f.task.id);assert.equal(f.tasks.pendingEffect(f.task.id),null)}finally{await loop.close();await f.close()}
 })
 
-test('a pending Nova delivery coalesces repeated wakes until its exact disposition',async()=>{
+test('a pending NearSide delivery coalesces repeated wakes until its exact disposition',async()=>{
  const f=await setup();let executions=0;await f.tasks.recordDelivery(fence(f.task),'initial','incomplete');const loop=new TaskLoop(f.tasks,{evaluate:async()=>({kind:'correct',instruction:'finish',evidence_refs:['task-delivery:initial']}),execute:async(_task,_instruction,bound)=>{executions++;await f.tasks.beginDelivery(bound,'delivery:'+executions)},syncTodo:async()=> 'synced'})
  try{await loop.wake(f.task.id);for(let i=0;i<3;i++)await loop.wake(f.task.id);assert.equal(executions,1);assert.equal(f.tasks.get(f.task.id).corrections,1);await f.tasks.finishDelivery(f.task.id,'wrong');await loop.wake(f.task.id);assert.equal(executions,1);await f.tasks.finishDelivery(f.task.id,'delivery:1');await loop.wake(f.task.id);assert.equal(executions,2)}finally{await loop.close();await f.close()}
 })

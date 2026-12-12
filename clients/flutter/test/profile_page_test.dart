@@ -14,7 +14,7 @@ Map<String, dynamic> _value() => {
     {
       'key': 'about',
       'kind': 'profile',
-      'text': 'Nova 写的介绍',
+      'text': 'NearSide 写的介绍',
       'evidence_ids': ['e1'],
     },
     {
@@ -91,7 +91,7 @@ void main() {
       saved: [],
     );
     expect(find.text('关于你'), findsOneWidget);
-    expect(find.text('Nova 写的介绍'), findsOneWidget);
+    expect(find.text('NearSide 写的介绍'), findsOneWidget);
     expect(find.text('示例项目：整理接口'), findsOneWidget);
     // Five interests and a way to the rest.
     expect(find.text('兴趣5'), findsOneWidget);
@@ -106,7 +106,7 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('profile-hero')));
     await tester.pumpAndSettle();
     expect(find.text('原文一句'), findsOneWidget);
-    expect(find.text('Nova 整理'), findsOneWidget);
+    expect(find.text('NearSide 整理'), findsOneWidget);
     expect(find.text('改一下'), findsOneWidget);
     expect(find.text('忘掉这段'), findsOneWidget);
     await tester.tapAt(const Offset(20, 20));
@@ -171,7 +171,7 @@ void main() {
     expect(saved, ['我自己写的介绍']);
     await tester.tap(find.text('撤销'));
     await tester.pumpAndSettle();
-    // Back to what was there: Nova's draft, so the typed text is cleared.
+    // Back to what was there: NearSide's draft, so the typed text is cleared.
     expect(saved, ['我自己写的介绍', '']);
   });
 
@@ -212,8 +212,8 @@ void main() {
       ),
       forgotten: forgotten,
     );
-    // 「Nova 记得的事」 moved to the assistant's own page.
-    expect(find.text('Nova 记得的事'), findsNothing);
+    // 「NearSide 记得的事」 moved to the assistant's own page.
+    expect(find.text('NearSide 记得的事'), findsNothing);
     expect(find.text('记忆6'), findsNothing);
     expect(find.byKey(const ValueKey('profile-memory-all')), findsNothing);
 
@@ -396,7 +396,7 @@ void main() {
     },
   );
 
-  testWidgets('truly empty: Nova starts the conversation', (tester) async {
+  testWidgets('truly empty: NearSide starts the conversation', (tester) async {
     var chats = 0, sources = 0;
     await pump(
       tester,
@@ -406,7 +406,7 @@ void main() {
     );
     expect(find.text('我还不太了解你'), findsOneWidget);
     // Nothing to export yet; the data sources stay reachable.
-    await tester.tap(find.text('和 Nova 聊聊'));
+    await tester.tap(find.text('和 NearSide 聊聊'));
     await tester.tap(find.text('或者连接数据源'));
     expect((chats, sources), (1, 1));
   });

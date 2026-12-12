@@ -279,7 +279,7 @@ void main() {
     });
 
     test(
-      'a model whose supported_endpoints Nova cannot call is unusable',
+      'a model whose supported_endpoints NearSide cannot call is unusable',
       () async {
         handler = (_) => (
           status: 200,
@@ -596,7 +596,7 @@ void main() {
     };
 
     test(
-      'listModelsDetailed strips the route and filters by what Nova speaks',
+      'listModelsDetailed strips the route and filters by what NearSide speaks',
       () async {
         handler = (_) => (status: 200, body: mixed);
         final result = await listModelsDetailed(
@@ -612,7 +612,7 @@ void main() {
       },
     );
 
-    test('listModels hides models Nova cannot call and sorts ids', () async {
+    test('listModels hides models NearSide cannot call and sorts ids', () async {
       handler = (_) => (status: 200, body: mixed);
       expect(await listModels(endpoint: base('/v1'), key: 'k'), ['a', 'b']);
     });

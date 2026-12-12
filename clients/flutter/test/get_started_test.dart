@@ -55,7 +55,7 @@ void main() {
   ) async {
     final calls = await _pump(tester);
     expect(find.text('先认识一下'), findsOneWidget);
-    expect(find.text('你好，我是诺诺'), findsOneWidget);
+    expect(find.text('你好，我是 NearSide'), findsOneWidget);
     expect(find.text('我在，随时叫我'), findsOneWidget);
     expect(find.text('开始'), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('getstarted.preset.mallow')));
@@ -103,7 +103,7 @@ void main() {
 
   testWidgets('scan to join leaves the flow to the join page', (tester) async {
     final calls = await _pump(tester, language: 'en');
-    expect(find.text('Hi, I’m Nova'), findsOneWidget);
+    expect(find.text('Hi, I’m NearSide'), findsOneWidget);
     await tester.tap(find.text('Scan to join'));
     expect(calls.join, 1);
   });

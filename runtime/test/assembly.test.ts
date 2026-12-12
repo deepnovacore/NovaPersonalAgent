@@ -49,7 +49,7 @@ class ScriptedSearchTransport implements SearchTransport {
     return Promise.resolve({
       request_id: 'search-request-1',
       results: [{
-        title: 'Nova',
+        title: 'NearSide',
         content: 'An audio agent',
         url: 'https://example.com/nova',
       }],
@@ -325,11 +325,11 @@ test('search and camera dispatch through the real runtime and shared media store
   const serving = assembly.runtime.serve(stop.signal)
 
   assert.equal((await assembly.runtime.dispatchExternal({
-    executor: 'search', op: 'search', request: {query: 'Nova', k: 1}, origin_ref: originRef,
+    executor: 'search', op: 'search', request: {query: 'NearSide', k: 1}, origin_ref: originRef,
   }, reason)).accepted, true)
   await waitFor(() => events.some(event => event.kind === 'handoff'
     && event.payload.channel === 'search'))
-  assert.deepEqual(searchTransport.queries, [{query: 'Nova', maxResults: 1}])
+  assert.deepEqual(searchTransport.queries, [{query: 'NearSide', maxResults: 1}])
 
   assert.equal(assembly.runtime.executors.has(MCP_CAMERA_EXECUTOR), false)
   stop.abort()

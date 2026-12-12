@@ -19,7 +19,7 @@
 | ContextView | 为一次模型调用整理的上下文快照，内容与长度均受限制 |
 | Floor | 发言仲裁，给出三种判定：`allow`、`preempt`、`defer` |
 | Priority | 绑定在触发事件上的紧急度，从不由模型选择：用户 100，guard 90，活跃 executor 50，环境观测 40 |
-| Preempt | Floor 判定之一：在允许时打断 Nova 的播放；从不打断用户说话，真正的音频取消只存在于实时通路 |
+| Preempt | Floor 判定之一：在允许时打断 NearSide 的播放；从不打断用户说话，真正的音频取消只存在于实时通路 |
 | Defer | Floor 判定之一：把该语句送入建议池，而不是丢弃 |
 | Executor | 由能力清单声明、通过统一接口调用的执行模块 |
 | AgentController | 宿主注册表中的条目，描述一个面向模型的 controller 及其拥有的隐藏通道；与 executor manifest 相互独立 |
@@ -44,13 +44,13 @@
 | Pipeline mode | 实时链路的顶层形态：`integrated`（单个实时模型）或 `cascaded`（端点检测 → ASR → LLM → TTS） |
 | Endpointing | cascaded 模式下判断一句话是否结束的阶段（语义轮次检测器，或有界静音） |
 | Knowledge MCP | 内置的 `mcp__nova_knowledge__recall` 证据工具；可选的 Codex 回环还会通过 `get_chunk` 解析通过内容摘要标识并校验的分块，从不修改语料库 |
-| MyContext adapter | 可选的回环专用、只读证据提供方，位于 Nova 的严格能力握手之后；本仓库不附带任何 adapter |
-| Workbench | 桌面主窗口：左侧是 Nova 对话，右侧是个人对象页面组成的工作区 |
+| MyContext adapter | 可选的回环专用、只读证据提供方，位于 NearSide 的严格能力握手之后；本仓库不附带任何 adapter |
+| Workbench | 桌面主窗口：左侧是 NearSide 对话，右侧是个人对象页面组成的工作区 |
 | Workspace tabs | Workbench 工作区顶部的页签栏，用于切换 Timeline、Ideas、Goals、Feeds、Task 和 Profile |
 | Task | 由宿主持久跟踪的委派工作单元，带有目标与验收标准；与临时的 executor delegate 不同 |
-| Handback / takeover | 在 Nova 与用户之间转移 Task 的控制权：takeover 后用户可直接向执行器发消息，Nova 暂停自动修正；handback 后控制权交还给 Nova |
-| Acceptance criterion | Task 的目标必须满足的一条陈述，Nova 才能将其标记为完成；每条标准分别记录证据 |
-| Candidate | Nova 在对话中留意到、尚未确认的 Idea、Goal 或 Profile 候选内容，在用户确认后记录 |
+| Handback / takeover | 在 NearSide 与用户之间转移 Task 的控制权：takeover 后用户可直接向执行器发消息，NearSide 暂停自动修正；handback 后控制权交还给 NearSide |
+| Acceptance criterion | Task 的目标必须满足的一条陈述，NearSide 才能将其标记为完成；每条标准分别记录证据 |
+| Candidate | NearSide 在对话中留意到、尚未确认的 Idea、Goal 或 Profile 候选内容，在用户确认后记录 |
 | Source | 个人记忆与建议可以引用的、已获授权的文档、账号或信息流 |
 | Connector | 通过用户授予的只读范围暴露某个 Source 的集成（例如 Google、macOS 日历、Apple Mail 或飞书） |
 

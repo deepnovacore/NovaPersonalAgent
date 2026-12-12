@@ -80,7 +80,7 @@ test('English Visor translates static UI and dynamic status without translating 
   const attributes=[...html.matchAll(/(?:title|aria-label)="([^"]+)"/g)].map(m=>m[1])
   for(const source of [...texts,...attributes].filter(s=>/\p{Script=Han}/u.test(s)))assert.doesNotMatch(t(source),/\p{Script=Han}/u,source)
  }
- for(const source of ['无法读取 Visor 设置','已即时保存','保存失败，请重试','操作失败','Nova Visor · 展开 / 收起','无法保存主题设置，请检查本地文件权限。','使用电池','无电池或暂不可用','部分用量未计价 · 已知部分估算','接口报告用量 · 费用估算','未连接','状态不可用'])assert.doesNotMatch(t(source),/\p{Script=Han}/u,source)
+ for(const source of ['无法读取 Visor 设置','已即时保存','保存失败，请重试','操作失败','NearSide Visor · 展开 / 收起','无法保存主题设置，请检查本地文件权限。','使用电池','无电池或暂不可用','部分用量未计价 · 已知部分估算','接口报告用量 · 费用估算','未连接','状态不可用'])assert.doesNotMatch(t(source),/\p{Script=Han}/u,source)
  assert.equal(t('用户自己的模型'), '用户自己的模型')
 })
 

@@ -23,7 +23,7 @@ void main() {
             NovaSkeletonLines(),
             ProfileSkeleton(),
             TimelineSkeletonCard(),
-            NovaGettingToKnow(label: '诺诺正在了解你…'),
+            NovaGettingToKnow(label: 'NearSide 正在了解你…'),
           ],
         ),
       ),
@@ -32,7 +32,7 @@ void main() {
     expect(find.byType(ShaderMask), findsNothing);
     // Settles at once: nothing loops.
     await tester.pumpAndSettle();
-    expect(find.bySemanticsLabel('诺诺正在了解你…'), findsOneWidget);
+    expect(find.bySemanticsLabel('NearSide 正在了解你…'), findsOneWidget);
   });
 
   testWidgets('the shimmer sweeps when enabled and stops under Reduce Motion', (

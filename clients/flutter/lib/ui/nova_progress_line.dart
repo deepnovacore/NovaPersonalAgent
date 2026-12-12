@@ -57,7 +57,7 @@ class ProfileProgress extends ChangeNotifier {
   }
 }
 
-/// Nova saying one quiet line: a small portrait and a sentence.
+/// NearSide saying one quiet line: a small portrait and a sentence.
 class NovaSaying extends StatelessWidget {
   const NovaSaying(
     this.text, {
@@ -128,7 +128,7 @@ class NovaSaying extends StatelessWidget {
   );
 }
 
-/// What Nova is doing right now, driven by the run's stage events: a new
+/// What NearSide is doing right now, driven by the run's stage events: a new
 /// event may change the sentence, no event keeps it. Hidden while nothing
 /// runs and nothing needs the user.
 class NovaProgressLine extends StatelessWidget {

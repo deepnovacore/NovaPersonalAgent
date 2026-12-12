@@ -7,6 +7,6 @@ test('settings launch command is exact and works for cold and second-instance ar
   assert.equal(OPEN_SETTINGS_ARGUMENT, '--open-settings')
   assert.equal(shouldOpenSettings(['/Applications/Nova', '--open-settings']), true)
   assert.equal(shouldOpenSettings(['Nova.exe', '--open-settings']), true)
-  assert.equal(shouldOpenSettings(['Nova', '--open-setting']), false)
+  assert.equal(shouldOpenSettings(['NearSide', '--open-setting']), false)
   assert.equal(shouldOpenSettings(undefined), false)
 })

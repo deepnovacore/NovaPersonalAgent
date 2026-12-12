@@ -15,7 +15,7 @@ import CryptoKit
       NovaPermissionLog.info("\(scope) needs Settings (status \(status.rawValue))")
       throw LocalAgentError("permission_required_in_settings")
     }
-    // Undecided: only Nova on screen may show the dialog; a background wake
+    // Undecided: only NearSide on screen may show the dialog; a background wake
     // asks the user to come back rather than sending them to Settings.
     guard requestIfNeeded else { throw LocalAgentError("foreground_required") }
     guard await NovaPermissionPrompts.readyToPrompt() else {
@@ -37,8 +37,8 @@ import CryptoKit
     let after = EKEventStore.authorizationStatus(for: entity)
     NovaPermissionLog.info("\(scope) prompt result allowed=\(allowed) status=\(after.rawValue)")
     // Still undecided means the dialog never got an answer: EventKit failed or
-    // the dialog timed out while Nova is on screen (permission_request_failed),
-    // or Nova left the screen before it came up (foreground_required). Every
+    // the dialog timed out while NearSide is on screen (permission_request_failed),
+    // or NearSide left the screen before it came up (foreground_required). Every
     // caller that shared the dialog reports the same one.
     guard allowed else {
       guard after == .notDetermined else { throw LocalAgentError("permission_denied") }

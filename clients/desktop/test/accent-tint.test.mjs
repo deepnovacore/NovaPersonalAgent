@@ -27,7 +27,7 @@ test('the accent follows the persona template until a colour is picked by hand',
  assert.deepEqual(readAccent(storage),{tint:'nova',follow:true})
  personaPresetChosen('sprig',{storage,target});assert.equal(target.attributes.get('data-nova-tint'),'sprig')
  personaPresetChosen('custom-thing',{storage,target});assert.equal(readAccent(storage).tint,'sprig','a template without a colour keeps the accent')
- personaPresetChosen('nova',{storage,target});assert.equal(target.attributes.has('data-nova-tint'),false,'Nova blue is the stylesheet default')
+ personaPresetChosen('nova',{storage,target});assert.equal(target.attributes.has('data-nova-tint'),false,'NearSide blue is the stylesheet default')
  setAccentTint('rose',{storage,target});assert.deepEqual(readAccent(storage),{tint:'rose',follow:false})
  personaPresetChosen('pip',{storage,target});assert.equal(readAccent(storage).tint,'rose','a hand-picked colour stays')
  followPersonaAccent('mallow',{storage,target});assert.deepEqual(readAccent(storage),{tint:'mallow',follow:true})

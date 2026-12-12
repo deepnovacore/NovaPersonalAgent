@@ -777,7 +777,7 @@ void main() {
     expect(backend.saves, isEmpty);
     expect(backend.credentialSaves, isEmpty);
     expect(_key('provider.failed'), findsOneWidget);
-    expect(find.textContaining('都要用 Nova 还不支持的接口'), findsOneWidget);
+    expect(find.textContaining('都要用 NearSide 还不支持的接口'), findsOneWidget);
     expect(find.text('服务商'), findsNothing);
 
     // Only server errors: also unproven.
@@ -1369,7 +1369,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(backend.probeCalls, isEmpty);
       expect(backend.credentialSaves, isEmpty);
-      expect(find.textContaining('都要用 Nova 还不支持的接口'), findsOneWidget);
+      expect(find.textContaining('都要用 NearSide 还不支持的接口'), findsOneWidget);
     });
 
     group('a new key with nothing to test it on', () {

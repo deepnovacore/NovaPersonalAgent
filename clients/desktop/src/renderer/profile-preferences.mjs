@@ -53,7 +53,7 @@ export function renderInterests(parent,{news,warmup,command,button,local,rerende
   const actions=el('div',undefined,'preference-actions');card.append(actions)
   if(seeded)button('就用这些',()=>save(confirmedInterests(news)),actions).disabled=local.interestSaving
   button('调整兴趣',()=>{local.interestEdit={...settings(),version:news?.profile_version??0,interests:[...texts],custom:''};rerender()},actions).disabled=local.interestSaving
-  if(delegate)button('和 Nova 聊聊这些兴趣',()=>delegate(`我想调整资讯兴趣，目前是：${texts.join('、')}。请先和我讨论适合的主题。`),actions)
+  if(delegate)button('和 NearSide 聊聊这些兴趣',()=>delegate(`我想调整资讯兴趣，目前是：${texts.join('、')}。请先和我讨论适合的主题。`),actions)
  }
  const enabled=news?.enabled??false
  const row=el('div',undefined,'preference-row'),copy=el('div');copy.append(el('h4','资讯更新'),el('p',enabled?'自动获取你感兴趣的公开资讯':'开启后获取公开资讯；只将所选主题和公开摘要用于推荐。','preference-caption'));row.append(copy);card.append(row)

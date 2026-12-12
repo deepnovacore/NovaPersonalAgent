@@ -1,5 +1,5 @@
 // Derived from Mika (https://github.com/wangzan101/Mika, Apache-2.0, commit 5f630d9),
-// Copyright 2026 wangzan101. Modified by Nova: package, English comments, preview/model size tests.
+// Copyright 2026 wangzan101. Modified by NearSide: package, English comments, preview/model size tests.
 package com.nova.nova_mobile.phone.display
 
 import com.nova.nova_mobile.phone.PHONE_FRAME_MAX_WIDTH

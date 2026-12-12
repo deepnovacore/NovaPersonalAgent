@@ -62,7 +62,7 @@ test('preview sends the unsaved form with the typed key, shows loading then stop
  fireEvent.input(v.container.querySelector('#doubaoBigmodelApiKey')!,{target:{value:'typed-key'}})
  fireEvent.click(button);assert.equal(button.textContent,'合成中…')
  await waitFor(()=>assert.equal(button.textContent,'停止'));assert.equal(b.previews.length,1)
- const [draft,text]=b.previews[0];assert.equal(draft.cascadedTtsProvider,'volcengine');assert.equal(draft.cascadedTtsVoice,'zh_male_m191_uranus_bigtts');assert.equal(draft.key,'typed-key');assert.equal(text,'你好，我是 Nova。这是当前音色的试听。')
+ const [draft,text]=b.previews[0];assert.equal(draft.cascadedTtsProvider,'volcengine');assert.equal(draft.cascadedTtsVoice,'zh_male_m191_uranus_bigtts');assert.equal(draft.key,'typed-key');assert.equal(text,'你好，我是 NearSide。这是当前音色的试听。')
  assert.equal(Object.hasOwn(draft,'integratedVoice'),false,'only speech fields travel');assert.equal(JSON.stringify(draft).includes('dashscope'),false)
  await act(async()=>{clips[0].onended()});assert.equal(button.textContent,'试听')
 })

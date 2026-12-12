@@ -100,7 +100,7 @@ export function FilesPanel({ api }: any) {
             </details>
             <Action disabled={busy} action={() => command()}>{t('刷新')}</Action>
         </Card>
-        {!state?.sources?.length && <p className="personal-hint">{t('尚未授权本机目录。选择目录后可让 Nova 在授权范围内读取与检索资料。')}</p>}
+        {!state?.sources?.length && <p className="personal-hint">{t('尚未授权本机目录。选择目录后可让 NearSide 在授权范围内读取与检索资料。')}</p>}
         <ul className="source-list" aria-label={t('已授权来源')}>
             {(state?.sources ?? []).map((source: any) => <li key={source.id}>
                 <Card title={source.scope === 'computer' ? '本机全部可访问数据' : source.path}>
@@ -141,24 +141,24 @@ export function FilesPanel({ api }: any) {
 const PANEL_COPY: Record<'mail' | 'calendar', any> = {
     mail: {
         title: '连接方式',
-        description: '本机邮件使用系统权限；Gmail 通过 Composio 授权。Nova 只读取所选范围，不会代你发送或修改邮件；托管授权可能包含写入权限，请以授权页面为准。',
+        description: '本机邮件使用系统权限；Gmail 通过 Composio 授权。NearSide 只读取所选范围，不会代你发送或修改邮件；托管授权可能包含写入权限，请以授权页面为准。',
         toolkits: MAIL_TOOLKITS,
         localKey: 'mail',
         localLabel: '连接本机邮件',
         localAsk: '向系统申请邮件权限',
-        localHint: '请先打开 Apple 邮件；Nova 需要自动化权限来只读所选邮箱，不发送或修改邮件。',
+        localHint: '请先打开 Apple 邮件；NearSide 需要自动化权限来只读所选邮箱，不发送或修改邮件。',
         linkToolkit: 'gmail',
         linkLabel: '连接 Gmail',
         empty: '尚未连接邮件。连接后可同步所选邮箱的最近邮件；支持本机邮件和 Gmail。',
     },
     calendar: {
         title: '连接方式',
-        description: '本机日历使用系统权限；Google 日历通过 Composio 授权。Nova 只读取所选范围，不会修改日程；托管授权可能包含写入权限，请以授权页面为准。',
+        description: '本机日历使用系统权限；Google 日历通过 Composio 授权。NearSide 只读取所选范围，不会修改日程；托管授权可能包含写入权限，请以授权页面为准。',
         toolkits: CALENDAR_TOOLKITS,
         localKey: 'local',
         localLabel: '连接本机日历',
         localAsk: '向系统申请日历权限',
-        localHint: 'macOS 要求完整日历访问权限才能读取日程；Nova 只读，不修改日程。',
+        localHint: 'macOS 要求完整日历访问权限才能读取日程；NearSide 只读，不修改日程。',
         linkToolkit: 'googlecalendar',
         linkLabel: '连接 Google 日历',
         empty: '尚未连接日历。连接后可读取所选日历的近期日程；支持本机日历和 Google 日历。',
@@ -236,7 +236,7 @@ export function GitHubPanel({ api, view, stage }: any) {
         <Card title="GitHub 账号" description="只读同步与你相关的 issue 和 PR：标题、状态、正文，以及需要你处理的条目的最近评论。不读取代码和 diff，不会评论、创建或合并。">
             {stage && <Field label="登录方式" options={[{ value: 'token', label: '访问令牌' }, { value: 'gh', label: '本机 gh 登录' }]} value={view?.githubAuth ?? 'token'} onChange={(githubAuth: string) => stage({ githubAuth })}/>}
             <p className="personal-hint">{t(gh
-                ? 'gh 的登录令牌通常带写权限；Nova 只调用读接口，令牌只在内存中使用。想进一步收紧权限，请改用细粒度只读令牌。'
+                ? 'gh 的登录令牌通常带写权限；NearSide 只调用读接口，令牌只在内存中使用。想进一步收紧权限，请改用细粒度只读令牌。'
                 : '在设置 → API 密钥填写 GitHub 令牌。推荐细粒度令牌，只勾选 Issues 与 Pull requests 的只读权限。')}</p>
             {!snapshot && <p className="personal-hint">{t('连接器服务当前不可用，请重启 NearSide 后重试。')}</p>}
             {snapshot?.memory_available === false ? <p className="personal-hint">{t('请先在本机配置中启用本地记忆，再连接应用。')}</p> : snapshot && <>
@@ -311,7 +311,7 @@ function Connector({ connection: c, call, busy, url, api }: any) {
             </>}
             <Action disabled={busy} action={() => setDeleting(true)}>{t('删除本地数据')}</Action>
             {deleting && <>
-                <p>{t(c.toolkit === 'github' ? '删除 Nova 中此连接的同步数据及关联记忆；不会改动 GitHub 上的内容。' : '删除 Nova 中此连接的同步数据及关联记忆；不会删除原应用中的邮件或日程。')}</p>
+                <p>{t(c.toolkit === 'github' ? '删除 NearSide 中此连接的同步数据及关联记忆；不会改动 GitHub 上的内容。' : '删除 NearSide 中此连接的同步数据及关联记忆；不会删除原应用中的邮件或日程。')}</p>
                 <Action disabled={busy} action={() => call('delete', { id })}>{t('确认删除本地数据')}</Action>
                 <Action action={() => setDeleting(false)}>{t('取消')}</Action>
             </>}

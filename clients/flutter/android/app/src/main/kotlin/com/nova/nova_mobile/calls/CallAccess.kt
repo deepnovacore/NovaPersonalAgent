@@ -8,7 +8,7 @@ import com.nova.nova_mobile.phone.shell.CallAudioService
 import com.nova.nova_mobile.phone.shell.INovaCallAudio
 import com.nova.nova_mobile.phone.shell.INovaShell
 
-/** Whether Nova may see and steer carrier calls, and the one-time setup that grants it. */
+/** Whether NearSide may see and steer carrier calls, and the one-time setup that grants it. */
 object CallAccess {
     fun supported(context: Context): Boolean = Build.VERSION.SDK_INT >= CallAudioService.MIN_SDK &&
         context.packageManager.hasSystemFeature(PackageManager.FEATURE_TELEPHONY)
@@ -19,7 +19,7 @@ object CallAccess {
     fun audio(shell: INovaShell?): INovaCallAudio? =
         runCatching { shell?.callAudio()?.let(INovaCallAudio.Stub::asInterface) }.getOrNull()
 
-    /** Registers Nova as a call companion through the helper. Returns a failure code, or null when granted. */
+    /** Registers NearSide as a call companion through the helper. Returns a failure code, or null when granted. */
     fun prepare(context: Context, shell: INovaShell?): String? {
         if (!supported(context)) return "unsupported"
         val audio = audio(shell) ?: return "helper_unavailable"

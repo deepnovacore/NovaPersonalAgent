@@ -16,7 +16,7 @@ export function staleFeed(feed,now=Date.now()){
  const expires=Date.parse(feed.expires_at??'')
  return feed.lifecycle==='invalidated'||(feed.lifecycle!=='resolved'&&Number.isFinite(expires)&&expires<=now)
 }
-/** Drops suggestions that went stale before they ever reached the user. One the user has seen stays as what Nova said. */
+/** Drops suggestions that went stale before they ever reached the user. One the user has seen stays as what NearSide said. */
 export function withoutUnseenStaleFeeds(messages,feeds,now=Date.now()){
  const hidden=new Set((feeds??[]).filter(feed=>staleFeed(feed,now)&&!reached(feed)).map(feed=>feed.id))
  return hidden.size?messages.filter(message=>!(typeof message.id==='string'&&message.id.startsWith('feed:')&&hidden.has(message.id.split(':')[1]))):messages

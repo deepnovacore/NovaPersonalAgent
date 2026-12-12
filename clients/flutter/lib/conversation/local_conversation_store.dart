@@ -633,7 +633,7 @@ class ConversationStore extends ChangeNotifier {
     }
   });
 
-  /// Whether the one-time "Nova runs on this phone" hint was seen: dismissed,
+  /// Whether the one-time "NearSide runs on this phone" hint was seen: dismissed,
   /// acted on or written past. Once for every conversation, and it survives
   /// [clearConversation]. A conversation that recorded the earlier
   /// per-conversation hint counts as seen.
@@ -689,7 +689,7 @@ class ConversationStore extends ChangeNotifier {
         }
       });
 
-  /// Nova's first message, once, while the main chat has nothing in it.
+  /// NearSide's first message, once, while the main chat has nothing in it.
   Future<bool> writeOpening(NovaOpening opening) => _write((data) {
     final item = (data['conversations'] as List)
         .where((e) => e['id'] == mainId)
@@ -709,7 +709,7 @@ class ConversationStore extends ChangeNotifier {
     return true;
   });
 
-  /// Nova's question that starts getting to know the user, asked from the
+  /// NearSide's question that starts getting to know the user, asked from the
   /// empty profile. Unlike the opening it is a real assistant turn, so the
   /// model knows it asked. Not repeated while the last one is unanswered.
   Future<bool> appendProfileOpener(String text) => _write((data) {
@@ -830,7 +830,7 @@ class ConversationStore extends ChangeNotifier {
         if (user < 0 || reply <= user || messages[reply]['time'] != replyTime) {
           throw StateError('stale_regeneration');
         }
-        // Messages Nova sent on its own are not part of the turn: they stay,
+        // Messages NearSide sent on its own are not part of the turn: they stay,
         // in their order, ahead of the question asked again.
         final kept = [
           for (final m in messages.skip(user))
@@ -1023,7 +1023,7 @@ bool keptAfterClear(Map m, Set<String> taken) {
 }
 
 /// The ids deleting message [id] from the chat hides with it: for a reply,
-/// the tool steps of its turn that led to it. Calls and messages Nova sent
+/// the tool steps of its turn that led to it. Calls and messages NearSide sent
 /// on its own stand alone and stay.
 List<String> hiddenWithReply(List<Map> messages, String id) {
   final at = messages.indexWhere((m) => m['id'] == id);

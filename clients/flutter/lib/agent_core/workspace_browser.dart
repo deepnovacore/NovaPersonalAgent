@@ -126,7 +126,7 @@ while [ "$#" -gt 0 ]; do
 done
 [ -n "$page" ] && [ -n "$script" ] || exit 2
 [ -n "${NOVA_BROWSER_URL:-}" ] && [ -n "${NOVA_BROWSER_TOKEN:-}" ] || {
-  echo 'nova-browser must run inside an active Nova shell task' >&2; exit 1;
+  echo 'nova-browser must run inside an active NearSide shell task' >&2; exit 1;
 }
 status=0
 response=$(/bin/busybox wget -q -O - --timeout=25 \

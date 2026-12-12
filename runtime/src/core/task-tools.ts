@@ -38,7 +38,7 @@ export interface TaskToolHost {
   readonly cancel?: (requestId: string, fence: TaskFence) => Promise<unknown>
 }
 export const TASK_TOOL_SPEC: HostToolSpec = {
-  name: 'task', description: 'Declare explicitly delegated work, including Nova-only deliverables, or revise/return/continue/cancel an existing task. Todo/Idea capture, questions, and suggestions do not authorize work. Copy source_refs from final user inputs. declare returns task_id for dispatch. Set link_source_todo=true only for a task explicitly handling the linked Todo selected by the user; other independent tasks must omit it. The host supplies the Todo identity.', params: {
+  name: 'task', description: 'Declare explicitly delegated work, including NearSide-only deliverables, or revise/return/continue/cancel an existing task. Todo/Idea capture, questions, and suggestions do not authorize work. Copy source_refs from final user inputs. declare returns task_id for dispatch. Set link_source_todo=true only for a task explicitly handling the linked Todo selected by the user; other independent tasks must omit it. The host supplies the Todo identity.', params: {
     type: 'object', properties: {
       link_source_todo: { type: 'boolean' }, operation: { type: 'string', enum: ['declare', 'revise', 'continue', 'return', 'cancel'] }, task_id: { type: 'string' }, goal: { type: 'string' }, acceptance: { type: 'array', items: { type: 'string' } }, source_refs: { type: 'array', items: { type: 'string' } }
     }, oneOf: taskToolArguments.options.map(option => z.toJSONSchema(option))

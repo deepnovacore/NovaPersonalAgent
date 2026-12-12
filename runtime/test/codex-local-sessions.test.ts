@@ -111,7 +111,7 @@ test('shared config keeps managed MCP entries in the final table while disabling
 })
 
 
-test('Nova shared sessions persist HOME and remain resumable without catalog or the current HOME selection', async () => {
+test('NearSide shared sessions persist HOME and remain resumable without catalog or the current HOME selection', async () => {
   const configuredHome = await mkdtemp(join(tmpdir(), 'nova-owned-home-'))
   const home = await realpath(configuredHome)
   const otherHome = await realpath(await mkdtemp(join(tmpdir(), 'nova-selected-home-')))
@@ -180,7 +180,7 @@ test('legacy sessions retain their private HOME, including the older directory l
   }
 })
 
-test('catalog deduplication preserves Nova bindings in both import orderings and isolates identical thread IDs by HOME', async () => {
+test('catalog deduplication preserves NearSide bindings in both import orderings and isolates identical thread IDs by HOME', async () => {
   const value = await fixture()
   try {
     const home = join(value.root, 'shared')
@@ -188,14 +188,14 @@ test('catalog deduplication preserves Nova bindings in both import orderings and
     await mkdir(home); await mkdir(otherHome)
     const canonical = await realpath(home)
     const workspace = await value.store.resolveWorkspace('alpha')
-    const first = await value.store.beginSessionForRun(workspace.workspace_id, 'Nova title', canonical)
+    const first = await value.store.beginSessionForRun(workspace.workspace_id, 'NearSide title', canonical)
     const ready = await value.store.markSessionReady(first.session.session_id, 'same-thread')
     const discovered = await value.store.importSession(workspace.workspace_id, {home, threadId: 'same-thread', title: 'Scanner title', updatedAt: 1000})
     assert.deepEqual(discovered, ready)
     const other = await value.store.importSession(workspace.workspace_id, {home: otherHome, threadId: 'same-thread', title: 'Other HOME', updatedAt: 1000})
     assert.equal(other.origin, 'external')
     assert.notEqual(other.session_id, ready.session_id)
-    const starting = await value.store.beginSessionForRun(workspace.workspace_id, 'Racing Nova', canonical)
+    const starting = await value.store.beginSessionForRun(workspace.workspace_id, 'Racing NearSide', canonical)
     const importedFirst = await value.store.importSession(workspace.workspace_id, {home, threadId: 'racing-thread', title: 'Scanner first', updatedAt: 1001})
     await value.store.activateSession(workspace.workspace_id, importedFirst.session_id)
     const completed = await value.store.markSessionReady(starting.session.session_id, 'racing-thread')
@@ -209,7 +209,7 @@ test('catalog deduplication preserves Nova bindings in both import orderings and
     await mkdir(secondWorkspacePath)
     const secondWorkspace = await value.store.ensureImported('beta', hostWorkspaceForTest(await realpath(secondWorkspacePath)))
     await assert.rejects(value.store.importSession(secondWorkspace.workspace_id, {home, threadId: 'same-thread', title: 'Wrong cwd', updatedAt: 1002}), {code: 'session_state_conflict'})
-    assert.deepEqual(await value.store.resolveSession(workspace.workspace_id, 'Nova title'), ready)
+    assert.deepEqual(await value.store.resolveSession(workspace.workspace_id, 'NearSide title'), ready)
     const conflict = await value.store.beginSessionForRun(workspace.workspace_id, 'Conflicting scanner', canonical)
     const elsewhere = await value.store.importSession(secondWorkspace.workspace_id, {home, threadId: 'conflicting-thread', title: 'Elsewhere', updatedAt: 1003})
     await assert.rejects(value.store.markSessionReady(conflict.session.session_id, 'conflicting-thread'), {code: 'session_state_conflict'})

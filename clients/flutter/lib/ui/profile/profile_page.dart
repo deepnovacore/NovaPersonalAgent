@@ -25,7 +25,7 @@ import '../skeleton.dart';
 import '../date_words.dart';
 import '../../persona/persona.dart' show named, defaultAssistantName;
 
-/// 「关于你」: what Nova knows about the user, in one layout for both modes.
+/// 「关于你」: what NearSide knows about the user, in one layout for both modes.
 ///
 /// Every tappable part opens the same detail sheet. Forgetting takes effect
 /// at once with an undo window; nothing asks for confirmation. Status shows
@@ -57,7 +57,7 @@ class ProfilePage extends StatefulWidget {
   /// does not (an [OwnerGateInfo]).
   final Widget? ownerInfo;
 
-  /// Nova's line while it tags photos, apart from [progress]: that one's
+  /// NearSide's line while it tags photos, apart from [progress]: that one's
   /// pause button is the profile's.
   final Widget? photoProgress;
 
@@ -66,7 +66,7 @@ class ProfilePage extends StatefulWidget {
 
   final ProfileView view;
 
-  /// Nova's progress line, shown above everything while it organizes.
+  /// NearSide's progress line, shown above everything while it organizes.
   final Widget? progress;
   final String language;
   final String assistantName;
@@ -84,17 +84,17 @@ class ProfilePage extends StatefulWidget {
   final Future<void> Function(String text)? onEditAbout;
   final void Function(ProfileAction action)? onAction;
 
-  /// Empty state: start a conversation so Nova can get to know the user.
+  /// Empty state: start a conversation so NearSide can get to know the user.
   final VoidCallback? onChat;
 
-  /// The data sources Nova reads (connectors).
+  /// The data sources NearSide reads (connectors).
   final VoidCallback? onSources;
 
   /// Keeps the "new" marks per profile; null marks nothing new.
   final String? seenScope;
   final DateTime Function()? now;
 
-  /// What the user asked Nova to forget, newest first, for bringing back.
+  /// What the user asked NearSide to forget, newest first, for bringing back.
   final List<({String section, String name})> forgotten;
 
   /// Lets one forgotten item show again; null hides the list.
@@ -307,7 +307,7 @@ class _ProfilePageState extends State<ProfilePage> {
       lines: 4,
     );
     if (!mounted || text == null) return;
-    // Clearing what Nova wrote is forgetting it, with the same undo.
+    // Clearing what NearSide wrote is forgetting it, with the same undo.
     if (about.author == ProfileAuthor.nova && text.trim().isEmpty) {
       if (about.names.isNotEmpty) _forget(about);
       return;
@@ -645,7 +645,7 @@ class _ProfilePageState extends State<ProfilePage> {
                 named(
                   t(
                     '这些内容不会再出现在画像里。恢复后，下次整理时可能重新写回。',
-                    'These stay out of your profile. Restored items may come back the next time Nova updates it.',
+                    'These stay out of your profile. Restored items may come back the next time NearSide updates it.',
                   ),
                 ),
                 style: TextStyle(color: Nova.secondary, fontSize: 13),
@@ -698,7 +698,7 @@ class _ProfilePageState extends State<ProfilePage> {
   Widget _actionCard(ProfileAction action) {
     final (title, body, label) = switch (action) {
       ProfileAction.authorize => (
-        named(t('需要你的授权', 'Nova needs your permission')),
+        named(t('需要你的授权', 'NearSide needs your permission')),
         t('授权后，工作和兴趣会继续更新', 'Allow it and your profile keeps updating'),
         t('去授权', 'Allow'),
       ),
@@ -1436,7 +1436,7 @@ class ProfileSummary extends StatelessWidget {
   }
 }
 
-/// Placeholder for a section Nova has not written yet: shapes under the
+/// Placeholder for a section NearSide has not written yet: shapes under the
 /// shared [NovaShimmer], which holds still under Reduce Motion and in tests.
 class ProfileSkeleton extends StatelessWidget {
   const ProfileSkeleton({super.key, this.lines = 3, this.chips = false});

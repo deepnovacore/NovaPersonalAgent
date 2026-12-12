@@ -141,7 +141,7 @@ class BrowserSession {
   }
 
   /// Opens [url] for the user and hands them the page full screen, as when
-  /// they tap a local server Nova keeps running. Does nothing while the
+  /// they tap a local server NearSide keeps running. Does nothing while the
   /// agent is using the browser.
   Future<bool> openForUser(String url) async {
     if (_running) return false;
@@ -290,7 +290,7 @@ class BrowserSession {
         return {
           ...handed,
           'note':
-              'Nova does not do this step. The page was handed to the user; continue from what the page shows now.',
+              'NearSide does not do this step. The page was handed to the user; continue from what the page shows now.',
         };
       case BrowserVerdict.confirm:
         final completer = _confirm = Completer<bool>();
@@ -362,7 +362,7 @@ class BrowserSession {
     }
     return _failed(
       'unsafe_url',
-      'The page led to an address Nova does not open.',
+      'The page led to an address NearSide does not open.',
     );
   }
 

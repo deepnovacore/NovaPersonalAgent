@@ -433,9 +433,11 @@ On 2026-12-01 the Chinese `a2-chat-tools.webp` and `a5-profile.webp` were replac
 
 New captures, crops or re-encodes need separate review.
 
-## Soft-clay beaver Nova (2026-12-03)
+## Soft-clay bear Nova (2026-12-03)
 
-On 2026-12-03 the owner replaced the v5-1 Nova (2026-11-28) with a new soft-clay beaver so that Nova matches the 芽芽, 棉棉 and 啾啾 templates: a round dusty slate-blue beaver with a cream muzzle and belly, hugging an amber star, framed as a front-facing half-body bust that fills most of the frame. The owner felt the v5-1 Nova was too small in its frame, flat next to the other templates and on an unattractive cream ground; the new one sits on a pale cool blue ground (`#e8f0f9`) instead. The owner picked candidate C from four, asked for a bigger half-body framing without the tail and without teeth (version C1), then picked one of three idle loops and approved the listening and speaking loops, for public `v1.0.0dev` source. Nova is an original character; the 芽芽 and 棉棉 portraits only set the series style.
+(Corrected on 2026-12-12: this entry first called the character a beaver; it is a bear, as the files show. The files and approval are unchanged.)
+
+On 2026-12-03 the owner replaced the v5-1 Nova (2026-11-28) with a new soft-clay bear so that Nova matches the 芽芽, 棉棉 and 啾啾 templates: a round dusty slate-blue bear with a cream muzzle and belly, hugging an amber star, framed as a front-facing half-body bust that fills most of the frame. The owner felt the v5-1 Nova was too small in its frame, flat next to the other templates and on an unattractive cream ground; the new one sits on a pale cool blue ground (`#e8f0f9`) instead. The owner picked candidate C from four, asked for a bigger half-body framing without the tail and without teeth (version C1), then picked one of three idle loops and approved the listening and speaking loops, for public `v1.0.0dev` source. Nova is an original character; the 芽芽 and 棉棉 portraits only set the series style.
 
 The portrait was made with Codex's built-in image generation (1254 px). Every loop was made with MiniMax H3 (`fl2va`, the C1 portrait at 768 px as both first and last frame, 480p, which H3 rendered as 480×480, 4 s, 50 steps, seed 20261127), then cut to 14 fps at 320×320 and saved as a looping WebP with no audio (idle quality 70, call loops quality 64). Unlike v5-1, the Nova still is the C1 portrait itself scaled to 512×512, because the loop's first frame is only 480 px; the loops start and end on that same portrait. The matted listening loop was made from the new listening loop with the `matte()` function of `clients/flutter/tool/cutout_personas.py` at Nova's tolerance; frame count and timing are unchanged. Prompts and intermediate files stay outside the repository.
 
@@ -524,3 +526,7 @@ Source: the `AppIcon` 1024x1024 `UIAppearanceAny` rendition in `Assets.car` of `
 | `clients/flutter/assets/apple_icons/maps.png` | `8cc23b5172df6a42d1afe9611a4a6e7271febd0850eaf9ee7e4b5af5feb43ece` |
 | `clients/flutter/assets/apple_icons/calendar.png` | `6bb1c48c5ae84f4c7c0eadee58b14be5bb9dfcf0a47a92306338218db162c368` |
 | `clients/flutter/assets/apple_icons/photos.png` | `90a967fc7f8d3648c5395dac0a12185ec35ddce67453a761f8b9b677d5b17f38` |
+
+## Default persona renamed NearSide (2026-12-12)
+
+On 2026-12-12 the owner retired the names Nova and 诺诺 for the default persona: it is now called NearSide, the product name, in every language. The character and its files (the soft-clay bear with a honey jar of 2026-12-05) are unchanged, and the file names keep `nova`. Earlier entries keep the names in use when they were written.

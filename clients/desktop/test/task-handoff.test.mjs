@@ -3,12 +3,12 @@ import assert from 'node:assert/strict'
 import {PersonalController} from '../src/renderer/personal-controller.mjs'
 function harness(){const sent=[],applied=[];const c=new PersonalController({send:f=>{sent.push(f);return true},start:async()=>{},stop:async()=>{},applyPresentation:async m=>applied.push(m)});const ack=(data={},ok=true)=>{const f=sent.at(-1);c.receive({type:'personal.result',request_id:f.request_id,ok,error:ok?undefined:'handback_pending',data:{mode:f.params.mode,...data}})};return {c,sent,applied,ack}}
 for(const mode of ['orb','background'])test(`${mode} handback notice requires receipt and preserves exact retry across reconnect`,async()=>{
- const h=harness(),ready=h.c.connect();h.ack();await ready;h.c.draft='Nova draft'
+ const h=harness(),ready=h.c.connect();h.ack();await ready;h.c.draft='NearSide draft'
  h.c.receive({type:'personal.state',revision:1,tasks:[{id:'a',controller:{kind:'user',client_id:'me'}}]})
  const exit=h.c.setPresentation(mode);const first=h.sent.at(-1);assert.match(h.c.taskNotice,/待确认/);h.ack({},false);await assert.rejects(exit,error=>error.refusal_code==='handback_pending'&&/没有完成/.test(error.message));assert.match(h.c.taskNotice,/待确认/)
  h.c.disconnect();const reconnect=h.c.connect();assert.deepEqual(h.sent.at(-1),first)
  h.ack({returned_task_ids:['a','b'],task_control_revisions:{a:2,b:5}});await reconnect
- assert.match(h.c.taskNotice,/已交还 Nova/);assert.equal(h.c.draft,'Nova draft')
+ assert.match(h.c.taskNotice,/已交还 NearSide/);assert.equal(h.c.draft,'NearSide draft')
  const open=h.c.setPresentation('workbench');h.ack({returned_task_ids:[],task_control_revisions:{}});await open;assert.equal(h.c.taskNotice,'','returning to the workbench clears the handback notice')
  assert.equal(h.sent.some(f=>['tasks.control','tasks.input','conversations.approve','tasks.cancel'].includes(f.method)),false)
 })

@@ -75,7 +75,7 @@ function renderGoalCheckin(parent,card,item,{el,button,command,visible,presented
   const goal=goals?.find(g=>g.id===line.goal_id)
   if(goals&&!goal){row.append(el('p',t('这个目标已删除。'),'feed-unavailable'));continue}
   const actions=el('div',undefined,'feed-actions');row.append(actions)
-  const reply=button(t('回复进展'),()=>reference([{kind:'goal',id:line.goal_id,version:goal?.version??line.goal_version}]),actions);reply.className='soft';reply.title=t('在主对话输入框引用这个目标；发送后 Nova 据此更新进展')
+  const reply=button(t('回复进展'),()=>reference([{kind:'goal',id:line.goal_id,version:goal?.version??line.goal_version}]),actions);reply.className='soft';reply.title=t('在主对话输入框引用这个目标；发送后 NearSide 据此更新进展')
   if(goal?.cadence==='off')actions.append(el('small',t('已不再提醒'),'hint'))
   else button(t('不再提醒'),()=>command('feed.action',{id:item.id,action:'goal_checkin_mute',goal_id:line.goal_id}),actions).title=t('这个目标以后不再主动问候；可在目标卡片里改回提醒节奏')
  }

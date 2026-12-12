@@ -137,7 +137,7 @@ void main() {
         expect(ModelPreset.byId(id), isNotNull, reason: id);
       }
       // 18 Mika presets (local-only Ollama and LM Studio excluded: native
-      // platforms require https), Nova's international Moonshot and MiniMax
+      // platforms require https), NearSide's international Moonshot and MiniMax
       // sites, five coding plans, Command Code, and Agnes's two sites.
       expect(modelPresets, hasLength(28));
       expect(ModelPreset.byId('hunyuan')!.capabilities.contextTokens, 256000);
@@ -173,7 +173,7 @@ void main() {
           ModelPreset.byId('deepseek')!.providerKind,
           ProviderKind.openAiCompat,
         );
-        // Nova's client has no Messages / generateContent adapter, and saved
+        // NearSide's client has no Messages / generateContent adapter, and saved
         // OpenAI settings are Chat Completions: every preset keeps that route.
         for (final p in modelPresets) {
           expect(p.protocol, ModelProtocol.chatCompletions, reason: p.id);

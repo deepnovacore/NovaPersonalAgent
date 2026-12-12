@@ -38,7 +38,7 @@ void main() {
           {'id': 'f', 'title': '  ', 'status': 'open'},
           {'id': 'g', 'title': 'Bad date', 'status': 'open', 'due': 'soon'},
         ],
-        assistantName: 'Nova',
+        assistantName: 'NearSide',
         language: 'zh',
       );
       expect(snapshot['todos'], [
@@ -122,7 +122,7 @@ void main() {
             entry('urgent', DateTime(2026, 12, 4, 8), 'attention'),
           ],
         },
-        assistantName: 'Nova',
+        assistantName: 'NearSide',
         language: 'zh',
         now: DateTime(2026, 12, 4, 12),
       );
@@ -148,7 +148,7 @@ void main() {
             entry('yesterday', DateTime(2026, 12, 3, 9)),
           ],
         },
-        assistantName: 'Nova',
+        assistantName: 'NearSide',
         language: 'zh',
         now: DateTime(2026, 12, 4, 12),
       );
@@ -418,7 +418,7 @@ void main() {
       expect(
         homeWidgetSnapshot(
           todos: const [],
-          assistantName: 'Nova',
+          assistantName: 'NearSide',
           language: 'en',
           space: 'work',
         )['space'],
@@ -427,7 +427,7 @@ void main() {
       expect(
         homeWidgetSnapshot(
           todos: const [],
-          assistantName: 'Nova',
+          assistantName: 'NearSide',
           language: 'en',
         ).containsKey('space'),
         isFalse,

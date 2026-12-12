@@ -31,7 +31,7 @@ enum DiaryMood {
   }
 }
 
-/// One day Nova wrote about.
+/// One day NearSide wrote about.
 class DiaryEntry {
   const DiaryEntry({
     required this.id,
@@ -157,7 +157,7 @@ String diaryDay(DateTime time) {
       '${local.day.toString().padLeft(2, '0')}';
 }
 
-/// The diary Nova writes on this phone for a standalone Space: at most one
+/// The diary NearSide writes on this phone for a standalone Space: at most one
 /// entry per day, about the last three finished days, from what the user said
 /// and kept here. It is display only and never becomes model memory.
 ///

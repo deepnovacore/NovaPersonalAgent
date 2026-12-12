@@ -30,7 +30,7 @@ void main() {
       final body = buildRtcCallContext(
         locale: 'zh-CN',
         character: 'ces-host',
-        assistantName: 'Nova',
+        assistantName: 'NearSide',
         persona: '温和',
         memorySummary: '喜欢咖啡',
         recentTurns: const [
@@ -41,7 +41,7 @@ void main() {
       );
       expect(body['v'], 1);
       expect(body['character'], 'ces-host');
-      expect(body['persona'], {'name': 'Nova', 'instructions': '温和'});
+      expect(body['persona'], {'name': 'NearSide', 'instructions': '温和'});
       final context = body['context'] as Map;
       expect(context['memory_summary'], '喜欢咖啡');
       expect(context['recent_turns'], [

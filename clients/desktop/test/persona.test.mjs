@@ -13,17 +13,18 @@ const PNG='data:image/png;base64,iVBORw0KGgo='
 
 test('the templates are the four reviewed public ones, word for word as on mobile',async()=>{
  assert.deepEqual(PERSONA_PRESETS.map(preset=>preset.id),['nova','sprig','mallow','pip'])
- assert.deepEqual(PERSONA_PRESETS.map(preset=>presetName(preset,'zh-CN')),['诺诺','芽芽','棉棉','啾啾'])
- assert.deepEqual(PERSONA_PRESETS.map(preset=>presetName(preset,'en')),['Nova','Sprig','Mallow','Pip'])
- assert.deepEqual(PERSONA_PRESETS.map(preset=>presetStoredName(preset,'zh-CN')),['Nova','芽芽','棉棉','啾啾'],'Nova stays stored as the default')
+ assert.deepEqual(PERSONA_PRESETS.map(preset=>presetName(preset,'zh-CN')),['NearSide','芽芽','棉棉','啾啾'])
+ assert.deepEqual(PERSONA_PRESETS.map(preset=>presetName(preset,'en')),['NearSide','Sprig','Mallow','Pip'])
+ assert.deepEqual(PERSONA_PRESETS.map(preset=>presetStoredName(preset,'zh-CN')),['NearSide','芽芽','棉棉','啾啾'],'NearSide stays stored as the default')
  const dart=await readFile(new URL('../../flutter/lib/persona/persona.dart',import.meta.url),'utf8')
  for(const preset of PERSONA_PRESETS.slice(1))for(const language of ['zh-CN','en'])assert.ok(dart.includes(`'${presetStyle(preset,language).replaceAll("'","\\'")}'`),`${preset.id} ${language} style matches mobile`)
 })
 
-test('the default name reads 诺诺 in Chinese and Nova in English; a chosen name reads the same everywhere',()=>{
- assert.equal(assistantNameIn('Nova','zh-CN'),'诺诺');assert.equal(assistantNameIn(' Nova ','zh-CN'),'诺诺');assert.equal(assistantNameIn('Nova','en'),'Nova')
- assert.equal(assistantNameIn('','zh-CN'),'诺诺');assert.equal(assistantNameIn(undefined,'en'),'Nova')
- assert.equal(assistantNameIn('芽芽','en'),'芽芽');assert.equal(assistantNameIn('nova','zh-CN'),'nova')
+test('the default name is NearSide in every language; an old Nova reads as it; a chosen name reads the same everywhere',()=>{
+ assert.equal(assistantNameIn('NearSide','zh-CN'),'NearSide');assert.equal(assistantNameIn('NearSide','en'),'NearSide')
+ assert.equal(assistantNameIn('Nova','zh-CN'),'NearSide');assert.equal(assistantNameIn(' Nova ','en'),'NearSide');assert.equal(assistantNameIn('NOVA','en'),'NearSide')
+ assert.equal(assistantNameIn('','zh-CN'),'NearSide');assert.equal(assistantNameIn(undefined,'en'),'NearSide')
+ assert.equal(assistantNameIn('芽芽','en'),'芽芽')
 })
 
 test('the desktop ships the approved portraits byte for byte',async()=>{
@@ -35,6 +36,7 @@ test('the desktop ships the approved portraits byte for byte',async()=>{
 test('a persona file round-trips and is read as untrusted data',()=>{
  const text=exportPersona({name:'阿简',style:'温和幽默',avatar:PNG})
  assert.deepEqual(parsePersonaFile(text,'zh-CN'),{name:'阿简',style:'温和幽默',avatar:PNG})
+ assert.equal(parsePersonaFile(exportPersona({name:'Nova',style:''}),'en').name,'NearSide')
  const both=JSON.stringify({format:'nova-persona',version:1,name:'Ada',style:{'zh-CN':'沉稳','en':'Calm'},extra:'dropped'})
  assert.deepEqual(parsePersonaFile(both,'en'),{name:'Ada',style:'Calm'})
  for(const bad of ['not json',JSON.stringify({format:'other',version:1,name:'x'}),JSON.stringify({format:'nova-persona',version:2,name:'x'}),JSON.stringify({format:'nova-persona',version:1,name:'a​b'}),JSON.stringify({format:'nova-persona',version:1,name:'x',style:'<!-- hidden'}),JSON.stringify({format:'nova-persona',version:1,name:'A<!--'}),JSON.stringify({format:'nova-persona',version:1,name:'x',avatar:'data:image/png;base64,!'}),JSON.stringify({format:'nova-persona',version:1,name:'x',avatar:3}),JSON.stringify({format:'nova-persona',version:1,name:'x',avatar:'https://example.com/a.png'}),JSON.stringify({format:'nova-persona',version:1,name:'x',style:'字'.repeat(1001)})])

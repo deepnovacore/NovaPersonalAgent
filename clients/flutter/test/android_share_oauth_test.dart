@@ -1,4 +1,4 @@
-// Android catching up with iOS: the Share to Nova entry and sign-ins that end
+// Android catching up with iOS: the Share to NearSide entry and sign-ins that end
 // at once when the person backs out of the browser.
 import 'dart:async';
 
@@ -33,7 +33,7 @@ void _lifecycle(List<AppLifecycleState> states) {
   }
 }
 
-/// Nova goes behind a Custom Tab and comes back.
+/// NearSide goes behind a Custom Tab and comes back.
 void _awayAndBack() => _lifecycle(const [
   AppLifecycleState.inactive,
   AppLifecycleState.hidden,
@@ -51,7 +51,7 @@ Future<Object?> _failure(Future<Object?> pending, Duration within) => pending
 void main() {
   final android = TargetPlatformVariant.only(TargetPlatform.android);
 
-  group('Share to Nova page on Android', () {
+  group('Share to NearSide page on Android', () {
     for (final language in ['zh', 'en']) {
       testWidgets('says neither Shortcuts nor Back Tap ($language)', (
         tester,
@@ -88,7 +88,7 @@ void main() {
     }
   });
 
-  testWidgets('Settings offers Share to Nova on Android', (tester) async {
+  testWidgets('Settings offers Share to NearSide on Android', (tester) async {
     SharedPreferences.setMockInitialValues({'language': 'en'});
     FlutterSecureStorage.setMockInitialValues({});
     final store = ConversationStore(MemoryLifePersistence());

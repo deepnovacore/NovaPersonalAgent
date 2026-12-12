@@ -115,7 +115,7 @@ class LocalGuiModelTest {
         val types = body.getJSONArray("tools").getJSONObject(0).getJSONObject("function").getJSONObject("parameters")
             .getJSONObject("properties").getJSONObject("action").getJSONObject("properties").getJSONObject("type").getJSONArray("enum")
         assertEquals(listOf("tap", "swipe", "type", "back"), (0 until types.length()).map { types.getString(it) })
-        assertTrue(body.getJSONArray("messages").getJSONObject(0).getString("content").contains("Never tap the floating Nova stop control"))
+        assertTrue(body.getJSONArray("messages").getJSONObject(0).getString("content").contains("Never tap the floating NearSide stop control"))
     }
     @Test fun darkRegionAndProgressNoteReachBothTierContextsForEveryProtocol() {
         val task = JSONObject().put("goal", "Like").put("acceptance", "Liked").put("target_package", "test.app")

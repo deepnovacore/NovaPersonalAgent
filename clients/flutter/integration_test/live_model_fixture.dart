@@ -211,7 +211,7 @@ class _LiveModelFixtureState extends State<LiveModelFixture> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Nova 自动执行验收')),
+    appBar: AppBar(title: const Text('NearSide 自动执行验收')),
     body: Center(
       child: Column(
         mainAxisSize: MainAxisSize.min,

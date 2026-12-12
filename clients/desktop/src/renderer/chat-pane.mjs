@@ -58,9 +58,9 @@ function glyph(path){const svg=document.createElementNS(SVG_NS,'svg');svg.setAtt
 
 export const conversationTitle=item=>item?.id==='chat:main'?t('主对话'):item?.title??t('对话')
 
-/** The persistent Nova pane: read-only title, transcript, three-state composer. */
+/** The persistent NearSide pane: read-only title, transcript, three-state composer. */
 export function mountChatPane(columns,{c,el,button,run,api,chips,openTask,openSchedule,onOpenChange=()=>{},onHome=()=>{},onPreviewPlan=()=>{},planHost,speakingLevel=null}){
- const pane=el('aside',undefined,'chat-pane');pane.id='chat-pane';pane.setAttribute('aria-label',t('Nova 对话'));columns.append(pane)
+ const pane=el('aside',undefined,'chat-pane');pane.id='chat-pane';pane.setAttribute('aria-label',t('NearSide 对话'));columns.append(pane)
  const head=el('header',undefined,'chat-head');pane.append(head)
  const homeButton=button('← '+t('返回主对话'),onHome,head);homeButton.className='chat-home';homeButton.title=t('返回主对话')
  const summaryTitle=el('span',t('对话'),'conversation-title');head.append(summaryTitle)
@@ -212,7 +212,7 @@ export function mountChatPane(columns,{c,el,button,run,api,chips,openTask,openSc
   const node=el('article',undefined,`message ${user?'user':'assistant'}${feed?' message-feed':''}${continuation?' message-continuation':''}${toolOnly?' message-tool-trace-live':''}${message.build_narration?' build-narration':''}`);if(message.id)node.dataset.messageId=message.id
   if(!user&&first){const avatar=avatarNode();if(avatar)node.append(avatar)}
   const body=el('div',undefined,'message-body')
-  body.append(el('small',user?identityView?.profile?.userName?.trim()||t('你'):identityView?.profile.assistantName??'Nova','message-role'))
+  body.append(el('small',user?identityView?.profile?.userName?.trim()||t('你'):identityView?.profile.assistantName??'NearSide','message-role'))
   node.append(body)
   if(user){body.append(el('p',message.text))}
   else if(feed){body.append(renderMarkdown(feedPlainText(feed,message),{openLink}));return node}

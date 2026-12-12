@@ -48,7 +48,7 @@ The original SwiftUI public client also ran on iPhone 15/iOS 17.5 with a local
 synthetic WebSocket host; disconnected/settings/connected/chat screenshots are
 in the sibling `original-public-ios` directory. This is not pixel-perfect
 acceptance: platform font/control rendering and some settings spacing differ.
-The original Nova icon is reused without modification. The draft fixture does
+The original NearSide icon is reused without modification. The draft fixture does
 not open the platform IME; keyboard coverage is not claimed.
 
 Android instrumentation: two tests passed (three playback start/stop cycles
@@ -117,7 +117,7 @@ progress record. That legacy history was not rewritten.
 
 ### Five-tab UI update (2026-10-04)
 
-The intermediate Flutter navigation was Nova / Feeds / Todos / Ideas·Goals / Profile.
+The intermediate Flutter navigation was NearSide / Feeds / Todos / Ideas·Goals / Profile.
 The earlier four-tab screenshot checkpoint above describes the previous revision.
 Five replacement widget goldens and 320dp large-text layout checks passed; the
 full Flutter suite passed 86 tests with one existing opt-in socket skip. These are
@@ -127,7 +127,7 @@ remain pending. Android package installation is preparation, not sync acceptance
 
 ### Topbar / independent Ideas and Goals (2026-10-04)
 
-Current bottom tabs: Nova / Feeds / Todos / Ideas / Goals. Profile moved to the
+Current bottom tabs: NearSide / Feeds / Todos / Ideas / Goals. Profile moved to the
 new shared topbar. Feeds includes read-only desktop news recommendations and
 saved articles as well as reminders and task activity. Source/connector management
 remains unavailable. Six golden scenes cover the five tabs plus Profile, including
@@ -141,7 +141,7 @@ successfully after trusting the development identity. The user attempted QR pair
 agent-observed last state was Disconnected with empty credentials. Later the user
 reported a connection, which still needs on-screen verification. macOS iPhone
 Mirroring intermittently reports the phone in use/unavailable. USB CoreDevice
-reports connected. These observations do not establish the cause of the Nova
+reports connected. These observations do not establish the cause of the NearSide
 connection issue, or implicate WireGuard. All nine live scenarios remain pending.
 
 The latest Topbar/independent-tab signed iPhone Release also built successfully
@@ -158,7 +158,7 @@ the news projection. Device screenshots and real data parity remain pending.
   scenario. The app was then stopped to release the one-phone connection slot.
 - iPhone 13 Pro: current Release build succeeded (34.1 MB), strict/deep
   codesign verification passed, and CoreDevice installation and launch succeeded.
-  Developer Mode was reported enabled. Mirroring showed the new Nova and Profile
+  Developer Mode was reported enabled. Mirroring showed the new NearSide and Profile
   UI, but the client was disconnected with empty connection fields. Real-data
   synchronization and the remaining iPhone checks still require physical QR scan.
 - Desktop: started this worktree against the existing local profile. Full desktop

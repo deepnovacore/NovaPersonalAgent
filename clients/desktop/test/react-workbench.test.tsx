@@ -209,11 +209,11 @@ test('shared ideas use the same sample in Ideas and the greeting-only composer',
  const sample=[{id:'tea',text:'怎么泡一杯好茶？'}]
  const {view,sent}=await mount({api:{personal:{sharedIdeas:async(language:string)=>{assert.equal(language,'zh');return sample}}}})
  const state=personalState(2)
- state.conversations.messages=[{id:'welcome',conversation_id:'chat:main',role:'assistant',origin:'proactive',text:'你好，我是 Nova。',created_at:fixedNow} as any]
+ state.conversations.messages=[{id:'welcome',conversation_id:'chat:main',role:'assistant',origin:'proactive',text:'你好，我是 NearSide。',created_at:fixedNow} as any]
  await act(async()=>view.receive(state))
  const composer=()=>document.querySelector<HTMLButtonElement>('.shared-ideas-opening button')
  assert.equal(composer()?.textContent,sample[0].text)
- assert.match(document.querySelector('#chat-pane')!.textContent!,/你好，我是 Nova/)
+ assert.match(document.querySelector('#chat-pane')!.textContent!,/你好，我是 NearSide/)
  const draft=document.querySelector<HTMLTextAreaElement>('[aria-label="消息草稿"]')!
  await act(async()=>fireEvent.change(draft,{target:{value:'保留我的草稿'}}))
  assert.equal(composer(),null)

@@ -18,7 +18,7 @@ const SCOPES:Record<string,string>={chat:'主对话',diary:'日记',memory:'记�
 export function AssistantHome(){
  const {identity,snapshot:s}=usePage(),[section,setSection]=useState<Section>('about'),[editing,setEditing]=useState(false)
  // The runtime's name wins over the desktop's copy once a snapshot carries one.
- const name=assistantNameIn(((s?.soul?.assistant_name||identity?.profile?.assistantName||'Nova')+'').trim()||'Nova',currentLanguage()),src=identity?.profile?.avatar??identity?.defaultAvatar
+ const name=assistantNameIn(((s?.soul?.assistant_name||identity?.profile?.assistantName||'NearSide')+'').trim()||'NearSide',currentLanguage()),src=identity?.profile?.avatar??identity?.defaultAvatar
  if(editing)return <AssistantPage onBack={()=>setEditing(false)}/>
  const soul=s?.soul,strength=soul?.strength??'light',scopes:string[]=Array.isArray(soul?.scopes)?soul.scopes:[]
  const reach=soul?(strength==='off'?t(STRENGTH.off):`${t(STRENGTH[strength]??STRENGTH.light)} · ${t('{0}里生效',scopes.filter(id=>SCOPES[id]).map(id=>t(SCOPES[id])).join(currentLanguage()==='en'?', ':'、'))}`):''

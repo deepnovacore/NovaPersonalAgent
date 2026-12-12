@@ -26,7 +26,7 @@ const mount=(api:any)=>render(<Theme><DevicesPanel space={api}/></Theme>)
 
 test('⓪ not synced: one card, Add device and Join an existing Space',async()=>{
  const s=space({status:SOLO});const v=mount(s.api)
- await waitFor(()=>ok(v.getByText('诺诺现在只在这台电脑上')))
+ await waitFor(()=>ok(v.getByText('NearSide 现在只在这台电脑上')))
  ok(v.getByText(/加上手机或另一台电脑后，记忆、对话和设置会在它们之间同步/))
  ok(v.getByRole('button',{name:'添加设备'}));ok(v.getByRole('button',{name:'加入已有的 Space…'}))
  assert.equal(v.container.querySelector('.devices-list'),null,'no member list before syncing')
@@ -137,7 +137,7 @@ test('the last member deletes the server copy after confirming; with others it o
  fireEvent.click(v.container.querySelector('#devices-erase')!)
  await waitFor(()=>ok(screen.getByText('删除服务器上的数据？')))
  fireEvent.click(document.querySelector('#devices-erase-confirm')!)
- await waitFor(()=>ok(v.getByText('诺诺现在只在这台电脑上')))
+ await waitFor(()=>ok(v.getByText('NearSide 现在只在这台电脑上')))
  assert.deepEqual(s.calls.at(-1),{action:'erase'})
 })
 
@@ -151,7 +151,7 @@ test('the sync server page names the encrypted server and leaves the Space after
  fireEvent.click(v.container.querySelector('#devices-leave')!)
  await waitFor(()=>ok(screen.getByText('离开这个 Space？')))
  fireEvent.click(document.querySelector('#devices-leave-confirm')!)
- await waitFor(()=>ok(v.getByText('诺诺现在只在这台电脑上')))
+ await waitFor(()=>ok(v.getByText('NearSide 现在只在这台电脑上')))
  assert.deepEqual(s.calls.at(-1),{action:'leave'})
 })
 
@@ -162,7 +162,7 @@ test('② first Add device: no server, no recovery code; the QR, the digits, the
  const v=mount(s.api)
  await waitFor(()=>ok(v.getByRole('button',{name:'添加设备'})))
  fireEvent.click(v.getByRole('button',{name:'添加设备'}))
- await waitFor(()=>ok(screen.getByText('用手机上的诺诺扫码')))
+ await waitFor(()=>ok(screen.getByText('用手机上的 NearSide 扫码')))
  await waitFor(()=>assert.equal(document.querySelectorAll('.devices-qr g rect').length,2,'one module per set cell'))
  assert.deepEqual(s.calls.find(c=>c.action==='create'),{action:'create',hubUrl:'https://hub.example'})
  ok(document.querySelector('#devices-recovery')===null&&!document.querySelector('.devices-add')!.textContent!.includes('恢复码'),'the recovery code does not interrupt adding')
@@ -202,7 +202,7 @@ test('a build without a server sends Add device to the server page; an address i
   ok(v.getByText('这个版本没有内置'))
   const field=v.container.querySelector('#devices-hub-url')!
   fireEvent.change(field,{target:{value:'https://example.org/'}});fireEvent.blur(field)
-  await waitFor(()=>ok(v.getByText('连不上，或者这不是诺诺的同步服务器')))
+  await waitFor(()=>ok(v.getByText('连不上，或者这不是 NearSide 的同步服务器')))
   ok(w.localStorage.getItem(DEVICE_HUB.key)===null,'nothing kept')
   fireEvent.change(field,{target:{value:'https://sync.example.org/space'}});fireEvent.blur(field)
   await waitFor(()=>ok(v.getByText('✓ 可以连接')))
@@ -450,7 +450,7 @@ test('a bad invitation is named and nothing waits',async()=>{
  fireEvent.click(v.getByRole('button',{name:'加入已有的 Space…'}))
  fireEvent.change(await waitFor(()=>document.querySelector('#devices-invitation')!),{target:{value:'hello'}})
  fireEvent.click(document.querySelector('#devices-join-submit')!)
- await waitFor(()=>ok(screen.getByText(/这不是诺诺的邀请链接/)))
+ await waitFor(()=>ok(screen.getByText(/这不是 NearSide 的邀请链接/)))
  assert.equal(s.calls.some(c=>c.action==='join_poll'),false)
 })
 
@@ -475,7 +475,7 @@ test('the 设备 category stands alone under 设备与空间 and hides the save 
  const group=v.container.querySelector('#category-devices')!.closest('.nav-group')!
  assert.equal(group.querySelector('.nav-group-label')!.textContent,'设备与空间')
  assert.equal(group.querySelectorAll('.nav-item').length,1)
- await waitFor(()=>ok(v.getByText('诺诺现在只在这台电脑上')))
+ await waitFor(()=>ok(v.getByText('NearSide 现在只在这台电脑上')))
  assert.equal((v.container.querySelector('footer') as HTMLElement).hidden,true)
 })
 
@@ -539,7 +539,7 @@ test('a synced status carrying the last round\'s sync failure is not an error: t
  const offline=(extra:any={})=>synced({health:'offline',syncError:'unreachable',lastSynced:new Date(Date.now()-3*3_600_000).toISOString(),...extra})
  const s=space({status:offline(),owner:(i:any)=>offline({owner:{preference:i.preference,extraction:'phone1',all:'phone1'}})});const v=mount(s.api)
  await waitFor(()=>ok(v.container.querySelector('.device-row')))
- assert.equal(v.queryByText('诺诺启动后才能管理设备。'),null)
+ assert.equal(v.queryByText('NearSide 启动后才能管理设备。'),null)
  ok(v.getByText('连不上同步服务器（已 3 小时）。这台电脑照常可用，联网后自动补上。'))
  fireEvent.change(v.container.querySelector('#devices-owner-all')!,{target:{value:'phone1'}})
  await waitFor(()=>assert.equal((v.container.querySelector('#devices-owner-all') as HTMLSelectElement).value,'phone1'))
@@ -589,13 +589,13 @@ test('an experience persona has no devices to manage',async()=>{
  assert.equal(s.calls.length,0,'asks the worker nothing')
 })
 
-test('a running Nova whose ledger is unavailable says so instead of asking to start Nova',async()=>{
+test('a running NearSide whose ledger is unavailable says so instead of asking to start NearSide',async()=>{
  const v=mount(space({status:{error:'memory_unavailable'}}).api)
  await waitFor(()=>ok(v.getByText('这台电脑的本地数据没能打开（memory_unavailable），暂时不能同步和管理设备。')))
- assert.equal(v.queryByText('诺诺启动后才能管理设备。'),null)
+ assert.equal(v.queryByText('NearSide 启动后才能管理设备。'),null)
  cleanup()
  const down=mount({action:async()=>{throw Error('backend down')}})
- await waitFor(()=>ok(down.getByText('诺诺启动后才能管理设备。')))
+ await waitFor(()=>ok(down.getByText('NearSide 启动后才能管理设备。')))
 })
 
 test('a damaged local ledger is named, not offered as a fresh computer to add devices to',async()=>{

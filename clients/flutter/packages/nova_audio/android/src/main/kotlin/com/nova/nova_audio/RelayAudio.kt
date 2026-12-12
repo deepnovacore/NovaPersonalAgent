@@ -56,7 +56,7 @@ class RelayAudio(private val context:Context, private val emit:(String,Map<Strin
  private var postedAt=0L
  // Other apps (e.g. a video the phone agent opens) take transient focus; only
  // permanent loss, a phone call or a long hold ends the voice session. While
- // held, capture is silenced and playback paused, so Nova neither hears the
+ // held, capture is silenced and playback paused, so NearSide neither hears the
  // other app nor talks over it (VoIP calls also use IN_COMMUNICATION).
  @Volatile private var focusHeld=true
  private var holdAt=0L

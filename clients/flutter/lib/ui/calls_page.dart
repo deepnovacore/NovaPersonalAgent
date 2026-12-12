@@ -234,14 +234,14 @@ class _CallsPageState extends State<CallsPage> {
       : _t('${numbers.length} 个', '${numbers.length}');
 
   Future<void> _chooseMode() async {
-    final mode = await _choose(named(_t('接听方式', 'How Nova answers')), [
+    final mode = await _choose(named(_t('接听方式', 'How NearSide answers')), [
       (
         CallAnswerMode.ask,
         _t('先问我', 'Ask me first'),
         named(
           _t(
             '来电时弹出通知，你点了才接',
-            'A notification asks; Nova answers only if you tap',
+            'A notification asks; NearSide answers only if you tap',
           ),
         ),
       ),
@@ -250,8 +250,8 @@ class _CallsPageState extends State<CallsPage> {
         _t('自动接听', 'Answer automatically'),
         named(
           _t(
-            '响铃 ${_config.waitSeconds} 秒后 Nova 接起，并说明自己是 AI 助手；接起前后你都能自己接',
-            'After ${_config.waitSeconds} seconds of ringing Nova picks up and says it is an AI assistant; you can take over any time',
+            '响铃 ${_config.waitSeconds} 秒后 NearSide 接起，并说明自己是 AI 助手；接起前后你都能自己接',
+            'After ${_config.waitSeconds} seconds of ringing NearSide picks up and says it is an AI assistant; you can take over any time',
           ),
         ),
       ),
@@ -263,7 +263,7 @@ class _CallsPageState extends State<CallsPage> {
     final calls = _calls;
     NovaFloatingNotice.show(
       context,
-      title: named(_t('已开启自动接听', 'Nova now answers by itself')),
+      title: named(_t('已开启自动接听', 'NearSide now answers by itself')),
       icon: LucideIcons.phoneIncoming,
       actionLabel: _t('撤销', 'Undo'),
       // The notice outlives this page: undo through the controller itself.
@@ -327,8 +327,8 @@ class _CallsPageState extends State<CallsPage> {
       infoLabel: _t('说明', 'Explain'),
       footer: named(
         _t(
-          '开启后会有一条常驻通知，Nova 在后台待命。重启手机后需要重新配对手机助手。',
-          'Shows a persistent notification while Nova stands by. After a restart, pair the phone helper again.',
+          '开启后会有一条常驻通知，NearSide 在后台待命。重启手机后需要重新配对手机助手。',
+          'Shows a persistent notification while NearSide stands by. After a restart, pair the phone helper again.',
         ),
       ),
       children: [
@@ -354,7 +354,7 @@ class _CallsPageState extends State<CallsPage> {
             surface: Nova.sheetCell,
             leading: Icon(LucideIcons.wrench, size: 21, color: Nova.star),
             title: named(
-              _t('还差一步才能代接', 'One step left before Nova can answer'),
+              _t('还差一步才能代接', 'One step left before NearSide can answer'),
             ),
             subtitle: Text(_t('点这里完成准备', 'Tap to finish setup')),
             onTap: _openReadiness,
@@ -370,28 +370,28 @@ class _CallsPageState extends State<CallsPage> {
                 _status?.offerNotifications == false
             ? named(
                 _t(
-                  '来电通知没有开启横幅：Nova 不会自动接听，来电照常响铃。在系统设置里打开 NearSide 的来电通知并允许横幅后才会生效。',
-                  'Call notifications can\'t show as a banner, so Nova will not answer by itself and calls ring as usual. Allow banners for NearSide\'s call notifications in system settings.',
+                  '来电通知没有开启横幅：NearSide 不会自动接听，来电照常响铃。在系统设置里打开 {app} 的来电通知并允许横幅后才会生效。',
+                  'Call notifications can\'t show as a banner, so NearSide will not answer by itself and calls ring as usual. Allow banners for {app}\'s call notifications in system settings.',
                 ),
               )
             : _config.mode == CallAnswerMode.auto
             ? named(
                 _t(
-                  '响铃 ${_config.waitSeconds} 秒后 Nova 接起。在那之前你可以自己接，或在通知里点「我自己接」。',
-                  'Nova picks up after ${_config.waitSeconds} seconds. Until then you can answer yourself or tap I\'ll answer.',
+                  '响铃 ${_config.waitSeconds} 秒后 NearSide 接起。在那之前你可以自己接，或在通知里点「我自己接」。',
+                  'NearSide picks up after ${_config.waitSeconds} seconds. Until then you can answer yourself or tap I\'ll answer.',
                 ),
               )
             : named(
                 _t(
                   '来电时会弹出通知问你，点了才接；不理会就照常响铃。',
-                  'A notification asks when a call comes in. Nova answers only if you tap; otherwise it rings as usual.',
+                  'A notification asks when a call comes in. NearSide answers only if you tap; otherwise it rings as usual.',
                 ),
               ),
         children: [
           _value(
             'mode',
             LucideIcons.hand,
-            named(_t('接听方式', 'How Nova answers')),
+            named(_t('接听方式', 'How NearSide answers')),
             _config.mode == CallAnswerMode.auto
                 ? _t('自动接听', 'Automatically')
                 : _t('先问我', 'Ask me first'),
@@ -450,8 +450,8 @@ class _CallsPageState extends State<CallsPage> {
                     : _config.mode == CallAnswerMode.auto
                     ? named(
                         _t(
-                          '未允许：分不出联系人，Nova 只会先问你、不会自动接',
-                          'Not allowed: contacts can\'t be told apart, so Nova asks instead of answering by itself',
+                          '未允许：分不出联系人，NearSide 只会先问你、不会自动接',
+                          'Not allowed: contacts can\'t be told apart, so NearSide asks instead of answering by itself',
                         ),
                       )
                     : _t(
@@ -472,7 +472,7 @@ class _CallsPageState extends State<CallsPage> {
       ),
     NovaSection(
       surface: Nova.sheetCell,
-      header: named(_t('接起来怎么说', 'What Nova says')),
+      header: named(_t('接起来怎么说', 'What NearSide says')),
       children: [
         _value(
           'greeting',
@@ -486,8 +486,8 @@ class _CallsPageState extends State<CallsPage> {
             (v) => unawaited(_update(_config.copyWith(greeting: v))),
             hint: named(
               _t(
-                '您好，我是 Nova，TA 现在不方便接电话，我帮您带个话。',
-                'Hi, this is Nova. They can\'t take the call right now, but I can pass on a message.',
+                '您好，我是 NearSide，TA 现在不方便接电话，我帮您带个话。',
+                'Hi, this is NearSide. They can\'t take the call right now, but I can pass on a message.',
               ),
             ),
             lines: 3,
@@ -496,10 +496,10 @@ class _CallsPageState extends State<CallsPage> {
         _value(
           'note',
           LucideIcons.fileText,
-          named(_t('给 Nova 的交代', 'Notes for Nova')),
+          named(_t('给 NearSide 的交代', 'Notes for NearSide')),
           _config.note.isEmpty ? _t('未填写', 'None') : _t('已填写', 'Written'),
           () => _editText(
-            named(_t('给 Nova 的交代', 'Notes for Nova')),
+            named(_t('给 NearSide 的交代', 'Notes for NearSide')),
             _config.note,
             CallAnsweringConfig.maxNote,
             (v) => unawaited(_update(_config.copyWith(note: v))),
@@ -542,8 +542,8 @@ class _CallsPageState extends State<CallsPage> {
         return;
       }
       setState(() => _error = null);
-      // The same confirmation card as a call Nova proposes in chat; the
-      // name set for answering is how Nova introduces the owner here too.
+      // The same confirmation card as a call NearSide proposes in chat; the
+      // name set for answering is how NearSide introduces the owner here too.
       final result = await _calls.request({
         'number': draft.$1,
         'goal': draft.$2,
@@ -571,7 +571,7 @@ class _CallsPageState extends State<CallsPage> {
         _t('听对方', 'The other party'),
         _t('这台手机同时只能放一边的声音', 'This phone can play only one side at a time'),
       ),
-      (CallMonitorMode.agent, named(_t('听 Nova', 'Nova')), null),
+      (CallMonitorMode.agent, named(_t('听 NearSide', 'NearSide')), null),
     ], _calls.monitorMode);
     if (mode != null) await _calls.setMonitor(mode);
   }
@@ -582,8 +582,8 @@ class _CallsPageState extends State<CallsPage> {
       infoLabel: _t('说明', 'Explain'),
       footer: named(
         _t(
-          '每通电话拨出前都会让你确认号码和要办的事。Nova 会先说明自己是 AI 助手。',
-          'Before every call you confirm the number and the purpose. Nova says it is an AI assistant first.',
+          '每通电话拨出前都会让你确认号码和要办的事。NearSide 会先说明自己是 AI 助手。',
+          'Before every call you confirm the number and the purpose. NearSide says it is an AI assistant first.',
         ),
       ),
       children: [
@@ -591,7 +591,7 @@ class _CallsPageState extends State<CallsPage> {
           key: const ValueKey('calls.dial'),
           surface: Nova.sheetCell,
           leading: Icon(LucideIcons.phoneOutgoing, size: 21, color: Nova.voice),
-          title: named(_t('让 Nova 打个电话', 'Have Nova make a call')),
+          title: named(_t('让 NearSide 打个电话', 'Have NearSide make a call')),
           subtitle: Text(
             _t(
               '也可以直接在对话里说，比如「帮我订明晚两位」',
@@ -613,7 +613,7 @@ class _CallsPageState extends State<CallsPage> {
           LucideIcons.headphones,
           _t('通话时听谁', 'During a call, hear'),
           _calls.monitorMode == CallMonitorMode.agent
-              ? named(_t('听 Nova', 'Nova'))
+              ? named(_t('听 NearSide', 'NearSide'))
               : _t('听对方', 'The other party'),
           _chooseMonitor,
         ),
@@ -664,8 +664,8 @@ class _CallsPageState extends State<CallsPage> {
                       )
                     : named(
                         _t(
-                          'Nova 接打的电话会记在这里，只存文字，不存录音。',
-                          'Calls Nova places or answers appear here, as text only.',
+                          'NearSide 接打的电话会记在这里，只存文字，不存录音。',
+                          'Calls NearSide places or answers appear here, as text only.',
                         ),
                       ),
                 textAlign: TextAlign.center,
@@ -872,7 +872,7 @@ class _CallsPageState extends State<CallsPage> {
                     named(
                       _t(
                         '仅在 AI 接管期间把通话音频发给你选的语音服务，不保存录音。文字记录加密保存在这台手机上，随时可以接管。',
-                        'Call audio goes to your chosen voice service only while Nova is on the call, and is never recorded. Text records stay encrypted on this phone. You can take over at any time.',
+                        'Call audio goes to your chosen voice service only while NearSide is on the call, and is never recorded. Text records stay encrypted on this phone. You can take over at any time.',
                       ),
                     ),
                     style: TextStyle(
@@ -1033,14 +1033,14 @@ class _NumbersPageState extends State<_NumbersPage> {
             footer: widget.always
                 ? named(
                     _t(
-                      '只有这些号码来电时，Nova 才会接。',
-                      'Nova answers only calls from these numbers.',
+                      '只有这些号码来电时，NearSide 才会接。',
+                      'NearSide answers only calls from these numbers.',
                     ),
                   )
                 : named(
                     _t(
-                      '这些号码来电时 Nova 不会接，照常响铃。',
-                      'Nova never answers these numbers; the phone just rings.',
+                      '这些号码来电时 NearSide 不会接，照常响铃。',
+                      'NearSide never answers these numbers; the phone just rings.',
                     ),
                   ),
             children: [
@@ -1118,7 +1118,7 @@ class _DialSheetState extends State<_DialSheet> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(
-            named(_t('让 Nova 打个电话', 'Have Nova make a call')),
+            named(_t('让 NearSide 打个电话', 'Have NearSide make a call')),
             style: NovaText.heading,
           ),
           const SizedBox(height: 14),
@@ -1246,7 +1246,7 @@ class _RecordPage extends StatelessWidget {
                   for (final (agent, text) in r.transcript)
                     NovaTile(
                       surface: Nova.sheetCell,
-                      title: agent ? named('Nova') : _t('对方', 'Caller'),
+                      title: agent ? named('NearSide') : _t('对方', 'Caller'),
                       subtitle: Text(text),
                     ),
                 ],
@@ -1372,8 +1372,8 @@ class _ReadinessPageState extends State<_ReadinessPage> {
             infoLabel: _t('说明', 'Explain'),
             footer: named(
               _t(
-                '通话声音经由手机助手转给 Nova，配对一次即可；手机重启后需要重新配对。',
-                'Call audio reaches Nova through the phone helper. Pair once; pair again after a restart.',
+                '通话声音经由手机助手转给 NearSide，配对一次即可；手机重启后需要重新配对。',
+                'Call audio reaches NearSide through the phone helper. Pair once; pair again after a restart.',
               ),
             ),
             children: [
@@ -1413,8 +1413,8 @@ class _ReadinessPageState extends State<_ReadinessPage> {
                     ? _t('已配置', 'Configured')
                     : named(
                         _t(
-                          'Nova 需要语音服务才能在电话里说话',
-                          'Nova needs a voice service to speak on calls',
+                          'NearSide 需要语音服务才能在电话里说话',
+                          'NearSide needs a voice service to speak on calls',
                         ),
                       ),
                 _voice,

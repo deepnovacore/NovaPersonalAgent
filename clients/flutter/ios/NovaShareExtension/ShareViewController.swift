@@ -2,7 +2,7 @@ import UIKit
 import UniformTypeIdentifiers
 import UserNotifications
 
-/// The share sheet's "Nova" target: a preview of what is being shared, an
+/// The share sheet's "NearSide" target: a preview of what is being shared, an
 /// optional word on what to do with it, and Send. It only stores what was
 /// shared and says so: an extension cannot open its app, so a notification
 /// leads there.

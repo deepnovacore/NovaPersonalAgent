@@ -64,7 +64,7 @@ class CallAnsweringTest {
     @Test fun chosenNumbersCountOnlyInChosenNumbersScope() {
         val listed = AnswerPolicy.Scope.LISTED
         assertEquals(ASK, decide("0086 10000000000", contacts = true, always = setOf("10000000000"), scope = listed))
-        // An old "always ask" entry is hidden outside that scope, so it never lets Nova take a contact there.
+        // An old "always ask" entry is hidden outside that scope, so it never lets NearSide take a contact there.
         assertEquals(IGNORE, decide("10086", contacts = true, always = setOf("10086")))
         assertEquals(ASK, decide("10086", contacts = false, always = setOf("10086")))
     }

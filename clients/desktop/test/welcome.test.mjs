@@ -11,7 +11,7 @@ test('welcome profile survives restart and concurrent independent edits; invalid
  const root=await mkdtemp(join(tmpdir(),'nova-welcome-')),path=join(root,'welcome.json')
  try{
   const store=createWelcomeStore(path)
-  assert.equal((await store.get()).assistantName,'Nova')
+  assert.equal((await store.get()).assistantName,'NearSide')
   await Promise.all([store.update({assistantName:'  小星  '}),store.update({userName:'小林'})])
   await store.update({permissionsSeen:true,introduced:true})
   const restored=await createWelcomeStore(path).get()
@@ -21,7 +21,7 @@ test('welcome profile survives restart and concurrent independent edits; invalid
   await assert.rejects(store.update({avatar:'data:image/svg+xml,<svg/>'}))
   await assert.rejects(store.update({surprise:true}))
   assert.equal(JSON.parse(await readFile(path,'utf8')).assistantName,'小星')
-  await store.update({assistantName:' '});assert.equal((await store.get()).assistantName,'Nova')
+  await store.update({assistantName:' '});assert.equal((await store.get()).assistantName,'NearSide')
  }finally{await rm(root,{recursive:true,force:true})}
 })
 test('unreadable or corrupt existing profile is reported, not overwritten with defaults',async()=>{

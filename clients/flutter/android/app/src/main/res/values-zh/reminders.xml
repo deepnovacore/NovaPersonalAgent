@@ -7,7 +7,7 @@
     <string name="reminder_done_plain">已完成</string>
     <string name="reminder_snoozed">已推迟到 %1$s</string>
     <string name="reminder_missed_title">关机时错过 %1$d 条提醒</string>
-    <string name="channel_tasks">Nova 任务结果</string>
-    <string name="channel_schedules">Nova 定时任务</string>
-    <string name="channel_schedules_quiet">Nova 定时任务（免打扰）</string>
+    <string name="channel_tasks">NearSide 任务结果</string>
+    <string name="channel_schedules">NearSide 定时任务</string>
+    <string name="channel_schedules_quiet">NearSide 定时任务（免打扰）</string>
 </resources>

@@ -57,7 +57,7 @@ export function mountOrbIdle(orb,canvas,video) {
 }
 
 /**
- * Lets an <img> stand in for the idle movie: the default Nova's idle loop is an animated WebP, the same file mobile plays.
+ * Lets an <img> stand in for the idle movie: the default NearSide's idle loop is an animated WebP, the same file mobile plays.
  * `play` loads the loop and reports it playing once it has painted; `pause` drops it so nothing animates off screen.
  */
 export function loopPlayer(image,url){

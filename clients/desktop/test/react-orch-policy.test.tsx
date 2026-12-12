@@ -12,7 +12,7 @@ test('policy shows approval and real Auto with a token warning, and preserves th
  const root=current.container as HTMLElement
  await waitFor(()=>assert.ok(root.querySelector('.orch-policy')))
  const radios=()=>[...root.querySelectorAll<HTMLButtonElement>('[role=radio]')]
- assert.deepEqual(radios().map(r=>r.textContent),['nova 让我审批','nova 直接做'])
+ assert.deepEqual(radios().map(r=>r.textContent),['NearSide 让我审批','NearSide 直接做'])
  assert.match(radios()[1]!.getAttribute('aria-description')??'',/可能会消耗大量 token/)
  assert.equal(radios()[0]!.getAttribute('aria-checked'),'true')
  assert.ok(radios().every(r=>r.getAttribute('aria-description')))

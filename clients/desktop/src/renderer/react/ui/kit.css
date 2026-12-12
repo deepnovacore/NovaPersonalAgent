@@ -1,5 +1,5 @@
-/* ── Nova UI kit ─────────────────────────────────────────────────────────────
-   The shared desktop components, built only from the Nova tokens in theme.css
+/* ── NearSide UI kit ─────────────────────────────────────────────────────────────
+   The shared desktop components, built only from the NearSide tokens in theme.css
    (which mirror clients/flutter/lib/ui/theme.dart through brand-tokens.json).
    Every window links this sheet after theme.css; pages compose these pieces
    instead of styling their own boxes.

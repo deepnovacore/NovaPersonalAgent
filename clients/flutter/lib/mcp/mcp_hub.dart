@@ -13,7 +13,7 @@ import 'mcp_client.dart';
 import 'qq_docs_files.dart';
 import 'mcp_tool_source.dart';
 
-/// Every remote MCP server Nova talks to. With an Alibaba Bailian key saved,
+/// Every remote MCP server NearSide talks to. With an Alibaba Bailian key saved,
 /// web search and Amap are connected without further setup; other servers are
 /// added by address in settings.
 final class McpHub extends ChangeNotifier implements ExternalToolSource {
@@ -473,7 +473,7 @@ enum KeyedService {
 
   /// DiDi (滴滴出行). The key sits in the address. Only places, fares and the
   /// link that opens DiDi with the trip filled in: the user orders and pays
-  /// there, so Nova never orders or cancels a ride itself.
+  /// there, so NearSide never orders or cancels a ride itself.
   didi(
     id: 'didi',
     storageKey: 'nova.didi.key.v1',
@@ -518,7 +518,7 @@ enum KeyedService {
       allowedTools: _didiTools,
       decorate: DidiTrips().decorate,
       hint:
-          'Nova cannot order or cancel a ride. Take coordinates only from maps_textsearch. After taxi_estimate shows the fares, call taxi_generate_ride_app_link and give the user its App link: they confirm, order and pay in DiDi. Never say a ride was ordered. Every ride link must come from a taxi_generate_ride_app_link call made for this trip: never write, reuse or edit a DiDi link yourself. Put the App link on its own line, copied exactly as returned (including everything after #); the chat shows it as a card, so add no label such as "App:", do not repeat it, and leave out the mini program link. In the reply, show each ride type by its name with its fare and time only: never show product_category numbers (such as 191 or 201), estimate, trace or request ids, or other internal fields; pass them to the tools unchanged.',
+          'NearSide cannot order or cancel a ride. Take coordinates only from maps_textsearch. After taxi_estimate shows the fares, call taxi_generate_ride_app_link and give the user its App link: they confirm, order and pay in DiDi. Never say a ride was ordered. Every ride link must come from a taxi_generate_ride_app_link call made for this trip: never write, reuse or edit a DiDi link yourself. Put the App link on its own line, copied exactly as returned (including everything after #); the chat shows it as a card, so add no label such as "App:", do not repeat it, and leave out the mini program link. In the reply, show each ride type by its name with its fare and time only: never show product_category numbers (such as 191 or 201), estimate, trace or request ids, or other internal fields; pass them to the tools unchanged.',
     ),
   };
 }

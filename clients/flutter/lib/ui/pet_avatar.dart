@@ -23,10 +23,10 @@ import 'pet_avatar_video.dart';
 import 'theme.dart';
 
 /// Approved public character media, kept byte-identical to the reviewed copy:
-/// the animated Nova's first frame, for native views and image bytes.
+/// the animated NearSide's first frame, for native views and image bytes.
 const petAvatarAsset = 'assets/pets/nova.png';
 
-/// The same Nova's idle loop, shown wherever the default avatar is drawn.
+/// The same NearSide's idle loop, shown wherever the default avatar is drawn.
 const petAvatarAnimatedAsset = 'assets/pets/nova.webp';
 
 /// Preference key holding `{"mode":"default"|"custom","path":...,
@@ -287,7 +287,7 @@ class PetAvatarStore extends ChangeNotifier {
   /// [space] keeps its own portrait (in its directory, under its own
   /// preference key); without one the store uses the legacy shared slot.
   /// [persona] is the user's own assistant: while no portrait is installed,
-  /// its preset's portrait shows instead of Nova's. An experience Space
+  /// its preset's portrait shows instead of NearSide's. An experience Space
   /// passes none, so it never shows the user's assistant.
   factory PetAvatarStore({
     SpaceRecord? space,
@@ -330,7 +330,7 @@ class PetAvatarStore extends ChangeNotifier {
   late String _defaultAsset;
 
   /// The bundled portrait shown while no custom one is installed: the
-  /// user's preset's, so a just-chosen assistant never shows as Nova while
+  /// user's preset's, so a just-chosen assistant never shows as NearSide while
   /// its portrait is still being installed (or if installing it failed).
   String get defaultAsset => _defaultAsset;
 

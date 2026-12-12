@@ -3,7 +3,7 @@
 //   npm run build
 //   PERSONA_EVAL_BASE_URL=... PERSONA_EVAL_API_KEY=... PERSONA_EVAL_MODEL=... node scripts/persona-eval.mjs [personas.json]
 //
-// personas.json is an array of {name, style}; without it the default Nova and one generic style are checked.
+// personas.json is an array of {name, style}; without it the default NearSide and one generic style are checked.
 // Each persona answers a question whose times and amounts must survive verbatim, and writes a profile remark that
 // must not invent facts. A judge model scores how well each reply carries the style (1-5). The run fails on any
 // lost or invented fact, or on a style score below PERSONA_EVAL_MIN_STYLE (default 3) for a persona with a style.
@@ -22,7 +22,7 @@ const model = env.PERSONA_EVAL_MODEL, judgeModel = env.PERSONA_EVAL_JUDGE_MODEL 
 const minStyle = Number(env.PERSONA_EVAL_MIN_STYLE || 3)
 const gateway = new OpenAIModelGateway({baseUrl: env.PERSONA_EVAL_BASE_URL, apiKey: env.PERSONA_EVAL_API_KEY, clock: new RealClock()})
 const personas = process.argv[2] ? JSON.parse(await readFile(process.argv[2], 'utf8')) : [
-  {name: 'Nova', style: ''},
+  {name: 'NearSide', style: ''},
   {name: '阿简', style: '说话简短，带一点冷幽默，像相处多年的搭档。'},
 ]
 

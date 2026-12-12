@@ -17,12 +17,12 @@ test('a goal suggestion is kept only against a goal candidate from the same proj
  const refs=[{entry_id:'source:nova',version:'v1'}]
  const digests=[{project_key:'k',name:'nova',role:'own' as const,summary:'Voice agent',focus:'Fixing workbench content',next_step:null,refs}]
  let tabFor:(tab:string)=>'ideas'|'goals'=tab=>tab as 'ideas'|'goals'
- const generate=(candidates:readonly {candidate_id:string;tab:string}[])=>Promise.resolve({cards:candidates.map(c=>({candidate_id:c.candidate_id,tab:tabFor(c.tab),title:c.tab==='goals'?'让 Nova 成为每天在用的助手':'Finish the digest layer',body:'一周里大部分事情都交给它。',why:null,next:c.tab==='goals'?'先把待办页跑顺':null,refs}))})
+ const generate=(candidates:readonly {candidate_id:string;tab:string}[])=>Promise.resolve({cards:candidates.map(c=>({candidate_id:c.candidate_id,tab:tabFor(c.tab),title:c.tab==='goals'?'让 NearSide 成为每天在用的助手':'Finish the digest layer',body:'一周里大部分事情都交给它。',why:null,next:c.tab==='goals'?'先把待办页跑顺':null,refs}))})
  const context=new WorkbenchContext(join(dir,'cards.json'),generate,()=>undefined)
  try{
   await context.open();context.update(digests.flatMap(d=>d.refs.map(refFile)),{items:digests,pending:0});await context.refresh()
   const goal=context.snapshot().cards.find(card=>card.tab==='goals')
-  assert.equal(goal?.title,'让 Nova 成为每天在用的助手');assert.equal(goal?.next,'先把待办页跑顺')
+  assert.equal(goal?.title,'让 NearSide 成为每天在用的助手');assert.equal(goal?.next,'先把待办页跑顺')
   assert.equal(context.snapshot().empty_reasons.goals,null)
   tabFor=()=>'ideas';await context.clear();context.update(digests.flatMap(d=>d.refs.map(refFile)),{items:digests,pending:0});await context.refresh()
   assert.deepEqual(context.snapshot().cards.map(card=>card.tab),[],'a goal candidate relabelled as an idea is dropped')

@@ -9,7 +9,7 @@ export async function generateSmokeCertificate({certificate, privateKey}) {
   let result
   for (const command of commands) {
     result = spawnSync(command, ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-sha256', '-days', '2',
-      '-subj', '/CN=Nova local smoke', '-addext', 'subjectAltName=IP:127.0.0.1',
+      '-subj', '/CN=NearSide local smoke', '-addext', 'subjectAltName=IP:127.0.0.1',
       '-keyout', privateKey, '-out', certificate], {encoding: 'utf8', timeout: 30_000, windowsHide: true})
     if (result.error?.code !== 'ENOENT') break
   }

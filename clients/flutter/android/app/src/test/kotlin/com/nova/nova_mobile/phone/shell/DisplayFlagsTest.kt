@@ -1,5 +1,5 @@
 // Derived from Mika (https://github.com/wangzan101/Mika, Apache-2.0, commit 5f630d9),
-// Copyright 2026 wangzan101. Modified by Nova: restricted Binder subset and own-display enforcement.
+// Copyright 2026 wangzan101. Modified by NearSide: restricted Binder subset and own-display enforcement.
 package com.nova.nova_mobile.phone.shell
 
 import org.junit.Assert.assertEquals

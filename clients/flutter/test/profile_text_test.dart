@@ -25,8 +25,8 @@ void main() {
         expect(text, isNot(contains('synthetic')));
       }
       expect(
-        profileSafeText('Nova 设计 https://example.test/docs?q=design'),
-        'Nova 设计 https://example.test/docs?q=design',
+        profileSafeText('NearSide 设计 https://example.test/docs?q=design'),
+        'NearSide 设计 https://example.test/docs?q=design',
       );
       expect(
         profileSafeText('项目\n-----BEGIN PRIVATE KEY-----\nsynthetic-value'),

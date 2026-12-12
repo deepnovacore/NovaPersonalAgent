@@ -1,7 +1,7 @@
 import {Check,Clock,Lightbulb,TriangleAlert} from 'lucide-react'
 /**
  * Copied from tests/fixtures/personal-agent/v1/contract/kind-tone-palette.json (shared with the Flutter client); a desktop test
- * keeps this table, the fixture and the Nova tokens behind `.timeline-attention-card[data-kind]` / `.timeline-fact[data-tone]` equal.
+ * keeps this table, the fixture and the NearSide tokens behind `.timeline-attention-card[data-kind]` / `.timeline-fact[data-tone]` equal.
  */
 export const TIMELINE_KIND_PALETTE={
  insight:{semantic:'default',light:{accent:'#2251c6',wash:'#e4edfe'},dark:{accent:'#9ebdfd',wash:'#1a2742'}},

@@ -6,7 +6,7 @@ import * as platformConfig from '../src/main/platform-config.mjs'
 
 const { productPaths, resolveDesktopConfig } = platformConfig
 
-test('product paths use the hidden Nova root on Windows and POSIX', () => {
+test('product paths use the hidden NearSide root on Windows and POSIX', () => {
   assert.deepEqual(productPaths({ home: 'C:\\Users\\nova', pathApi: win32 }), {
     root: 'C:\\Users\\nova\\.nova-personal-agent',
     stateRoot: 'C:\\Users\\nova\\.nova-personal-agent',

@@ -1,6 +1,6 @@
 // Derived from Mika (https://github.com/wangzan101/Mika, Apache-2.0, commit 5f630d9),
-// Copyright 2026 wangzan101. Modified by Nova: layout and flow of ModelSetupScreen.kt /
-// ModelsScreen.kt re-implemented in Flutter on Nova's backend, credentials and components.
+// Copyright 2026 wangzan101. Modified by NearSide: layout and flow of ModelSetupScreen.kt /
+// ModelsScreen.kt re-implemented in Flutter on NearSide's backend, credentials and components.
 import 'dart:async';
 import 'dart:io';
 
@@ -70,7 +70,7 @@ ModelProtocol _keyProtocol(ModelProtocol protocol) =>
     : protocol;
 
 /// Connect a model provider: sign in with an account, or pick a provider, paste
-/// a key and let Nova list its models and ask one to call a tool before saving.
+/// a key and let NearSide list its models and ask one to call a tool before saving.
 /// Keys go only to the backend's secure storage; nothing key-like is kept here
 /// beyond the text field.
 class ProviderSetupPage extends StatefulWidget {

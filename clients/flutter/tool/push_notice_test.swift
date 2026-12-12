@@ -25,7 +25,7 @@ import Foundation
     precondition(!NovaPushCrypto.quiet(NovaPushCrypto.Prefs(), minute: 0))
     precondition(NovaPushCrypto.validID("chat:main") && NovaPushCrypto.validID(String(repeating: "~", count: 128)))
     for bad in ["", String(repeating: "x", count: 129), "a\"b", "a\\b", "a b", "é"] { precondition(!NovaPushCrypto.validID(bad), bad) }
-    precondition(NovaPushCrypto.generic("message", chinese: true).0 == "Nova 有新消息")
+    precondition(NovaPushCrypto.generic("message", chinese: true).0 == "NearSide 有新消息")
     print("PASS iOS notice JWE: shared vectors, rejects, ids, quiet hours")
   }
 }

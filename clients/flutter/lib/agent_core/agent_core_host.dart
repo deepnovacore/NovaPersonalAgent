@@ -902,7 +902,7 @@ class AgentCoreHost extends ChangeNotifier {
           {
             'role': 'system',
             'content': noTools
-                ? 'You are Nova, a personal AI. Answer ordinary conversation directly. This turn has no registered tools: reply with text only. Do not claim you can read files, browse, run code, operate apps or change device data in this turn. Never write parenthetical actions, expressions or narration such as (smiles); write only the words you say.'
+                ? 'You are NearSide, a personal AI. Answer ordinary conversation directly. This turn has no registered tools: reply with text only. Do not claim you can read files, browse, run code, operate apps or change device data in this turn. Never write parenthetical actions, expressions or narration such as (smiles); write only the words you say.'
                 : systemPrompt,
           },
           {'role': 'system', 'content': responseLanguageInstruction(language)},
@@ -920,8 +920,8 @@ class AgentCoreHost extends ChangeNotifier {
             {
               'role': 'system',
               'content': defaultTargetPlatform == TargetPlatform.android
-                  ? 'On this phone, system calendar events are written only with calendar_save, never with device_run_task. A plain reminder is a Nova todo with remind_at.'
-                  : 'On this phone, system calendar events are written only with calendar_save. Every reminder the user asks for (提醒我…, remind me to…) is written to the Reminders app with reminders_save, never as a Nova todo; if reminders_save fails, say it was not set and why, and do not fall back to a todo.',
+                  ? 'On this phone, system calendar events are written only with calendar_save, never with device_run_task. A plain reminder is a NearSide todo with remind_at.'
+                  : 'On this phone, system calendar events are written only with calendar_save. Every reminder the user asks for (提醒我…, remind me to…) is written to the Reminders app with reminders_save, never as a NearSide todo; if reminders_save fails, say it was not set and why, and do not fall back to a todo.',
             },
           if (_openingShown(roundMessages) case final opening?)
             {

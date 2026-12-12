@@ -180,8 +180,8 @@ class _ConfirmFaceState extends State<_ConfirmFace> {
   String _setupMessage(String code) => switch (code) {
     'phone_permission_denied' => named(
       t(
-        '没有获得电话权限。请在系统设置里允许 Nova 拨打电话后再试。',
-        'Phone permission was not granted. Allow Nova to make calls in system settings and try again.',
+        '没有获得电话权限。请在系统设置里允许 {app} 拨打电话后再试。',
+        'Phone permission was not granted. Allow {app} to make calls in system settings and try again.',
       ),
     ),
     'companion_not_granted' || 'helper_unavailable' => t(
@@ -221,8 +221,8 @@ class _ConfirmFaceState extends State<_ConfirmFace> {
       NovaNotice(
         named(
           t(
-            '还没有设置语音服务，Nova 没法开口说话。',
-            'No voice service is set up yet, so Nova cannot speak on the call.',
+            '还没有设置语音服务，NearSide 没法开口说话。',
+            'No voice service is set up yet, so NearSide cannot speak on the call.',
           ),
         ),
         tone: NovaTone.warning,
@@ -254,8 +254,8 @@ class _ConfirmFaceState extends State<_ConfirmFace> {
                 )
               : named(
                   t(
-                    '还需要完成一次通话设置：授权 Nova 管理通话，并允许使用电话。',
-                    'One-time call setup is needed: let Nova manage calls and allow phone access.',
+                    '还需要完成一次通话设置：授权 NearSide 管理通话，并允许使用电话。',
+                    'One-time call setup is needed: let NearSide manage calls and allow phone access.',
                   ),
                 ),
           tone: NovaTone.warning,
@@ -350,7 +350,7 @@ class _ConfirmFaceState extends State<_ConfirmFace> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                _title(named(t('让 Nova 打这通电话？', 'Let Nova make this call?'))),
+                _title(named(t('让 NearSide 打这通电话？', 'Let NearSide make this call?'))),
                 NovaCard(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -390,7 +390,7 @@ class _ConfirmFaceState extends State<_ConfirmFace> {
                       ),
                       _field(
                         _share,
-                        named(t('可以告诉对方的信息', 'What Nova may share')),
+                        named(t('可以告诉对方的信息', 'What NearSide may share')),
                         lines: 2,
                         hint: t('不填就什么都不透露', 'Leave empty to share nothing'),
                       ),
@@ -420,8 +420,8 @@ class _ConfirmFaceState extends State<_ConfirmFace> {
                   child: Text(
                     named(
                       t(
-                        'Nova 会先说明自己是 AI 助手。通话声音会发送给你设置的语音服务。你可以全程旁听，随时接管或挂断。',
-                        'Nova will say it is an AI assistant first. Call audio is sent to the voice service you set up. You can listen in, take over or hang up at any time.',
+                        'NearSide 会先说明自己是 AI 助手。通话声音会发送给你设置的语音服务。你可以全程旁听，随时接管或挂断。',
+                        'NearSide will say it is an AI assistant first. Call audio is sent to the voice service you set up. You can listen in, take over or hang up at any time.',
                       ),
                     ),
                     style: NovaText.caption,
@@ -569,8 +569,8 @@ class _LiveFaceState extends State<_LiveFace> {
               NovaNotice(
                 named(
                   t(
-                    '这台手机上听不到 Nova 的声音，可看下面的字幕',
-                    'You cannot hear Nova on this phone; follow the captions below.',
+                    '这台手机上听不到 NearSide 的声音，可看下面的字幕',
+                    'You cannot hear NearSide on this phone; follow the captions below.',
                   ),
                 ),
                 tone: NovaTone.warning,
@@ -652,7 +652,7 @@ class _Captions extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  line.agent ? named('Nova') : t('对方', 'Other party'),
+                  line.agent ? named('NearSide') : t('对方', 'Other party'),
                   style: NovaText.group.copyWith(
                     color: line.agent ? Nova.accentInk : Nova.secondary,
                   ),
@@ -717,7 +717,7 @@ class _ResultFace extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    named(t('Nova 的结果', 'Result from Nova')),
+                    named(t('NearSide 的结果', 'Result from NearSide')),
                     style: NovaText.group,
                   ),
                   const SizedBox(height: 4),
@@ -756,28 +756,28 @@ String callReasonCopy(
     'The phone helper is not connected.',
   ),
   'companion_not_granted' => named(
-    t('还没有授权 Nova 管理通话。', 'Nova has not been allowed to manage calls.'),
+    t('还没有授权 NearSide 管理通话。', 'NearSide has not been allowed to manage calls.'),
   ),
   'companion_refused' => named(
     t(
-      '系统没有同意让 Nova 管理通话，可以在「手机操作」里重新配对后再试。',
-      'The system did not let Nova manage calls. Pair again in Phone control and retry.',
+      '系统没有同意让 NearSide 管理通话，可以在「手机操作」里重新配对后再试。',
+      'The system did not let NearSide manage calls. Pair again in Phone control and retry.',
     ),
   ),
   'phone_permission_denied' => t('没有电话权限。', 'Phone permission was denied.'),
   'busy' ||
   'call_in_progress' => t('手机正在通话中。', 'The phone is already on a call.'),
   'emergency_number' => named(
-    t('Nova 不会拨打紧急号码。', 'Nova does not dial emergency numbers.'),
+    t('NearSide 不会拨打紧急号码。', 'NearSide does not dial emergency numbers.'),
   ),
   'special_code' => named(
-    t('Nova 不会拨打特殊代码。', 'Nova does not dial special codes.'),
+    t('NearSide 不会拨打特殊代码。', 'NearSide does not dial special codes.'),
   ),
   'invalid_number' => t('这个号码无法拨打。', 'This number cannot be dialed.'),
   'unsupported' || 'calls_unavailable' => named(
     t(
-      '这台手机暂时不能由 Nova 打电话。',
-      'Nova cannot place calls on this phone right now.',
+      '这台手机暂时不能由 NearSide 打电话。',
+      'NearSide cannot place calls on this phone right now.',
     ),
   ),
   _ => t('这边出了点岔子，过一会儿再试试。', 'Something went sideways. Try again in a bit.'),

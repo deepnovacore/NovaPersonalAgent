@@ -6,7 +6,7 @@ import 'package:flutter/foundation.dart';
 import '../personal/local_life.dart';
 import 'call_task.dart';
 
-/// One finished call Nova placed or answered: what was said, never audio.
+/// One finished call NearSide placed or answered: what was said, never audio.
 class CallRecord {
   const CallRecord({
     required this.id,
@@ -26,7 +26,7 @@ class CallRecord {
   final CallStatus status;
   final int connectedSeconds;
 
-  /// (spoken by Nova, text) in call order.
+  /// (spoken by NearSide, text) in call order.
   final List<(bool, String)> transcript;
 
   static const maxLines = 60, maxLine = 240, maxResult = 600;

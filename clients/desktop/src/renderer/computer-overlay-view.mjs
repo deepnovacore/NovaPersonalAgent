@@ -18,7 +18,7 @@ export function computerOverlayFrame(value){
 const ACTION_LABELS={computer_screenshot:'正在查看屏幕',computer_click:'点击',computer_type:'输入文字',computer_scroll:'滚动',computer_key:'按快捷键'}
 const MARK_LABELS={computer_click:'点击',computer_type:'输入',computer_scroll:'滚动',computer_key:'快捷键'}
 
-/** One status line for the bar. Approval wins: the user must know Nova is waiting for them, not acting. */
+/** One status line for the bar. Approval wins: the user must know NearSide is waiting for them, not acting. */
 export function computerOverlayDetail(frame){
  if(!frame)return ''
  if(frame.awaiting_approval)return t('等待你在工作台批准下一步')

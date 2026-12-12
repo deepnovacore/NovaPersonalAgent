@@ -164,7 +164,7 @@ export function apiKeyProviderOverrides(proxy?: string): readonly string[] {
   const baseUrl = codexProviderEndpoint(proxy)
   return [
     `model_provider="${NOVA_API_PROVIDER}"`,
-    `model_providers.${NOVA_API_PROVIDER}.name="Nova API key"`,
+    `model_providers.${NOVA_API_PROVIDER}.name="NearSide API key"`,
     `model_providers.${NOVA_API_PROVIDER}.base_url="${baseUrl}"`,
     `model_providers.${NOVA_API_PROVIDER}.env_key="${NOVA_API_KEY_ENV}"`,
     `model_providers.${NOVA_API_PROVIDER}.wire_api="responses"`,

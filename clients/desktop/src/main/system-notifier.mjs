@@ -26,7 +26,7 @@ function parseReminders(payload){
  if(!Array.isArray(items)||items.length>1000)throw Error('invalid reminder payload')
  return items.map(item=>{
   if(typeof item?.id!=='string'||!item.id||item.id.length>512||typeof item.todo_id!=='string'||!item.todo_id||item.todo_id.length>256||typeof item.title!=='string'||typeof item.remind_at!=='string'||!MOMENT.test(item.remind_at)||!realDay(item.remind_at))throw Error('invalid reminder payload')
-  return {id:item.id,todo_id:item.todo_id,title:item.title.trim().slice(0,MAX_TITLE)||'Nova',remind_at:item.remind_at,fresh:item.fresh===true}
+  return {id:item.id,todo_id:item.todo_id,title:item.title.trim().slice(0,MAX_TITLE)||'NearSide',remind_at:item.remind_at,fresh:item.fresh===true}
  })
 }
 export function createSystemNotifier({Notification,platform=process.platform,isEnabled,windowState,activate,shell,translate=identity,log=()=>{},reminderAction=()=>{},reminderFailed=()=>{}}){
@@ -43,7 +43,7 @@ export function createSystemNotifier({Notification,platform=process.platform,isE
   if(window.visible&&window.focused)return 'foreground'
   const single=fresh.length===1
   const notification=new Notification({id:'nova-proactive:'+fresh[0].id,silent:false,
-   title:single?fresh[0].title:translate('Nova · {0} 条新提醒',fresh.length),
+   title:single?fresh[0].title:translate('NearSide · {0} 条新提醒',fresh.length),
    body:single?fresh[0].body:fresh.slice(0,MAX_LISTED).map(item=>item.title).join(' · ').slice(0,MAX_BODY)})
   active.add(notification)
   const release=()=>{active.delete(notification);clearTimeout(timeout)}

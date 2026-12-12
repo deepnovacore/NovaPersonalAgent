@@ -23,7 +23,7 @@ export function AgentsPage({selected,onSelect}:{selected:string|null;onSelect:(i
  const workers=[...orch.workers].sort((a,b)=>Date.parse(b.updated_at)-Date.parse(a.updated_at))
  return <section className="orch-page" aria-label={t('智能体')}>
   <header className="orch-page-head"><div><h2>{t('智能体')}</h2><p className="orch-sub">{t('每个工作区同一时间只有一个智能体在工作。')}</p></div></header>
-  {workers.length===0?<Empty Icon={Bot} title="还没有智能体在工作" hint="在卡片上点击「交给 Nova 执行」后，智能体会出现在这里。"/>:GROUPS.map(g=>{
+  {workers.length===0?<Empty Icon={Bot} title="还没有智能体在工作" hint="在卡片上点击「交给 NearSide 执行」后，智能体会出现在这里。"/>:GROUPS.map(g=>{
    const rows=workers.filter(w=>workerGroup(w)===g.id)
    return rows.length?<section key={g.id} className="orch-group" aria-label={t(g.label)}><h3 className="orch-section-title">{t(g.label)} <span className="orch-count">{rows.length}</span></h3><ul className="orch-worker-list">{rows.map(w=><WorkerRow key={w.worker_id} worker={w} onOpen={onSelect}/>)}</ul></section>:null
   })}

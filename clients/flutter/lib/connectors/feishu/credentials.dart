@@ -2,7 +2,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import '../../personal/local_life.dart';
 import '../../space/space_storage.dart';
 
-/// Application and OAuth credentials never share the Nova SSO/device-token key.
+/// Application and OAuth credentials never share the NearSide SSO/device-token key.
 class FeishuCredentialPersistence implements LifePersistence {
   FeishuCredentialPersistence({FlutterSecureStorage? storage})
     : storage =

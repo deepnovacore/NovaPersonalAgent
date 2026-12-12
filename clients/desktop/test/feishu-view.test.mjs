@@ -77,7 +77,7 @@ test('text captions never duplicate persisted users; voice captions and generati
  assert.equal(body.querySelectorAll('p').filter(n=>n.textContent==='live voice').length,1)
 })
 
-test('Nova stays visible while all contextual tabs live in the right topbar',async()=>{
+test('NearSide stays visible while all contextual tabs live in the right topbar',async()=>{
  const body=new Node('body'),shell=new Node('div');body.append(shell)
  globalThis.window={addEventListener(){}};globalThis.document={addEventListener(){},body,createElement:tag=>new Node(tag),createElementNS:(_,tag)=>new Node(tag),visibilityState:'hidden',hasFocus:()=>false,createTextNode:text=>new Node('text',text),querySelector:()=>shell}
  const calls=[];mountPersonalView({send:frame=>(calls.push(frame),true),start:async()=>{},stop:async()=>{},tasks:()=>({tasks:[]}),results:()=>[],api:{orbMenu:{},personal:{}}})

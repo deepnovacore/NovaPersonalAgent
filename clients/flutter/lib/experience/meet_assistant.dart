@@ -75,7 +75,7 @@ Future<void> applyPresetToNewSpace(
     final store = PersonaStore.shared;
     await store.load();
     final current = store.persona;
-    // The untouched Nova name stays the built-in one, which follows the
+    // The untouched NearSide name stays the built-in one, which follows the
     // App language.
     final stored = preset.id == 'nova' && name == presetName(preset, language)
         ? defaultAssistantName
@@ -345,7 +345,9 @@ class _MeetAssistantState extends State<MeetAssistant>
         const SizedBox(width: 34),
         Flexible(
           child: Text(
-            widget.firstRun ? t('你好，我是$_name', 'Hi, I’m $_name') : _name,
+            widget.firstRun
+                ? t(named('你好，我是 NearSide', _name), 'Hi, I’m $_name')
+                : _name,
             key: const ValueKey('meet.name'),
             style: style,
             maxLines: 1,
@@ -562,8 +564,8 @@ class _MeetAssistantState extends State<MeetAssistant>
               widget.firstRun
                   ? named(
                       t(
-                        '另一台设备上已经有 Nova？',
-                        'Already have Nova on another device?',
+                        '另一台设备上已经有 NearSide？',
+                        'Already have NearSide on another device?',
                       ),
                       assistantNameIn(activeAssistantName, widget.language),
                     )

@@ -21,7 +21,7 @@ const SETTINGS_FILE = 'ambient-orb-settings.json'
 const NOVA_PROCESS = /NearSide|Nova Personal Agent|Nova Audio Agent|nova-personal-agent|nova-audio-agent|nova-runtime|novapersonal|novaaudio/iu
 
 // Windows `tasklist` exposes no command line, so the process scan can only match image names there; the writer-lock
-// scan (dataRootLocksHeld) is the guard that actually keeps a running Nova from being migrated under.
+// scan (dataRootLocksHeld) is the guard that actually keeps a running NearSide from being migrated under.
 function inside(parent, child) {
   const path = relative(parent, child)
   return path === '' || (path !== '..' && !path.startsWith(`..${sep}`) && !isAbsolute(path))
@@ -43,7 +43,7 @@ export function listProcesses({platform = process.platform, spawn = spawnSync} =
     .map(([, pid, ppid, command]) => ({pid: Number(pid), ppid: Number(ppid), command}))
 }
 
-/** Nova processes other than this command and its own ancestors (the shell, npx). */
+/** NearSide processes other than this command and its own ancestors (the shell, npx). */
 export function novaProcesses(processes, self = process.pid) {
   const byPid = new Map(processes.map(entry => [entry.pid, entry]))
   const ancestors = new Set()
@@ -53,20 +53,20 @@ export function novaProcesses(processes, self = process.pid) {
 }
 
 /**
- * Why the move may not run now; empty only when no Nova process can be using either root: no desktop profile is
- * owned, no Nova process is running, and no writer lock is held anywhere inside either root. Unknown counts as busy.
+ * Why the move may not run now; empty only when no NearSide process can be using either root: no desktop profile is
+ * owned, no NearSide process is running, and no writer lock is held anywhere inside either root. Unknown counts as busy.
  */
 export function migrationBlockers({home, platform = process.platform, environment = process.env, fs = nodeFs, processes = () => listProcesses({platform}), locksHeld = root => dataRootLocksHeld(root, {fs, platform})} = {}) {
   const blockers = []
   for (const directory of desktopProfileDirectories({platform, home, environment})) {
-    if (electronProfileInUse(directory, {fs, platform})) blockers.push(`a Nova desktop window owns ${directory}`)
+    if (electronProfileInUse(directory, {fs, platform})) blockers.push(`a NearSide desktop window owns ${directory}`)
   }
   const list = processes()
   if (list === null) blockers.push('the process list could not be read')
-  else for (const entry of novaProcesses(list)) blockers.push(`Nova process ${entry.pid} is running: ${entry.command.slice(0, 160)}`)
+  else for (const entry of novaProcesses(list)) blockers.push(`NearSide process ${entry.pid} is running: ${entry.command.slice(0, 160)}`)
   const {root, legacyRoot} = dataRootPaths(home)
   for (const directory of [legacyRoot, root]) {
-    if (locksHeld(directory)) blockers.push(`a Nova process holds a lock inside ${directory}`)
+    if (locksHeld(directory)) blockers.push(`a NearSide process holds a lock inside ${directory}`)
   }
   return blockers
 }
@@ -176,7 +176,7 @@ export function describePlan({plan, blockers, rewrites, fs = nodeFs}) {
   }
   for (const rewrite of rewrites) for (const field of rewrite.fields) lines.push(`  update  ${rewrite.file}: ${field.key} ${field.from} -> ${field.to}`)
   if (blockers.length > 0) {
-    lines.push('Nova must be closed first:')
+    lines.push('NearSide must be closed first:')
     for (const blocker of blockers) lines.push(`  - ${blocker}`)
   }
   return lines
@@ -184,7 +184,7 @@ export function describePlan({plan, blockers, rewrites, fs = nodeFs}) {
 
 /**
  * `nearside migrate-data [--dry-run]`: the only way local data moves from ~/.nova-audio-agent to ~/.nova-personal-agent.
- * Optional; Nova keeps working from the legacy folder without it.
+ * Optional; NearSide keeps working from the legacy folder without it.
  */
 export function migrateData({
   dryRun = false,
@@ -217,7 +217,7 @@ export function migrateData({
   if (lockHeld) { say(lockMessage()); return 1 }
   const busy = blockers()
   if (busy.length > 0) {
-    say('Refusing to migrate while Nova may be running. Quit Nova (desktop, runtime and any `nearside` sessions) and try again:')
+    say('Refusing to migrate while NearSide may be running. Quit NearSide (desktop, runtime and any `nearside` sessions) and try again:')
     for (const blocker of busy) say(`  - ${blocker}`)
     return 1
   }
@@ -233,7 +233,7 @@ export function migrateData({
       say(`Restored the compatibility link ${plan.legacyRoot} -> ${plan.root}.`)
     }
     const applied = []
-    // Same lock, Nova stopped, before the marker: point saved settings and existing-data Spaces at the new root.
+    // Same lock, NearSide stopped, before the marker: point saved settings and existing-data Spaces at the new root.
     const rewritePaths = () => {
       const pending = planPathRewrites({home, platform, environment, fs})
       applyPathRewrites(pending, {fs})
@@ -249,10 +249,10 @@ export function migrateData({
       say(`Migration did not complete (${outcome.reason}).`)
       for (const path of outcome.detail ?? []) say(`  conflict: ${path}`)
       if (outcome.pending) {
-        say(`The migration journal is kept, so Nova will not start until this is resolved:`)
+        say(`The migration journal is kept, so NearSide will not start until this is resolved:`)
         for (const step of outcome.recovery ?? []) say(`  - ${step}`)
       } else {
-        say(`Nothing was moved; Nova keeps using ${outcome.root}.`)
+        say(`Nothing was moved; NearSide keeps using ${outcome.root}.`)
       }
       return 1
     }

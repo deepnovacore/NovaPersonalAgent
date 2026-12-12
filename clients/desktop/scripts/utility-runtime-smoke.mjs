@@ -177,7 +177,7 @@ async function run() {
     cwd: workspace,
     env: spec.env,
     stdio: spec.stdio,
-    serviceName: 'Nova Runtime Smoke',
+    serviceName: 'NearSide Runtime Smoke',
   })
   let diagnostics = ''
   child.stderr?.on('data', chunk => { diagnostics += chunk.toString('utf8') })

@@ -5,7 +5,7 @@ import UIKit
 
 /// The Apple Maps connector's native half. Search, geocoding and routes
 /// are plain MapKit requests that need no permission: the model passes
-/// coordinates itself, and Nova never reads the phone's position for them.
+/// coordinates itself, and NearSide never reads the phone's position for them.
 /// `open` hands one place or route to the Maps app.
 @MainActor enum NovaMaps {
   static func run(_ tool: String, _ input: [String: Any]) async throws -> [String: Any] {
@@ -116,7 +116,7 @@ import UIKit
     }]
   }
 
-  /// Hands the place or route to the Maps app; Nova goes to the background.
+  /// Hands the place or route to the Maps app; NearSide goes to the background.
   /// The reply says the hand-off was requested, not that anything is showing.
   private static func open(_ input: [String: Any]) async throws -> [String: Any] {
     guard UIApplication.shared.applicationState == .active else { throw LocalAgentError("foreground_required") }
@@ -134,7 +134,7 @@ import UIKit
       }
     default: throw LocalAgentError("invalid_mode")
     }
-    // A moment later, so the reply reaches the chat before Nova leaves.
+    // A moment later, so the reply reaches the chat before NearSide leaves.
     Task { @MainActor in
       try? await Task.sleep(nanoseconds: 200_000_000)
       item.openInMaps(launchOptions: options)

@@ -1,4 +1,4 @@
-/** Shared screenshot planner. Callers supply only Nova-guarded actions and own target/approval/cleanup. */
+/** Shared screenshot planner. Callers supply only NearSide-guarded actions and own target/approval/cleanup. */
 import {Agent} from '@midscene/core'
 import type {AbstractInterface} from '@midscene/core/device'
 import {setLogDirectoryResolver} from '@midscene/shared/logger'

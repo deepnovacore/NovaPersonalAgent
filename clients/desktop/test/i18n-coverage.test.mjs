@@ -50,7 +50,7 @@ test('every source-language key used by t() in renderer modules has an English t
  const missing=[...messages].filter(([source])=>!Object.hasOwn(ENGLISH_MESSAGES,source)).map(([source,files])=>`${JSON.stringify(source)} (${[...new Set(files)].join(', ')})`)
  assert.deepEqual(missing,[],`missing ENGLISH_MESSAGES keys:\n${missing.join('\n')}`)
  // The wake phrase is user-facing product speech and stays untranslated on purpose.
- const WAKE_PHRASE=/\p{Script=Han}[^\n]*Hi Nova|Hi Nova[^\n]*\p{Script=Han}/u
+ const WAKE_PHRASE=/\p{Script=Han}[^\n]*Hi NearSide|Hi NearSide[^\n]*\p{Script=Han}/u
  for(const [source] of messages){
   const translated=t(source)
   if(!HAN.test(translated))continue

@@ -432,7 +432,7 @@ export class TaskService {
         throw Error('task_not_owned')
       task.controller = { kind: 'nova' }
       task.control_revision++
-      next.events.push({ seq: ++next.event_seq, task_id: task.id, kind: 'control', text: 'Control returned to Nova', refs: [] })
+      next.events.push({ seq: ++next.event_seq, task_id: task.id, kind: 'control', text: 'Control returned to NearSide', refs: [] })
       const result = structuredClone(task)
       next.receipts[request] = { hash: body, task_id: task.id, result }
       return result as TaskRecord
@@ -464,7 +464,7 @@ export class TaskService {
       for (const task of result) {
         task.controller = { kind: 'nova' }
         task.control_revision++
-        next.events.push({ seq: ++next.event_seq, task_id: task.id, kind: 'control', text: 'Control returned to Nova', refs: [] })
+        next.events.push({ seq: ++next.event_seq, task_id: task.id, kind: 'control', text: 'Control returned to NearSide', refs: [] })
       }
       next.handbacks[request] = { ...prior, hash: body, result: structuredClone(result) }
       return structuredClone(result) as TaskRecord[]
@@ -646,7 +646,7 @@ export class TaskService {
       task.control_revision++
     }, task => this.#assertDecider(task, fence, actor, true))
   }
-  /** A user attests what happened to execution whose outcome Nova could not observe, so a waiting task can move on. */
+  /** A user attests what happened to execution whose outcome NearSide could not observe, so a waiting task can move on. */
   reconcile(requestId: string, fence: TaskFence, actor: TaskActor, resolution: 'done' | 'not_run'): Promise<TaskRecord> {
     const parsed = {
       fence: taskFenceSchema.parse(fence), actor: actorSchema.parse(actor), operation: 'reconcile', resolution: z.enum(['done', 'not_run']).parse(resolution)
@@ -670,7 +670,7 @@ export class TaskService {
           // A confirmed step becomes evidence, so the loop verifies it instead of dispatching it again.
           if (done)
             next.outcomes.push({
-              observations: [], observations_truncated: false, ref: 'task-attested:' + effect.id, task_id: task.id, goal_revision: task.goal_revision, kind: 'work', outcome: 'ok', content: 'The user checked and confirmed this step ran, although Nova did not observe its result: ' + effect.instruction.slice(0, 4000), refs: []
+              observations: [], observations_truncated: false, ref: 'task-attested:' + effect.id, task_id: task.id, goal_revision: task.goal_revision, kind: 'work', outcome: 'ok', content: 'The user checked and confirmed this step ran, although NearSide did not observe its result: ' + effect.instruction.slice(0, 4000), refs: []
             })
         }
       for (const receipt of Object.values(next.effects))
@@ -910,7 +910,7 @@ export class TaskService {
       return result as TaskRecord
     })
   }
-  /** The controller may always decide; a user may also stop, or unblock a waiting task, while Nova holds control. */
+  /** The controller may always decide; a user may also stop, or unblock a waiting task, while NearSide holds control. */
   #assertDecider(task: StoredTask, fence: TaskFence, actor: TaskActor, waitingOnly: boolean): void {
     this.#assertFence(task, fence)
     if (JSON.stringify(task.controller) === JSON.stringify(actor))

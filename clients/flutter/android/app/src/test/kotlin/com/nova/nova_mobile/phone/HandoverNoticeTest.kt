@@ -16,7 +16,7 @@ class HandoverNoticeTest {
     }
 
     @Test fun hostCodesGetCopyAndAModelReasonIsShownShortened() {
-        assertEquals("Nova 需要你来处理", HandoverNotice.copy(null, chinese = true).first)
+        assertEquals("NearSide 需要你来处理", HandoverNotice.copy(null, chinese = true).first)
         assertTrue(HandoverNotice.copy("secure_page", chinese = true).second.contains("受保护"))
         assertTrue(HandoverNotice.copy("outside_target_app", chinese = false).second.contains("another app"))
         assertEquals("需要 登录 后继续", HandoverNotice.copy("  需要\n登录   后继续 ", chinese = true).second)

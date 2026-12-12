@@ -8,7 +8,7 @@ import 'motion.dart';
 import 'theme.dart';
 
 /// What an approval asks, in words: the action, where, what it changes, and
-/// the raw details folded away. Every "may Nova do this?" in the app is drawn
+/// the raw details folded away. Every "may NearSide do this?" in the app is drawn
 /// from one of these by [ApprovalCard].
 class ApprovalAsk {
   const ApprovalAsk({

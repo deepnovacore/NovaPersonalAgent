@@ -44,7 +44,7 @@ func qrImage(_ data: Data) throws -> CGImage {
         if config.server.isEmpty {
             let prompt = NSAlert()
             prompt.messageText = "连接 iPhone"
-            prompt.informativeText = "输入手机可访问的 Nova 主机地址（wss://）。"
+            prompt.informativeText = "输入手机可访问的 NearSide 主机地址（wss://）。"
             let address = NSTextField(frame: NSRect(x: 0, y: 0, width: 360, height: 24))
             address.placeholderString = "wss://你的主机.ts.net"
             address.stringValue = UserDefaults.standard.string(forKey: "NovaPairingServer") ?? ""
@@ -61,20 +61,20 @@ func qrImage(_ data: Data) throws -> CGImage {
                 prompt.informativeText = "请输入有效的 wss:// 主机地址，不能包含账号、密码、查询参数或其他路径。"
             }
         }
-        window.title = "Nova · 连接手机"
+        window.title = "NearSide · 连接手机"
         window.isReleasedWhenClosed = false
         window.delegate = self
         let root = NSStackView()
         root.orientation = .vertical; root.spacing = 14
         root.edgeInsets = NSEdgeInsets(top: 24, left: 24, bottom: 24, right: 24)
-        let title = NSTextField(labelWithString: "用 Nova iOS 扫码连接")
+        let title = NSTextField(labelWithString: "用 NearSide iOS 扫码连接")
         title.font = .systemFont(ofSize: 22, weight: .semibold)
         root.addArrangedSubview(title)
         let host = NSTextField(wrappingLabelWithString: config.server)
         host.alignment = .center; host.isSelectable = true
         root.addArrangedSubview(host)
         image.imageScaling = .scaleProportionallyUpOrDown
-        image.setAccessibilityLabel("Nova 一次性配对二维码")
+        image.setAccessibilityLabel("NearSide 一次性配对二维码")
         // White quiet zone is part of the view, independent of macOS appearance.
         image.wantsLayer = true; image.layer?.backgroundColor = NSColor.white.cgColor
         image.widthAnchor.constraint(equalToConstant: 292).isActive = true

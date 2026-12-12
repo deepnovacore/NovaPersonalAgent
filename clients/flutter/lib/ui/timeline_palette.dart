@@ -4,7 +4,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 /// Card kind colours, mirrored from the shared contract palette
 /// (tests/fixtures/personal-agent/v1/contract/kind-tone-palette.json).
 /// timeline_palette_test.dart asserts the two stay equal. The values are the
-/// desktop `--nova-*` tokens, so text here can differ by a shade from `Nova`.
+/// desktop `--nova-*` tokens, so text here can differ by a shade from `NearSide`.
 typedef TimelineKindColors = ({Color accent, Color wash});
 
 const timelineKindPalette =

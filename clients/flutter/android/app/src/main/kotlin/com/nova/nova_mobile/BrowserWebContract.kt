@@ -1,5 +1,5 @@
 // Derived from Mika (https://github.com/wangzan101/Mika, Apache-2.0, commit a40f6a98),
-// Copyright 2026 wangzan101. Modified by Nova: http/https-only top-level policy without app links,
+// Copyright 2026 wangzan101. Modified by NearSide: http/https-only top-level policy without app links,
 // channel argument validation, bounded page-call decoding and a secret-keyed bridge wrapper.
 package com.nova.nova_mobile
 

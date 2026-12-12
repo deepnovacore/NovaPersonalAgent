@@ -17,7 +17,7 @@ Future<void> tab(WidgetTester tester, String label) async {
 
 void main() {
   testWidgets(
-    'todo action opens one task draft and discuss preserves Nova text',
+    'todo action opens one task draft and discuss preserves NearSide text',
     (tester) async {
       final repo = LocalLife(MemoryLifePersistence());
       await repo.open();
@@ -114,7 +114,7 @@ void main() {
       expect(find.text('To-dos'), findsNothing);
       await tab(tester, 'Me');
       header(settings: true);
-      await tab(tester, 'Nova');
+      await tab(tester, 'NearSide');
       header(settings: true, call: true);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());
@@ -141,7 +141,7 @@ void main() {
   });
 
   testWidgets(
-    'Nova is durable home; task drafts and Me destinations stay separate',
+    'NearSide is durable home; task drafts and Me destinations stay separate',
     (tester) async {
       final fixture = await openChat(tester);
       expect(
@@ -159,7 +159,7 @@ void main() {
           .conversationId;
       expect(task, isNot('chat:main'));
       await tester.enterText(find.byType(TextField), 'Task draft');
-      await tab(tester, 'Nova');
+      await tab(tester, 'NearSide');
       expect(find.text('Keep this unsent draft'), findsOneWidget);
       await tab(tester, 'Tasks');
       expect(find.text('Task draft'), findsOneWidget);
@@ -201,7 +201,7 @@ void main() {
     expect(find.byKey(const ValueKey('goals.ideas')), findsOneWidget);
     await tester.tap(find.text('Health'));
     await tester.pumpAndSettle();
-    // Prefilled in the Nova chat, not sent.
+    // Prefilled in the NearSide chat, not sent.
     expect(find.byType(NovaHomeHeader), findsOneWidget);
     final panel = find.byType(LocalChatPanel);
     expect(

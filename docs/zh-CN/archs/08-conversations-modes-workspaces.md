@@ -1,7 +1,7 @@
 <a id="8-会话模式与工作区"></a>
 # 会话、模式与工作区
 
-**会话**是你与Nova交流的单位；**工作区**是本地 Build 或编码会话执行时所在目录的单位。本章说明 桌面宿主中两者如何连接、Workbench 的四种模式如何路由工作，以及宿主用哪些状态阻止两个运行同时修改同一个目录。
+**会话**是你与 NearSide 交流的单位；**工作区**是本地 Build 或编码会话执行时所在目录的单位。本章说明 桌面宿主中两者如何连接、Workbench 的四种模式如何路由工作，以及宿主用哪些状态阻止两个运行同时修改同一个目录。
 
 ## 会话种类
 
@@ -51,11 +51,11 @@ Chat 不能创建、取消或分派任务，不能创建定时任务，也不能
 - **Plan→Build**（`build.start`）要求 `plan_id` 与匹配的 `version`；计划引用过期或不匹配会以 `plan_version_conflict` 或 `plan_session_stale` 拒绝，同一计划版本已有 build 时选中它而不是重复创建。
 - **Delegate**（`plans.delegate`）要求 Plan 会话与已配置的执行器。执行器不接受 `workspace_id`（`workspace_unavailable_for_executor`）；显式 `project` 只对 Codex 执行器有效，并通过 coding-target 机制绑定。
 
-## Nova 托管工作区
+## NearSide 托管工作区
 
-Nova维护自己的工作区，而不是每次都要求选择目录。托管根目录是 `~/.nova-personal-agent/workspaces`，其中 `workspaces/default` 是宿主批准的默认工作区。两个宿主命令负责暴露它：
+NearSide 维护自己的工作区，而不是每次都要求选择目录。托管根目录是 `~/.nova-personal-agent/workspaces`，其中 `workspaces/default` 是宿主批准的默认工作区。两个宿主命令负责暴露它：
 
-- `workspaces.list` 返回 Nova 托管的工作区加上已批准的默认项，按最近使用排序，每项为 `{workspace_id, name, is_default, last_used?}`。它有意不含绝对路径，也不会列出任意导入的执行器项目。
+- `workspaces.list` 返回 NearSide 托管的工作区加上已批准的默认项，按最近使用排序，每项为 `{workspace_id, name, is_default, last_used?}`。它有意不含绝对路径，也不会列出任意导入的执行器项目。
 - `workspaces.create {name}` 创建一个显示名唯一的托管工作区，并返回同样的公开结构。
 
 `build.begin` 与 `build.start` 接受 `workspace_id` 或高级选项 `project` 目录，二者不能同时给出（`workspace_project_conflict`）；都不给时解析到默认工作区。宿主在使用前会规范化结果。执行器侧是另一套：Codex 保留自己登记的目标，ACP 后端不接受工作区选择。

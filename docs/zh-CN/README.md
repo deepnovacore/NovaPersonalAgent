@@ -8,7 +8,7 @@
 [![License](https://img.shields.io/badge/License-GPL--3.0--or--later-blue.svg)](../../LICENSE)
 [![Node.js](https://img.shields.io/badge/Node.js-22.13%2B-339933.svg)](../../package.json)
 
-**NearSide（`v1.2.0`）使用与开发文档** — Nova 的双脑实时语音与文本交互、账本权威个人记忆、多执行器协同，以及手机和电脑共用的端到端加密 Space。
+**NearSide（`v1.2.0`）使用与开发文档** — NearSide 的双脑实时语音与文本交互、账本权威个人记忆、多执行器协同，以及手机和电脑共用的端到端加密 Space。
 
 [上手指南](getting-started.md) · [工作原理](architecture.md) · [支持矩阵](support-matrix.md) · [安全与隐私](security.md) · [v1.2.0 版本说明（英文）](../releases/v1.2.0.md)
 
@@ -60,7 +60,7 @@
       <ul>
         <li><a href="iphone.md"><strong>在手机上使用 NearSide</strong></a> — iOS 与 Android 上能做什么、有哪些限制。</li>
         <li><a href="days-and-widgets.md"><strong>朝暮与小组件</strong></a> — 朝暮页与桌面小组件。</li>
-        <li><a href="proactive-messages.md"><strong>主动消息</strong></a> — Nova 什么时候主动开口，怎么调。</li>
+        <li><a href="proactive-messages.md"><strong>主动消息</strong></a> — NearSide 什么时候主动开口，怎么调。</li>
         <li><a href="reminders.md"><strong>提醒</strong></a> — 在每台设备上准时响的提醒。</li>
         <li><a href="experience-code.md"><strong>体验码</strong></a> — 用体验码打电话、听写和数字人视频通话。</li>
         <li><a href="multi-device.md"><strong>多设备</strong></a> — 添加设备、扫码或粘贴链接加入、恢复码、移除设备与后台工作归属。</li>

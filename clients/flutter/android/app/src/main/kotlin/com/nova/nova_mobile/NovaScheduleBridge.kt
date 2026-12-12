@@ -139,7 +139,7 @@ object NovaScheduleBridge {
         }
     }
     private fun notifyWaiting(app: Context) =
-        post(app, "nova-schedules", app.getString(R.string.channel_schedules), null, JOB, "Nova 定时任务需要确认", "回到前台继续：打开应用确认后才会执行，未自动批准操作。")
+        post(app, "nova-schedules", app.getString(R.string.channel_schedules), null, JOB, "NearSide 定时任务需要确认", "回到前台继续：打开应用确认后才会执行，未自动批准操作。")
     /** A booked "time's up" reminder (15 §3.5): opens the app, whose foreground wake runs the task. */
     fun remind(app: Context, tag: String, title: String, body: String, quiet: Boolean) =
         if (quiet) post(app, "nova-schedules-quiet", app.getString(R.string.channel_schedules_quiet), tag, NovaReminders.NOTIFICATION, title, body, task = null, importance = NotificationManager.IMPORTANCE_LOW)

@@ -1,4 +1,4 @@
-/** Opt-in real project execution. Never log credentials or alter the user's Nova state. */
+/** Opt-in real project execution. Never log credentials or alter the user's NearSide state. */
 import {mkdir,mkdtemp,readFile,writeFile,copyFile,chmod,rm} from 'node:fs/promises'
 import {realpathSync,statSync,readFileSync,accessSync,constants} from 'node:fs'
 import {tmpdir} from 'node:os'

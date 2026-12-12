@@ -1,6 +1,6 @@
 import '../context/profile_stage_events.dart';
 
-/// What Nova says while it organizes: a preset sentence per stage, filled
+/// What NearSide says while it organizes: a preset sentence per stage, filled
 /// with the event's real fields. Null means the event has nothing worth
 /// saying, and the line keeps its current sentence.
 ///

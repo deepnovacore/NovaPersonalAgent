@@ -30,8 +30,8 @@ Profile 的规则按顺序如下（后出现的规则优先）：
 
 1. `(allow default)`，然后 `(deny file-write*)`。
 2. 允许写入：工作区、临时目录（`$TMPDIR`、`/private/tmp`、`/private/var/tmp`）、具名的包管理缓存（`~/.npm`、`~/.cache`、`~/.pnpm-store`、`~/.yarn`、`~/.bun/install/cache`、`~/.cargo/registry`、`~/go/pkg/mod`，以及 `~/Library/Caches` 下的 pnpm、Yarn、pip、go-build、node-gyp、ms-playwright、Homebrew、CocoaPods、org.swift.swiftpm），以及 `/dev`。`~/Library/Caches` 的其余部分不可写，包括其他应用和本机的 `nova-builds`。
-3. 禁止读写敏感目录：`~/.ssh`、`~/.aws`、`~/.gnupg`、`~/.kube`、`~/.docker`、`~/.config/gh`、`~/.config/gcloud`、`~/.netrc`、`~/.git-credentials`、`~/Library/Keychains`，以及 Nova 自己的数据：`~/.nova-personal-agent`、`~/.nova-audio-agent`、`~/.nearside-server`，桌面端的 `~/Library/Application Support/{Nova Personal Agent, @nova-personal-agent/desktop, Nova Audio Agent Ambient Orb, @nova-audio-agent/ambient-orb}`，以及 runtime 实际使用的数据根目录 `dirname(host.options.path)`（用 `--home` 或自定义 dataDir 时会移走）。如果数据根目录就是家目录或在它之上，就不加这一条，由上面这些具名目录兜底。
-4. 工作区重新放开：可读；workspace-write 下也可写。工作区本身就在 Nova 数据目录下，所以这一步不能省。
+3. 禁止读写敏感目录：`~/.ssh`、`~/.aws`、`~/.gnupg`、`~/.kube`、`~/.docker`、`~/.config/gh`、`~/.config/gcloud`、`~/.netrc`、`~/.git-credentials`、`~/Library/Keychains`，以及 NearSide 自己的数据：`~/.nova-personal-agent`、`~/.nova-audio-agent`、`~/.nearside-server`，桌面端的 `~/Library/Application Support/{Nova Personal Agent, @nova-personal-agent/desktop, Nova Audio Agent Ambient Orb, @nova-audio-agent/ambient-orb}`，以及 runtime 实际使用的数据根目录 `dirname(host.options.path)`（用 `--home` 或自定义 dataDir 时会移走）。如果数据根目录就是家目录或在它之上，就不加这一条，由上面这些具名目录兜底。
+4. 工作区重新放开：可读；workspace-write 下也可写。工作区本身就在 NearSide 数据目录下，所以这一步不能省。
 5. 只读模式：没有缓存目录。工作区最后再拒写一次，这样即使工作区恰好位于临时目录里，也仍然不可写。
 
 运行结果里会多一个 `sandbox` 字段，取值为 `project_write`、`read_only` 或 `unavailable`。

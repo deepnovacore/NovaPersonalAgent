@@ -1,5 +1,5 @@
 // Derived from Mika (https://github.com/wangzan101/Mika, Apache-2.0, commit 5f630d9),
-// Copyright 2026 wangzan101. Modified by Nova: restricted Binder subset and own-display enforcement.
+// Copyright 2026 wangzan101. Modified by NearSide: restricted Binder subset and own-display enforcement.
 package com.nova.nova_mobile.phone.shell
 
 import android.annotation.SuppressLint
@@ -15,7 +15,7 @@ import android.view.*
 import java.util.concurrent.TimeUnit
 import kotlin.system.exitProcess
 
-/** Shell-only process; the Binder authorizes Nova's runtime uid on every transaction. */
+/** Shell-only process; the Binder authorizes NearSide's runtime uid on every transaction. */
 class NovaShellService(private val allowedUid: Int, private val appPackage: String) : INovaShell.Stub() {
     private val context: Context = ShellContext.create()
     private val displays = HashMap<Int, VirtualDisplay>()
@@ -229,7 +229,7 @@ class NovaShellService(private val allowedUid: Int, private val appPackage: Stri
 
     /**
      * 一根手指的一笔:按下、按 [times] 逐点移动、在最后一点抬起;每个事件到了它的时刻才注入(事件时间就是那一刻),
-     * App 看到的速度就是 Nova 排好的快慢。只发到 Nova 自己的屏。按下没注入成功返回 false(调用方改走别的路);
+     * App 看到的速度就是 NearSide 排好的快慢。只发到 NearSide 自己的屏。按下没注入成功返回 false(调用方改走别的路);
      * 按下之后中途哪个点没注入成功也照样往下走,最后一定补发抬起,不让手指一直按着。
      */
     override fun injectStroke(displayId: Int, xs: IntArray, ys: IntArray, times: LongArray): Boolean {

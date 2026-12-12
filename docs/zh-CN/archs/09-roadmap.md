@@ -1,6 +1,6 @@
 # 路线图
 
-Nova v1.0.0 已实现双脑实时语音与文本交互、基于 React 重构的桌面端 Workbench、多后端编程执行（Codex 及 OpenCode、CodeBuddy、Pi、DeepSeek Harness 等 ACP Agent）、受控的桌面操作（Computer Use）与手机操控（`mobile.run`）、独立 Loop Camera 视觉监控、以账本为权威底座的个人记忆系统，以及基于端到端加密的 Space / Host / Client 跨端连接（桌面端与 iOS / Android）。当前兼容性见[支持矩阵](../support-matrix.md)。
+NearSide v1.0.0 已实现双脑实时语音与文本交互、基于 React 重构的桌面端 Workbench、多后端编程执行（Codex 及 OpenCode、CodeBuddy、Pi、DeepSeek Harness 等 ACP Agent）、受控的桌面操作（Computer Use）与手机操控（`mobile.run`）、独立 Loop Camera 视觉监控、以账本为权威底座的个人记忆系统，以及基于端到端加密的 Space / Host / Client 跨端连接（桌面端与 iOS / Android）。当前兼容性见[支持矩阵](../support-matrix.md)。
 
 v1.0.0 之后的演进方向包括：
 

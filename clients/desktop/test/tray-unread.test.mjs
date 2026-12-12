@@ -21,11 +21,11 @@ test('macOS gets template icons with an unread variant; the other platforms keep
  for(const name of ['trayTemplate','trayUnreadTemplate'])for(const suffix of ['','@2x'])assert.ok(existsSync(new URL(`../resources/tray/${name}${suffix}.png`,import.meta.url)),name+suffix)
 })
 test('unread previews are bounded plain strings with a count, and the hover card escapes them',()=>{
- const previews=normalizeTrayPreviews([{title:'诺诺',text:'第一行\n<b>第二行</b>',count:16},{title:'x'.repeat(200),text:''}])
+ const previews=normalizeTrayPreviews([{title:'NearSide',text:'第一行\n<b>第二行</b>',count:16},{title:'x'.repeat(200),text:''}])
  assert.equal(previews[0].text,'第一行 <b>第二行</b>');assert.equal(previews[1].title.length,80);assert.equal(previews[1].count,1)
  for(const bad of [null,{},[1],[{title:1,text:''}],[{title:'a',text:'b',count:0}],[{title:'a',text:'b',count:1.5}],Array(9).fill({title:'a',text:'b'})])assert.throws(()=>normalizeTrayPreviews(bad))
  const html=trayPreviewHtml(previews,{language:'zh'})
- assert.ok(html.includes('诺诺：第一行 &lt;b&gt;第二行&lt;/b&gt;'));assert.ok(!html.includes('<b>第二行'));assert.ok(!/<script/i.test(html))
+ assert.ok(html.includes('NearSide：第一行 &lt;b&gt;第二行&lt;/b&gt;'));assert.ok(!html.includes('<b>第二行'));assert.ok(!/<script/i.test(html))
  assert.match(html,/<b>16<\/b>/);assert.equal((html.match(/<li>/g)??[]).length,2)
 })
 test('the hover card is as small as its rows: menu-like height, width bounded by its longest row',()=>{
@@ -37,10 +37,10 @@ test('the hover card is as small as its rows: menu-like height, width bounded by
 })
 test('tooltips list previews only where there is no hover card',()=>{
  assert.equal(trayTooltip(0,[{title:'a',text:'b'}]),'NearSide')
- assert.equal(trayTooltip(2,[{title:'诺诺',text:'早'}]),'NearSide · 2 条未读提醒\n诺诺：早')
+ assert.equal(trayTooltip(2,[{title:'NearSide',text:'早'}]),'NearSide · 2 条未读提醒\nNearSide：早')
  const calls=[];const tray={setTitle:v=>calls.push(['title',v]),setToolTip:v=>calls.push(['tip',v])}
- updateTrayUnread(tray,2,'darwin',[{title:'诺诺',text:'早'}]);assert.deepEqual(calls.splice(0),[['title','2'],['tip','']])
- updateTrayUnread(tray,2,'win32',[{title:'诺诺',text:'早'}]);assert.deepEqual(calls.splice(0),[['tip','NearSide · 2 条未读提醒\n诺诺：早']])
+ updateTrayUnread(tray,2,'darwin',[{title:'NearSide',text:'早'}]);assert.deepEqual(calls.splice(0),[['title','2'],['tip','']])
+ updateTrayUnread(tray,2,'win32',[{title:'NearSide',text:'早'}]);assert.deepEqual(calls.splice(0),[['tip','NearSide · 2 条未读提醒\nNearSide：早']])
 })
 import {createTrayPreview} from '../src/main/tray-preview.mjs'
 test('the hover card shows on hover only with previews and a placed icon, and never takes focus',()=>{
@@ -50,7 +50,7 @@ test('the hover card shows on hover only with previews and a placed icon, and ne
  const screen={getDisplayNearestPoint:()=>({workArea:{x:0,y:25,width:1440,height:875}})}
  const preview=createTrayPreview({BrowserWindow,screen,tray,language:()=>'zh'})
  handlers['mouse-enter']();assert.equal(windows.length,0)
- preview.update([{title:'诺诺',text:'早',count:1}],1);handlers['mouse-enter']();assert.equal(windows.length,0)
+ preview.update([{title:'NearSide',text:'早',count:1}],1);handlers['mouse-enter']();assert.equal(windows.length,0)
  bounds={x:1200,y:0,width:24,height:24};handlers['mouse-enter']()
  assert.equal(windows[0].visible,true);assert.equal(windows[0].options.focusable,false);assert.equal(windows[0].options.webPreferences.javascript,false)
  handlers['mouse-leave']();assert.equal(windows[0].visible,false)

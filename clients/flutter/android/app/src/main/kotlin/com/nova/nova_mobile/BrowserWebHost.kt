@@ -1,5 +1,5 @@
 // Derived from Mika (https://github.com/wangzan101/Mika, Apache-2.0, commit a40f6a98),
-// Copyright 2026 wangzan101. Modified by Nova: one in-window tab on Flutter channels, no virtual display,
+// Copyright 2026 wangzan101. Modified by NearSide: one in-window tab on Flutter channels, no virtual display,
 // DevTools, identity changes or tab pool; popups reuse the tab; dialogs, choosers and permissions refused.
 package com.nova.nova_mobile
 

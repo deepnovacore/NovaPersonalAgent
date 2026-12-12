@@ -193,7 +193,7 @@ void main() {
     expect(find.byType(TextButton), findsNothing);
   });
 
-  testWidgets('workspace and legacy preview links stay inside Nova', (
+  testWidgets('workspace and legacy preview links stay inside NearSide', (
     tester,
   ) async {
     final opened = <String>[];
@@ -288,7 +288,7 @@ void main() {
     expect(find.text('打开'), findsOneWidget);
     expect(find.textContaining('v.didi.cn'), findsNothing);
 
-    // Without Nova's notes the card still says what the link holds.
+    // Without NearSide's notes the card still says what the link holds.
     final bare = appLinks('https://v.didi.cn/XvYQEWe?dlat=1').single;
     expect((bare.from, bare.to, bare.car), (null, null, null));
 

@@ -39,14 +39,14 @@ abstract final class NovaAppearance {
   static final theme = ValueNotifier<ThemeMode>(ThemeMode.system);
   static final pip = ValueNotifier<PipSize>(PipSize.medium);
 
-  /// The accent family chosen in Settings; Nova blue unless changed.
+  /// The accent family chosen in Settings; NearSide blue unless changed.
   static final accent = ValueNotifier<NovaTint>(NovaTint.nova);
 
   /// The app's language (`zh` or `en`) as the locale of system widgets: text
   /// selection menus, date pickers, tooltips. Null follows the system.
   static final locale = ValueNotifier<Locale?>(null);
 
-  /// Whether the home tab bar shows its keys' names. Long-pressing Nova's
+  /// Whether the home tab bar shows its keys' names. Long-pressing NearSide's
   /// key toggles it (see [BottomAppBarTabs]); no setting lists it.
   static final tabLabels = ValueNotifier<bool>(true);
   static void setLanguage(String language) {
@@ -81,7 +81,7 @@ String _t(String language, String zh, String en) => language == 'zh' ? zh : en;
 (String, String, IconData) appearanceSettingsRow(String language) =>
     ('appearance', _t(language, '外观', 'Appearance'), LucideIcons.palette);
 
-/// How big the browser window floats while Nova uses a website: a behaviour
+/// How big the browser window floats while NearSide uses a website: a behaviour
 /// of the browser, so it sits with the website rows, not with appearance.
 (String, String, IconData) browserWindowSettingsRow(String language) => (
   'appearance_pip',
@@ -261,9 +261,9 @@ Future<bool> openAppearanceSetting(
         NovaAppearance.pip.value.name,
         footer: _t(
           language,
-          named('Nova 操作网页时浮在对话上的画面大小。'),
+          named('NearSide 操作网页时浮在对话上的画面大小。'),
           named(
-            'Size of the picture Nova shows over the chat while it uses a website.',
+            'Size of the picture NearSide shows over the chat while it uses a website.',
           ),
         ),
       );
@@ -354,7 +354,7 @@ Future<void> _save(
 
 /// What a tint is called in the picker.
 String accentName(NovaTint tint, String language) => switch (tint) {
-  NovaTint.nova => _t(language, 'Nova 蓝', 'Nova blue'),
+  NovaTint.nova => _t(language, 'NearSide 蓝', 'NearSide blue'),
   NovaTint.sprig => _t(language, '芽芽绿', 'Sprig green'),
   NovaTint.mallow => _t(language, '棉棉紫', 'Mallow violet'),
   NovaTint.pip => _t(language, '啾啾赭', 'Pip ochre'),

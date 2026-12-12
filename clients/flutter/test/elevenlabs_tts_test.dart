@@ -40,14 +40,14 @@ void main() {
     });
     final audio = await _tts(
       server,
-    ).synthesize('你好，Nova', CascadeCancellation()).toList();
+    ).synthesize('你好，NearSide', CascadeCancellation()).toList();
     expect(seen.method, 'POST');
     expect(seen.uri.path, '/v1/text-to-speech/abcXYZ123');
     expect(seen.uri.queryParameters, {'output_format': 'pcm_24000'});
     expect(seen.headers.value('xi-api-key'), 'test-key');
     expect(seen.headers.value('authorization'), isNull);
     expect(seen.headers.contentType?.mimeType, 'application/json');
-    expect(body, {'text': '你好，Nova', 'model_id': 'eleven_flash_v2_5'});
+    expect(body, {'text': '你好，NearSide', 'model_id': 'eleven_flash_v2_5'});
     expect(audio.single.pcm, [1, 0, 2, 0]);
     expect(audio.single.sampleRate, 24000);
   });

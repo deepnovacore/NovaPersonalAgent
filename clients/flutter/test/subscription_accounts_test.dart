@@ -640,7 +640,7 @@ void main() {
       await pumpEventQueue();
       // The whole page arrived before the listener closed.
       expect(page, startsWith('HTTP/1.1 200'));
-      expect(page, contains('Return to Nova Personal Agent.</p>'));
+      expect(page, contains('Return to NearSide.</p>'));
       expect(await settings.read(), isNull);
     });
 

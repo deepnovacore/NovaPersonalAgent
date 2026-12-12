@@ -325,10 +325,10 @@ class LocalChatPanel extends StatefulWidget {
   /// without a message of its own).
   final Listenable? timelineChanges;
 
-  /// The command Nova keeps running (iOS), shown above the composer.
+  /// The command NearSide keeps running (iOS), shown above the composer.
   final ShellJobs? shellJobs;
 
-  /// Opens a kept server's URL in Nova's browser.
+  /// Opens a kept server's URL in NearSide's browser.
   final ValueChanged<String>? onOpenLocalUrl;
 
   /// Notion's own title for a page a write will go to, for the confirm card.
@@ -428,7 +428,7 @@ class LocalChatPanel extends StatefulWidget {
   final List<DelegateTarget> Function()? mentionTargets;
 
   /// The devices an "@" actually hands a message to: [mentionTargets] less
-  /// this device (「@本机 叫我小明」 still goes to Nova here, so the name is
+  /// this device (「@本机 叫我小明」 still goes to NearSide here, so the name is
   /// still taken). Null means all of [mentionTargets].
   final List<DelegateTarget> Function()? handOffTargets;
 
@@ -1836,7 +1836,7 @@ class LocalChatPanelState extends State<LocalChatPanel>
   }
 
   /// Puts something shared from outside the app into this conversation and
-  /// sends it. While Nova is busy it waits in the composer as a draft the
+  /// sends it. While NearSide is busy it waits in the composer as a draft the
   /// user can see. Returns false, changing nothing, when the composer already
   /// holds a draft of its own.
   /// Whether [acceptShared] would take something now.
@@ -1915,7 +1915,7 @@ class LocalChatPanelState extends State<LocalChatPanel>
       !pickingAttachment &&
       dictation?.busy != true;
 
-  /// Nova opens an empty main chat itself instead of waiting to be asked.
+  /// NearSide opens an empty main chat itself instead of waiting to be asked.
   void _openChat() {
     final ideas = _ideas;
     if (ideas == null || _openingChat || !canSendSharedIdea) return;
@@ -2594,8 +2594,8 @@ class LocalChatPanelState extends State<LocalChatPanel>
       'The account sign-in expired. Sign in again in Settings › Model services › Account.',
     ),
     'kimi_code_foreground_refresh_required' => t(
-      'Kimi Code 的登录需要在打开 Nova 时续期，打开 App 后再试。',
-      'The Kimi Code sign-in renews only while Nova is open. Open the app and try again.',
+      'Kimi Code 的登录需要在打开 NearSide 时续期，打开 App 后再试。',
+      'The Kimi Code sign-in renews only while NearSide is open. Open the app and try again.',
     ),
     'kimi_code_unavailable' || 'deepseek_account_unavailable' => t(
       '账号服务暂时不可用，过一会儿再试，或者换个模型。',
@@ -2622,9 +2622,9 @@ class LocalChatPanelState extends State<LocalChatPanel>
       'I lost the connection to the model service before finishing. Say “continue” and I’ll pick it up.',
     ),
     'model_output_limit' => t(
-      named('这次生成达到模型输出上限，请让 Nova 分步完成。'),
+      named('这次生成达到模型输出上限，请让 NearSide 分步完成。'),
       named(
-        'This generation reached the model output limit. Ask Nova to build it in steps.',
+        'This generation reached the model output limit. Ask NearSide to build it in steps.',
       ),
     ),
     'tool_denied' => t(
@@ -2849,7 +2849,7 @@ class LocalChatPanelState extends State<LocalChatPanel>
         widget.host.store.conversation(widget.conversationId)['messages']
             as List;
     final user = messages.lastIndexWhere((m) => m['role'] == 'user');
-    // A message Nova sent on its own is never the turn's reply.
+    // A message NearSide sent on its own is never the turn's reply.
     final reply = messages.lastIndexWhere(
       (m) =>
           m['role'] == 'assistant' &&
@@ -3299,7 +3299,7 @@ class LocalChatPanelState extends State<LocalChatPanel>
           turn = delegateTurns[delegate] ?? turn;
         }
       }
-      // A message Nova sent on its own is not part of a turn: holding it
+      // A message NearSide sent on its own is not part of a turn: holding it
       // copies its own text and offers no regenerate.
       if (m['role'] == 'assistant' &&
           m['time'] is String &&
@@ -3344,7 +3344,7 @@ class LocalChatPanelState extends State<LocalChatPanel>
         _draftFiles.length >= _maxFiles &&
         (!_imagesOffered || _draftImages.length >= _maxImages);
     final motion = NovaMotion.of(context);
-    // Picked while Nova replies, they wait in the composer like shared files
+    // Picked while NearSide replies, they wait in the composer like shared files
     // do and go with the next message.
     final VoidCallback? onPressed = blocked != null
         ? () => _explainAttach(blocked)
@@ -3824,7 +3824,7 @@ class LocalChatPanelState extends State<LocalChatPanel>
     final regenerate =
         actions?.regenerate == true && _canRegenerate && _regenerating == null;
     final shown = parts.text;
-    // A message Nova sent on its own says where it came from.
+    // A message NearSide sent on its own says where it came from.
     final envelope = !user && validProactiveEnvelope(message['proactive'])
         ? message['proactive'] as Map
         : null;
@@ -3949,9 +3949,9 @@ class LocalChatPanelState extends State<LocalChatPanel>
       key: key,
       commit: () => store.hideMessage(conversationId, ids),
       title: t('已删除这条消息', 'Message deleted'),
-      // Named as the user calls the assistant: 诺诺, not Nova, in Chinese.
+      // Named as the user calls the assistant: NearSide, not NearSide, in Chinese.
       detail: named(
-        t('只是不再显示，Nova 仍记得', 'Only hidden here; Nova still remembers it'),
+        t('只是不再显示，NearSide 仍记得', 'Only hidden here; NearSide still remembers it'),
         assistantNameIn(activeAssistantName, widget.language),
       ),
       language: widget.language,
@@ -4396,7 +4396,7 @@ class LocalChatPanelState extends State<LocalChatPanel>
           blendMode: BlendMode.dstIn,
           shaderCallback: (rect) {
             final height = rect.height <= 0 ? 1.0 : rect.height;
-            // Nova's one scroll edge, ending where it always has: 40 points
+            // NearSide's one scroll edge, ending where it always has: 40 points
             // under the folded header.
             final (colors, stops) = novaScrollEdgeStops(
               height,
@@ -4939,7 +4939,7 @@ class LocalChatPanelState extends State<LocalChatPanel>
             }
             continue;
           }
-          // A message Nova sent on its own is not a step of the turn
+          // A message NearSide sent on its own is not a step of the turn
           // before it, nor does it stand in for that turn's reply.
           if (message['role'] == 'assistant' &&
               !validProactiveEnvelope(message['proactive'])) {
@@ -5534,7 +5534,7 @@ class LocalChatPanelState extends State<LocalChatPanel>
                     ),
                   ),
                 // Not while talking or with files attached: "@" then only
-                // goes to Nova here, so offering devices would mislead.
+                // goes to NearSide here, so offering devices would mislead.
                 if (widget.onTaskText == null &&
                     widget.onVoiceText == null &&
                     attachments.isEmpty &&

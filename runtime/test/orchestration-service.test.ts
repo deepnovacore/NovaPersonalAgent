@@ -97,7 +97,7 @@ test('backend choices carry the label the bind dialog renders',async t=>{
   assert.deepEqual(backends.map(({id,label})=>[id,label]),[['opencode','OpenCode'],['codex','Codex ACP']])
 })
 
-test('feishu chat choices use the Nova connector and preserve the chat type',async t=>{
+test('feishu chat choices use the NearSide connector and preserve the chat type',async t=>{
   const directory=await realpath(await mkdtemp(join(tmpdir(),'orch-chats-'))),tasks=new TaskService(join(directory,'tasks.json'))
   await tasks.open()
   const choices=[{chat_id:'oc_1',chat_mode:'group',name:'G'},{chat_id:'oc_2',chat_mode:'p2p',name:'P'},{chat_id:'oc_3',chat_mode:'topic',name:'T'},{chat_id:'oc_4',name:'U'}]

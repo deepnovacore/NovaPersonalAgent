@@ -12,10 +12,10 @@ import org.json.JSONObject
 
 /**
  * The Connectors rows' OS permissions on Android, in the iOS vocabulary
- * (`granted`, `not_determined`, `denied`). Android has no Reminders: Nova
+ * (`granted`, `not_determined`, `denied`). Android has no Reminders: NearSide
  * keeps reminders as calendar events with an alert, so `reminders` follows
  * calendar. There is no Photos row on Android. One dialog at a time, and
- * only while Nova's activity is on screen.
+ * only while NearSide's activity is on screen.
  */
 object NovaPermissions {
     private const val CODE = 28201
@@ -75,7 +75,7 @@ object NovaPermissions {
     /**
      * Asks for [name] when still undecided. [done] runs on the main thread:
      * true once a dialog was answered (or nothing needed asking), false when
-     * no dialog could be shown because Nova was not on screen.
+     * no dialog could be shown because NearSide was not on screen.
      */
     fun request(context: Context, name: String, done: (Boolean) -> Unit) {
         main.post {

@@ -273,7 +273,7 @@ class _TabPainter extends CustomPainter {
         }
         canvas.drawPath(shoulders, _pen(color));
       case HomeTab.chat:
-        // A speech bubble with Nova's star inside it. The layer keeps the
+        // A speech bubble with NearSide's star inside it. The layer keeps the
         // knockout below from cutting through whatever is under the bar.
         canvas.saveLayer(const Rect.fromLTRB(0, 0, 24, 24), Paint());
         _shape(

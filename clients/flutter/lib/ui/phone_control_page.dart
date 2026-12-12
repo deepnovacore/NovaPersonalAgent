@@ -1,5 +1,5 @@
 // Derived from Mika (https://github.com/wangzan101/Mika, Apache-2.0, commit 5f630d9),
-// Copyright 2026 wangzan101. Modified by Nova: Flutter reimplementation of
+// Copyright 2026 wangzan101. Modified by NearSide: Flutter reimplementation of
 // PhoneOpsScreen (SettingsSubPages.kt) and SelfCheckScreen.kt on the
 // nova/phone/v1 status; no Mika code or assets are copied.
 import 'motion.dart';
@@ -382,7 +382,7 @@ class _PhoneControlPageState extends State<PhoneControlPage> {
     ];
   }
 
-  /// Android 12 and 13 can lose main-screen focus while Nova works: an
+  /// Android 12 and 13 can lose main-screen focus while NearSide works: an
   /// explicit "use it anyway" keeps the warning from being scrolled past.
   Widget _experimentalCard(PhoneStatus s) => Container(
     key: const ValueKey('phone-experimental'),

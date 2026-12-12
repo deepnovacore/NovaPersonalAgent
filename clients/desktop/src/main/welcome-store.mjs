@@ -1,7 +1,7 @@
 import {readFile,writeFile,rename,mkdir,unlink} from 'node:fs/promises'
 import {dirname} from 'node:path'
 import {randomUUID} from 'node:crypto'
-export const DEFAULT_WELCOME=Object.freeze({version:1,assistantName:'Nova',userName:'',avatar:null,permissionsSeen:false,introduced:false,namesMigrated:false,avatarMigrated:false,meetSeen:false,preset:''})
+export const DEFAULT_WELCOME=Object.freeze({version:1,assistantName:'NearSide',userName:'',avatar:null,permissionsSeen:false,introduced:false,namesMigrated:false,avatarMigrated:false,meetSeen:false,preset:''})
 export function validateWelcomePatch(patch){
  if(!patch||Object.getPrototypeOf(patch)!==Object.prototype)throw Error('invalid_profile')
  const result={}
@@ -9,7 +9,7 @@ export function validateWelcomePatch(patch){
   if(['assistantName','userName'].includes(key)){
    if(typeof value!=='string'||value.trim().length>(key==='userName'?64:40)||/[\p{Cc}\p{Cf}]/u.test(value))throw Error('invalid_name')
    // The old default was the lowercase product name; it reads as the brand name now.
-   result[key]=key==='assistantName'&&value.trim()==='nova'?'Nova':value.trim()||(key==='assistantName'?'Nova':'')
+   result[key]=key==='assistantName'&&/^nova$/i.test(value.trim())?'NearSide':value.trim()||(key==='assistantName'?'NearSide':'')
   }else if(key==='avatar'){
    if(value!==null&&(typeof value!=='string'||value.length>WELCOME_AVATAR_MAX||!/^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(value)))throw Error('invalid_avatar')
    result[key]=value

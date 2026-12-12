@@ -2,10 +2,10 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {memoryOverview} from '../src/renderer/memory-overview.mjs'
 const entries=[
- {id:'voice',version:1,status:'active',topic:'Nova',content:'Nova 支持语音对话和任务执行。',source_refs:[{type:'file',ref:'/Nova/README.md'}]},
+ {id:'voice',version:1,status:'active',topic:'NearSide',content:'NearSide 支持语音对话和任务执行。',source_refs:[{type:'file',ref:'/Nova/README.md'}]},
  {id:'bench',version:'v2',status:'active',content:'JuggleBench 用可重复的手机操作任务评估智能体。',source_refs:[{type:'file',ref:'/JuggleBench/README.md'}]},
 ]
-const overview={summary:'两个项目分别负责智能体交互和能力评估。',sections:[{title:'智能体开发',summary:'Nova 提供交互入口，JuggleBench 提供评估任务；资料尚未说明二者是否直接集成。',keywords:['语音对话','任务评估'],refs:[{entry_id:'voice',version:1},{entry_id:'bench',version:'v2'}]}]}
+const overview={summary:'两个项目分别负责智能体交互和能力评估。',sections:[{title:'智能体开发',summary:'NearSide 提供交互入口，JuggleBench 提供评估任务；资料尚未说明二者是否直接集成。',keywords:['语音对话','任务评估'],refs:[{entry_id:'voice',version:1},{entry_id:'bench',version:'v2'}]}]}
 test('coverage counts real sources and discloses unavailable source records',()=>{
  const missing={...entries[1],source_refs:[]}
  assert.equal(memoryOverview([entries[0],missing]).coverage,'本页 2 条记忆 · 1 处来源 · 1 条记忆来源不可用')

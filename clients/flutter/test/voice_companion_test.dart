@@ -526,7 +526,7 @@ void main() {
         rebound();
         reloaded.dispose();
         await directory.delete(recursive: true);
-        await persona.apply(name: 'Nova', style: '', preset: 'nova');
+        await persona.apply(name: 'NearSide', style: '', preset: 'nova');
         await Future<void>.delayed(Duration.zero);
         await Future<void>.delayed(Duration.zero);
         final nova = await rootBundle.load(petAvatarAsset);

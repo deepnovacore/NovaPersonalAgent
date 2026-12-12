@@ -6,10 +6,10 @@ import 'components.dart';
 import 'theme.dart';
 import '../persona/persona.dart' show named;
 
-/// 「分享到 Nova」: how to hand things to Nova from anywhere on an iPhone,
+/// 「分享到 NearSide」: how to hand things to NearSide from anywhere on an iPhone,
 /// as steps only. Sharing needs no setup; the back tap is one gesture.
 /// Android has neither Shortcuts nor Back Tap: there it is the share sheet
-/// and the launcher icon's 「发给 Nova」, which sends what was copied.
+/// and the launcher icon's 「发给 NearSide」, which sends what was copied.
 class QuickEntryPage extends StatelessWidget {
   const QuickEntryPage({super.key, this.language = 'zh'});
   final String language;
@@ -74,7 +74,7 @@ class QuickEntryPage extends StatelessWidget {
           (LucideIcons.send, t('在分享面板里选 NearSide', 'Choose NearSide')),
           (
             LucideIcons.messageCircle,
-            named(t('Nova 打开就开始办', 'Nova opens and gets on it')),
+            named(t('NearSide 打开就开始办', 'NearSide opens and gets on it')),
           ),
         ]),
         const SizedBox(height: 14),
@@ -115,7 +115,7 @@ class QuickEntryPage extends StatelessWidget {
           ),
           (
             LucideIcons.bell,
-            named(t('点开通知，Nova 已经在办', 'Open the notification; Nova is on it')),
+            named(t('点开通知，NearSide 已经在办', 'Open the notification; NearSide is on it')),
           ),
         ]),
         const SizedBox(height: 14),

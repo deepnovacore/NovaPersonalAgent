@@ -1,4 +1,4 @@
-// Nova SDK patch, Apache-2.0. This is a deliberately closed grammar, not a
+// NearSide SDK patch, Apache-2.0. This is a deliberately closed grammar, not a
 // keyword classifier: the entire source must be an attributed standing claim.
 export const REPLY_PREFERENCE_PROTOCOL = 'voicemem-0.0.1/grounded-reply-preferences-v1';
 const dimensions = {

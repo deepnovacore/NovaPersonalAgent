@@ -38,12 +38,12 @@ export function FeishuWizard({onDone,onCancel}:{onDone:()=>void;onCancel?:()=>vo
  }
  return <section className="orch-wizard" aria-label={t('飞书工作引导')}>
   <ol className="orch-steps-bar" aria-label={t('设置步骤')}>{STEPS.map((s,i)=><li key={s} data-state={i<index?'done':i===index?'current':'todo'} aria-current={i===index?'step':undefined}><span className="orch-step-num">{i<index?<Check size={12} aria-hidden="true"/>:i+1}</span>{t(STEP_LABEL[s])}</li>)}</ol>
-  {state.step==='connect'&&<div className="orch-panel"><h2>{t('连接飞书')}</h2><p className="orch-lead">{t('Nova 使用你在设置里授权的飞书账号，定期读取已关注会话的新消息。')}</p>
-    <div className="orch-conn" data-ok={linked}><MessageSquare size={18} aria-hidden="true"/><div><strong>{linked?t('Nova 运行时已连接'):t('Nova 运行时未连接')}</strong><p>{t('在 Nova 的连接器设置中登录飞书并授权读取消息。完成设置后即可开始同步。')}</p></div></div>
+  {state.step==='connect'&&<div className="orch-panel"><h2>{t('连接飞书')}</h2><p className="orch-lead">{t('NearSide 使用你在设置里授权的飞书账号，定期读取已关注会话的新消息。')}</p>
+    <div className="orch-conn" data-ok={linked}><MessageSquare size={18} aria-hidden="true"/><div><strong>{linked?t('NearSide 运行时已连接'):t('NearSide 运行时未连接')}</strong><p>{t('在 NearSide 的连接器设置中登录飞书并授权读取消息。完成设置后即可开始同步。')}</p></div></div>
     {!feishuLinked&&<Button variant="soft" onClick={()=>openSettings('connectors')}>{t('去设置连接')}</Button>}</div>}
   {state.step==='chats'&&<div className="orch-panel"><h2>{t('选择要关注的会话')}</h2><p className="orch-lead">{t('只有被选中的群聊和个人会话才会被检查；消息先经过规则筛选，才会生成卡片。')}</p>
    <ChatPicker chats={chats} selected={state.selected} loading={fetched===null&&!error} onChange={ids=>dispatch({type:'selection',ids})}/></div>}
-  {state.step==='mode'&&<div className="orch-panel"><h2>{t('Nova 可以多主动？')}</h2>
+  {state.step==='mode'&&<div className="orch-panel"><h2>{t('NearSide 可以多主动？')}</h2>
    <div className="orch-modes" role="radiogroup" aria-label={t('主动程度')}>
     {([['suggest',Lightbulb,FEISHU_MODES.ask,'你点「派遣智能体」后才会执行。'],['auto',Eye,FEISHU_MODES.auto,TIER.autoHint]] as const).map(([value,Icon,title,hint])=>{
      const automatic=value==='auto'

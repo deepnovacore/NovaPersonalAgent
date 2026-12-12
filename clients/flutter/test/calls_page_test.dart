@@ -212,7 +212,7 @@ void main() {
               number: '+15555550100',
               connectedSeconds: 75,
               result: result,
-              transcript: const [(true, '您好，我是 Nova'), (false, '你好')],
+              transcript: const [(true, '您好，我是 NearSide'), (false, '你好')],
             ).toJson(),
         ],
       });
@@ -225,7 +225,7 @@ void main() {
     await tester.tap(row('record.1'));
     await tester.pumpAndSettle();
     expect(find.text('订好了两位'), findsOneWidget);
-    expect(find.text('您好，我是 Nova'), findsOneWidget);
+    expect(find.text('您好，我是 NearSide'), findsOneWidget);
     await tester.tap(find.byTooltip('删除这条记录'));
     await tester.pumpAndSettle();
     // Gone at once; written after the undo window.

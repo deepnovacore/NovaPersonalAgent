@@ -100,7 +100,7 @@ void main() {
         language: () => 'zh',
         header: () => SettingsIdentityCard(
           avatar: avatar,
-          name: 'Nova',
+          name: 'NearSide',
           where: '在这台手机上',
           language: 'zh',
           onDevice: true,
@@ -127,7 +127,7 @@ void main() {
       find.byKey(const ValueKey('settings.identity')),
     );
     expect(card.top, lessThan(tester.getRect(find.text('对话')).top));
-    await tester.tap(find.text('Nova'));
+    await tester.tap(find.text('NearSide'));
     await tester.pump();
     expect(looks, 1);
   });

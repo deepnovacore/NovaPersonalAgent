@@ -12,7 +12,7 @@ import java.util.Locale
 
 /**
  * A heads-up notification while a virtual run waits for the user (takeover REQUESTED by the model): the user is
- * usually in another app and would otherwise only find out when the run times out. Tapping it opens Nova; its action
+ * usually in another app and would otherwise only find out when the run times out. Tapping it opens NearSide; its action
  * takes over at once (the app moves to the main screen). It is removed as soon as the takeover leaves REQUESTED or
  * the run ends. Without the notification permission the system drops it; the in-app banner remains.
  */
@@ -33,7 +33,7 @@ object HandoverNotice {
 
     /** Title and text. Host reason codes get fixed copy; a model's own reason is shown shortened. */
     fun copy(reason: String?, chinese: Boolean): Pair<String, String> {
-        val title = if (chinese) "Nova 需要你来处理" else "Nova needs you"
+        val title = if (chinese) "NearSide 需要你来处理" else "NearSide needs you"
         val given = reason?.trim().orEmpty()
         val why = when (if (given != "outside_target_app" && given != "secure_page" && CODE.matches(given)) "" else given) {
             "" -> if (chinese) "手机操作停在了需要你处理的一步。" else "The phone task is waiting at a step only you can do."
@@ -45,13 +45,13 @@ object HandoverNotice {
         return title to why
     }
 
-    /** While the user has the task on the main screen: a quiet, ongoing way back that survives leaving Nova. */
+    /** While the user has the task on the main screen: a quiet, ongoing way back that survives leaving NearSide. */
     fun showsDone(event: PhoneTakeoverEvent): Boolean = event.state == TakeoverState.ACTIVE
 
     fun update(context: Context, event: PhoneTakeoverEvent) {
         if (showsDone(event)) done(context, event) else cancelDone(context)
         if (!shows(event)) return cancel(context)
-        // Nova is on screen: its own banner already asks; no heads-up over it.
+        // NearSide is on screen: its own banner already asks; no heads-up over it.
         if (PhoneBridge.foreground) return cancel(context)
         runCatching {
             val nm = context.getSystemService(NotificationManager::class.java)
@@ -85,7 +85,7 @@ object HandoverNotice {
         runCatching {
             val nm = context.getSystemService(NotificationManager::class.java)
             val chinese = Locale.getDefault().language == "zh"
-            nm.createNotificationChannel(NotificationChannel(DONE_CHANNEL, if (chinese) "交还给 Nova" else "Hand back to Nova", NotificationManager.IMPORTANCE_LOW))
+            nm.createNotificationChannel(NotificationChannel(DONE_CHANNEL, if (chinese) "交还给 NearSide" else "Hand back to NearSide", NotificationManager.IMPORTANCE_LOW))
             val open = PendingIntent.getActivity(context, 1,
                 Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
@@ -96,8 +96,8 @@ object HandoverNotice {
                 .setSmallIcon(com.nova.nova_mobile.R.drawable.ic_stat_nova)
                 .setCategory(Notification.CATEGORY_STATUS)
                 .setOngoing(true).setOnlyAlertOnce(true)
-                .setContentTitle(if (chinese) "你在处理，Nova 等着" else "Nova is waiting for you")
-                .setContentText(if (chinese) "处理好后点「处理好了」，Nova 接着做。" else "Tap Done when finished and Nova carries on.")
+                .setContentTitle(if (chinese) "你在处理，NearSide 等着" else "NearSide is waiting for you")
+                .setContentText(if (chinese) "处理好后点「处理好了」，NearSide 接着做。" else "Tap Done when finished and NearSide carries on.")
                 .setContentIntent(open)
                 .setTimeoutAfter(TAKEOVER_TIMEOUT_MS)
                 .addAction(Notification.Action.Builder(null, if (chinese) "处理好了" else "Done", back).build())

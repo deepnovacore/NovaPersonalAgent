@@ -24,7 +24,7 @@ import java.util.UUID
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 
-/** Whether Nova may offer to take a ringing call. The owner decides, by a tap or by opting into auto answer. */
+/** Whether NearSide may offer to take a ringing call. The owner decides, by a tap or by opting into auto answer. */
 object AnswerPolicy {
     enum class Decision { IGNORE, ASK }
 
@@ -72,7 +72,7 @@ data class AnsweringConfig(
     val keepAlive: Boolean = false,
     val always: Set<String> = emptySet(),
     val never: Set<String> = emptySet(),
-    /** Nova picks up by itself after [waitSeconds], unless the owner answers or declines first. */
+    /** NearSide picks up by itself after [waitSeconds], unless the owner answers or declines first. */
     val auto: Boolean = false,
     val waitSeconds: Int = 5,
     val scope: AnswerPolicy.Scope = AnswerPolicy.Scope.UNKNOWN,
@@ -206,7 +206,7 @@ object CallAnswering {
     }
 
     /**
-     * The owner's standing choice to let Nova pick up, decided again from the settings as they are now: auto
+     * The owner's standing choice to let NearSide pick up, decided again from the settings as they are now: auto
      * answer still on, this caller still in range, and the call still ringing alone after the wait.
      */
     private fun autoAnswer(ctx: Context, id: String) {
@@ -218,7 +218,7 @@ object CallAnswering {
             if (!config.enabled || !config.auto) return@execute
             val contacts = if (config.scope == AnswerPolicy.Scope.UNKNOWN) inContacts(ctx, number) else null
             if (AnswerPolicy.decide(number, contacts, config.always, config.never, true, config.scope) != AnswerPolicy.Decision.ASK) return@execute
-            // "Unknown numbers" without contacts access might be family: the owner taps, Nova never picks up alone.
+            // "Unknown numbers" without contacts access might be family: the owner taps, NearSide never picks up alone.
             if (!autoAllowed(ctx, config, contacts)) return@execute
             main.post { changed(); grant(ctx, id) }
         }
@@ -239,14 +239,14 @@ object CallAnswering {
         val manager = ctx.getSystemService(NotificationManager::class.java)
         if (!manager.areNotificationsEnabled()) return false
         val channel = manager.getNotificationChannel(ASK_CHANNEL) ?: return true
-        // The countdown must pop up as a banner: a quieter channel would let Nova pick up unseen.
+        // The countdown must pop up as a banner: a quieter channel would let NearSide pick up unseen.
         return channel.importance >= NotificationManager.IMPORTANCE_HIGH
     }
 
     /** Any change on the line: an offer whose call no longer rings alone is over. */
     internal fun changed() { offers.sweep(SystemClock.elapsedRealtime(), CallLine::ringingAlone)?.let(::gone) }
 
-    /** The owner tapped "Let Nova answer". */
+    /** The owner tapped "Let NearSide answer". */
     internal fun accept(context: Context, id: String) {
         changed()
         grant(context.applicationContext, id)
@@ -328,7 +328,7 @@ object CallAnswering {
     }
 }
 
-/** The ask notification's two buttons. Not exported: only Nova's own pending intents reach it. */
+/** The ask notification's two buttons. Not exported: only NearSide's own pending intents reach it. */
 class CallOfferActions : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return

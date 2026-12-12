@@ -2,7 +2,7 @@ import 'dart:math';
 
 /// Whole sentences put into the main chat when the user starts a to-do, or
 /// starts or changes a goal or idea. Nothing is sent: the user reads the line, changes it if they
-/// like, and sends it to Nova themselves.
+/// like, and sends it to NearSide themselves.
 abstract final class DraftExamples {
   static const _prefix = {
     'goal': {'zh': '帮我定个目标：', 'en': 'Help me set a goal: '},
@@ -12,7 +12,7 @@ abstract final class DraftExamples {
 
   static const examples = {
     // A goal, how to help along and when to check in: a goal alone gave
-    // Nova nothing to do between now and the deadline.
+    // NearSide nothing to do between now and the deadline.
     'goal': {
       'zh': [
         '三个月内跑完半马，每周帮我排好训练，周日晚上问问我跑了多少',

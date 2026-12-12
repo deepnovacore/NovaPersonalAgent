@@ -9,7 +9,7 @@ internal data class VoicePetTask(val id: String, val status: String, val label: 
     val terminal get() = status == "done" || status == "failed"
 }
 
-/** Call and task lifetimes are independent; a visible Nova activity always wins. */
+/** Call and task lifetimes are independent; a visible NearSide activity always wins. */
 internal class VoicePetState {
     var callActive = false
     var task: VoicePetTask? = null

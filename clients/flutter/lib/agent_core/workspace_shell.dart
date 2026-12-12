@@ -35,7 +35,7 @@ class WorkspaceShell {
       'chmod 700 /workspace/.nova/bin/nova-browser || exit \$?\n';
 
   /// The command as the model wrote it: native keeps the browser setup line
-  /// Nova puts in front, which neither the chat nor the model should see.
+  /// NearSide puts in front, which neither the chat nor the model should see.
   static String displayCommand(String command) =>
       command.startsWith(_prepareBrowser)
       ? command.substring(_prepareBrowser.length)

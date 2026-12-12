@@ -21,7 +21,7 @@ async function open(id='w-approve',scenario:'active'|'error'='active'){
 
 test('the worker page shows the controller and a pending permission request',async()=>{
  const root=await open()
- assert.ok(root.querySelector('.orch-controller')!.textContent!.includes('Nova'))
+ assert.ok(root.querySelector('.orch-controller')!.textContent!.includes('NearSide'))
  await waitFor(()=>assert.ok(root.querySelector('.orch-perm[data-decision="pending"]')))
  assert.ok(root.textContent!.includes('有待处理的许可请求'))
 })
@@ -56,9 +56,9 @@ test('a refused permission shows that the request expired',async()=>{
  assert.deepEqual(calls('orch.worker.permission')[0][1],{worker_id:'w-approve',request_id:'perm-1',allow:true})
 })
 
-test('sending a message takes over, then hand-back returns control to Nova',async()=>{
+test('sending a message takes over, then hand-back returns control to NearSide',async()=>{
  const root=await open()
- assert.equal(button(root,'交还 Nova').disabled,true)
+ assert.equal(button(root,'交还 NearSide').disabled,true)
  const box=root.querySelector<HTMLTextAreaElement>('textarea')!
  await act(async()=>{fireEvent.change(box,{target:{value:'请先跑一遍 lint'}})})
  await click(button(root,'发送'))
@@ -66,11 +66,11 @@ test('sending a message takes over, then hand-back returns control to Nova',asyn
  assert.equal(calls('orch.worker.input')[0][1].text,'请先跑一遍 lint')
   await waitFor(()=>assert.equal(root.querySelector<HTMLTextAreaElement>('textarea')?.value,''))
   await waitFor(()=>assert.ok(root.querySelector('.orch-controller')!.textContent!.includes('你')),{timeout:6000})
- await waitFor(()=>assert.equal(button(root,'交还 Nova').disabled,false))
- await click(button(root,'交还 Nova'))
+ await waitFor(()=>assert.equal(button(root,'交还 NearSide').disabled,false))
+ await click(button(root,'交还 NearSide'))
   await waitFor(()=>assert.equal(calls('orch.worker.handback').length,1))
   await act(async()=>{await new Promise(resolve=>setTimeout(resolve,400))})
-  await waitFor(()=>assert.ok(root.querySelector('.orch-controller')!.textContent!.includes('Nova')),{timeout:6000})
+  await waitFor(()=>assert.ok(root.querySelector('.orch-controller')!.textContent!.includes('NearSide')),{timeout:6000})
 })
 
 test('cancel sends orch.worker.cancel and then locks the composer',async()=>{
@@ -108,7 +108,7 @@ test('undelivered input keeps composer text and controller',async()=>{
   await click(button(root,'发送'))
   await waitFor(()=>assert.match(root.querySelector('[role="alert"]')?.textContent??'',/未送达/u))
   assert.equal(box.value,'请保留')
-  assert.match(root.querySelector('.orch-controller')!.textContent!,/Nova/u)
+  assert.match(root.querySelector('.orch-controller')!.textContent!,/NearSide/u)
   await act(async()=>{await new Promise(resolve=>setTimeout(resolve,1800))})
   assert.match(root.querySelector('[role="alert"]')?.textContent??'',/未送达/u)
   assert.equal(root.querySelector<HTMLTextAreaElement>('textarea')!.value,'请保留')

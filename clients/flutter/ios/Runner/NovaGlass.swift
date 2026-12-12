@@ -1,7 +1,7 @@
 import Flutter
 import UIKit
 
-/// Liquid Glass backdrops for Nova's floating chrome on iOS 26 and later:
+/// Liquid Glass backdrops for NearSide's floating chrome on iOS 26 and later:
 /// the tab bar, the composer, the header keys, segments and the add button.
 /// A view draws only the material (and, for the tab bar, the selection
 /// droplet); Flutter paints the content above it, so every platform keeps

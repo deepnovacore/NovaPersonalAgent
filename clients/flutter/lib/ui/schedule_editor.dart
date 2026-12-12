@@ -403,7 +403,7 @@ class _ScheduleEditorState extends State<ScheduleEditor> {
               maxLines: 6,
               maxLength: 16000,
               decoration: InputDecoration(
-                labelText: named(t('What should Nova do?')),
+                labelText: named(t('What should NearSide do?')),
                 counterText: '',
               ),
             ),

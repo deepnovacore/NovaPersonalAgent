@@ -11,22 +11,22 @@ import '../agent_core/openrouter_account.dart' show OpenRouterPkce;
 import 'account_connector.dart';
 
 /// Where the Android sign-in page sends the person once the redirect has
-/// landed: `OAuthReturnActivity` brings Nova's task forward over the browser.
+/// landed: `OAuthReturnActivity` brings NearSide's task forward over the browser.
 const oauthReturnUri = 'nearside://oauth-return';
 
 /// The page the loopback listener answers the redirect with. iOS closes its
 /// own browser and keeps the plain line; off iOS the Custom Tab would just sit
-/// there, so the page sends the person back to Nova itself, with a button for
+/// there, so the page sends the person back to NearSide itself, with a button for
 /// a browser that refuses the automatic hop.
 String oauthReturnPage({required bool android}) {
   const head =
       '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width">';
-  if (!android) return '$head<p>Return to Nova Personal Agent.</p>';
-  return '$head<title>Nova</title>'
+  if (!android) return '$head<p>Return to NearSide.</p>';
+  return '$head<title>NearSide</title>'
       '<body style="font-family:system-ui,sans-serif;text-align:center;padding:48px 24px">'
-      '<p>正在返回 Nova…<br>Returning to Nova…</p>'
+      '<p>正在返回 NearSide…<br>Returning to NearSide…</p>'
       '<p><a href="$oauthReturnUri" style="display:inline-block;padding:12px 28px;'
-      'border-radius:24px;background:#222;color:#fff;text-decoration:none">返回 Nova · Back to Nova</a></p>'
+      'border-radius:24px;background:#222;color:#fff;text-decoration:none">返回 NearSide · Back to NearSide</a></p>'
       '<script>location.replace("$oauthReturnUri")</script>';
 }
 
@@ -252,7 +252,7 @@ class McpOAuth {
           }
         });
       } else {
-        // Backing out of the browser comes back to Nova with no redirect.
+        // Backing out of the browser comes back to NearSide with no redirect.
         backedOut = BrowserReturn.watch(() {
           if (!returned.isCompleted) {
             returned.completeError(const ConnectorFailure('cancelled'));
@@ -349,7 +349,7 @@ class McpOAuth {
   }
 
   static Future<bool> _openBrowser(Uri uri) async {
-    // Safari View Controller keeps Nova in the foreground, so the loopback
+    // Safari View Controller keeps NearSide in the foreground, so the loopback
     // listener keeps running while the person signs in.
     if (Platform.isIOS) {
       return await _browserChannel.invokeMethod<bool>('open', {

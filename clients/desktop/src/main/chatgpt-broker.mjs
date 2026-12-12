@@ -13,7 +13,7 @@ export function chatGptRequest(body) {
   const flat=tools.filter(t=>['function','custom'].includes(t?.type))
   const grouped=tools.filter(t=>!['function','custom'].includes(t?.type))
   for(const tool of grouped)if(!['namespace','web_search'].includes(tool?.type)||tool.type==='namespace'&&(!Array.isArray(tool.tools)||tool.tools.some(t=>!['function','custom'].includes(t?.type))))throw Error('unsupported_tools')
-  result.tools=[...grouped,...(flat.length?[{type:'namespace',name:'nova',description:'Nova local tools',tools:flat}]:[])]
+  result.tools=[...grouped,...(flat.length?[{type:'namespace',name:'nova',description:'NearSide local tools',tools:flat}]:[])]
   return result
 }
 
