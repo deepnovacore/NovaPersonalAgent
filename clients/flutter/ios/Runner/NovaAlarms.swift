@@ -311,12 +311,11 @@ import AlarmKit
       throw LocalAgentError("alarm_not_owned")
     }
     let ringing = made.nowID.flatMap(UUID.init(uuidString:)) ?? uuid
+    // Recorded only once AlarmKit no longer lists it (cancelled now, or
+    // already rang); a cancel that failed leaves no record, so a retry tries again.
+    guard retire(ringing.uuidString) else { throw LocalAgentError("alarm_failed") }
     ledger.operations[operation] = .init(kind: "cancel", title: nil, fire: nil, alarmID: id)
     try save()
-    do { try AlarmManager.shared.cancel(id: ringing) } catch {
-      // Already rang or was removed: the alarm is gone either way.
-      return ["status": "completed", "alarm_id": id, "note": "not_scheduled"]
-    }
     return ["status": "completed", "alarm_id": id]
   }
   #endif
