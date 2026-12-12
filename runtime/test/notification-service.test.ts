@@ -104,3 +104,13 @@ test('turning the mirror off or on never drops NearSide copy that is still waiti
   assert.equal(f.service.messageAccepted(message('never')),false)
  }finally{await f.close()}
 })
+test('a mirror copy accepted on a later day does not count again that day',async()=>{
+ const f=await fixture();try{
+  await f.service.configure('im');f.setOutcome({kind:'retryable',definitelyNotAccepted:true,retryAfterMs:86_400_000})
+  await f.service.publish(message('day'));await f.service.dispatch()
+  assert.equal(f.service.deliveredToday(['suggestion'],'UTC',1000),1,'NearSide accepted it today')
+  f.setNow(1000+86_400_000);f.setOutcome({kind:'accepted',receipt:{message_id:'late'}});await f.service.dispatch()
+  assert.deepEqual(f.sent.map(x=>x.target),['im','im'])
+  assert.equal(f.service.deliveredToday(['suggestion'],'UTC',1000+86_400_000),0,'the late mirror copy is yesterday\'s message')
+ }finally{await f.close()}
+})

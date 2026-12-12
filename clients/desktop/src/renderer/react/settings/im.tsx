@@ -262,7 +262,7 @@ export function ImPanel({ api }: any) {
                 <details className="im-proactive-help">
                     <summary>{t('投递说明')}</summary>
                     <p className="personal-hint">{t('提醒总会出现在 NearSide 并推到手机；打开后飞书私聊也收一份。')}</p>
-                    <p className="personal-hint">{t('飞书接收无需开启会话采集。飞书发送失败时会保留状态并重试；审批和继续任务仍在 NearSide 中操作。')}</p>
+                    <p className="personal-hint">{t('飞书接收无需开启会话采集。飞书发送失败时会保留状态，可在下方重试；审批和继续任务仍在 NearSide 中操作。')}</p>
                 </details>
                 <div className="im-proactive-footer">
                     <Action disabled={busy} action={() => call('notifications.status')}>{t('刷新投递状态')}</Action>

@@ -1,6 +1,6 @@
 # Proactive notification channels
 
-Nova stores a single primary channel per local user profile. In Settings → IM → Proactive messages, choose Nova or Feishu. Direct user conversations stay in Nova. Task history, approvals and task controls remain available in the Workbench; external notification delivery does not approve or continue a task.
+Every proactive notification is presented in NearSide (the conversation, and a phone push through the Space). One mirror channel per local user profile can receive a copy as well: in Settings → IM → Proactive messages, turn on "同时发到飞书" to mirror to Feishu. Direct user conversations stay in NearSide. Task history, approvals and task controls remain available in the Workbench; external notification delivery does not approve or continue a task.
 
 ```mermaid
 flowchart LR
@@ -8,10 +8,10 @@ flowchart LR
   Runtime[Progress and monitor events] --> Intent
   Decisions[Current pending decisions] --> Outbox
   Intent --> Outbox[NotificationService outbox]
-  Outbox --> Route[Primary binding]
-  Route --> Nova[Nova presentation adapter]
-  Route --> Feishu[Feishu adapter]
-  Route -. future .-> Other[Other IM adapter]
+  Outbox --> Nova[NearSide presentation adapter, always]
+  Outbox --> Mirror[Mirror binding, optional]
+  Mirror --> Feishu[Feishu adapter]
+  Mirror -. future .-> Other[Other IM adapter]
 ```
 
 ## Configuration and identity
@@ -20,7 +20,7 @@ The Feishu app must enable bot capability, grant message sending permissions, an
 
 Outbound-only authorization verifies the user's identity without requesting chat collection scopes. Collection consent, pause and selected chats are independent of proactive delivery. The sender is the configured app bot and the recipient is the verified account owner. No tenant, organization or recipient configuration is embedded in the repository. Secrets remain in the connector's isolated credential directory.
 
-A binding has a provider, user scope, identity and generation. Changing accounts or applications fences old deliveries and callbacks. Choosing a new primary binding is explicit. Existing additional Feishu reminders are preserved during migration; choosing a primary channel ends that compatibility mode. Existing Feed history is baselined without bulk replay; future snoozes are imported and retain their due time.
+A binding has a provider, user scope, identity and generation. Changing accounts or applications fences old deliveries and callbacks. Choosing a mirror binding (stored as `primary_binding_id`; `nova` means no mirror) is explicit. Existing additional Feishu reminders are preserved during migration; choosing a primary channel ends that compatibility mode. Existing Feed history is baselined without bulk replay; future snoozes are imported and retain their due time.
 
 ## Durability and delivery semantics
 
@@ -34,9 +34,10 @@ Business event, content revision and reminder occurrence provide deduplication. 
 - `retry_wait` means the adapter can prove no acceptance; bounded backoff retains the same idempotency key.
 - `unknown` means the request may have arrived. A crash while sending, lost response, or failure saving a receipt never triggers automatic resend. The settings action explicitly acknowledges possible duplication.
 - `blocked` preserves the message until the binding or content becomes usable. There is no automatic local fallback.
-- Switching routes migrates definitely unsent messages only while their original account identity and generation remain valid. Sending, unknown or partly accepted messages remain bound to their original target.
+- Switching the mirror moves definitely unsent mirror copies only while their original account identity and generation remain valid; turning it off stops them. NearSide's own copy is never moved or superseded. Sending, unknown or partly accepted copies remain bound to their original target.
+- Daily allowances count messages, not copies: a message counts on the date its first copy was accepted, and a copy of a message already accepted elsewhere is never held back by the allowance.
 
-Ordinary notifications respect quiet hours; existing preemptive monitor alerts retain their explicit urgent classification. External mode suppresses new proactive conversation entries, proactive speech and decision badge contributions while preserving direct replies and passive task/approval views. Audio already played before a switch cannot be recalled.
+Ordinary notifications respect quiet hours; existing preemptive monitor alerts retain their explicit urgent classification. A mirror never suppresses NearSide: conversation entries, proactive speech and decision badges behave the same with or without it.
 
 The outbox is bounded to 16 MiB / 10,000 records. Terminal bodies are pruned after 30 days; compact dedupe records after 90 days. Source removal cancels remaining sends and erases cached content, but does not retract messages already accepted by a remote platform. Capacity errors preserve producer intents; they do not change the task's execution outcome.
 

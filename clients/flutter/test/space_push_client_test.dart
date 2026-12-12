@@ -442,9 +442,70 @@ void main() {
       expect(platform.keys['h0'], published.last);
       // A cold start with the hub still down: the key stays maintained too.
       p.stop();
+      final second = published.last;
       epoch = 3;
       final again = push();
       await again.start();
+      expect(published.last, isNot(second));
+      expect(platform.keys['h0'], published.last);
+      again.stop();
+    },
+  );
+
+  test(
+    'a token that arrives later as an event still gets the cold-start renewal',
+    () async {
+      final p = push();
+      await p.start();
+      p.stop();
+      gateway.live.clear();
+      gateway.calls.clear();
+      platform.current = null;
+      final again = push();
+      await again.start();
+      expect(gateway.calls, isEmpty);
+      await again.register({'provider': 'fcm', 'token': 'device-token'});
+      expect(gateway.calls, [
+        'PUT /v1/registrations/h0',
+        'POST /v1/registrations',
+      ]);
+      expect(hub.last, {'handle': 'h1', 'credential': 'ch1'});
+      again.stop();
+    },
+  );
+
+  test('a replacement handle is kept even when the hub refuses it', () async {
+    final p = push();
+    await p.start();
+    p.stop();
+    gateway.live.clear();
+    hubFailure = StateError('hub down');
+    final again = push();
+    await again.start();
+    final saved = jsonDecode(store.values['nova.push.wake.space-1']!) as Map;
+    expect(saved['handle'], 'h1');
+    // The hub is back: the next foreground return hands it the new handle,
+    // with no second registration at the gateway.
+    hubFailure = null;
+    gateway.calls.clear();
+    await again.refresh();
+    expect(gateway.calls, isEmpty);
+    expect(hub.last, {'handle': 'h1', 'credential': 'ch1'});
+    again.stop();
+  });
+
+  test(
+    'without a grant on a cold start the key still follows the epoch',
+    () async {
+      final p = push();
+      await p.start();
+      p.stop();
+      final before = published.last;
+      epoch = 2;
+      grantFailure = StateError('offline');
+      final again = push();
+      await again.start();
+      expect(published.last, isNot(before));
       expect(platform.keys['h0'], published.last);
       again.stop();
     },

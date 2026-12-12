@@ -562,7 +562,7 @@ export const ENGLISH_MESSAGES = Object.freeze({
   "授权飞书消息接收": "Authorize Feishu delivery",
   "已完成消息接收授权": "I have authorized delivery",
   "同时发到飞书": "Also send to Feishu",
-  "飞书接收无需开启会话采集。飞书发送失败时会保留状态并重试；审批和继续任务仍在 NearSide 中操作。": "Chat collection is not required for Feishu delivery. A failed Feishu send keeps its status and retries; approvals and task continuation stay in NearSide.",
+  "飞书接收无需开启会话采集。飞书发送失败时会保留状态，可在下方重试；审批和继续任务仍在 NearSide 中操作。": "Chat collection is not required for Feishu delivery. A failed Feishu send keeps its status and can be retried below; approvals and task continuation stay in NearSide.",
   "待发送": "Pending",
   "发送中": "Sending",
   "平台已接收": "Accepted by platform",

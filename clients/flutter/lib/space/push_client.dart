@@ -172,18 +172,17 @@ class SpacePush {
       onError: (Object _) {},
       cancelOnError: false,
     );
-    // A cold start always renews at the gateway: a handle it dropped (a dead
-    // token) is replaced now instead of after the daily renewal.
-    await refresh(renew: true);
+    await refresh();
   }
 
-  /// Registers or renews with the current token: on start ([renew]) and on
-  /// every return to the foreground (there at most daily). Never throws.
-  Future<void> refresh({bool renew = false}) async {
+  /// Registers or renews with the current token: on start and on every
+  /// return to the foreground (renewal at most daily after the first since
+  /// start, see [_renewDue]). Never throws.
+  Future<void> refresh() async {
     if (_events == null || _stopped) return;
     try {
       final token = await platform.token();
-      if (token != null) await register(token, renew: renew);
+      if (token != null) await register(token);
     } on MissingPluginException {
       /* A host without the native push channel. */
     } on PlatformException {
@@ -227,10 +226,16 @@ class SpacePush {
 
   /// Registers [token] (`{provider, token}`) with the gateway and hands the
   /// result to the hub; serialised, best effort.
-  Future<void> register(Map<String, dynamic> token, {bool renew = false}) =>
-      _registering = _registering.then((_) => _register(token, renew));
+  Future<void> register(Map<String, dynamic> token) =>
+      _registering = _registering.then((_) => _register(token));
 
-  Future<void> _register(Map<String, dynamic> token, bool renew) async {
+  /// Until one renewal at the gateway succeeds after start, the next
+  /// registration renews there whatever the lease says: a handle the gateway
+  /// dropped (a dead token) is replaced the same day. Also covers a token that
+  /// arrives later as an event (iOS hands it over asynchronously).
+  bool _renewDue = true;
+
+  Future<void> _register(Map<String, dynamic> token) async {
     final provider = token['provider'], value = token['token'];
     if (_stopped || provider is! String || value is! String) return;
     final wanted = {
@@ -240,30 +245,38 @@ class SpacePush {
       if (provider == 'apns')
         'environment': kDebugMode ? 'sandbox' : 'production',
     };
+    // The handle whose notification key is kept current, whatever else fails.
+    String? keyHandle;
+    var keyed = false;
+    Future<void> keyReady(String handle) async {
+      keyed = true;
+      await _noticeReady(handle);
+    }
+
     try {
       final raw = await store.read(_key(localSpace));
       var saved = raw == null
           ? null
           : Map<String, dynamic>.from(jsonDecode(raw) as Map);
       if (saved != null && saved['gateway'] != gatewayUrl) saved = null;
+      keyHandle = saved?['handle'] as String?;
       final at = now().millisecondsSinceEpoch;
       final sameToken =
           saved != null &&
           wanted.entries.every((e) => saved![e.key] == e.value);
-      if (!renew &&
+      if (!_renewDue &&
           saved != null &&
           sameToken &&
           at - (saved['renewedAt'] as int? ?? 0) < renewEvery.inMilliseconds) {
         // The gateway lease is fresh, but the hub may have dropped its copy
-        // (a restore): hand it over again, it is cheap. The key is kept up to
-        // date whether or not the hub answers.
+        // (a restore): hand it over again, it is cheap.
         try {
           await setHubTarget({
             'handle': saved['handle'] as String,
             'credential': saved['credential'] as String,
           });
         } finally {
-          await _noticeReady(saved['handle'] as String);
+          await keyReady(saved['handle'] as String);
         }
         return;
       }
@@ -299,25 +312,31 @@ class SpacePush {
           'credential': created['credential'] as String,
         };
       }
+      _renewDue = false;
       saved = {...saved, ...wanted, 'gateway': gatewayUrl, 'renewedAt': at};
       final handle = saved['handle'] as String;
-      // The hub before the record: a failed hand-over is retried next open.
-      // The notification key is maintained either way (a new epoch after a
-      // member left must not wait for the hub).
+      keyHandle = handle;
+      // The record before the hub: a replacement handle is never lost to a
+      // failed hand-over, which the next foreground return repeats.
+      if (_stopped) return;
+      await store.write(_key(localSpace), jsonEncode(saved));
+      if (before != null && before != handle) {
+        await platform.removeSpace(before).catchError((Object _) {});
+      }
       try {
         await setHubTarget({
           'handle': handle,
           'credential': saved['credential'] as String,
         });
-        if (!_stopped) await store.write(_key(localSpace), jsonEncode(saved));
-        if (before != null && before != handle) {
-          await platform.removeSpace(before).catchError((Object _) {});
-        }
       } finally {
-        await _noticeReady(handle);
+        await keyReady(handle);
       }
     } catch (error) {
       debugPrint('[Nova] push wake registration skipped: $error');
+      // No grant or no gateway (offline, say): the key still follows the epoch.
+      if (!keyed && keyHandle != null) {
+        await _noticeReady(keyHandle).catchError((Object _) {});
+      }
     }
   }
 

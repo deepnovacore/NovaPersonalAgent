@@ -325,10 +325,12 @@ try {
       if (status.state !== 'done' || !status.sent) throw Error('proactive_not_sent_' + (status.note ?? status.state))
       const feishuBinding = state.steps.notification_channel.data.binding_id
       // Feishu is a mirror: the same message is accepted on the Feishu binding and presented in NearSide (and so the phone).
-      const accepted = binding => () => host.notifications.snapshot().deliveries.find(row => !before.has(row.id) && row.status === 'accepted' && row.binding_id === binding)
+      // Both copies belong to this forced run: same digest group (every forced run has its own), never another message.
+      if (!status.group) throw Error('proactive_run_without_group')
+      const accepted = binding => () => host.notifications.snapshot().deliveries.find(row => !before.has(row.id) && row.status === 'accepted' && row.binding_id === binding && row.group === status.group)
       const delivery = await wait('feishu_delivery', accepted(feishuBinding), 300_000, 5000)
-      // The NearSide copy of that same message (same title), not some other one that happened to arrive.
-      const local = await wait('nearside_delivery', () => host.notifications.snapshot().deliveries.find(row => !before.has(row.id) && row.status === 'accepted' && row.binding_id === 'nova' && row.title === delivery.title), 300_000, 5000)
+      const local = await wait('nearside_delivery', accepted('nova'), 300_000, 5000)
+      if (local.title !== delivery.title) throw Error('mirror_copy_differs')
       return {run: status, delivery: {id: delivery.id, title: delivery.title, status: delivery.status, binding_id: delivery.binding_id}, local: {id: local.id, title: local.title}}
     }, {sends: true})
     // The phone leg turns the Feishu mirror off (NearSide only) and brings a second, new message.
