@@ -253,7 +253,7 @@ class _TaskTimelineState extends State<TaskTimeline> {
     switch (c.state) {
       case TaskCardState.waiting:
         text = widget.online?.call(c.executor) ?? true
-            ? t('正在交给 $where…', 'Handing over to $where…')
+            ? t('正在分配至 $where…', 'Assigning to $where…')
             : t(
                 '上线后自动开始 · 24 小时内有效',
                 'Starts when it comes online · valid for 24 hours',

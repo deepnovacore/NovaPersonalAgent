@@ -56,21 +56,33 @@ void main() {
 
     await tester.tap(find.byKey(const ValueKey('tasks.mode')));
     await tester.pumpAndSettle();
-    expect(find.text('任务怎么做'), findsOneWidget);
+    expect(find.text('任务执行权限'), findsOneWidget);
     for (final m in TaskMode.values) {
       expect(find.byKey(ValueKey('tasks.mode:${m.wire}')), findsOneWidget);
     }
-    expect(find.text('直接做'), findsOneWidget);
-    expect(find.text('改动前问我'), findsOneWidget);
-    expect(find.text('只看不改'), findsOneWidget);
+    expect(find.text('自动执行'), findsOneWidget);
+    expect(find.text('修改前确认'), findsOneWidget);
+    expect(find.text('只读'), findsOneWidget);
+    // As wide as its rows (feedback 12-12 ④), its end under the shield.
+    final menu = tester.getRect(
+      find
+          .ancestor(
+            of: find.byKey(const ValueKey('tasks.mode:auto')),
+            matching: find.byType(IntrinsicWidth),
+          )
+          .first,
+    );
+    expect(menu.width, lessThan(296));
+    expect(menu.width, greaterThanOrEqualTo(200));
+    expect((menu.right - shield.right).abs(), lessThan(1));
     // Explanations wait behind the ⓘ.
     expect(find.byKey(const ValueKey('tasks.mode.footer')), findsNothing);
-    expect(find.text('每一步要改东西前，先等你点允许'), findsNothing);
+    expect(find.text('每次修改前需点按「允许」'), findsNothing);
     await tester.tap(find.byKey(const ValueKey('tasks.mode.info')));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('tasks.mode.footer')), findsOneWidget);
-    expect(find.textContaining('总会先问你'), findsOneWidget);
-    expect(find.text('每一步要改东西前，先等你点允许'), findsOneWidget);
+    expect(find.textContaining('始终需要确认'), findsOneWidget);
+    expect(find.text('每次修改前需点按「允许」'), findsOneWidget);
     // The current one carries the check.
     expect(
       find.descendant(
@@ -83,7 +95,7 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('tasks.mode:confirm')));
     await tester.pumpAndSettle();
     expect(store.value, TaskMode.confirm);
-    expect(find.text('任务怎么做'), findsNothing);
+    expect(find.text('任务执行权限'), findsNothing);
     expect(find.byIcon(LucideIcons.shieldQuestion), findsOneWidget);
 
     await tester.tap(find.byKey(const ValueKey('tasks.mode')));
@@ -101,12 +113,12 @@ void main() {
     expect(find.byTooltip('Task permissions'), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('tasks.mode')));
     await tester.pumpAndSettle();
-    expect(find.text('Just do it'), findsOneWidget);
-    expect(find.text('Ask before changes'), findsOneWidget);
-    expect(find.text("Look, don't change"), findsOneWidget);
+    expect(find.text('Run automatically'), findsOneWidget);
+    expect(find.text('Confirm before changes'), findsOneWidget);
+    expect(find.text('Read only'), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('tasks.mode.info')));
     await tester.pumpAndSettle();
-    expect(find.textContaining('always asks you first'), findsOneWidget);
+    expect(find.textContaining('always need confirmation'), findsOneWidget);
   });
 
   test(

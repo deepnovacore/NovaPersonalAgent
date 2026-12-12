@@ -373,12 +373,12 @@ class MyDeviceCard extends StatelessWidget {
         ? null
         : status.online
         ? t(
-            '$assistantName可以在这台电脑上读写文件、跑浏览器。',
+            '$assistantName可在此电脑上读写文件、运行浏览器。',
             '$assistantName can use files and a browser on this computer.',
           )
         : t(
-            '合盖或断网时，要用电脑的事会排队等它回来。',
-            'Asleep or offline: work that needs it waits.',
+            '电脑合盖或断网期间，相关任务将排队，恢复后继续。',
+            'While the computer is asleep or offline, tasks that need it are queued and resume once it is back.',
           );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -413,7 +413,7 @@ class MyDeviceCard extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        name ?? t('还没连接电脑', 'No computer yet'),
+                        name ?? t('未连接电脑', 'No computer connected'),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
@@ -456,7 +456,7 @@ class MyDeviceCard extends StatelessWidget {
   Widget _state() {
     if (status.name == null) {
       return Text(
-        t('连上后$assistantName能替你跑长任务', 'Connect one to run long tasks'),
+        t('连接后可执行长时间任务', 'Connect one to run long tasks'),
         maxLines: 2,
         overflow: TextOverflow.ellipsis,
         style: NovaText.caption,

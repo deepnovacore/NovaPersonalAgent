@@ -45,10 +45,8 @@ String browserHandoverCopy(String? reason, String language) {
 }
 
 String browserWaitingLine(String? reason, String language) => language == 'zh'
-    ? named('Nova 在等你：${browserHandoverCopy(reason, language)}')
-    : named(
-        'Nova is waiting for you: ${browserHandoverCopy(reason, language)}',
-      );
+    ? '需要你操作：${browserHandoverCopy(reason, language)}'
+    : 'Action needed: ${browserHandoverCopy(reason, language)}';
 
 /// Shared amber-tinted shell of the confirm and handover strips.
 class _Strip extends StatelessWidget {
@@ -280,7 +278,7 @@ String phoneHandoverLine(PhoneRun run, String language) {
       : reason.isEmpty || RegExp(r'^[a-z0-9_]+$').hasMatch(reason)
       ? (zh ? '有一步需要你来处理' : 'a step needs you')
       : reason;
-  return zh ? named('Nova 在等你：$why') : named('Nova is waiting for you: $why');
+  return zh ? '需要你操作：$why' : 'Action needed: $why';
 }
 
 /// Banner for a phone run that needs the user: says why and offers the next

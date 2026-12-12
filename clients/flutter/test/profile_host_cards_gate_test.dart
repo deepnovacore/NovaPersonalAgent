@@ -151,13 +151,13 @@ void main() {
       }
 
       await open();
-      expect(find.text('由 MacBook 负责更新'), findsOneWidget);
-      expect(find.text('本机已暂停，省得两台设备各调一次模型'), findsOneWidget);
+      expect(find.text('由 MacBook 更新'), findsOneWidget);
+      expect(find.text('本机已暂停，避免重复调用模型'), findsOneWidget);
       await tester.tap(find.byKey(OwnerGateInfo.actionKey));
       await tester.pumpAndSettle();
       await open();
-      expect(find.text('本机也在更新'), findsOneWidget);
-      expect(find.text('两台设备会各自调用模型'), findsOneWidget);
+      expect(find.text('本机同时更新中'), findsOneWidget);
+      expect(find.text('两台设备将分别调用模型'), findsOneWidget);
       await tester.tap(find.byKey(OwnerGateInfo.actionKey));
       await tester.pumpAndSettle();
       expect(gate.runHere, isFalse);

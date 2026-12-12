@@ -4,6 +4,8 @@ import 'package:characters/characters.dart';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../ui/markdown_plain.dart';
+
 /// Whether Nova's chat replies are read aloud as soon as they finish. One
 /// device-wide switch, off by default, set in voice settings.
 class AutoRead {
@@ -73,26 +75,7 @@ class AutoRead {
 
   /// What is worth saying out loud: markdown marks, code blocks and bare
   /// links are dropped, link text and list items are kept.
-  static String spoken(String text) {
-    var s = text.replaceAll(RegExp(r'```[\s\S]*?```'), ' ');
-    s = s.replaceAllMapped(
-      RegExp(r'!?\[([^\]]*)\]\([^)]*\)'),
-      (m) => m.group(1)!,
-    );
-    s = s.replaceAll(RegExp(r'https?://\S+'), '');
-    s = s.replaceAllMapped(RegExp(r'`([^`]*)`'), (m) => m.group(1)!);
-    s = s.replaceAll(
-      RegExp(r'^\s{0,3}(#{1,6}|>|[-*+]|\d+[.)])\s+', multiLine: true),
-      '',
-    );
-    s = s.replaceAll(RegExp(r'(\*\*|__|\*|~~)'), '');
-    s = s.replaceAll(RegExp(r'^\s*\|?[-:| ]{3,}\|?\s*$', multiLine: true), '');
-    s = s.replaceAll('|', ' ');
-    return s
-        .replaceAll(RegExp(r'[ \t]+'), ' ')
-        .replaceAll(RegExp(r'\n{3,}'), '\n\n')
-        .trim();
-  }
+  static String spoken(String text) => markdownPlain(text);
 
   /// Splits [text] at sentence ends into pieces short enough to synthesize
   /// one at a time (a clip holds at most about 50 seconds). A '.' ends a

@@ -40,17 +40,17 @@ String diaryEmptyText(
   final zh = language == 'zh';
   if (!enabled) {
     return zh
-        ? '每日日记已关闭，可以在设置里打开。'
+        ? '每日日记已关闭，可在「设置」中开启。'
         : 'The daily diary is off. Turn it on in Settings.';
   }
   return switch (state) {
     'no_model' =>
       zh
-          ? '配好对话模型后，$assistantName 就开始写日记'
-          : 'Set up a chat model and $assistantName starts the diary',
+          ? '配置对话模型后，$assistantName 将开始生成日记'
+          : 'Once a chat model is set up, $assistantName starts the diary',
     'timeout' || 'model_unavailable' =>
       zh
-          ? '写日记时没连上模型，稍后会再试。'
+          ? '生成日记时无法连接模型，稍后重试。'
           : 'The model was unreachable. $assistantName will try again later.',
     'store_failed' =>
       zh
@@ -62,8 +62,8 @@ String diaryEmptyText(
           : 'The draft did not match the records and was discarded. $assistantName will try again later.',
     _ =>
       zh
-          ? '还没有日记。聊过天之后，$assistantName 会在第二天写下那一天。'
-          : 'No diary yet. After you chat, $assistantName writes about that day the next day.',
+          ? '暂无日记。有对话记录的日期将在次日生成日记。'
+          : 'No diary yet. Days with conversations get an entry the next day.',
   };
 }
 
@@ -510,7 +510,7 @@ class _DiaryDayState extends State<_DiaryDay> {
               Padding(
                 padding: EdgeInsets.only(top: paragraphs.isEmpty ? 0 : 12),
                 child: NovaSaying(
-                  t('还在写这一天…', 'Still writing about this day…'),
+                  t('正在生成…', 'Writing…'),
                   key: ValueKey('diary-writing:${entry.id}'),
                   avatar: widget.page.avatar,
                 ),

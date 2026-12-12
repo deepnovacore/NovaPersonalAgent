@@ -62,9 +62,7 @@ TaskNotice? taskOutcomeNotice({
     return TaskNotice(
       conversationId,
       zh ? '任务完成：$name' : 'Task done: $name',
-      body.isNotEmpty
-          ? body
-          : (zh ? '打开 NearSide 查看结果' : 'Open NearSide to see the result'),
+      body.isNotEmpty ? body : (zh ? '点按查看结果' : 'Tap to see the result'),
     );
   }
   if (error == 'background_expired') {
@@ -72,13 +70,13 @@ TaskNotice? taskOutcomeNotice({
       conversationId,
       zh ? '任务已暂停：$name' : 'Task paused: $name',
       zh
-          ? '系统结束了后台执行，回到 NearSide 查看进展'
-          : 'The system ended background work. Open NearSide to see progress.',
+          ? '系统已终止后台执行，请返回 App 查看进度'
+          : 'The system ended background work. Return to the app to see progress.',
     );
   }
   return TaskNotice(
     conversationId,
-    zh ? '任务没完成：$name' : 'Task did not finish: $name',
+    zh ? '任务未完成：$name' : 'Task did not finish: $name',
     reasonCopy(error, language: language),
     failed: true,
   );
@@ -124,12 +122,12 @@ class TaskOutcomeNotifier {
         ? TaskNotice(
             conversationId,
             '任务需要你确认',
-            '「$action」等你批准，两分钟内回到 NearSide 处理',
+            '「$action」需要批准，请在 2 分钟内返回 App 处理',
           )
         : TaskNotice(
             conversationId,
             'A task needs your approval',
-            '“$action” is waiting. Open NearSide within two minutes.',
+            '“$action” needs approval. Return to the app within 2 minutes.',
           );
   }
 

@@ -162,13 +162,13 @@ void main() {
     await tester.pumpWidget(page(runner, id));
     await settle(tester);
     expect(find.text('立即执行'), findsOneWidget);
-    expect(find.text('在这台手机上马上跑一次，不影响到点运行'), findsOneWidget);
+    expect(find.text('在本机立即执行一次，不影响计划执行'), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('schedule.runNow')));
     await settle(tester);
     expect(runner.ran, [id]);
     expect(find.text('正在执行…'), findsOneWidget);
     expect(button(tester).onPressed, isNull);
-    expect(find.text('正在执行，结果会出现在「每次结果」里'), findsOneWidget);
+    expect(find.text('正在执行，结果将显示在「执行记录」中'), findsOneWidget);
     await drain(tester);
   });
 
@@ -186,7 +186,7 @@ void main() {
       ),
     );
     await settle(tester);
-    expect(find.text('让 MacBook 马上跑一次，结果会同步过来'), findsOneWidget);
+    expect(find.text('在 MacBook 上立即执行一次，结果将同步到本机'), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('schedule.runNow')));
     await settle(tester);
     expect(asked, [('mac', id)]);
@@ -214,7 +214,7 @@ void main() {
     await settle(tester);
     await tester.tap(find.byKey(const ValueKey('schedule.runNow')));
     await settle(tester);
-    expect(find.text('MacBook 现在不在线，上线后再点一次'), findsOneWidget);
+    expect(find.text('MacBook 当前不在线，请在其上线后重试'), findsOneWidget);
     expect(find.text('立即执行'), findsOneWidget);
     expect(button(tester).onPressed, isNotNull);
     expect(runner.ran, isEmpty);
@@ -259,7 +259,7 @@ void main() {
       ),
     );
     await settle(tester);
-    expect(find.textContaining('MacBook · 正在做'), findsOneWidget);
+    expect(find.textContaining('MacBook · 执行中'), findsOneWidget);
     expect(button(tester).onPressed, isNull);
   });
 
@@ -329,7 +329,7 @@ void main() {
     await settle(tester);
     await tester.tap(find.byKey(const ValueKey('schedule.runNow')));
     await settle(tester);
-    expect(find.text('MacBook 不能接受立即执行，请改在这台手机上做'), findsOneWidget);
+    expect(find.text('MacBook 不支持立即执行，请改为在本机执行'), findsOneWidget);
   });
 
   testWidgets('paused on schedule, it can still run now', (tester) async {
@@ -411,10 +411,10 @@ void main() {
       await tester.tap(link);
       await settle(tester);
       await tester.enterText(find.widgetWithText(TextField, '名称'), 'Nightly');
-      await tester.enterText(find.widgetWithText(TextField, '具体要做什么'), 'Tidy');
+      await tester.enterText(find.widgetWithText(TextField, '任务说明'), 'Tidy');
       await show(tester, knowledge);
       expect(find.text('已连接的消息'), findsOneWidget);
-      expect(find.text('飞书等来源里你选过的聊天'), findsOneWidget);
+      expect(find.text('飞书等来源中已选择的会话'), findsOneWidget);
       expect(on(tester), isTrue);
       await settle(tester);
       await tester.tap(find.byKey(const ValueKey('schedule.save')));

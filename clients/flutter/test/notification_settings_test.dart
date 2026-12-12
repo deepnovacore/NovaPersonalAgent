@@ -94,10 +94,10 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('通知里显示内容'), findsOneWidget);
     // The explanation waits behind the section's ⓘ.
-    expect(find.textContaining('服务器和推送服务都看不到'), findsNothing);
+    expect(find.textContaining('服务器与推送服务无法读取'), findsNothing);
     await tester.tap(find.byKey(const ValueKey('section.info')).first);
     await tester.pumpAndSettle();
-    expect(find.textContaining('服务器和推送服务都看不到'), findsOneWidget);
+    expect(find.textContaining('服务器与推送服务无法读取'), findsOneWidget);
     expect(find.text('免打扰时段'), findsOneWidget);
     expect(find.text('关闭'), findsOneWidget);
 

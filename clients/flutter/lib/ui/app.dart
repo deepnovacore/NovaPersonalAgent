@@ -2479,7 +2479,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
           title: _t('自动', 'Automatic'),
           detail: auto == null
               ? null
-              : _t('会交给 ${auto.name} 做', '${auto.name} will do it'),
+              : _t('将由 ${auto.name} 执行', 'Runs on ${auto.name}'),
           divider: true,
         ),
         DeviceMenuItem(
@@ -2592,12 +2592,12 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         context,
         title: device == null
             ? _t(
-                '在本机做，换设备请新建任务',
+                '在本机执行；如需更换设备，请新建任务',
                 'Runs here. Start a new task to use another device.',
               )
             : _t(
-                '已交给 ${device.name}，换设备请新建任务',
-                'With ${device.name}. Start a new task to use another device.',
+                '已分配给 ${device.name}；如需更换设备，请新建任务',
+                'Assigned to ${device.name}. Start a new task to use another device.',
               ),
         tone: NovaNoticeTone.info,
       ),
@@ -2872,6 +2872,9 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
 
   /// Board B ④: who else is in the Space, for the schedule pages.
   final _scheduleSpaceTick = ValueNotifier<int>(0);
+
+  /// A schedule a tap in the main conversation asked to open (12-12 ⑤).
+  final _scheduleOpen = ValueNotifier<String?>(null);
 
   /// Members, names and the owner come from the Space link, results from the
   /// work log.
@@ -4721,6 +4724,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     _reminders?.dispose();
     _remindersWork?.$2();
     _scheduleSpaceTick.dispose();
+    _scheduleOpen.dispose();
     _focusGoal.dispose();
     _topCards.dispose();
     _settingsChanges.dispose();
@@ -5672,6 +5676,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                                                 _spaceLogs == null
                                                 ? null
                                                 : _runScheduleElsewhere,
+                                            scheduleOpenRequest: _scheduleOpen,
                                             permissions: _permissions,
                                             workspace:
                                                 host.tools?.registry.workspace,
@@ -5819,12 +5824,17 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                                                 if (e['id'] is String)
                                                   e['id'] as String,
                                             },
-                                            onOpenSchedule: (_) => setState(() {
-                                              _tab = HomeTab.tasks;
-                                              _taskOpen = false;
-                                              _taskSegment =
-                                                  HomeSegment.schedules;
-                                            }),
+                                            // Its own page, over the
+                                            // schedules list (12-12 ⑤).
+                                            onOpenSchedule: (id) {
+                                              setState(() {
+                                                _tab = HomeTab.tasks;
+                                                _taskOpen = false;
+                                                _taskSegment =
+                                                    HomeSegment.schedules;
+                                              });
+                                              _scheduleOpen.value = id;
+                                            },
                                             onOpenGoal: _openGoal,
                                             onConnectWeather:
                                                 _weather == null ||

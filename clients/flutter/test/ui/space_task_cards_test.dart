@@ -106,7 +106,7 @@ void main() {
       'when it starts; and the long-wait question', (tester) async {
     final (model, tasks) = await _phone([(_create('t1'), 'phone')]);
     await _pump(tester, tasks, online: true);
-    expect(find.text('正在交给 MacBook Pro…'), findsOneWidget);
+    expect(find.text('正在分配至 MacBook Pro…'), findsOneWidget);
     expect(find.textContaining('上线'), findsNothing);
     await _pump(tester, tasks);
     expect(find.text('上线后自动开始 · 24 小时内有效'), findsOneWidget);
@@ -696,7 +696,7 @@ void main() {
     await tester.pump(progressRefresh);
     expect(find.byType(ToolTimeline), findsNothing);
     expect(asked, 0, reason: 'not started: nothing to ask yet');
-    expect(find.text('Handing over to MacBook Pro…'), findsOneWidget);
+    expect(find.text('Assigning to MacBook Pro…'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
   });
 

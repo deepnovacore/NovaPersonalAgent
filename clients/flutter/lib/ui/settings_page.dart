@@ -216,7 +216,7 @@ class SettingsIdentityCard extends StatelessWidget {
       key: const ValueKey('settings.identity'),
       button: onTap != null,
       label: '$name, $status',
-      hint: onTap == null ? null : (zh ? '定制你的伙伴' : 'Make it yours'),
+      hint: onTap == null ? null : (zh ? '个性化' : 'Personalize'),
       excludeSemantics: true,
       child: DecoratedBox(
         decoration: novaSurface(

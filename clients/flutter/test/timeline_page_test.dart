@@ -136,12 +136,12 @@ void main() {
       );
       expect(find.text('已取消'), findsNothing);
       await tester.tap(
-        find.descendant(of: own, matching: find.byTooltip('处理此事')),
+        find.descendant(of: own, matching: find.byTooltip('处理')),
       );
       await tester.tap(
         find.descendant(
           of: find.byKey(const ValueKey('todo-folded-t1')),
-          matching: find.byTooltip('处理此事'),
+          matching: find.byTooltip('处理'),
         ),
       );
       expect(started, ['t2', 't1']);
@@ -166,7 +166,7 @@ void main() {
         find.descendant(of: own, matching: find.text('已完成')),
         findsOneWidget,
       );
-      expect(find.byTooltip('处理此事'), findsNothing);
+      expect(find.byTooltip('处理'), findsNothing);
     });
 
     testWidgets('without a brief list the plans keep their own section', (
@@ -196,7 +196,7 @@ void main() {
         ),
       );
       expect(find.text('My plans'), findsOneWidget);
-      expect(find.text('Past due · Thu, Oct 1'), findsOneWidget);
+      expect(find.text('Expired · Thu, Oct 1'), findsOneWidget);
       expect(find.text('Waiting'), findsOneWidget);
       expect(find.text('From your items'), findsNWidgets(2));
       expect(find.byTooltip('Work on this'), findsNWidgets(2));
@@ -403,7 +403,8 @@ void main() {
     );
 
     testWidgets(
-      'open todos always show, overdue and today first, completed last',
+      'open todos show, today first; overdue ones nothing brought back stay '
+      'on their own day, completed last',
       (tester) async {
         await pumpPage(
           tester,
@@ -423,32 +424,109 @@ void main() {
         );
         double top(String key) =>
             tester.getTopLeft(find.byKey(ValueKey(key))).dy;
-        for (final id in ['late', 'now', 'soon', 'some']) {
+        for (final id in ['now', 'soon', 'some']) {
           expect(find.byKey(ValueKey('todo-card-$id')), findsOneWidget);
         }
-        // The overdue one is today's work: under today, ahead of it all.
-        expect(
-          find.byKey(
-            const ValueKey('brief-timeline-date-2026-10-10T00:00:00.000'),
-          ),
-          findsNothing,
-        );
-        expect(find.text('已逾期 · 10月10日 周六'), findsOneWidget);
-        expect(top('todo-card-late'), lessThan(top('todo-card-now')));
+        // The overdue one is history now (feedback 12-12 ③): not under
+        // today, and behind the page like the other past days.
+        expect(find.textContaining('已逾期'), findsNothing);
+        expect(find.byKey(const ValueKey('todo-card-late')), findsNothing);
         expect(top('todo-card-now'), lessThan(top('todo-card-doneToday')));
         expect(top('todo-card-doneToday'), lessThan(top('todo-card-soon')));
         expect(top('todo-card-soon'), lessThan(top('timeline-card-future0')));
         expect(top('timeline-card-future6'), lessThan(top('todo-card-some')));
         // Eight future cards do not push open work off the first view; the
-        // completed past todos wait behind the page.
+        // past waits behind the page.
         expect(
           find.byKey(const ValueKey('timeline-card-future7')),
           findsNothing,
         );
         expect(find.byKey(const ValueKey('todo-card-old8')), findsNothing);
-        expect(find.text('继续查看进展（还有 9 条）'), findsOneWidget);
+        Future<void> reach(Finder target) async {
+          final list = find.byType(Scrollable).first;
+          for (var i = 0; i < 40 && target.evaluate().isEmpty; i++) {
+            await tester.drag(list, const Offset(0, -200));
+            await tester.pump();
+          }
+          expect(target, findsOneWidget);
+          await tester.ensureVisible(target);
+          await tester.pump();
+        }
+
+        await reach(find.text('继续查看进展（还有 10 条）'));
+        await tester.tap(find.text('继续查看进展（还有 10 条）'));
+        await tester.pump();
+        // On its own day, plain: expired, not urgent.
+        await reach(find.byKey(const ValueKey('todo-card-late')));
+        expect(find.text('已过期 · 10月10日 周六'), findsOneWidget);
+        expect(
+          find.byKey(
+            const ValueKey('brief-timeline-date-2026-10-10T00:00:00.000'),
+          ),
+          findsOneWidget,
+        );
       },
     );
+
+    testWidgets('an overdue todo a newer card cites is today\'s work again', (
+      tester,
+    ) async {
+      final next = await pumpPage(
+        tester,
+        [todo('late', due: '2026-10-10'), todo('now', due: '2026-10-17')],
+        [
+          // Dated before the due day: says nothing new about it.
+          _card(
+            'before',
+            '旧消息',
+            day: '2026-10-09',
+            evidence: ['${timelineTodoEvidencePrefix}late'],
+          ),
+        ],
+      );
+      // An older card does not take it: it stays history on its own day.
+      expect(find.byKey(const ValueKey('todo-folded-late')), findsNothing);
+      expect(find.textContaining('已逾期'), findsNothing);
+      expect(find.byKey(const ValueKey('todo-card-now')), findsOneWidget);
+      // Someone brings it up again today: it goes with that card, today.
+      next([
+        _card(
+          'nudge',
+          '有人又催了',
+          evidence: ['${timelineTodoEvidencePrefix}late'],
+        ),
+      ]);
+      await tester.pump();
+      expect(folded('nudge', 'late'), findsOneWidget);
+      expect(find.byKey(const ValueKey('todo-card-late')), findsNothing);
+      expect(
+        timelineRevivedTodos(
+          [
+            _card(
+              'nudge',
+              '有人又催了',
+              evidence: ['${timelineTodoEvidencePrefix}late'],
+            ),
+          ],
+          [todo('late', due: '2026-10-10')],
+        ),
+        {'late'},
+      );
+      expect(
+        timelineRevivedTodos(
+          [
+            _card(
+              'before',
+              '旧消息',
+              day: '2026-10-09',
+              evidence: ['${timelineTodoEvidencePrefix}late'],
+            ),
+          ],
+          [todo('late', due: '2026-10-10')],
+        ),
+        isEmpty,
+      );
+    });
 
     test('days are calendar days, not durations', () {
       // Forty minutes apart, across midnight: tomorrow.

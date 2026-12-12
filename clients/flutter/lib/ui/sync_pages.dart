@@ -271,7 +271,7 @@ class _AddDevicePageState extends State<AddDevicePage> {
       setState(
         () => error = failure.unreachable
             ? t(
-                '连不上同步服务器，联网后再试',
+                '无法连接同步服务器，请联网后重试',
                 'Can’t reach the sync server. Try again when online.',
               )
             : hubWaitText(failure, widget.language) ??
@@ -466,7 +466,7 @@ String memberLabel({
   required Map<String, String> names,
   required String language,
 }) {
-  if (device == self) return _t(language, '这台设备', 'This device');
+  if (device == self) return _t(language, '本机', 'This device');
   String short(String d) =>
       (d.length > 4 ? d.substring(0, 4) : d).toUpperCase();
   String given(String d) {

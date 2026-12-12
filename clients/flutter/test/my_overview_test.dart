@@ -39,7 +39,7 @@ void main() {
       );
       expect(find.text('阿哲的 MacBook Pro'), findsOneWidget);
       expect(find.text('在线'), findsOneWidget);
-      expect(find.text('诺诺可以在这台电脑上读写文件、跑浏览器。'), findsOneWidget);
+      expect(find.text('诺诺可在此电脑上读写文件、运行浏览器。'), findsOneWidget);
 
       await pump(
         tester,
@@ -54,8 +54,8 @@ void main() {
       expect(find.textContaining('读写文件'), findsNothing);
 
       await pump(tester, const MyDeviceStatus.none());
-      expect(find.text('还没连接电脑'), findsOneWidget);
-      expect(find.text('连上后诺诺能替你跑长任务'), findsOneWidget);
+      expect(find.text('未连接电脑'), findsOneWidget);
+      expect(find.text('连接后可执行长时间任务'), findsOneWidget);
       expect(find.text('连接电脑'), findsOneWidget);
     });
 
@@ -201,9 +201,9 @@ void main() {
       expect(find.text('连上后我能更懂你'), findsNothing);
       // A glance where there is one, the purpose otherwise.
       expect(find.text('下一个：今晚 19:30 演讲彩排'), findsOneWidget);
-      expect(find.text('看懂你拍的照片，帮你回忆和整理'), findsOneWidget);
-      expect(find.text('读消息，帮你写周报'), findsOneWidget);
-      expect(find.text('盯 PR 和 issue，有变化告诉你'), findsOneWidget);
+      expect(find.text('识别照片内容，用于回顾与整理'), findsOneWidget);
+      expect(find.text('读取消息并生成周报'), findsOneWidget);
+      expect(find.text('跟踪 PR 与 issue 的变更'), findsOneWidget);
       expect(
         find.byKey(const ValueKey('connector.notifications')),
         findsNothing,

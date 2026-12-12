@@ -50,6 +50,7 @@ void main() {
     String zone = 'Asia/Kathmandu',
     ScheduleSpaceView Function()? space,
     DateTime Function()? now,
+    ValueNotifier<String?>? openRequest,
   }) async {
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
       ScheduleClock.channel,
@@ -87,6 +88,7 @@ void main() {
           runner: runner,
           language: language,
           space: space,
+          openRequest: openRequest,
         ),
       ),
     );
@@ -145,9 +147,9 @@ void main() {
     // Nothing is saved until 开始.
     expect(runner.repository.items, isEmpty);
     expect(find.text('每天 07:30'), findsOneWidget);
-    expect(find.text('只看不改'), findsOneWidget);
+    expect(find.text('只读'), findsOneWidget);
     // Alone: no device to choose.
-    expect(find.text('在哪台做'), findsNothing);
+    expect(find.text('执行设备'), findsNothing);
     await tester.tap(find.byKey(const ValueKey('schedule.preset.start')));
     await settle(tester);
     await settle(tester);
@@ -160,7 +162,7 @@ void main() {
     expect(find.text('定时任务已创建'), findsOneWidget);
     // Straight into its page, results first said to be coming.
     expect(find.byKey(const ValueKey('schedule.results')), findsOneWidget);
-    expect(find.text('到点后结果会出现在这里，也会提醒你。'), findsOneWidget);
+    expect(find.text('执行结果将显示在此处，并发送通知。'), findsOneWidget);
     await tester.pageBack();
     await settle(tester);
     expect(
@@ -179,7 +181,7 @@ void main() {
       find.byKey(ValueKey('schedule.example:${schedulePresets('zh')[0].name}')),
     );
     await settle(tester);
-    expect(find.textContaining('定时任务要用云端模型'), findsOneWidget);
+    expect(find.textContaining('定时任务需使用云端模型'), findsOneWidget);
     expect(
       tester
           .widget<FilledButton>(
@@ -220,22 +222,22 @@ void main() {
     expect(find.textContaining('写入或访问新网站仍需你确认'), findsNothing);
     final auto = find.byKey(const ValueKey('schedule.permission.auto'));
     await tester.dragUntilVisible(
-      find.textContaining('不会修改事项、文件'),
+      find.textContaining('不修改事项与文件'),
       find.byType(ListView),
       const Offset(0, -300),
     );
-    expect(find.textContaining('不会修改事项、文件'), findsOneWidget);
+    expect(find.textContaining('不修改事项与文件'), findsOneWidget);
     await tester.ensureVisible(auto);
     await tester.tap(find.byKey(const ValueKey('schedule.permission.auto')));
     await settle(tester);
-    expect(find.textContaining('前台后台都不再询问'), findsOneWidget);
+    expect(find.textContaining('前台与后台均不再确认'), findsOneWidget);
     await tester.dragUntilVisible(
       find.widgetWithText(TextField, '名称'),
       find.byType(ListView),
       const Offset(0, 300),
     );
     await tester.enterText(find.widgetWithText(TextField, '名称'), 'Nightly');
-    await tester.enterText(find.widgetWithText(TextField, '具体要做什么'), 'Tidy');
+    await tester.enterText(find.widgetWithText(TextField, '任务说明'), 'Tidy');
     // The time is picked on a wheel and kept until 完成.
     await tester.tap(find.byKey(const ValueKey('schedule.time')));
     await settle(tester);
@@ -251,7 +253,7 @@ void main() {
     // A new hand-written task may read connected messages (12-12).
     expect((item['context'] as Map)['knowledge'], isTrue);
     // The list says only when; the rest is in the detail (board B ④).
-    expect(find.textContaining('直接执行'), findsNothing);
+    expect(find.text('自动执行'), findsNothing);
     expect(find.text('定时任务已创建'), findsOneWidget);
     NovaFloatingNotice.dismiss();
     await settle(tester);
@@ -262,7 +264,7 @@ void main() {
     );
     await tester.tap(find.text('Nightly'));
     await settle(tester);
-    expect(find.text('直接执行'), findsOneWidget);
+    expect(find.text('自动执行'), findsOneWidget);
     expect(find.text('Tidy'), findsOneWidget);
     // Only this phone: no device to choose.
     expect(find.byKey(const ValueKey('schedule.executor')), findsNothing);
@@ -291,6 +293,33 @@ void main() {
     expect(await attempt(_Settings(local: true)), noModel);
   });
 
+  testWidgets('a schedule asked for from outside opens in its own page', (
+    tester,
+  ) async {
+    // Set before the list exists, as a tap in the main conversation does
+    // while the tab switches (feedback 12-12 ⑤).
+    final request = ValueNotifier<String?>(null);
+    addTearDown(request.dispose);
+    final seed = {
+      'title': 'Morning',
+      'goal': 'Read',
+      'acceptance': 'Summary',
+      'rule': {'kind': 'daily', 'timezone': 'UTC', 'time': '09:00'},
+      'provider': 'https://model.invalid|fixture',
+      'context': {'life': true, 'web': false},
+    };
+    request.value = 'missing';
+    final runner = await open(tester, seed: seed, openRequest: request);
+    await settle(tester);
+    // Gone meanwhile: the list stays.
+    expect(find.byKey(const ValueKey('schedule.results')), findsNothing);
+    expect(request.value, isNull);
+    request.value = runner.repository.items.single['id'] as String;
+    await settle(tester);
+    expect(find.byKey(const ValueKey('schedule.results')), findsOneWidget);
+    expect(request.value, isNull);
+  });
+
   testWidgets('a rule is edited, paused and deleted from its detail', (
     tester,
   ) async {
@@ -306,7 +335,7 @@ void main() {
       },
     );
     await settle(tester);
-    expect(find.text('到点准时提醒你，点开就开始做。'), findsOneWidget);
+    expect(find.text('计划时间到达时发送提醒，点按即可执行。'), findsOneWidget);
     await tester.tap(find.text('Morning'));
     await settle(tester);
     await tester.tap(find.byKey(const ValueKey('schedule.edit')));
@@ -394,14 +423,14 @@ void main() {
     );
     await settle(tester);
     // No reminder footer with another device.
-    expect(find.text('到点准时提醒你，点开就开始做。'), findsNothing);
-    expect(find.textContaining('没做：MacBook Pro 不在线'), findsOneWidget);
+    expect(find.text('计划时间到达时发送提醒，点按即可执行。'), findsNothing);
+    expect(find.textContaining('未执行：MacBook Pro 不在线'), findsOneWidget);
     await tester.tap(find.text('Morning'));
     await settle(tester);
-    expect(find.text('自动（现在是 MacBook Pro）'), findsOneWidget);
+    expect(find.text('自动（当前：MacBook Pro）'), findsOneWidget);
     // Who ran each one and how, beside its time; the log's text below.
     expect(
-      find.textContaining('MacBook Pro · 完成', findRichText: true),
+      find.textContaining('MacBook Pro · 已完成', findRichText: true),
       findsOneWidget,
     );
     expect(find.text('ok'), findsOneWidget);

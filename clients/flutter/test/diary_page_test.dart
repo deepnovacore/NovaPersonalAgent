@@ -45,7 +45,7 @@ void main() {
     expect(find.text('上午整理了 board。'), findsOneWidget);
     expect(opacity('$id:0'), lessThan(1));
     expect(writing, findsOneWidget);
-    expect(find.text('还在写这一天…'), findsOneWidget);
+    expect(find.text('正在生成…'), findsOneWidget);
     // The unfinished entry cannot be deleted; the saved one can, from its
     // menu.
     expect(find.byTooltip('更多'), findsOneWidget);

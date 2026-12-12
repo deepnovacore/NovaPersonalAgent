@@ -223,10 +223,7 @@ class _LocalTasksPageState extends State<LocalTasksPage>
           if (error != null) NovaNotice(error!),
           if (tasks.isEmpty)
             EmptyNote(
-              t(
-                '交给我在手机上办的事会出现在这里，做完等你过目。',
-                'Things you hand me to do on this phone show up here, waiting for your review when done.',
-              ),
+              t('在本机执行的任务将显示在此处。', 'Tasks run on this device appear here.'),
               icon: LucideIcons.badgeCheck,
             ),
           for (final task in tasks)
