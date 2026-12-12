@@ -239,8 +239,11 @@ test('second review: reused profile versions, invalid fallback answers, stale pa
 })
 test('a strong match judged thin from a teaser is judged again from the article page, once per profile',async()=>{
  const {articleExcerpt}=await import('../src/news/article-text.js')
- assert.equal(articleExcerpt('首页 新闻 AI research 正文'.padEnd(10,' ')+'x'.repeat(100),'AI research')?.startsWith('正文'),true,'text after the headline')
+ assert.equal(articleExcerpt('首页 新闻 AI research 正文'+'x'.repeat(200),'AI research')?.startsWith('正文'),true,'text after the headline')
  assert.equal(articleExcerpt('short','AI research'),null)
+ assert.equal(articleExcerpt('We value your privacy. '.repeat(20),'AI research'),null,'a page without the headline is not the article')
+ const long='A very long headline about speech models that keeps going on and on for a while'
+ assert.equal(articleExcerpt(`${long} | Site ${long}`,long),null,'a page that only repeats the headline has no body')
  const dir=await mkdtemp(join(await realpath(tmpdir()),'nova-news-'));const seen:string[]=[];let reads=0
  const judge=(substance:'thin'|'concrete')=>({provider:'jev' as const,substance,confidence:0.9,probabilities:{concrete:substance==='concrete'?0.9:0.1,thin:substance==='thin'?0.9:0.1,promotional:0}})
  const service=new NewsService({path:join(dir,'news.json'),sources:[source],now,firstRefreshMs:null,fetcher:()=>Promise.resolve(new Response(xml)),
@@ -252,5 +255,22 @@ test('a strong match judged thin from a teaser is judged again from the article 
   assert.equal(reads,1);assert.equal(seen.length,2);assert.match(seen[1]!,/^研究团队/u,'judged from the page opening, not navigation')
   assert.equal(service.snapshot().items[0]!.ranking?.judgment?.substance,'concrete');assert.equal(service.pushCandidates().length,1,'now eligible to push')
   await service.refresh();assert.equal(reads,1,'read once per profile')
+ }finally{await service.close();await rm(dir,{recursive:true,force:true})}
+})
+
+test('a page recheck never loosens a thin verdict on a failed or judgment-less score, and stops on a provider failure',async()=>{
+ const dir=await mkdtemp(join(await realpath(tmpdir()),'nova-news-'));let reads=0,calls=0
+ const xml=`<rss><channel>${[1,2,3].map(n=>`<item><title>AI research ${n}</title><link>https://example.com/${n}</link><description>AI research teaser</description><pubDate>${now().toUTCString()}</pubDate></item>`).join('')}</channel></rss>`
+ const thin={provider:'jev' as const,substance:'thin' as const,confidence:0.9,probabilities:{concrete:0.1,thin:0.9,promotional:0}}
+ const service=new NewsService({path:join(dir,'news.json'),sources:[source],now,firstRefreshMs:null,fetcher:()=>Promise.resolve(new Response(xml)),
+  articleText:()=>{reads++;return Promise.resolve('AI research '+'研究团队发布了新的语音模型，延迟降低到 120 毫秒，并公开了评测数据与代码。'.repeat(4))},
+  rank:(interests,articles)=>{calls++;if(calls>1)return Promise.reject(Object.assign(Error('jev_http_429')));return Promise.resolve(articles.map(a=>({id:a.id,matches:[{interest_id:interests[0]!.id,score:0.95,quote:'AI research'}],reason:'相关',judgment:thin})))},
+  rankFallback:()=>(interests,articles)=>Promise.resolve(articles.map(a=>({id:a.id,matches:[{interest_id:interests[0]!.id,score:0.95,quote:'AI research'}],reason:'相关'})))})
+ await service.open()
+ try{
+  await service.configure({enabled:true,interests:['AI'],explore:false});await service.refresh()
+  assert.ok(reads>=1)
+  for(const a of service.snapshot().items)assert.equal(a.ranking?.judgment?.substance,'thin','a score without judgment keeps the thin verdict')
+  assert.equal(service.pushCandidates().length,0)
  }finally{await service.close();await rm(dir,{recursive:true,force:true})}
 })

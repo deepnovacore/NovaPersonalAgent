@@ -25,6 +25,8 @@ export class NewsService{
  async #save(next:State){const prev=this.#state
   // profile_version may return to an earlier value (withdrawn mined interests reset it), so rounds in flight fence on this instead.
   if(next.profile_version!==prev.profile_version||next.enabled!==prev.enabled||interestIds(next)!==interestIds(prev))this.#generation++
+  // A reused version must not inherit scores (or page checks) made for the interests it once named.
+  if(interestIds(next)!==interestIds(prev))for(const row of next.items)if(row.ranking?.profile_version===next.profile_version||row.body_checked===next.profile_version)Object.assign(row,{ranking:null,body_checked:undefined})
   await this.#store.write(next);this.#state=next;this.options.changed?.()}
  async open(){if(this.#opened)return;this.#state=await this.#store.read(this.#state)
   // News is on by default; a never-configured file that says off is the old default, while any explicit choice advanced profile_version.
@@ -133,13 +135,12 @@ export class NewsService{
   const queues=this.#sources.filter(s=>!this.#state.blocked.includes(s.id)).map(s=>this.#state.items.filter(a=>a.source_id===s.id&&a.ranking?.profile_version!==version&&this.#now().getTime()-Date.parse(a.published_at??a.first_seen)<7*86400000).sort((a,b)=>b.first_seen.localeCompare(a.first_seen)))
   const limit=Math.min(96,Math.max(24,queues.length*4)),quota=Math.ceil(limit/Math.max(1,queues.length))
   const batch:Article[]=[];for(let round=0;round<quota&&batch.length<limit;round++)for(const q of queues){const a=q.shift();if(a&&batch.length<limit)batch.push(a)}
-  if(!batch.length)return
   // A batch whose answer is unusable is skipped and retried next refresh; a provider failure stops the round. Ranking is
   // reported unavailable only when no batch of the round succeeded, and only for the profile it ran for.
   const generation=this.#generation,current=()=>this.#opened&&this.#state.enabled&&this.#state.profile_version===version&&this.#generation===generation
   let ranked=false,failure:string|null=null
   try{
-   for(let start=0;start<batch.length;start+=8){if(signal.aborted||!current())return
+   for(let start=0;batch.length&&start<batch.length;start+=8){if(signal.aborted||!current())return
     const part=batch.slice(start,start+8);let scores:Score[]|null
     try{scores=await this.#rank(interests,part,signal,current)}catch(error){if(signal.aborted)throw error;failure=error instanceof NewsRankError?error.code:newsRankFailure(error);if(failure==='invalid_response')continue;break}
     if(!scores)return
@@ -153,7 +154,8 @@ export class NewsService{
   }catch(error){if(!signal.aborted)failure=error instanceof NewsRankError?error.code:newsRankFailure(error)}
   const code=failure
   if(!ranked&&code&&!signal.aborted)await this.#serial(async()=>{if(current())await this.#save({...this.#state,rank_error:code})})
-  if(!signal.aborted&&current())await this.#recheckThin(interests,version,signal,current)
+  // Pages are read only while ranking works: a provider failure would only spend them.
+  if(!signal.aborted&&current()&&(failure===null||failure==='invalid_response'))await this.#recheckThin(interests,version,signal,current)
  }
  /**
   * Feeds often carry a one-line teaser, so a strong match for a confirmed interest can be judged thin for lack of text.
@@ -162,15 +164,23 @@ export class NewsService{
   */
  async #recheckThin(interests:State['interests'],version:number,signal:AbortSignal,current:()=>boolean){
   const now=this.#now().getTime()
-  const thin=this.#state.items.filter(a=>a.body_checked!==version&&a.ranking?.profile_version===version&&a.ranking.judgment?.substance==='thin'&&this.#pushStrength(a)>=PUSH_MIN_STRENGTH&&now-Date.parse(a.published_at??a.first_seen)<PUSH_MAX_AGE_MS)
+  const listed=(a:State['items'][number])=>this.#sources.some(source=>source.id===a.source_id)&&!this.#state.blocked.includes(a.source_id)
+  const thin=this.#state.items.filter(a=>listed(a)&&a.body_checked!==version&&a.ranking?.profile_version===version&&a.ranking.judgment?.substance==='thin'&&this.#pushStrength(a)>=PUSH_MIN_STRENGTH&&now-Date.parse(a.published_at??a.first_seen)<PUSH_MAX_AGE_MS)
    .sort((a,b)=>this.#pushStrength(b)-this.#pushStrength(a)).slice(0,BODY_CHECKS_PER_REFRESH)
   for(const article of thin){if(signal.aborted||!current())return
+   const live=this.#state.items.find(a=>a.id===article.id);if(!live||!listed(live)||live.content_hash!==article.content_hash)continue
    let body:string|null=null,scores:Score[]|null=null
    try{body=articleExcerpt(await (this.options.articleText??readArticleText)(article.url,AbortSignal.any([signal,AbortSignal.timeout(15000)])),article.title)}catch{/* the article stays judged by its excerpt */}
-   if(body&&body.length>article.summary.length)try{scores=await this.#rank(interests,[{...article,summary:body}],signal,current)}catch{/* likewise */}
+   if(signal.aborted||!current())return
+   if(body&&body.length>article.summary.length)try{scores=await this.#rank(interests,[{...article,summary:body}],signal,current)}catch(error){
+    if(signal.aborted)return
+    // A provider failure leaves the page unchecked for a later refresh and ends this pass.
+    if((error instanceof NewsRankError?error.code:newsRankFailure(error))!=='invalid_response')return}
    if(signal.aborted)return
    await this.#serial(async()=>{if(!current())return;const next=structuredClone(this.#state),row=next.items.find(i=>i.id===article.id);if(!row||row.content_hash!==article.content_hash)return
-    row.body_checked=version;const score=scores?.[0];if(score)row.ranking={...score,profile_version:version,ready_at:this.#now().toISOString()};await this.#save(next)})
+    row.body_checked=version
+    // A score without a substance judgment cannot overturn the thin verdict, so it does not replace the ranking.
+    const score=scores?.[0];if(score?.judgment)row.ranking={...score,profile_version:version,ready_at:this.#now().toISOString()};await this.#save(next)})
    if(scores)try{this.options.ranked?.()}catch{/* optional host hook */}
   }
  }
@@ -179,6 +189,7 @@ export class NewsService{
   * failed at the provider is skipped for PRIMARY_RETRY_MS. Null when the profile changed or ranking stopped meanwhile.
   */
  async #rank(interests:State['interests'],part:Article[],signal:AbortSignal,current:()=>boolean):Promise<Score[]|null>{
+  if(!current())return null
   const primary=this.options.rank,now=this.#now().getTime()
   const call=async(ranker:NewsRanker)=>validateScores(await ranker(interests,part,AbortSignal.any([signal,AbortSignal.timeout(45000)])),interests,part)
   let reason:string|null=null
@@ -201,6 +212,8 @@ export class NewsService{
 const ACTIONABLE=['key_rejected','quota_exhausted','rate_limited','provider_unavailable','not_configured']
 function moreActionable(primary:string|null,fallback:string):string{
  // An unusable fallback answer only skips its batch, whatever the primary's state.
+ // A fallback that is not set up says nothing about the batch: the primary's own failure stands.
+ if(primary!==null&&fallback==='not_configured')return primary
  if(primary===null||primary==='not_configured'||primary==='invalid_response'||fallback==='invalid_response')return fallback
  return ACTIONABLE.indexOf(primary)<=ACTIONABLE.indexOf(fallback)?primary:fallback
 }

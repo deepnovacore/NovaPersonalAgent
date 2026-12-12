@@ -10,7 +10,17 @@ typedef NewsRanker =
     Future<List<Map<String, dynamic>>> Function(
       List<Map<String, dynamic>> interests,
       List<Map<String, dynamic>> articles,
+      NewsRankScope scope,
     );
+
+/// What a ranking call may still do: [current] turns false once the profile
+/// it ranks for is gone; [aborted] completes then, or on dispose, and stops
+/// any request in flight (retries included).
+class NewsRankScope {
+  NewsRankScope(this.current, this.aborted);
+  final bool Function() current;
+  final Future<void> aborted;
+}
 
 /// Why ranking failed, in the runtime's reason codes
 /// (runtime/src/news/ranking.ts `newsRankFailure`).
@@ -31,7 +41,21 @@ String newsRankReason(Object error) {
       _ => 'provider_unavailable',
     };
   }
-  if (error is FormatException) return 'invalid_response';
+  // The model answered, but not in full: the batch is unusable, not the provider.
+  if (error is ModelRequestFailure &&
+      error.status == null &&
+      (error.body ?? '').contains('response.incomplete')) {
+    return 'invalid_response';
+  }
+  if (error is FormatException ||
+      (error is AgentFailure &&
+          const {
+            'model_output_limit',
+            'invalid_model_response',
+            'model_stream_interrupted',
+          }.contains(error.code))) {
+    return 'invalid_response';
+  }
   return 'provider_unavailable';
 }
 
@@ -57,12 +81,15 @@ NewsRanker settingsNewsRanker(
   ModelSettings settings, {
   bool Function()? allowed,
   ModelClient Function(ModelConfiguration model)? client,
-}) => (interests, articles) async {
-  if (allowed?.call() == false) throw const NewsRankFailure('not_configured');
+}) => (interests, articles, scope) async {
+  bool go() => scope.current() && allowed?.call() != false;
+  if (!go()) throw const NewsRankFailure('not_configured');
   final model = await settings.readForPurpose(ModelPurpose.support);
   if (model == null || model.isLocal) {
     throw const NewsRankFailure('not_configured');
   }
+  // The switch or the interests may have changed while the route was read.
+  if (!go()) throw const NewsRankFailure('not_configured');
   final completion =
       client?.call(model) ??
       ModelClient(
@@ -70,6 +97,7 @@ NewsRanker settingsNewsRanker(
         disableThinking: true,
         jsonObject: model.supportsJsonObject,
       );
+  unawaited(scope.aborted.then((_) => completion.cancel()));
   try {
     var text = '';
     await for (final delta in completion.stream(model, [
@@ -120,7 +148,7 @@ List<Map<String, dynamic>> validateNewsScores(
     if (article == null || matches is! List) {
       throw const FormatException('ranking_unknown_article');
     }
-    final source = '${article['title']}\n${article['summary']}';
+    final title = '${article['title']}', summary = '${article['summary']}';
     final seen = <String>{};
     final kept = <Map<String, dynamic>>[];
     for (final m in matches) {
@@ -132,7 +160,7 @@ List<Map<String, dynamic>> validateNewsScores(
           score > 1 ||
           quote is! String ||
           quote.isEmpty ||
-          !source.contains(quote) ||
+          !(title.contains(quote) || summary.contains(quote)) ||
           !ids.contains(interest) ||
           !seen.add(interest)) {
         throw const FormatException('ranking_invalid_evidence');

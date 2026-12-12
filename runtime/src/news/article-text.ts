@@ -7,7 +7,11 @@ export async function readArticleText(url:string,signal:AbortSignal):Promise<str
  */
 export function articleExcerpt(text:string,title:string,limit=1200):string|null{
  const flat=text.replace(/\s+/gu,' ').trim(),head=title.replace(/\s+/gu,' ').trim().slice(0,24)
- const first=head?flat.indexOf(head):-1,second=first>=0?flat.indexOf(head,first+head.length):-1,at=second>=0?second:first
- const body=(at>=0?flat.slice(at+head.length):flat).trim().slice(0,limit)
- return body.length>=80?body:null
+ const first=head.length>=4?flat.indexOf(head):-1,second=first>=0?flat.indexOf(head,first+head.length):-1,at=second>=0?second:first
+ // Without the headline the page is something else (a consent wall, an index): nothing to judge by.
+ if(at<0)return null
+ const body=flat.slice(at+head.length).trim(),full=title.replace(/\s+/gu,' ').trim()
+ // Text that only repeats the headline is no body either.
+ const rest=(body.startsWith(full.slice(head.length))?body.slice(full.length-head.length):body).trim().slice(0,limit)
+ return rest.length>=120?rest:null
 }
