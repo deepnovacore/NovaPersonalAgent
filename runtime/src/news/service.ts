@@ -32,6 +32,8 @@ export class NewsService{
  async open(){if(this.#opened)return;this.#state=await this.#store.read(this.#state)
   // News is on by default; a never-configured file that says off is the old default, while any explicit choice advanced profile_version.
   if(this.#state.profile_version===0&&!this.#state.enabled)this.#state={...this.#state,enabled:true}
+  // Scores above the current version belong to versions given up (a cache from before #save cleared them on the way down).
+  for(const row of this.#state.items){if((row.ranking?.profile_version??-1)>this.#state.profile_version)row.ranking=null;if((row.body_checked??-1)>this.#state.profile_version)row.body_checked=undefined}
   this.#state.interests=this.#state.interests.map(i=>({...i,seeded:i.seeded??this.#state.interests_seeded}));this.#opened=true;this.#abort=new AbortController();const delay=this.options.firstRefreshMs===undefined?20_000:this.options.firstRefreshMs;if(delay===null)return
   const tick=()=>{if(this.options.allowed?.()===false)return;void this.refresh().catch(()=>{/* optional cleanup/observer */})}
   this.#first=setTimeout(()=>{this.#first=undefined;tick()},delay);this.#first.unref();this.#timer=setInterval(tick,15*60*1000);this.#timer.unref()}
@@ -142,7 +144,9 @@ export class NewsService{
   let ranked=false,failure:string|null=null
   try{
    for(let start=0;batch.length&&start<batch.length;start+=8){if(signal.aborted||!current())return
-    const part=batch.slice(start,start+8);let scores:Score[]|null
+    // Sources blocked since the batch was drawn are left out of every later request.
+    const part=batch.slice(start,start+8).filter(a=>!this.#state.blocked.includes(a.source_id));if(!part.length)continue
+    let scores:Score[]|null
     try{scores=await this.#rank(interests,part,signal,current)}catch(error){if(signal.aborted)throw error;failure=error instanceof NewsRankError?error.code:newsRankFailure(error);if(failure==='invalid_response')continue;break}
     if(!scores)return
     ranked=true
@@ -175,7 +179,7 @@ export class NewsService{
    if(signal.aborted||!current())return
    // The source may have been blocked, or the article changed, while its page loaded.
    const still=this.#state.items.find(a=>a.id===article.id);if(!still||!listed(still)||still.content_hash!==article.content_hash)continue
-   if(body&&body.length>article.summary.length)try{scores=await this.#rank(interests,[{...article,summary:body}],signal,current)}catch(error){
+   if(body&&body.length>article.summary.length)try{scores=await this.#rank(interests,[{...article,summary:body}],signal,()=>current()&&!this.#state.blocked.includes(article.source_id))}catch(error){
     if(signal.aborted)return
     // A provider failure leaves the page unchecked for a later refresh and ends this pass.
     if((error instanceof NewsRankError?error.code:newsRankFailure(error))!=='invalid_response')return}

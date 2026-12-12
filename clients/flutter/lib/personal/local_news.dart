@@ -665,7 +665,10 @@ class LocalNews extends ChangeNotifier {
     });
     _abortRanking();
     // A failure belongs to the profile it ranked for.
-    rankError = null;
+    if (rankError != null) {
+      rankError = null;
+      _notify();
+    }
   }
 
   Future<void> action(Map<String, dynamic> params) async {

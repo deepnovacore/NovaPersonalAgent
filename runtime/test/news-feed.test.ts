@@ -291,3 +291,20 @@ test('scores of withdrawn versions do not return when the version counts up agai
   assert.equal(service.snapshot().items[0]!.ranking,null,'no score from the withdrawn [AI, Travel] profile')
  }finally{await service.close();await rm(dir,{recursive:true,force:true})}
 })
+
+test('a cache that lowered its version before the cleanup existed drops the scores above it when opened',async()=>{
+ const dir=await mkdtemp(join(await realpath(tmpdir()),'nova-news-')),path=join(dir,'news.json')
+ const xml=`<rss><channel><item><title>AI and Travel news</title><link>https://example.com/x</link><description>AI and Travel</description><pubDate>${now().toUTCString()}</pubDate></item></channel></rss>`
+ const options={path,sources:[source],now,firstRefreshMs:null,fetcher:()=>Promise.resolve(new Response(xml)),
+  rank:(interests:{id:string;text:string}[],articles:{id:string}[])=>Promise.resolve(articles.map(a=>({id:a.id,matches:interests.map(i=>({interest_id:i.id,score:0.9,quote:i.text})),reason:'相关'})))}
+ let service=new NewsService(options);await service.open()
+ try{
+  await service.seedInterests(['AI','Travel']);await service.refresh();await service.close()
+  // What the previous build left after withdrawing the mined interests: version 0, scores still at version 1.
+  const {readFile,writeFile}=await import('node:fs/promises')
+  const raw=JSON.parse(await readFile(path,'utf8'));Object.assign(raw.state??raw,{profile_version:0,interests:[],interests_seeded:false})
+  await writeFile(path,JSON.stringify(raw))
+  service=new NewsService(options);await service.open();await service.seedInterests(['AI'])
+  assert.equal(service.snapshot().items[0]!.ranking,null)
+ }finally{await service.close();await rm(dir,{recursive:true,force:true})}
+})

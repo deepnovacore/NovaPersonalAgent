@@ -96,13 +96,14 @@ NewsRanker settingsNewsRanker(
         usageFeature: UsageFeature.news,
         disableThinking: true,
         jsonObject: model.supportsJsonObject,
+        // No retries: a failed batch waits for the next refresh, so nothing
+        // goes out after the switch was checked above.
+        retryDelays: const [],
       );
-  unawaited(scope.aborted.then((_) => completion.cancel()));
-  // The switch can be turned off on another device at any time; checked every
-  // second, it stops the request and any retry still waiting to go out.
-  final watch = Timer.periodic(const Duration(seconds: 1), (_) {
-    if (!go()) completion.cancel();
-  });
+  // Held only while the request runs, so the profile's abort future does not
+  // keep finished clients alive.
+  ModelClient? live = completion;
+  unawaited(scope.aborted.then((_) => live?.cancel()));
   try {
     var text = '';
     await for (final delta in completion.stream(model, [
@@ -125,7 +126,7 @@ NewsRanker settingsNewsRanker(
     }
     return validateNewsScores(text, interests, articles);
   } finally {
-    watch.cancel();
+    live = null;
     completion.cancel();
   }
 };
