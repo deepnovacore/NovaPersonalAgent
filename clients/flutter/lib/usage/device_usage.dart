@@ -303,6 +303,7 @@ String sharedUsageFeature(UsageFeature f) => switch (f) {
   UsageFeature.call => 'call',
   UsageFeature.dictation || UsageFeature.readAloud => 'speech',
   UsageFeature.profile || UsageFeature.diary => 'memory',
+  UsageFeature.news => 'background',
   UsageFeature.probe || UsageFeature.other => 'other',
 };
 
