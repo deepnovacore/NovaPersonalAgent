@@ -590,3 +590,127 @@ test('a device whose snapshot the hub refuses logs it once, skips compaction and
   assert.ok(host.items.some(item => item.opId === 'f2'))
   assert.equal(old.cursor, hub.lastSeq)
 })
+
+// ---- review 1212 (fix/sources-sync-review-1212) ----
+
+test('a page that failed at its second sender, compacted away meanwhile, still has its first sender\'s withdrawn fact deleted after a restart', async () => {
+  const {hub, keys, now, phoneModel, phone, desktop} = space()
+  const tabletModel = new PhoneWriter()
+  const tablet = OpLog.open({name: 'sources', space: 'space-1', model: tabletModel, options: {identity: new FakeIdentity('dev-tablet', keys), save: () => {}}})
+  phoneModel.queue.push({id: 'g1', type: 'source.grant', source_id: 'chat-1', revision: 1}, fact('f1', 'a', now - 60000), fact('f2', 'b', now - 50000))
+  tabletModel.queue.push({id: 'g2', type: 'source.grant', source_id: 'chat-1', revision: 1}, fact('t1', 'p', now - 40000))
+  await phone.sync(hub.as('dev-phone'))
+  await tablet.sync(hub.as('dev-tablet'))
+  const a = desktop('dev-a', new LedgerHost())
+  await a.sync(hub.as('dev-a'))
+  // B takes the phone's inputs, then its store fails on the tablet's: the page is left for the next round.
+  const hostB = new LedgerHost()
+  hostB.failAt = 2
+  let saved: Obj | null = null
+  const b = OpLog.open({name: 'sources', space: 'space-1', model: new SourcesLogModel(hostB, 'space-1', null), options: {identity: new FakeIdentity('dev-b', keys), save: file => { saved = structuredClone(file) }}})
+  await assert.rejects(b.sync(hub.as('dev-b')))
+  const factA = hostB.evidence('a')
+  assert.ok(saved !== null, 'what the page fed is saved before it lands')
+  // Meanwhile the phone withdraws one of them and A compacts the delete away.
+  phoneModel.queue.push({id: 'd1', type: 'source.delete_fact', source_id: 'chat-1', resource_id: 'a'})
+  await phone.sync(hub.as('dev-phone'))
+  await a.sync(hub.as('dev-a'))
+  assert.ok(hub.snapshot !== null && hub.entries.length === 0)
+  // B restarts from its file and restores the snapshot.
+  const file = saved as unknown as {model: Obj}
+  const b2 = OpLog.open({name: 'sources', space: 'space-1', model: new SourcesLogModel(hostB, 'space-1', file.model), file: saved as never,
+    options: {identity: new FakeIdentity('dev-b', keys), save: () => {}}})
+  await b2.sync(hub.as('dev-b'))
+  assert.equal(hostB.retired(factA), true, 'the fact withdrawn meanwhile is deleted')
+  assert.equal(hostB.retired(hostB.evidence('b')), false)
+  assert.equal(hostB.retired(hostB.evidence('p')), false)
+  assert.deepEqual((b2.model.state as Obj).held, undefined, 'nothing stays held once the page is settled')
+})
+
+test('an applied page leaves nothing held', async () => {
+  const now = Date.now(), model = new SourcesLogModel(new Host(), 'space-1', null, () => now)
+  let checkpoints = 0
+  await model.apply([{id: 'g1', type: 'source.grant', source_id: 'chat-1', revision: 1}, fact('f1', 'x', now - 60000)].map(log(now)), () => { checkpoints++ })
+  assert.equal(checkpoints, 1)
+  assert.equal(model.state.held, undefined)
+})
+
+test('text past retention leaves the saved state without any new op', async () => {
+  const t0 = Date.now(), DAY = 86_400_000
+  let clock = t0
+  const model = new SourcesLogModel(new Host(), 'space-1', null, () => clock)
+  await model.apply([{id: 'g1', type: 'source.grant', source_id: 'chat-1', revision: 1}, fact('f1', 'x', t0 - 60000)].map(log(t0)))
+  assert.ok(JSON.stringify(model.state).includes('text of x'))
+  assert.equal(model.unsaved(), false)
+  // A desktop left running: the round with nothing to send drops it, and the engine saves that.
+  clock = t0 + 32 * DAY
+  assert.deepEqual(await model.changes(), [])
+  assert.ok(!JSON.stringify(model.state).includes('text of x'))
+  assert.equal(model.unsaved(), true)
+  assert.equal(model.unsaved(), true, 'still unsaved until a save succeeds')
+  model.saved()
+  assert.equal(model.unsaved(), false)
+  // A desktop started after the month: dropped on open, held text too.
+  const saved = {...structuredClone(model.state), held: {phone: {'chat-1': {grant: null, facts: {x: fact('f1', 'x', t0 - 60000)}}}}}
+  const reopened = new SourcesLogModel(new Host(), 'space-1', structuredClone(saved), () => t0 + 32 * DAY)
+  assert.ok(!JSON.stringify(reopened.state).includes('text of x'))
+  assert.equal(reopened.unsaved(), true)
+  // Through the engine: a round that sends nothing writes the file.
+  const keys = new Keyring(), hub = new FakeHub('space-1'), files: Obj[] = []
+  const engine = OpLog.open({name: 'sources', space: 'space-1', model: new SourcesLogModel(new Host(), 'space-1', structuredClone(saved), () => t0 + 32 * DAY),
+    options: {identity: new FakeIdentity('dev-mac', keys), save: file => { files.push(file) }}})
+  await engine.sync(hub.as('dev-mac'))
+  assert.ok(files.length > 0 && !JSON.stringify(files.at(-1)).includes('text of x'))
+  // A save that fails is tried again by the next round.
+  let failing = true
+  const written: Obj[] = []
+  const retried = OpLog.open({name: 'sources', space: 'space-1', model: new SourcesLogModel(new Host(), 'space-1', structuredClone(saved), () => t0 + 32 * DAY),
+    options: {identity: new FakeIdentity('dev-mac-2', keys), save: file => { if (failing) throw Error('disk_full'); written.push(file) }}})
+  // As SpaceLogs does on open.
+  assert.equal((retried.model as SourcesLogModel).unsaved(), true)
+  await assert.rejects(retried.persist(), /disk_full/)
+  failing = false
+  await retried.sync(hub.as('dev-mac-2'))
+  assert.ok(written.length > 0 && !JSON.stringify(written.at(-1)).includes('text of x'))
+})
+
+test('a failing page never writes down text already past retention', async () => {
+  const now = Date.now()
+  let checkpointed: Obj | null = null
+  const model = new SourcesLogModel({receiveSourceInputs: async () => { throw Error('personal_memory_unavailable') }}, 'space-1', null, () => now)
+  await assert.rejects(model.apply([{id: 'g1', type: 'source.grant', source_id: 'chat-1', revision: 1}, fact('f-old', 'old', now - 31 * 86_400_000), fact('f-new', 'new', now - 60000)].map(log(now)),
+    () => { checkpointed = structuredClone(model.state) }))
+  const text = JSON.stringify(checkpointed)
+  assert.ok(text.includes('text of new'))
+  assert.ok(!text.includes('text of old'))
+})
+
+test('a page near the receipt cap is counted once and kept up as it adds receipts', () => {
+  const {db} = ledger()
+  try {
+    const at = iso(Date.now() - 60000), actor = String(db.prepare('SELECT scope FROM space_source_receipts').get()!.scope)
+    const insert = db.prepare('INSERT INTO space_source_receipts VALUES(?,?,?,?,?)')
+    // The grant's receipt is live; expired ones never count.
+    db.exec('BEGIN')
+    for (let i = 0; i < SPACE_SOURCE_RECEIPT_CAP - 3; i++) insert.run(actor, 'live-' + i, 'h', '{}', Date.now())
+    for (let i = 0; i < 5; i++) insert.run(actor, 'old-' + i, 'h', '{}', Date.now() - 40 * 86_400_000)
+    db.exec('COMMIT')
+    const item = (i: number) => ({op_id: 'f' + i, input: {kind: 'source_fact', source_id: 'calendar-1', grant_revision: 1, resource_id: 'e' + i, source_version: 'v1', source_kind: 'calendar', text: 'Event ' + i, relation: 'unknown', occurred_at: at}})
+    const items = [item(0), {op_id: 'del', input: {kind: 'delete_fact', source_id: 'calendar-1', resource_id: 'e0'}}, item(1), item(2), item(3)]
+    const results = memoryOperation(db, 'space_source_inputs', {prefix, space: 'space', sender: 'phone', provider: '', consumer, items}) as {op_id: string, error?: string}[]
+    assert.deepEqual(results.map(r => [r.op_id, r.error ?? 'ok']), [['f0', 'ok'], ['del', 'ok'], ['f1', 'ok'], ['f2', 'STORE_INVALID_OPERATION'], ['f3', 'STORE_INVALID_OPERATION']])
+    // A replay of what landed is answered from its receipt, at the cap too.
+    const again = memoryOperation(db, 'space_source_inputs', {prefix, space: 'space', sender: 'phone', provider: '', consumer, items: [item(0)]}) as {error?: string}[]
+    assert.equal(again[0]!.error, undefined)
+  } finally { db.close() }
+})
+
+test('a page of deletes alone still lets expired receipts go', () => {
+  const {db, send} = ledger()
+  const real = Date.now, t = real()
+  try {
+    Date.now = () => t + 32 * 86_400_000
+    assert.equal(send('drop', {kind: 'delete_fact', source_id: 'calendar-1', resource_id: 'gone'}).error, undefined)
+    assert.deepEqual(db.prepare('SELECT op_id FROM space_source_receipts').all().map(r => r.op_id), ['drop'])
+  } finally { Date.now = real; db.close() }
+})

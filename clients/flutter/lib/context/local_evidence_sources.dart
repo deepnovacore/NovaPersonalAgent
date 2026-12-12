@@ -187,7 +187,9 @@ class CalendarEvidenceSource implements StrictEvidenceSource {
         return _noAccess.contains(result['error']) ? const [] : null;
       }
       if (result['items'] is! List) return null;
-      return (result['items'] as List).whereType<Map>().toList();
+      final rows = (result['items'] as List).whereType<Map>().toList();
+      if (result['truncated'] == true) partialRead[rows] = (_) => true;
+      return rows;
     } catch (_) {
       return null;
     }
@@ -296,17 +298,40 @@ class CalendarEvidenceSource implements StrictEvidenceSource {
       'skip_holidays': true,
     });
     final reminders = await _rows('reminders', {'limit': 200});
-    if (strict && (events == null || reminders == null)) return null;
+    // A strict read that one kind did not answer still counts for the other:
+    // only the silent kind's records are not taken for deleted.
+    if (strict && events == null && reminders == null) return null;
     final seen = <String>{};
     final previous = _signature;
+    final eventIds = '$localEvidencePrefix$id:event:';
+    final reminderIds = '$localEvidencePrefix$id:reminder:';
     _latest = _within(
       [
         for (final row in events ?? const <Map>[]) ?_event(row),
         for (final row in reminders ?? const <Map>[]) ?_reminder(row),
+        // A kind that did not answer keeps what its last read found.
+        for (final row in _latest)
+          if ((events == null &&
+                  (row['evidence_id'] as String).startsWith(eventIds)) ||
+              (reminders == null &&
+                  (row['evidence_id'] as String).startsWith(reminderIds)))
+            row,
       ].where((row) => seen.add(row['evidence_id'] as String)),
       from,
       to,
     );
+    // More events or reminders than one read takes, or a kind that did not
+    // answer: the rows may lack some of that kind only; the other kind's
+    // read is whole.
+    final eventsCut = events == null || partialRead[events] != null;
+    final remindersCut = reminders == null || partialRead[reminders] != null;
+    if (eventsCut || remindersCut) {
+      partialRead[_latest] = (evidenceId) =>
+          (eventsCut && evidenceId.startsWith(eventIds)) ||
+          (remindersCut && evidenceId.startsWith(reminderIds));
+    }
+    // A kind that did not answer is no change.
+    if (events == null || reminders == null) return _latest;
     _signature = [
       for (final row in _latest) '${row['evidence_id']}\n${row['text']}',
     ].join('\n\n');
