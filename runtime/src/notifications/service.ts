@@ -87,7 +87,15 @@ export class NotificationService {
         if (original?.identity !== d.binding.identity || original.generation !== d.binding.generation) { d.status = 'blocked'; d.error = 'binding_changed'; continue; }
         d.status = 'superseded';
         d.updated_at = this.#now();
-        if (!d.invalidated && id !== 'nova')
+        if (d.invalidated)
+            continue;
+        // A message queued before NearSide always got its own copy (Feishu was then the only route) has none yet: it
+        // gets exactly one, since this copy is provably unsent (pending or retrying, no part accepted).
+        const local = s.bindings.find(b => b.id === 'nova');
+        const key = this.#messageKey(d.notification);
+        if (local && !s.deliveries.some(x => x.binding.id === 'nova' && this.#messageKey(x.notification) === key))
+            this.#enqueue(s, d.notification, local);
+        if (id !== 'nova')
             this.#enqueue(s, d.notification, binding);
     } }); }
     async migrate(delivered: NotificationInput[] = []) { if (this.#state.migrated)

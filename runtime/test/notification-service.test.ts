@@ -2,7 +2,7 @@ import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {mkdtemp,rm,realpath} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
-import {readFileSync} from 'node:fs'
+import {readFileSync,writeFileSync} from 'node:fs'
 import {join} from 'node:path'
 import {NotificationService} from '../src/notifications/service.js'
 import type {ChannelBinding,NotificationChannelAdapter,NotificationInput,SendOutcome} from '../src/notifications/contracts.js'
@@ -113,4 +113,23 @@ test('a mirror copy accepted on a later day does not count again that day',async
   assert.deepEqual(f.sent.map(x=>x.target),['im','im'])
   assert.equal(f.service.deliveredToday(['suggestion'],'UTC',1000+86_400_000),0,'the late mirror copy is yesterday\'s message')
  }finally{await f.close()}
+})
+test('a message queued for Feishu alone by an older version reaches NearSide once when the mirror is turned off',async()=>{
+ for(const mode of ['pending','retry_wait','accepted']){
+  const f=await fixture();try{
+   await f.service.configure('im');await f.service.publish(message('legacy'))
+   // What an older version left: the Feishu copy only.
+   const raw=JSON.parse(readFileSync(f.path,'utf8')) as {deliveries:{binding:{id:string}}[]};raw.deliveries=raw.deliveries.filter(d=>d.binding.id!=='nova');
+   await f.service.close();writeFileSync(f.path,JSON.stringify(raw))
+   const next=f.make();await next.open()
+   try{
+    if(mode==='retry_wait')f.setOutcome({kind:'retryable',definitelyNotAccepted:true,retryAfterMs:20000})
+    if(mode!=='pending')await next.dispatch()
+    if(mode==='accepted')f.setOutcome({kind:'accepted',receipt:{message_id:'remote'}})
+    await next.configure('nova');await next.configure('nova');f.setNow(30_100);await next.publish(message('legacy'));await next.dispatch()
+    assert.equal(f.local.length,mode==='accepted'?0:1,mode)
+    assert.equal(next.accepted('legacy'),true,mode)
+   }finally{await next.close()}
+  }finally{await f.close()}
+ }
 })

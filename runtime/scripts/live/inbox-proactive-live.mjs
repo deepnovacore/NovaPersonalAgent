@@ -136,24 +136,8 @@ const command = async (method, params = {}) => {
 }
 const cards = () => host.snapshot().orchestration.cards
 await wait('orchestration_ready', () => command('orch.workspace.list').then(() => true, () => false), 120_000, 1000)
-// One test push straight through the host's phone route; prints how many phones the hub took it for.
+// One test push through the host's own phone route (its member filter included); prints how many phones the hub took it for.
 if (flag('--push-test')) {
-  const {SpaceLogs} = await import(resolve(runtime, 'dist/src/personal-agent/space-logs.js'))
-  const original = SpaceLogs.prototype.notifyPhones
-  SpaceLogs.prototype.notifyPhones = async function (notice, tag) {
-    const keys = this.settings?.devicePush ?? {}
-    console.log('push-test: phone keys published =', JSON.stringify(Object.fromEntries(Object.entries(keys).map(([device, value]) => [device, {epoch: value.epoch ?? null, key: !!value.key}]))))
-    const {bindingLink} = await import(resolve(runtime, 'dist/src/personal-agent/space-logs.js'))
-    const link = bindingLink(this.options.directory)
-    console.log('push-test: link =', link ? {device: link.device, members: [...link.members], notify: typeof link.notify} : null)
-    const {sealNotice} = await import(resolve(runtime, 'dist/src/ledger-v2/push-notice.js'))
-    for (const [device, value] of Object.entries(keys)) {
-      if (!link || device === link.device) continue
-      try { console.log('push-test: hub status for', device, '=', await link.notify(device, sealNotice(Buffer.from(value.key, 'base64url'), {...notice, tag}), tag)) }
-      catch (error) { console.log('push-test: hub error for', device, '=', error?.code ?? '', error?.message ?? error) }
-    }
-    return 0
-  }
   await wait('space_push_route', () => host.proactivePush, 120_000, 1000).catch(() => null)
   if (!host.proactivePush) console.log('push-test: no proactivePush (no Space bound)')
   else console.log('push-test: phones sent =', await host.proactivePush({kind: 'message', title: 'NearSide 验收', body: `推送通道测试（${marker}）`}, `nsl-${state.run_id}`.slice(0, 64)))
