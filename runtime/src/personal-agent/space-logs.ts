@@ -479,7 +479,7 @@ export class SpaceLogs {
       settings: open('settings', 'settings-sync.json', state => Object.assign(new SettingsSyncModel(ownerBinding(directory, host.syncSettings()), state, link.device, this.options.self ?? thisDesktop()), {tools: desktopPeerTools()})),
       work: open('work', 'work-sync.json', state => new WorkModel(link.device, state, opBudget())),
       // A phone's raw inputs (docs/specs/space-source-sync.md); this desktop only reads them.
-      sources: open('sources', 'sources-sync.json', state => new SourcesLogModel(host, link.hubSpace, state)),
+      sources: open('sources', 'sources-sync.json', state => new SourcesLogModel(host, link.hubSpace, state, Date.now, this.options.diagnostic ?? (line => { console.error(line) }))),
       // Phase 3: this desktop's Timeline and profile for phones, published only while it updates them (D14).
       derived: open('derived', 'derived-sync.json', state => new DerivedModel({device: link.device, results: () => host.derivedResults(), allows: () => timelineProfileAllows(directory), budget: opBudget()}, state)),
       // 17 §5: sealed, since it holds the values themselves.

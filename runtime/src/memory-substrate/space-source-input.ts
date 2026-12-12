@@ -123,11 +123,16 @@ function applyInput(db:LedgerDatabase,q:Base,op:string,input:unknown,run:Run):un
    const occurred=Math.min(Date.parse(value.occurred_at),now),access=Math.min(value.fetched_at?Date.parse(value.fetched_at):occurred,now);
    if(access<occurred-300000)throw Error('STORE_INVALID_OPERATION');
    if(access<=now-30*DAY)result={retained:false};else{
-    const before=db.prepare('SELECT evidence_id,arrival FROM space_source_facts WHERE key=? AND resource_id=?').get(key,value.resource_id),arrival=Number(before?.arrival??0);
-    const evidence_id=q.prefix+'e:space:'+sha256(canonicalJson(arrival?[state.active_source,value.resource_id,value.source_version,arrival]:[state.active_source,value.resource_id,value.source_version])),self=value.relation==='self';
+    const before=db.prepare('SELECT evidence_id,arrival FROM space_source_facts WHERE key=? AND resource_id=?').get(key,value.resource_id);let arrival=Number(before?.arrival??0);
+    const evidenceId=(n:number)=>q.prefix+'e:space:'+sha256(canonicalJson(n?[state.active_source,value.resource_id,value.source_version,n]:[state.active_source,value.resource_id,value.source_version]));
+    // An earlier version sent again after its delete was compacted away (a desktop restoring a snapshot never saw the
+    // delete): the retired evidence of that version is not this one.
+    let evidence_id=evidenceId(arrival);
+    while(evidence_id!==before?.evidence_id&&db.prepare('SELECT 1 FROM memory_evidence WHERE id=?').get(evidence_id))evidence_id=evidenceId(++arrival);
+    const self=value.relation==='self';
     run('append_evidence',{id:evidence_id,source_id:state.active_source,source_kind:value.source_kind,locator:value.resource_id,observed_at:new Date(occurred).toISOString(),recorded_at:new Date(now).toISOString(),raw_text:value.text,hash:sha256(canonicalJson([value.resource_id,value.source_version,value.text])),retention_until:new Date(access+30*DAY).toISOString(),trust:'untrusted_external',source_metadata:{provider:'nova_phone',sender_id:self?'self':'external',recipient_id:'self',account_id:actor,message_id:value.resource_id,chat_id:value.group??key}});
     if(typeof before?.evidence_id==='string'&&before.evidence_id!==evidence_id)retire(db,before.evidence_id,run);
-    db.prepare('INSERT INTO space_source_facts(key,resource_id,evidence_id,arrival) VALUES(?,?,?,?) ON CONFLICT(key,resource_id) DO UPDATE SET evidence_id=excluded.evidence_id').run(key,value.resource_id,evidence_id,arrival);
+    db.prepare('INSERT INTO space_source_facts(key,resource_id,evidence_id,arrival) VALUES(?,?,?,?) ON CONFLICT(key,resource_id) DO UPDATE SET evidence_id=excluded.evidence_id,arrival=excluded.arrival').run(key,value.resource_id,evidence_id,arrival);
     result={evidence_id,retained:true};
    }
   }

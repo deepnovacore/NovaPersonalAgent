@@ -6,7 +6,7 @@ import {mkdtemp, rm} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {initializeMemory, memoryOperation} from '../src/memory-substrate/store.js'
-import {SPACE_SOURCE_INPUT_MAX, SPACE_SOURCE_RECEIPT_CAP} from '../src/memory-substrate/space-source-input.js'
+import {SPACE_SOURCE_INPUT_MAX, SPACE_SOURCE_INPUT_PAGE, SPACE_SOURCE_RECEIPT_CAP} from '../src/memory-substrate/space-source-input.js'
 import {MemoryLedgerClient} from '../src/memory-ledger/store-client.js'
 import {SubstrateMemoryResource} from '../src/memory-substrate/resource.js'
 import type {ModelGateway} from '../src/model/model-gateway.js'
@@ -142,31 +142,6 @@ test('a removed member\'s published results are forgotten', async () => {
   assert.equal(m.forget(new Set(['dev-mac', 'dev-mac-2'])), false)
 })
 
-test('a desktop that was offline while a delete was compacted deletes the fact itself on restore', async () => {
-  const hub = new FakeHub('space-1'), keys = new Keyring(), now = Date.now()
-  const phoneModel = new PhoneWriter()
-  const phone = OpLog.open({name: 'sources', space: 'space-1', model: phoneModel, options: {identity: new FakeIdentity('dev-phone', keys), save: () => {}}})
-  const hostA = new Host(), hostB = new Host()
-  const a = OpLog.open({name: 'sources', space: 'space-1', model: new SourcesLogModel(hostA, 'space-1', null), options: {identity: new FakeIdentity('dev-a', keys), save: () => {}}})
-  const b = OpLog.open({name: 'sources', space: 'space-1', model: new SourcesLogModel(hostB, 'space-1', null), options: {identity: new FakeIdentity('dev-b', keys), save: () => {}}})
-  phoneModel.queue.push({id: 'g1', type: 'source.grant', source_id: 'chat-1', revision: 1}, fact('f1', 'a', now - 60000), fact('f2', 'b', now - 50000),
-    {id: 'g2', type: 'source.grant', source_id: 'calendar-1', revision: 1}, {...fact('f3', 'e', now - 40000), source_id: 'calendar-1', source_kind: 'calendar'})
-  await phone.sync(hub.as('dev-phone'))
-  await a.sync(hub.as('dev-a'))
-  await b.sync(hub.as('dev-b'))
-  hostB.items = []
-  // B is offline: the phone deletes one fact and a whole source, A compacts both deletes away.
-  phoneModel.queue.push({id: 'd1', type: 'source.delete_fact', source_id: 'chat-1', resource_id: 'a'}, {id: 'd2', type: 'source.delete_source', source_id: 'calendar-1'})
-  await phone.sync(hub.as('dev-phone'))
-  await a.sync(hub.as('dev-a'))
-  assert.ok(hub.snapshot !== null && hub.floorSeq > 0)
-  await b.sync(hub.as('dev-b'))
-  const inputs = hostB.items.map(item => item.input)
-  assert.ok(inputs.some(input => input.kind === 'delete_fact' && input.resource_id === 'a'), 'the fact deleted meanwhile is deleted here')
-  assert.ok(inputs.some(input => input.kind === 'delete_source' && input.source_id === 'calendar-1'), 'the source deleted meanwhile is deleted here')
-  assert.ok(!inputs.some(input => input.kind === 'delete_fact' && input.resource_id === 'b'))
-})
-
 test('the receipt cap never stops a delete', () => {
   const {db, send} = ledger()
   try {
@@ -205,31 +180,387 @@ test('a restore deletes nothing that merely aged out of retention', async () => 
   assert.deepEqual(host.items.filter(item => item.input.kind === 'delete_fact'), [])
 })
 
-test('a fact deleted just before it expired is still deleted by a desktop restoring after it expired', async () => {
-  const day = 86_400_000, t0 = Date.now()
-  let clock = t0
-  const logged = (op: Obj): LoggedOp => ({op: {...op, n: 1, at: iso(clock)}, from: 'phone', own: false})
-  const grant = {id: 'g1', type: 'source.grant', source_id: 'chat-1', revision: 1}
-  const old = fact('f-old', 'old', t0 - 30 * day + 60000)
-  const offline = new SourcesLogModel(new Host(), 'space-1', null, () => clock)
-  await offline.apply([logged(grant), logged(old)])
-  const online = new SourcesLogModel(new Host(), 'space-1', null, () => clock)
-  await online.apply([logged(grant), logged(old), logged({id: 'd1', type: 'source.delete_fact', source_id: 'chat-1', resource_id: 'old'})])
-  clock = t0 + 2 * 60000
-  const snapshot = online.snapshot()
-  const host = new Host(), back = new SourcesLogModel(host, 'space-1', structuredClone(offline.state), () => clock)
-  await back.restore(snapshot)
-  assert.deepEqual(host.items.filter(item => item.input.kind === 'delete_fact').map(item => item.input.resource_id), ['old'])
+// ---- snapshot reconcile: a desktop offline while deletes were compacted away (board: sources-reconcile-1212) ----
+
+/** A desktop's memory ledger as the host feeds it: one sender's inputs in slices, as resource.ts sends them. */
+class LedgerHost implements SourcesHost {
+  db = new DatabaseSync(':memory:')
+  slices = 0
+  /** Throws on this slice number once (1-based), as a store that failed mid-restore. */
+  failAt = 0
+  constructor() { initializeMemory(this.db) }
+  async receiveSourceInputs(scope: SourceScope, items: readonly SourceInputItem[]): Promise<void> {
+    for (let start = 0; start < items.length; start += SPACE_SOURCE_INPUT_PAGE) {
+      if (++this.slices === this.failAt) { this.failAt = 0; throw Error('personal_memory_unavailable') }
+      const slice = items.slice(start, start + SPACE_SOURCE_INPUT_PAGE)
+      memoryOperation(this.db, 'space_source_inputs', {prefix, space: scope.space, sender: scope.sender, provider: '', consumer, items: slice.map(item => ({op_id: item.opId, input: item.input}))})
+    }
+  }
+  /** The evidence a phone resource became here (the newest one). */
+  evidence(resource: string): string {
+    return String(this.db.prepare("SELECT id FROM memory_evidence WHERE json_extract(payload_json,'$.source_metadata.message_id')=? ORDER BY rowid DESC LIMIT 1").get(resource)!.id)
+  }
+  /** Whether the Timeline withdraws that evidence. */
+  retired(id: string): boolean { return (memoryOperation(this.db, 'timeline_retired', {ids: [id]}) as string[]).includes(id) }
+}
+
+function space() {
+  const hub = new FakeHub('space-1'), keys = new Keyring(), now = Date.now()
+  const phoneModel = new PhoneWriter()
+  const phone = OpLog.open({name: 'sources', space: 'space-1', model: phoneModel, options: {identity: new FakeIdentity('dev-phone', keys), save: () => {}}})
+  const desktop = (device: string, host: SourcesHost, state: Obj | null = null, diagnostic?: (line: string) => void) =>
+    OpLog.open({name: 'sources', space: 'space-1', model: new SourcesLogModel(host, 'space-1', state, Date.now, diagnostic), options: {identity: new FakeIdentity(device, keys), save: () => {}}})
+  return {hub, keys, now, phoneModel, phone, desktop}
+}
+
+test('a desktop offline while a phone delete was compacted away withdraws the fact from its Timeline on restore', async () => {
+  const {hub, now, phoneModel, phone, desktop} = space()
+  const hostA = new LedgerHost(), hostB = new LedgerHost()
+  const a = desktop('dev-a', hostA), b = desktop('dev-b', hostB)
+  // More facts than one slice, so the restore feeds B in several.
+  const many = Array.from({length: SPACE_SOURCE_INPUT_PAGE + 20}, (_, i) => fact('m' + i, 'm' + i, now - 3_600_000 + i))
+  phoneModel.queue.push({id: 'g1', type: 'source.grant', source_id: 'chat-1', revision: 1}, fact('f1', 'a', now - 60000), fact('f2', 'b', now - 50000),
+    {id: 'g2', type: 'source.grant', source_id: 'calendar-1', revision: 1}, {...fact('f3', 'e', now - 40000), source_id: 'calendar-1', source_kind: 'calendar'}, ...many)
+  for (let i = 0; i < 4; i++) await phone.sync(hub.as('dev-phone'))
+  await a.sync(hub.as('dev-a'))
+  await b.sync(hub.as('dev-b'))
+  const [factA, factB, factE] = [hostB.evidence('a'), hostB.evidence('b'), hostB.evidence('e')]
+  assert.equal(hostB.retired(factA), false)
+  // B is offline: the phone deletes one fact and a whole source, A compacts both deletes away.
+  phoneModel.queue.push({id: 'd1', type: 'source.delete_fact', source_id: 'chat-1', resource_id: 'a'}, {id: 'd2', type: 'source.delete_source', source_id: 'calendar-1'})
+  await phone.sync(hub.as('dev-phone'))
+  await a.sync(hub.as('dev-a'))
+  assert.ok(hub.snapshot !== null && hub.floorSeq > 0 && hub.entries.length === 0, 'the deletes left the hub')
+  // B comes back; its store fails on the second slice of the restore: nothing is deleted before every slice landed.
+  hostB.failAt = hostB.slices + 2
+  await assert.rejects(b.sync(hub.as('dev-b')))
+  assert.equal(hostB.retired(factA), false, 'no delete before the whole snapshot landed')
+  await b.sync(hub.as('dev-b'))
+  assert.equal(hostB.retired(factA), true, 'the fact deleted meanwhile is withdrawn from the Timeline')
+  assert.equal(hostB.retired(factE), true, 'the source deleted meanwhile is withdrawn')
+  assert.equal(hostB.retired(factB), false)
+  assert.equal(hostB.retired(hostB.evidence('m0')), false)
 })
 
-test('a malformed tombstone deletes nothing', async () => {
-  const now = Date.now(), host = new Host()
+test('a fact deleted and then sent again is still there after the restore', async () => {
+  const {hub, now, phoneModel, phone, desktop} = space()
+  const hostB = new LedgerHost()
+  const a = desktop('dev-a', new LedgerHost()), b = desktop('dev-b', hostB)
+  phoneModel.queue.push({id: 'g1', type: 'source.grant', source_id: 'chat-1', revision: 1}, fact('f1', 'a', now - 60000))
+  await phone.sync(hub.as('dev-phone'))
+  await a.sync(hub.as('dev-a'))
+  await b.sync(hub.as('dev-b'))
+  phoneModel.queue.push({id: 'd1', type: 'source.delete_fact', source_id: 'chat-1', resource_id: 'a'}, fact('f1-again', 'a', now - 60000))
+  await phone.sync(hub.as('dev-phone'))
+  await a.sync(hub.as('dev-a'))
+  assert.ok(hub.floorSeq > 0)
+  await b.sync(hub.as('dev-b'))
+  assert.equal(hostB.retired(hostB.evidence('a')), false)
+})
+
+test('a snapshot that cannot say what was deleted deletes nothing', async () => {
+  const now = Date.now()
   const logged = (op: Obj): LoggedOp => ({op: {...op, n: 1, at: iso(now)}, from: 'phone', own: false})
   const held = new SourcesLogModel(new Host(), 'space-1', null, () => now)
-  await held.apply([logged({id: 'g1', type: 'source.grant', source_id: 'chat-1', revision: 1}), logged(fact('f1', 'a', now - 60000))])
-  const snapshot = structuredClone(held.snapshot()) as {senders: Record<string, Record<string, {facts: Obj, deleted?: unknown}>>}
-  delete snapshot.senders.phone!['chat-1']!.facts.a
-  snapshot.senders.phone!['chat-1']!.deleted = {a: [now]}
-  await new SourcesLogModel(host, 'space-1', structuredClone(held.state), () => now).restore(snapshot as unknown as Obj)
-  assert.deepEqual(host.items.filter(item => item.input.kind === 'delete_fact'), [])
+  await held.apply([logged({id: 'g1', type: 'source.grant', source_id: 'chat-1', revision: 1}), logged(fact('f1', 'a', now - 60000)), logged(fact('f2', 'b', now - 60000)),
+    logged({id: 'g2', type: 'source.grant', source_id: 'calendar-1', revision: 1})])
+  const good = held.snapshot() as Obj
+  assert.equal(good.complete, true)
+  /** The snapshot without fact `a` and source calendar-1, then spoiled by `spoil`. */
+  const without = (spoil: (s: Obj) => void): Obj => {
+    const s = structuredClone(good)
+    delete s.senders.phone['chat-1'].facts.a
+    delete s.senders.phone['calendar-1']
+    s.entries -= 2
+    spoil(s)
+    return s
+  }
+  const cases: [string, Obj][] = [
+    ['unknown_format', without(s => { delete s.format })],
+    ['unknown_format', without(s => { s.format = 3 })],
+    ['partial', without(s => { s.complete = false })],
+    ['truncated', without(s => { s.entries += 1 })],
+    ['truncated', without(s => { delete s.entries })],
+    ['malformed', without(s => { delete s.cutoff })],
+    ['malformed', without(s => { s.senders.phone['chat-1'].facts.b.resource_id = 'other' })],
+    ['malformed', without(s => { s.senders.phone['chat-1'].facts.b = 'cut' })],
+    ['malformed', without(s => { s.senders.phone['chat-1'].grant = {type: 'source.grant'} })],
+  ]
+  for (const [reason, snapshot] of cases) {
+    const host = new Host(), lines: string[] = []
+    const model = new SourcesLogModel(host, 'space-1', structuredClone(held.state), () => now, line => lines.push(line))
+    await model.restore(snapshot)
+    assert.deepEqual(host.items.filter(item => item.input.kind === 'delete_fact' || item.input.kind === 'delete_source'), [], reason)
+    assert.deepEqual(lines, [`[sources] reconcile_skipped reason=${reason}`])
+    // What it held stays known, and its own snapshots say they may lack facts.
+    assert.ok('a' in (model.state as Obj).held.phone['chat-1'].facts)
+    // Not published: it may be what was deleted.
+    assert.ok(!('a' in ((model.snapshot() as Obj).senders.phone?.['chat-1']?.facts ?? {})))
+    assert.equal(model.snapshot().complete, false)
+    // A later complete snapshot still deletes it.
+    const again = new Host()
+    await new SourcesLogModel(again, 'space-1', structuredClone(model.state), () => now).restore(without(() => {}))
+    assert.deepEqual(again.items.filter(item => item.input.kind === 'delete_fact').map(item => item.input.resource_id), ['a'], reason)
+  }
+  // The control: the same snapshot, complete, deletes both.
+  const host = new Host()
+  await new SourcesLogModel(host, 'space-1', structuredClone(held.state), () => now).restore(without(() => {}))
+  assert.deepEqual(host.items.filter(item => item.input.kind === 'delete_fact' || item.input.kind === 'delete_source').map(item => item.input.resource_id ?? item.input.source_id), ['a', 'calendar-1'])
+})
+
+test('a desktop whose state may lack facts writes snapshots that say so, and a desktop restoring one deletes nothing', async () => {
+  const {hub, keys, now, phoneModel, phone, desktop} = space()
+  const hostB = new LedgerHost()
+  // A kept its state from before the format (it may have restored an older phone's empty snapshot).
+  const a = desktop('dev-a', new LedgerHost(), {senders: {}}), b = desktop('dev-b', hostB)
+  phoneModel.queue.push({id: 'g1', type: 'source.grant', source_id: 'chat-1', revision: 1}, fact('f1', 'a', now - 60000))
+  await phone.sync(hub.as('dev-phone'))
+  await a.sync(hub.as('dev-a'))
+  await b.sync(hub.as('dev-b'))
+  phoneModel.queue.push({id: 'd1', type: 'source.delete_fact', source_id: 'chat-1', resource_id: 'a'})
+  await phone.sync(hub.as('dev-phone'))
+  await a.sync(hub.as('dev-a'))
+  assert.ok(hub.floorSeq > 0)
+  const lines: string[] = []
+  const b2 = OpLog.open({name: 'sources', space: 'space-1', model: new SourcesLogModel(hostB, 'space-1', b.file.model, Date.now, line => lines.push(line)), file: b.file,
+    options: {identity: new FakeIdentity('dev-b', keys), save: () => {}}})
+  await b2.sync(hub.as('dev-b'))
+  assert.deepEqual(lines, ['[sources] reconcile_skipped reason=partial'])
+  assert.equal(hostB.retired(hostB.evidence('a')), false)
+})
+
+// ---- review round 1 ----
+
+const day = 86_400_000
+const log = (now: number) => (op: Obj): LoggedOp => ({op: {...op, n: 1, at: iso(now)}, from: 'phone', own: false})
+const removals = (host: Host) => host.items.filter(item => item.input.kind === 'delete_fact' || item.input.kind === 'delete_source').map(item => String(item.input.resource_id ?? item.input.source_id))
+
+test('a restoring desktop whose clock runs ahead deletes nothing the snapshot lists', async () => {
+  const t0 = Date.now(), grant = {id: 'g1', type: 'source.grant', source_id: 'chat-1', revision: 1}
+  const writer = new SourcesLogModel(new Host(), 'space-1', null, () => t0)
+  await writer.apply([grant, fact('f1', 'edge', t0 - 30 * day + 3_600_000)].map(log(t0)))
+  const host = new Host(), ahead = new SourcesLogModel(host, 'space-1', structuredClone(writer.state), () => t0 + 2 * 3_600_000)
+  await ahead.restore(writer.snapshot())
+  assert.deepEqual(removals(host), [])
+})
+
+test('a fact a desktop dropped as expired on its own clock is not taken for deleted by a third desktop', async () => {
+  const t0 = Date.now(), grant = {id: 'g1', type: 'source.grant', source_id: 'chat-1', revision: 1}, edge = fact('f1', 'edge', t0 - 30 * day + 3_600_000)
+  const fast = new SourcesLogModel(new Host(), 'space-1', null, () => t0 + 2 * 3_600_000)
+  await fast.apply([grant, fact('f2', 'new', t0 - 60000)].map(log(t0)))
+  // A desktop whose clock runs behind restores the fast one's snapshot (which dropped `edge`), then writes its own.
+  const slow = new SourcesLogModel(new Host(), 'space-1', null, () => t0 - 2 * 3_600_000)
+  await slow.restore(fast.snapshot())
+  const host = new Host(), third = new SourcesLogModel(host, 'space-1', null, () => t0)
+  await third.apply([grant, edge, fact('f2', 'new', t0 - 60000)].map(log(t0)))
+  await third.restore(slow.snapshot())
+  assert.deepEqual(removals(host), [])
+})
+
+test('a restore that failed midway and is retried from a newer snapshot still deletes what the first attempt fed', async () => {
+  const now = Date.now(), grant = {id: 'g1', type: 'source.grant', source_id: 'chat-1', revision: 1}
+  const a = new SourcesLogModel(new Host(), 'space-1', null, () => now)
+  await a.apply([grant, fact('f1', 'x', now - 60000)].map(log(now)))
+  const first = a.snapshot()
+  await a.apply([{id: 'd1', type: 'source.delete_fact', source_id: 'chat-1', resource_id: 'x'}].map(log(now)))
+  const newer = a.snapshot()
+  let fail = true
+  const host = new Host(), b = new SourcesLogModel({
+    receiveSourceInputs: async (scope, items) => { await host.receiveSourceInputs(scope, items); if (fail) { fail = false; throw Error('personal_memory_unavailable') } },
+  }, 'space-1', null, () => now)
+  await assert.rejects(b.restore(first))
+  assert.ok(host.items.some(item => item.opId === 'f1'), 'the first attempt fed x')
+  await b.restore(newer)
+  assert.deepEqual(removals(host), ['x'])
+})
+
+test('a source a desktop may lack is never taken for deleted, however long ago that began', async () => {
+  const now = Date.now(), grant = (id: string) => ({id: 'g-' + id, type: 'source.grant', source_id: id, revision: 1})
+  // A kept its state from before the format and never saw calendar-1; 31 days later its facts count as complete again.
+  let clock = now
+  const a = new SourcesLogModel(new Host(), 'space-1', {senders: {}}, () => clock)
+  clock = now + 32 * day
+  await a.apply([grant('chat-1'), fact('f1', 'x', now + 32 * day - 60000)].map(log(now)))
+  const snapshot = a.snapshot()
+  assert.equal(snapshot.complete, true)
+  assert.equal(snapshot.sources_complete, false)
+  const host = new Host(), b = new SourcesLogModel(host, 'space-1', null, () => now + 32 * day)
+  await b.apply([grant('chat-1'), grant('calendar-1')].map(log(now)))
+  await b.restore(snapshot)
+  assert.deepEqual(removals(host), [])
+  assert.ok('calendar-1' in (b.state as Obj).held.phone, 'it stays known')
+  assert.deepEqual((b.snapshot() as Obj).senders.phone['calendar-1'].facts, {}, 'only its grant is published')
+})
+
+test('a snapshot that cannot be reconciled keeps the grant held for a listed source', async () => {
+  const now = Date.now()
+  const held = new SourcesLogModel(new Host(), 'space-1', null, () => now)
+  await held.apply([{id: 'g1', type: 'source.grant', source_id: 'chat-1', revision: 1}, fact('f1', 'a', now - 60000)].map(log(now)))
+  const snapshot = structuredClone(held.snapshot()) as Obj
+  snapshot.senders.phone['chat-1'].grant = null
+  snapshot.complete = false
+  await held.restore(snapshot)
+  assert.equal((held.state as Obj).senders.phone['chat-1'].grant?.id, 'g1')
+})
+
+test('an earlier version sent again after its delete was compacted away is live evidence, not the retired one', () => {
+  const {db, send} = ledger()
+  try {
+    const at = iso(Date.now() - 60000)
+    const event = (version: string, text: string) => ({kind: 'source_fact', source_id: 'calendar-1', grant_revision: 1, resource_id: 'event', source_version: version, source_kind: 'calendar', text, relation: 'unknown', occurred_at: at})
+    send('v1', event('v1', 'Dentist 10:00'))
+    const second = send('v2', event('v2', 'Dentist 11:00')).result!.evidence_id as string
+    // The phone deleted v2 and sent v1 again; this desktop restores and sees only v1 again.
+    const again = send('v1-again', event('v1', 'Dentist 10:00')).result!.evidence_id as string
+    assert.deepEqual(memoryOperation(db, 'timeline_retired', {ids: [second, again]}), [second])
+    const row = db.prepare('SELECT payload_json FROM memory_evidence WHERE id=?').get(again)!
+    assert.equal((JSON.parse(String(row.payload_json)) as {raw_text: string | null}).raw_text, 'Dentist 10:00')
+  } finally { db.close() }
+})
+
+// ---- review round 2 ----
+
+test('a restore that failed midway and a restart still delete what the first attempt fed', async () => {
+  const now = Date.now(), grant = {id: 'g1', type: 'source.grant', source_id: 'chat-1', revision: 1}
+  const a = new SourcesLogModel(new Host(), 'space-1', null, () => now)
+  await a.apply([grant, fact('f1', 'x', now - 60000)].map(log(now)))
+  const first = a.snapshot()
+  await a.apply([{id: 'd1', type: 'source.delete_fact', source_id: 'chat-1', resource_id: 'x'}].map(log(now)))
+  const newer = a.snapshot()
+  const host = new Host()
+  let saved: Obj | null = null
+  const b = new SourcesLogModel({receiveSourceInputs: async (scope, items) => { await host.receiveSourceInputs(scope, items); throw Error('personal_memory_unavailable') }}, 'space-1', null, () => now)
+  await assert.rejects(b.restore(first, () => { saved = structuredClone(b.state) }))
+  // The process restarts from the file saved before the inputs went in.
+  const restarted = new SourcesLogModel(host, 'space-1', saved, () => now)
+  await restarted.restore(newer)
+  assert.deepEqual(removals(host), ['x'])
+})
+
+test('a newer version fed by a failed restore is the one a later delete reaches', async () => {
+  const now = Date.now(), grant = {id: 'g1', type: 'source.grant', source_id: 'chat-1', revision: 1}
+  const v1 = fact('f1', 'x', now - 30 * day + 3_600_000), v2 = {...fact('f2', 'x', now - 60000), source_version: 'v2'}
+  const b0 = new SourcesLogModel(new Host(), 'space-1', null, () => now)
+  await b0.apply([grant, v1].map(log(now)))
+  const writer = new SourcesLogModel(new Host(), 'space-1', null, () => now)
+  await writer.apply([grant, v2].map(log(now)))
+  const failing = new SourcesLogModel({receiveSourceInputs: async () => { throw Error('personal_memory_unavailable') }}, 'space-1', structuredClone(b0.state), () => now)
+  await assert.rejects(failing.restore(writer.snapshot()))
+  // x was deleted; the next snapshot's cutoff lies between v1 and v2.
+  await writer.apply([{id: 'd1', type: 'source.delete_fact', source_id: 'chat-1', resource_id: 'x'}].map(log(now)))
+  const later = new SourcesLogModel(new Host(), 'space-1', structuredClone(writer.state), () => now + 2 * 3_600_000)
+  const host = new Host()
+  await new SourcesLogModel(host, 'space-1', structuredClone(failing.state), () => now).restore(later.snapshot())
+  assert.deepEqual(removals(host), ['x'])
+})
+
+test('a fact a fast clock dropped stays counted as expired once the clock is corrected', async () => {
+  const t0 = Date.now(), grant = {id: 'g1', type: 'source.grant', source_id: 'chat-1', revision: 1}, edge = fact('f1', 'edge', t0 - 30 * day + 3_600_000)
+  const writer = new SourcesLogModel(new Host(), 'space-1', null, () => t0)
+  await writer.apply([grant, edge].map(log(t0)))
+  let clock = t0 + 2 * 3_600_000
+  const fast = new SourcesLogModel(new Host(), 'space-1', null, () => clock)
+  await fast.restore(writer.snapshot())
+  clock = t0
+  const host = new Host(), third = new SourcesLogModel(host, 'space-1', null, () => t0)
+  await third.apply([grant, edge].map(log(t0)))
+  await third.restore(fast.snapshot())
+  assert.deepEqual(removals(host), [])
+})
+
+test('a snapshot complete in facts but not in sources keeps the grant held for a source it lists without one', async () => {
+  const now = Date.now(), grant = {id: 'g1', type: 'source.grant', source_id: 'chat-1', revision: 1}
+  const held = new SourcesLogModel(new Host(), 'space-1', null, () => now)
+  await held.apply([grant, fact('f1', 'a', now - 60000)].map(log(now)))
+  const snapshot = structuredClone(held.snapshot()) as Obj
+  snapshot.senders.phone['chat-1'].grant = null
+  snapshot.sources_complete = false
+  snapshot.entries = 2
+  await held.restore(snapshot)
+  assert.equal((held.state as Obj).senders.phone['chat-1'].grant?.id, 'g1')
+})
+
+// ---- review round 3 ----
+
+test('what a restore keeps without knowing it was deleted never goes into its own snapshots', async () => {
+  const {hub, keys, now, phoneModel, phone, desktop} = space()
+  const hostC = new LedgerHost()
+  // A's state may lack facts, so its snapshot is not complete: B restores it and keeps `a`, which was deleted.
+  const a = desktop('dev-a', new LedgerHost(), {senders: {}}), b = desktop('dev-b', new LedgerHost())
+  phoneModel.queue.push({id: 'g1', type: 'source.grant', source_id: 'chat-1', revision: 1}, fact('f1', 'a', now - 60000), fact('f2', 'b', now - 60000), fact('f3', 'c', now - 60000))
+  await phone.sync(hub.as('dev-phone'))
+  await a.sync(hub.as('dev-a'))
+  await b.sync(hub.as('dev-b'))
+  phoneModel.queue.push({id: 'd1', type: 'source.delete_fact', source_id: 'chat-1', resource_id: 'a'})
+  await phone.sync(hub.as('dev-phone'))
+  await a.sync(hub.as('dev-a'))
+  await b.sync(hub.as('dev-b'))
+  // An unrelated delete makes B compact; a new desktop C reads B's snapshot.
+  phoneModel.queue.push({id: 'd2', type: 'source.delete_fact', source_id: 'chat-1', resource_id: 'b'})
+  await phone.sync(hub.as('dev-phone'))
+  const before = hub.snapshot
+  await b.sync(hub.as('dev-b'))
+  assert.notEqual(hub.snapshot, before, 'B compacted')
+  assert.ok(!hub.plaintext().includes('text of a'), 'the deleted text did not come back to the hub')
+  const c = OpLog.open({name: 'sources', space: 'space-1', model: new SourcesLogModel(hostC, 'space-1', null), options: {identity: new FakeIdentity('dev-c', keys), save: () => {}}})
+  await c.sync(hub.as('dev-c'))
+  assert.equal(hostC.db.prepare("SELECT 1 FROM memory_evidence WHERE json_extract(payload_json,'$.source_metadata.message_id')='a'").get(), undefined)
+  assert.ok(hostC.evidence('c'))
+})
+
+test('a complete restore replaces a cutoff a clock far ahead left behind', async () => {
+  const t0 = Date.now(), grant = {id: 'g1', type: 'source.grant', source_id: 'chat-1', revision: 1}
+  let clock = t0 + 32 * day
+  const b = new SourcesLogModel(new Host(), 'space-1', null, () => clock)
+  await b.apply([grant].map(log(clock)))
+  clock = t0
+  const writer = new SourcesLogModel(new Host(), 'space-1', null, () => t0)
+  await writer.apply([grant, fact('f1', 'x', t0 - 60000)].map(log(t0)))
+  await b.restore(writer.snapshot())
+  await b.apply([{id: 'd1', type: 'source.delete_fact', source_id: 'chat-1', resource_id: 'x'}].map(log(t0)))
+  const host = new Host(), other = new SourcesLogModel(host, 'space-1', structuredClone(writer.state), () => t0)
+  await other.restore(b.snapshot())
+  assert.deepEqual(removals(host), ['x'])
+})
+
+// ---- review round 4 ----
+
+test('a clock that jumps ahead and back does not end the time a desktop may lack facts', async () => {
+  const t0 = Date.now()
+  let clock = t0
+  const a = new SourcesLogModel(new Host(), 'space-1', {senders: {}}, () => clock)
+  clock = t0 + 32 * day
+  assert.equal(a.snapshot().complete, true)
+  clock = t0
+  assert.equal(a.snapshot().complete, false)
+})
+
+test('a restore of an older snapshot leaves a usable cutoff', async () => {
+  const now = Date.now(), b = new SourcesLogModel(new Host(), 'space-1', null, () => now)
+  await b.restore({})
+  await b.apply([{id: 'g1', type: 'source.grant', source_id: 'chat-1', revision: 1}].map(log(now)))
+  assert.ok(Number.isFinite(b.snapshot().cutoff))
+})
+
+test('a held source the phone sends a fact for again is published with its grant', async () => {
+  const now = Date.now(), grant = {id: 'g1', type: 'source.grant', source_id: 'chat-1', revision: 1}
+  const b = new SourcesLogModel(new Host(), 'space-1', null, () => now)
+  await b.apply([grant, fact('f1', 'a', now - 60000)].map(log(now)))
+  // A partial snapshot that lists nothing moves chat-1 into what B only holds.
+  await b.restore({format: 2, complete: false, sources_complete: false, cutoff: now - 30 * day, entries: 0, senders: {}})
+  await b.apply([fact('f2', 'b', now - 30000)].map(log(now)))
+  assert.equal((b.snapshot() as Obj).senders.phone['chat-1'].grant?.id, 'g1')
+})
+
+// ---- review round 5 ----
+
+test('a held source\'s grant goes out even when the log only deletes from it', async () => {
+  const now = Date.now(), grant = {id: 'g1', type: 'source.grant', source_id: 'chat-1', revision: 1}
+  const b = new SourcesLogModel(new Host(), 'space-1', null, () => now)
+  await b.apply([grant, fact('f1', 'a', now - 60000)].map(log(now)))
+  await b.restore({format: 2, complete: false, sources_complete: false, cutoff: now - 30 * day, entries: 0, senders: {}})
+  await b.apply([{id: 'd1', type: 'source.delete_fact', source_id: 'chat-1', resource_id: 'a'}].map(log(now)))
+  const snapshot = b.snapshot() as Obj
+  assert.equal(snapshot.senders.phone['chat-1'].grant?.id, 'g1')
+  assert.deepEqual(snapshot.senders.phone['chat-1'].facts, {})
 })
