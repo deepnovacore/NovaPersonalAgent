@@ -29,7 +29,7 @@ class ScheduleSpaceView {
   /// Other members besides this phone: who runs a task can differ.
   bool get shared => members.any((m) => m != self);
 
-  /// The other members, for "在哪台做".
+  /// The other members, for "执行设备".
   List<String> get devices => [
     self,
     ...(members.where((m) => m != self).toList()..sort()),
@@ -134,7 +134,7 @@ String scheduleNext(Map<String, dynamic> item, DateTime now, String language) {
   return scheduleWhen(at, now, language);
 }
 
-/// One run in "每次结果": when, on which device, how it went. [run] is the
+/// One run in "执行记录": when, on which device, how it went. [run] is the
 /// local run behind it, when there is one (its full result can be read);
 /// [executor] who was to run it then, when this phone knows; [text] the
 /// result as the Space's log has it, for a run on another device.

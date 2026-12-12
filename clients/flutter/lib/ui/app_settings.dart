@@ -220,12 +220,12 @@ extension _SettingsRoutes on _WorkbenchShellState {
           },
           footer: _mainClearBlocked(host)
               ? _t(
-                  '有任务在进行，结束后再清空。',
-                  'A task is running. Clear it once it ends.',
+                  '有任务正在执行，请结束后再清空。',
+                  'A task is running. Clear it once the task ends.',
                 )
               : _t(
-                  named('只清空和 Nova 的主对话；记忆和任务都不受影响。', _assistantName),
-                  'Only your main conversation with $_assistantName; memories and tasks stay.',
+                  '仅清空主对话，记忆与任务不受影响。',
+                  'Clears only the main conversation. Memories and tasks are unaffected.',
                 ),
         ),
     ];
@@ -414,7 +414,7 @@ extension _SettingsRoutes on _WorkbenchShellState {
           : _t('只看回复', 'Replies only');
     }
     return showProcessMain
-        ? _t('主对话看步骤 · 任务只看回复', 'Main chat: steps · Tasks: replies')
+        ? _t('主对话显示步骤 · 任务仅显示回复', 'Main chat: steps · Tasks: replies')
         : _t('主对话只看回复 · 任务看步骤', 'Main chat: replies · Tasks: steps');
   }
 

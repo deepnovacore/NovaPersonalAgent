@@ -279,7 +279,7 @@ void main() {
     expect(row.access, ConnectorAccess.askLater);
     await tester.pumpWidget(_app(system: [row]));
     await tester.pumpAndSettle();
-    expect(_state(tester, 'notifications'), '有事才问');
+    expect(_state(tester, 'notifications'), '需要时询问');
     expect(_end('connect', 'notifications'), findsNothing);
     await tester.tap(find.text('通知'));
     await tester.pumpAndSettle();
@@ -348,7 +348,7 @@ void main() {
       final fix = tester.widget<Text>(
         find.descendant(
           of: _end('fix', 'calendar'),
-          matching: find.text('去开启完整权限'),
+          matching: find.text('开启完整权限'),
         ),
       );
       expect(fix.style?.color, Nova.amber);
@@ -371,15 +371,15 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text('没连上，再试一次'), findsNothing);
+    expect(find.text('连接失败，请重试'), findsNothing);
     await tester.tap(_end('connect', 'calendar'));
     await tester.pumpAndSettle();
-    expect(find.text('没连上，再试一次'), findsOneWidget);
+    expect(find.text('连接失败，请重试'), findsOneWidget);
     expect(_end('connect', 'calendar'), findsOneWidget);
     await tester.tap(_end('connect', 'calendar'));
     await tester.pumpAndSettle();
     expect(backend.requested, hasLength(2));
-    expect(find.text('没连上，再试一次'), findsNothing);
+    expect(find.text('连接失败，请重试'), findsNothing);
     expect(_state(tester, 'calendar'), '已连接');
   });
 

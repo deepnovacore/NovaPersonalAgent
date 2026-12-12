@@ -142,8 +142,12 @@ class ScheduledResultsInbox {
     if (answer != null) {
       text = '$name\n$answer';
     } else {
-      final (title, body) = scheduleOutcomeCopy(definition, outcome);
-      text = '$title\n$body';
+      text = scheduleOutcomeMessage(
+        definition,
+        outcome,
+        // A completed run whose answer is gone has no reason of its own.
+        reason: status == outcome ? run['reason'] : null,
+      );
     }
     final envelope = {
       'v': 1,

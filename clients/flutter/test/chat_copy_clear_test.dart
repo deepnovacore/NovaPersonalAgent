@@ -813,7 +813,7 @@ void main() {
     await openSettings(tester);
     await scrollSettingsTo(tester, 'Clear main conversation');
     expect(
-      find.text('A task is running. Clear it once it ends.'),
+      find.text('A task is running. Clear it once the task ends.'),
       findsOneWidget,
     );
     await tester.tap(find.text('Clear main conversation'));

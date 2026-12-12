@@ -60,7 +60,7 @@ void main() {
       );
       await tester.pump();
       expect(
-        find.text(language == 'zh' ? '这台设备' : 'This device'),
+        find.text(language == 'zh' ? '本机' : 'This device'),
         findsOneWidget,
       );
       expect(find.byKey(const ValueKey('devices.add')), findsOneWidget);
@@ -108,8 +108,8 @@ void main() {
       expect(
         find.text(
           language == 'zh'
-              ? '加密服务器版本较旧：手机的原料和电脑整理的朝暮、画像暂时不能在设备之间同步，其余照常。'
-              : 'The sync server is out of date: phone sources and the computer’s Days and profile can’t sync between devices yet; everything else still syncs.',
+              ? '加密服务器版本过旧：手机的原料和电脑整理的朝暮、画像暂时无法跨设备同步，其他功能不受影响。'
+              : 'The sync server is out of date: phone sources and the computer’s Days and profile can’t sync across devices yet. Other features are unaffected.',
         ),
         findsOneWidget,
       );
@@ -122,7 +122,7 @@ void main() {
   test('a sync failure is named by what went wrong', () {
     expect(
       syncFailureText(const HubFailure('unreachable'), 'zh'),
-      '连不上同步服务器，联网后再试',
+      '无法连接同步服务器，请联网后重试',
     );
     expect(
       syncFailureText(const HubFailure('space_full', 409), 'zh'),
@@ -130,7 +130,7 @@ void main() {
     );
     expect(
       syncFailureText(StateError('ledger_unavailable'), 'zh'),
-      '本机数据还没准备好，稍后再试',
+      '本机数据尚未就绪，请稍后重试',
     );
     expect(
       syncFailureText(const LedgerFailure('ledger_read_only'), 'en'),
@@ -159,7 +159,7 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('devices.add')));
     await tester.pumpAndSettle();
     expect(find.textContaining('连不上'), findsNothing);
-    expect(find.text('本机数据还没准备好，稍后再试'), findsOneWidget);
+    expect(find.text('本机数据尚未就绪，请稍后重试'), findsOneWidget);
   });
 
   testWidgets('a saved binding that cannot be read yet is never built over', (
@@ -178,7 +178,7 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('devices.add')));
     await tester.pumpAndSettle();
     expect(host.created, isFalse);
-    expect(find.text('本机数据还没准备好，稍后再试'), findsOneWidget);
+    expect(find.text('本机数据尚未就绪，请稍后重试'), findsOneWidget);
   });
 
   testWidgets('the main buttons grow with large text instead of clipping', (

@@ -64,8 +64,14 @@ class TimelineTodos extends InheritedWidget {
   /// Every todo that is not cancelled.
   final List<Map<String, dynamic>> rows;
 
-  /// A todo as a card of its own.
-  final Widget Function(BuildContext context, Map<String, dynamic> row) card;
+  /// A todo as a card of its own; [past] when it is overdue and nothing new
+  /// brought it back, so it sits on its due day as history.
+  final Widget Function(
+    BuildContext context,
+    Map<String, dynamic> row, {
+    bool past,
+  })
+  card;
 
   /// A todo inside the card that cites it: its title and its actions.
   final Widget Function(BuildContext context, Map<String, dynamic> row) folded;
@@ -152,7 +158,8 @@ class TimelinePage extends StatelessWidget {
           : null;
       Widget withTodos(Widget child) => TimelineTodos(
         rows: todos,
-        card: (context, row) => _todoCard(context, row, current),
+        card: (context, row, {past = false}) =>
+            _todoCard(context, row, current, past: past),
         folded: _foldedTodo,
         now: current,
         child: child,
@@ -199,8 +206,8 @@ class TimelinePage extends StatelessWidget {
             if (todos.isEmpty)
               EmptyNote(
                 t(
-                  '今天还空着。跟我说说今天的计划，我帮你排进时间线。',
-                  'Nothing here yet. Tell me your plans for today and I’ll put them on the timeline.',
+                  '今日暂无日程。在对话中描述计划即可加入时间线。',
+                  'Nothing scheduled today. Describe your plans in chat to add them to the timeline.',
                 ),
                 glyph: DayArcIcon(color: Nova.tertiary, size: 34),
               )
@@ -244,7 +251,7 @@ class TimelinePage extends StatelessWidget {
         ),
     ];
     if (parts.isEmpty) {
-      return t('今天没有安排，难得轻松', 'A free day today');
+      return t('今日无日程', 'Nothing scheduled today');
     }
     return parts.join(' · ');
   }
@@ -379,7 +386,11 @@ class TimelinePage extends StatelessWidget {
 
   /// Kind and label line of a todo card: the same kinds the generated
   /// cards use.
-  (String, String) _todoKind(Map<String, dynamic> row, DateTime now) {
+  (String, String) _todoKind(
+    Map<String, dynamic> row,
+    DateTime now, {
+    bool past = false,
+  }) {
     final due = row['due'] is String
         ? DateTime.tryParse(row['due'] as String)
         : null;
@@ -393,6 +404,10 @@ class TimelinePage extends StatelessWidget {
     final date = t(dayLabel(due, 'zh'), dayLabel(due, 'en'));
     // Calendar days, not hours: a daylight-saving day is still one day.
     final away = timelineDaysBetween(now, due);
+    // Overdue and not brought back: a plain record on its own day.
+    if (away < 0 && past) {
+      return ('insight', t('已过期 · $date', 'Expired · $date'));
+    }
     if (away < 0) {
       return ('attention', t('已逾期 · $date', 'Past due · $date'));
     }
@@ -412,7 +427,7 @@ class TimelinePage extends StatelessWidget {
   Widget? _startButton(BuildContext context, Map<String, dynamic> row) =>
       onStartTask != null && _open(row)
       ? IconButton(
-          tooltip: t('处理此事', 'Work on this'),
+          tooltip: t('处理', 'Work on this'),
           onPressed: () => onStartTask!(row),
           icon: Icon(
             LucideIcons.squareArrowOutUpRight,
@@ -426,9 +441,10 @@ class TimelinePage extends StatelessWidget {
   Widget _todoCard(
     BuildContext context,
     Map<String, dynamic> row,
-    DateTime now,
-  ) {
-    final (kind, label) = _todoKind(row, now);
+    DateTime now, {
+    bool past = false,
+  }) {
+    final (kind, label) = _todoKind(row, now, past: past);
     final colors = timelineKindColors(context, kind);
     // Done settles; overdue or due today lifts in its kind's colour.
     final due = row['due'] is String
@@ -595,7 +611,7 @@ class TimelinePage extends StatelessWidget {
                         Navigator.pop(sheet);
                         onStartTask!(row);
                       },
-                      child: Text(t('处理此事', 'Work on this')),
+                      child: Text(t('处理', 'Work on this')),
                     ),
                   ),
                 if (onDiscuss != null)
@@ -605,7 +621,7 @@ class TimelinePage extends StatelessWidget {
                       onPressed: () {
                         Navigator.pop(sheet);
                         onDiscuss!(
-                          t('一起看看这个安排：', 'Let’s discuss this plan: ') +
+                          t('请协助处理这项安排：', 'Please help with this plan: ') +
                               (row['title'] as String? ?? ''),
                         );
                       },

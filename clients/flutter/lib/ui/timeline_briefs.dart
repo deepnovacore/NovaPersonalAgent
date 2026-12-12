@@ -106,13 +106,51 @@ int timelineDaysBetween(DateTime from, DateTime to) => DateTime.utc(
 bool _openTodo(Map row) =>
     row['status'] != 'done' && row['status'] != 'cancelled';
 
-/// The day group an item sits in. An open todo past its due day is still
-/// today's work, so it sits under [today].
+/// Open todos past their due day that a card dated after that day cites
+/// again: something new brought them back, so they are today's work. The
+/// rest of the overdue stay on their own day (feedback 12-12 ③).
+Set<String> timelineRevivedTodos(Iterable<Map> entries, Iterable<Map> rows) {
+  final due = {
+    for (final row in rows)
+      if (_openTodo(row) && timelineTodoDue(row) != null)
+        '${row['id']}': timelineTodoDue(row)!,
+  };
+  final revived = <String>{};
+  for (final entry in entries) {
+    final day = timelineEntryDay(entry);
+    final refs = entry['evidence_ids'];
+    if (day == null || refs is! List) continue;
+    for (final ref in refs) {
+      if (ref is! String || !ref.startsWith(timelineTodoEvidencePrefix)) {
+        continue;
+      }
+      final id = ref.substring(timelineTodoEvidencePrefix.length);
+      final at = due[id];
+      if (at != null && day.isAfter(at)) revived.add(id);
+    }
+  }
+  return revived;
+}
+
+/// Whether [item] is an open todo past its due day that nothing brought
+/// back: it sits on its due day as history, not under today.
+bool _past(Map item, DateTime today) {
+  final todo = item[_todo];
+  if (todo is! Map || !_openTodo(todo) || item[_revived] == true) return false;
+  final due = timelineTodoDue(todo);
+  return due != null && due.isBefore(today);
+}
+
+/// The day group an item sits in. An overdue open todo that something new
+/// cites again is today's work, so it sits under [today]; any other stays
+/// on its due day.
 DateTime? _dayOf(Map item, DateTime today) {
   final todo = item[_todo];
   if (todo is! Map) return timelineEntryDay(item);
   final due = timelineTodoDue(todo);
-  if (due != null && _openTodo(todo) && due.isBefore(today)) return today;
+  if (due != null && _openTodo(todo) && due.isBefore(today)) {
+    return item[_revived] == true ? today : due;
+  }
   return due;
 }
 
@@ -182,7 +220,9 @@ class TimelineBriefs extends StatefulWidget
       if (todo is! Map) return 2;
       if (!_openTodo(todo)) return 3;
       final due = timelineTodoDue(todo);
-      return due != null && due.isBefore(today) ? 0 : 1;
+      return due != null && due.isBefore(today) && item[_revived] == true
+          ? 0
+          : 1;
     }
 
     final rows = [
@@ -261,21 +301,25 @@ class _TimelineBriefsState extends State<TimelineBriefs> {
     }
     final now = todos?.now ?? DateTime.now();
     _today = DateTime(now.year, now.month, now.day);
+    final revived = timelineRevivedTodos(entries, rows);
     Map todoItem(Map<String, dynamic> row) => {
       'key': timelineTodoAppearId(row),
       _todo: row,
+      if (revived.contains('${row['id']}')) _revived: true,
     };
-    // Generated cards and completed todos share the pages; open todos are
-    // always shown and never take a place on a page.
-    final open = [
-      for (final row in rows)
-        if (_openTodo(row)) row,
-    ];
-    final paged = _ordered([
-      ...entries,
-      for (final row in rows)
-        if (!_openTodo(row)) todoItem(row),
-    ]);
+    // Generated cards, completed todos and the overdue nothing brought back
+    // share the pages; the other open todos are always shown and never take
+    // a place on a page.
+    final open = <Map<String, dynamic>>[], history = <Map>[];
+    for (final row in rows) {
+      final item = todoItem(row);
+      if (_openTodo(row) && !_past(item, _today)) {
+        open.add(row);
+      } else {
+        history.add(item);
+      }
+    }
+    final paged = _ordered([...entries, ...history]);
     // Only a card on screen takes in the todos it cites, so nothing shows
     // twice and nothing hides behind a card that is not shown. When several
     // cards on screen cite one todo, the first one shown takes it.
@@ -303,7 +347,17 @@ class _TimelineBriefsState extends State<TimelineBriefs> {
           }
           final id = ref.substring(timelineTodoEvidencePrefix.length);
           final row = byId[id];
-          if (row != null && taken.add(id)) {
+          // An overdue todo goes only with a card dated after its due day:
+          // an older one says nothing new and would show it again.
+          final due = row == null ? null : timelineTodoDue(row);
+          final day = timelineEntryDay(entry);
+          final stale =
+              row != null &&
+              _openTodo(row) &&
+              due != null &&
+              due.isBefore(_today) &&
+              (day == null || !day.isAfter(due));
+          if (row != null && !stale && taken.add(id)) {
             folded.putIfAbsent('${entry['key']}', () => []).add(row);
           }
         }
@@ -478,9 +532,11 @@ class _TimelineBriefsState extends State<TimelineBriefs> {
               child: NovaAppear(
                 id: _appearId(entry),
                 child: entry[_todo] is Map<String, dynamic>
-                    ? TimelineTodos.maybeOf(
+                    ? TimelineTodos.maybeOf(context)!.card(
                         context,
-                      )!.card(context, entry[_todo] as Map<String, dynamic>)
+                        entry[_todo] as Map<String, dynamic>,
+                        past: _past(entry, _today),
+                      )
                     : TimelineCardFace(
                         key: ValueKey('timeline-card-${entry['key']}'),
                         level: timelineCardLevel(
@@ -567,7 +623,7 @@ class _TimelineBriefsState extends State<TimelineBriefs> {
           : days == 0
           ? t('今天截止', 'Due today')
           : t(
-              '原截止已过 ${-days} 天，结果以最新记录为准',
+              '原截止日期已过 ${-days} 天，以最新记录为准',
               '${-days} days past the original deadline; check the latest record',
             );
     }
@@ -1152,6 +1208,9 @@ class _TimelineBriefsState extends State<TimelineBriefs> {
 
 /// Marks a todo row placed among the cards.
 const _todo = '_todo';
+
+/// Marks an overdue todo that a newer card cites again.
+const _revived = '_revived';
 
 /// The face every timeline card shares. Its [level] says how much it wants
 /// the reader now: what is overdue or due lifts, tinted with its kind's

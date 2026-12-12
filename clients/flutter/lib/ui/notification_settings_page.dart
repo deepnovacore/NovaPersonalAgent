@@ -54,9 +54,9 @@ class NotificationSettingsPage extends StatelessWidget {
             surface: Nova.sheetCell,
             infoLabel: _t('说明', 'Explain'),
             footer: _t(
-              '关掉后只显示「有新结果」。内容在这台手机上解密，服务器和推送服务都看不到。',
+              '关闭后仅显示「有新结果」。内容在本机解密，服务器与推送服务无法读取。',
               'When off, notifications only say there is something new. '
-                  'Content is decrypted on this phone; neither the server nor '
+                  'Content is decrypted on this device; neither the server nor '
                   'the push service can read it.',
             ),
             children: [
@@ -71,9 +71,9 @@ class NotificationSettingsPage extends StatelessWidget {
           NovaSection(
             surface: Nova.sheetCell,
             footer: _t(
-              '时段内的通知静默送达，只进通知中心。',
-              'During these hours notifications arrive silently, in '
-                  'Notification Center only.',
+              '免打扰时段内的通知静默送达通知中心。',
+              'During quiet hours, notifications arrive silently in '
+                  'Notification Center.',
             ),
             children: [
               NovaTile(

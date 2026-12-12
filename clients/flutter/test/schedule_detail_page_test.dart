@@ -166,7 +166,18 @@ void main() {
       ),
       findsOneWidget,
     );
-    expect(find.textContaining(RegExp(r'^今天 .* · 完成$')), findsOneWidget);
+    expect(find.textContaining(RegExp(r'^今天 .* · 已完成$')), findsOneWidget);
+  });
+
+  testWidgets('a result in markdown previews as plain words', (tester) async {
+    final (runner, id, run) = await open(tester);
+    runner.answers[run['run_id']] =
+        '# 收盘分析\n\n报告已写入 `report.md`，**结论**如下';
+    await runner.cancel(run['run_id'], run['control_revision']);
+    await tester.pumpWidget(page(runner, id));
+    await settle(tester);
+    expect(find.text('收盘分析\n报告已写入 report.md，结论如下'), findsOneWidget);
+    expect(find.textContaining('#'), findsNothing);
   });
 
   testWidgets('a run left to the computer says its result has not come yet, '
@@ -194,9 +205,9 @@ void main() {
     );
     await tester.pumpWidget(page(runner, id, space: space));
     await settle(tester);
-    expect(find.text('在 MacBook 上运行，结果还没同步过来'), findsOneWidget);
+    expect(find.text('已在 MacBook 上执行，结果尚未同步'), findsOneWidget);
     // Nothing to open yet: no dialog with an empty result.
-    await tester.tap(find.text('在 MacBook 上运行，结果还没同步过来'));
+    await tester.tap(find.text('已在 MacBook 上执行，结果尚未同步'));
     await settle(tester);
     expect(find.byKey(const ValueKey('message.reader')), findsNothing);
 
@@ -219,7 +230,7 @@ void main() {
     await settle(tester);
     expect(find.byKey(const ValueKey('message.reader')), findsOneWidget);
     expect(
-      find.textContaining(RegExp(r'^今天 .* · MacBook · 完成$')),
+      find.textContaining(RegExp(r'^今天 .* · MacBook · 已完成$')),
       findsOneWidget,
     );
   });

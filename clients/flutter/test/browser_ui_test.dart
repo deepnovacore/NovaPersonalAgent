@@ -215,18 +215,18 @@ void main() {
   test('handover copy maps codes, keeps prose and falls back', () {
     expect(
       browserWaitingLine('sign_in', 'en'),
-      'Nova is waiting for you: sign in on this page',
+      'Action needed: sign in on this page',
     );
-    expect(browserWaitingLine('payment', 'zh'), 'Nova 在等你：由你来完成付款');
+    expect(browserWaitingLine('payment', 'zh'), '需要你操作：由你来完成付款');
     expect(
       browserWaitingLine('Enter the code sent to you', 'en'),
-      'Nova is waiting for you: Enter the code sent to you',
+      'Action needed: Enter the code sent to you',
     );
     expect(
       browserWaitingLine('some_unknown_code', 'en'),
-      'Nova is waiting for you: this step needs you',
+      'Action needed: this step needs you',
     );
-    expect(browserWaitingLine(null, 'zh'), 'Nova 在等你：需要你来处理这一步');
+    expect(browserWaitingLine(null, 'zh'), '需要你操作：需要你来处理这一步');
   });
 
   testWidgets('attention strip follows the phase and fires callbacks', (
@@ -250,7 +250,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('browser-confirm-strip')), findsNothing);
-    expect(find.text('Nova 在等你：在这个页面登录'), findsOneWidget);
+    expect(find.text('需要你操作：在这个页面登录'), findsOneWidget);
     await tester.tap(find.text('接管'));
     await tester.tap(find.text('停止'));
     expect(s.calls, ['deny', 'allow', 'takeOver', 'stop']);
@@ -288,7 +288,7 @@ void main() {
     await open();
     expect(find.byKey(const ValueKey('browser-takeover-host')), findsOneWidget);
     expect(
-      find.text('Nova is waiting for you: sign in on this page'),
+      find.text('Action needed: sign in on this page'),
       findsOneWidget,
     );
     expect(

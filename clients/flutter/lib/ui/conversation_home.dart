@@ -58,6 +58,7 @@ class ConversationHome extends StatefulWidget {
     this.scheduleSpace,
     this.scheduleSpaceChanges,
     this.scheduleRunElsewhere,
+    this.scheduleOpenRequest,
     this.permissions,
     this.workspace,
     this.segment,
@@ -87,6 +88,10 @@ class ConversationHome extends StatefulWidget {
   /// "立即执行" on another device of the Space; null outside one.
   final Future<void> Function(String device, String scheduleId)?
   scheduleRunElsewhere;
+
+  /// A schedule to open in its own page (see
+  /// [LocalSchedulesPage.openRequest]).
+  final ValueNotifier<String?>? scheduleOpenRequest;
   final PermissionCoordinator? permissions;
 
   /// The phone agent's files; null until its tools have opened.
@@ -287,6 +292,7 @@ class _ConversationHomeState extends State<ConversationHome> {
         space: widget.scheduleSpace,
         spaceChanges: widget.scheduleSpaceChanges,
         runElsewhere: widget.scheduleRunElsewhere,
+        openRequest: widget.scheduleOpenRequest,
         permissions: widget.permissions,
       ),
     );
@@ -380,8 +386,8 @@ class _ConversationHomeState extends State<ConversationHome> {
                                   const SizedBox(height: 12),
                                   Text(
                                     t(
-                                      '从待办里挑一件，或者开个新的，我陪你一步步做完。',
-                                      'Pick a to-do, or start a new one, and I’ll see it through with you.',
+                                      '从待办中选择一项，或新建任务。',
+                                      'Pick a to-do or start a new task.',
                                     ),
                                     textAlign: TextAlign.center,
                                     style: TextStyle(

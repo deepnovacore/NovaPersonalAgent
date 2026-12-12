@@ -1,3 +1,4 @@
+import 'dart:async';
 import '../ui/motion.dart';
 import 'package:flutter/cupertino.dart'
     show CupertinoDatePickerMode, CupertinoSlidingSegmentedControl;
@@ -20,7 +21,7 @@ import 'date_wheel.dart';
 import 'theme.dart';
 import 'reason_copy.dart';
 
-/// A ready-made schedule offered under 「试试这些」: the card's [name] and
+/// A ready-made schedule offered under 「推荐任务」: the card's [name] and
 /// [line], and what one tap on its plus creates once confirmed.
 typedef SchedulePreset = ({
   IconData icon,
@@ -41,7 +42,7 @@ List<SchedulePreset> schedulePresets(String language) => language == 'zh'
         (
           icon: LucideIcons.sun,
           name: '晨间简报',
-          line: '每天早上 8 点，跟我说今天的日程、天气和要带的东西',
+          line: '每天 8:00 汇报当日日程、天气与出行提醒',
           goal: '跟我说今天的日程、天气和要带的东西',
           kind: 'daily',
           time: '08:00',
@@ -53,7 +54,7 @@ List<SchedulePreset> schedulePresets(String language) => language == 'zh'
         (
           icon: LucideIcons.languages,
           name: '英语陪练',
-          line: '每天 7:30 当我的英语老师：教 3 个地道表达，再考我一句',
+          line: '每天 7:30 英语练习：3 个地道表达与一道练习题',
           goal: '当我的英语老师：教 3 个地道表达，再考我一句',
           kind: 'daily',
           time: '07:30',
@@ -65,7 +66,7 @@ List<SchedulePreset> schedulePresets(String language) => language == 'zh'
         (
           icon: LucideIcons.brain,
           name: '逆向复盘',
-          line: '每晚 10 点，用芒格的逆向思考帮我复盘今天的一个决定',
+          line: '每天 22:00 用逆向思维复盘当日一项决定',
           goal: '用芒格的逆向思考帮我复盘今天的一个决定',
           kind: 'daily',
           time: '22:00',
@@ -77,7 +78,7 @@ List<SchedulePreset> schedulePresets(String language) => language == 'zh'
         (
           icon: LucideIcons.notebookPen,
           name: '飞书周报',
-          line: '每周五 18:00，读这周的飞书消息，帮我写周报',
+          line: '每周五 18:00 汇总本周飞书消息并生成周报',
           goal: '只读这周的飞书消息，帮我写一份周报：这周做了什么、各项进展、还要跟进的事。每条写明出自哪个会话；读不全时说明缺了哪部分。',
           kind: 'weekly',
           time: '18:00',
@@ -89,8 +90,8 @@ List<SchedulePreset> schedulePresets(String language) => language == 'zh'
         (
           icon: LucideIcons.trendingUp,
           name: '港股盯盘',
-          line: '每天 10:30 帮我监控港股互联网股票的价格，分析值得买入的时机',
-          goal: '查看港股互联网股票的最新价格，分析值得买入的时机',
+          line: '每天 10:30 汇总港股互联网板块行情',
+          goal: '查看港股互联网板块的最新行情并汇总',
           kind: 'daily',
           time: '10:30',
           weekdays: <int>[],
@@ -101,7 +102,7 @@ List<SchedulePreset> schedulePresets(String language) => language == 'zh'
         (
           icon: LucideIcons.newspaper,
           name: 'AI 新闻',
-          line: '每天晚上 9 点，挑三条值得读的 AI 新闻并说说为什么',
+          line: '每天 21:00 精选三条 AI 新闻并附理由',
           goal: '挑三条值得读的 AI 新闻并说说为什么',
           kind: 'daily',
           time: '21:00',
@@ -115,8 +116,7 @@ List<SchedulePreset> schedulePresets(String language) => language == 'zh'
         (
           icon: LucideIcons.sun,
           name: 'Morning brief',
-          line:
-              'Every morning at 8, tell me today’s plans, the weather and what to bring',
+          line: 'Daily at 8:00: today’s schedule, weather and what to bring',
           goal: 'Tell me today’s plans, the weather and what to bring',
           kind: 'daily',
           time: '08:00',
@@ -129,7 +129,7 @@ List<SchedulePreset> schedulePresets(String language) => language == 'zh'
           icon: LucideIcons.languages,
           name: 'English practice',
           line:
-              'Every day at 7:30, be my English teacher: teach me 3 natural phrases, then quiz me',
+              'Daily at 7:30: 3 natural English phrases and one practice question',
           goal:
               'Be my English teacher: teach me 3 natural phrases, then quiz me',
           kind: 'daily',
@@ -142,8 +142,7 @@ List<SchedulePreset> schedulePresets(String language) => language == 'zh'
         (
           icon: LucideIcons.brain,
           name: 'Inversion review',
-          line:
-              'Every night at 10, use Munger’s inversion to review one decision I made today',
+          line: 'Daily at 22:00: review one decision of the day by inversion',
           goal: 'Use Munger’s inversion to review one decision I made today',
           kind: 'daily',
           time: '22:00',
@@ -155,7 +154,8 @@ List<SchedulePreset> schedulePresets(String language) => language == 'zh'
         (
           icon: LucideIcons.notebookPen,
           name: 'Feishu weekly report',
-          line: 'Every Friday at 18:00, draft my weekly report from Feishu',
+          line:
+              'Fridays at 18:00: summarize the week’s Feishu messages into a weekly report',
           goal:
               'Read only this week\'s Feishu messages and draft my weekly report: what I did, progress on each item, and what still needs follow-up. Say which chat each point comes from; if the read is incomplete, say what is missing.',
           kind: 'weekly',
@@ -168,10 +168,9 @@ List<SchedulePreset> schedulePresets(String language) => language == 'zh'
         (
           icon: LucideIcons.trendingUp,
           name: 'HK stock watch',
-          line:
-              'Every day at 10:30, watch Hong Kong internet stock prices and point out good times to buy',
+          line: 'Daily at 10:30: a summary of the Hong Kong internet sector',
           goal:
-              'Check the latest Hong Kong internet stock prices and point out good times to buy',
+              'Check and summarize the latest Hong Kong internet sector prices',
           kind: 'daily',
           time: '10:30',
           weekdays: <int>[],
@@ -182,8 +181,7 @@ List<SchedulePreset> schedulePresets(String language) => language == 'zh'
         (
           icon: LucideIcons.newspaper,
           name: 'AI news',
-          line:
-              'Every evening at 9, pick three AI stories worth reading and say why',
+          line: 'Daily at 21:00: three AI stories worth reading, with reasons',
           goal: 'Pick three AI stories worth reading and say why',
           kind: 'daily',
           time: '21:00',
@@ -256,8 +254,13 @@ class LocalSchedulesPage extends StatefulWidget {
     this.spaceChanges,
     this.permissions,
     this.runElsewhere,
+    this.openRequest,
   });
   final ScheduledAgentRunner runner;
+
+  /// A schedule to open in its own page, set from outside (a tap on a
+  /// result in the main conversation); the page clears it once opened.
+  final ValueNotifier<String?>? openRequest;
 
   /// Asks another device of the Space to run a schedule now; null outside
   /// a Space (see [ScheduleDetailPage.runElsewhere]).
@@ -282,6 +285,47 @@ class LocalSchedulesPage extends StatefulWidget {
 
 class _LocalSchedulesPageState extends State<LocalSchedulesPage> {
   String t(String zh, String en) => widget.language == 'zh' ? zh : en;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.openRequest?.addListener(_openRequested);
+    _openRequested();
+  }
+
+  @override
+  void didUpdateWidget(LocalSchedulesPage old) {
+    super.didUpdateWidget(old);
+    if (old.openRequest != widget.openRequest) {
+      old.openRequest?.removeListener(_openRequested);
+      widget.openRequest?.addListener(_openRequested);
+      _openRequested();
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.openRequest?.removeListener(_openRequested);
+    super.dispose();
+  }
+
+  /// Opens the schedule asked for after this frame; one deleted meanwhile
+  /// leaves the list showing.
+  void _openRequested() {
+    final request = widget.openRequest, id = request?.value;
+    if (request == null || id == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || request.value != id) return;
+      request.value = null;
+      final item = widget.runner.repository.items
+          .where((i) => i['id'] == id)
+          .firstOrNull;
+      if (item != null) unawaited(_open(Map<String, dynamic>.from(item)));
+    });
+    // Set between frames (a notifier, not a build): ask for one.
+    WidgetsBinding.instance.scheduleFrame();
+  }
+
   String? error;
   bool busy = false;
   Future<void> _run(Future<void> Function() action) async {
@@ -434,7 +478,7 @@ class _LocalSchedulesPageState extends State<LocalSchedulesPage> {
       detail: at == null
           ? null
           : t(
-              '${scheduleWhen(at, DateTime.now(), widget.language)} 会自动运行',
+              '${scheduleWhen(at, DateTime.now(), widget.language)} 将按计划自动执行',
               'First run ${scheduleWhen(at, DateTime.now(), widget.language)}',
             ),
       tone: NovaNoticeTone.success,
@@ -495,7 +539,7 @@ class _LocalSchedulesPageState extends State<LocalSchedulesPage> {
                   Padding(
                     padding: const EdgeInsets.fromLTRB(24, 8, 24, 8),
                     child: Text(
-                      t('试试这些', 'Try these'),
+                      t('推荐任务', 'Suggested tasks'),
                       style: TextStyle(
                         color: Nova.tertiary,
                         fontSize: 13,
@@ -544,7 +588,7 @@ class _LocalSchedulesPageState extends State<LocalSchedulesPage> {
             ),
           if (items.isEmpty && examples == null)
             EmptyNote(
-              t('还没有定时的事。', 'Nothing scheduled yet.'),
+              t('暂无定时任务。', 'No scheduled tasks.'),
               icon: LucideIcons.clock,
             )
           else if (items.isNotEmpty) ...[
@@ -557,8 +601,8 @@ class _LocalSchedulesPageState extends State<LocalSchedulesPage> {
                   NovaTile(
                     surface: Nova.sheetCell,
                     title: t(
-                      '打开通知，到点才能提醒你',
-                      'Turn on notifications to be reminded',
+                      '开启通知后，可在计划时间收到提醒',
+                      'Turn on notifications to get reminders at the scheduled time',
                     ),
                     trailing: TextButton(
                       onPressed: _enableNotifications,
@@ -589,8 +633,8 @@ class _LocalSchedulesPageState extends State<LocalSchedulesPage> {
                 padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
                 child: Text(
                   t(
-                    '到点准时提醒你，点开就开始做。',
-                    'Reminds you on time; open it to start.',
+                    '计划时间到达时发送提醒，点按即可执行。',
+                    'A reminder is sent at the scheduled time. Tap it to run.',
                   ),
                   style: TextStyle(color: Nova.secondary, fontSize: 13),
                 ),
@@ -627,29 +671,35 @@ class _LocalSchedulesPageState extends State<LocalSchedulesPage> {
 
 /// Permission copy per level as (Chinese, English).
 const _permissionLabels = {
-  'read_only': ('只看不改', 'Read only'),
-  'confirm': ('改动前先问我', 'Ask before changes'),
-  'auto': ('直接执行', 'Just do it'),
+  'read_only': ('只读', 'Read only'),
+  'confirm': ('修改前确认', 'Confirm before changes'),
+  'auto': ('自动执行', 'Run automatically'),
 };
 const _permissionHints = {
-  'read_only': ('只读取所选内容，不改动任何东西', 'Reads what you picked, changes nothing'),
-  'confirm': (
-    '修改、写文件、运行命令前先问你',
-    'Asks before changing, writing files or running commands',
+  'read_only': (
+    '仅读取所选内容，不做任何修改',
+    'Reads only the selected content; makes no changes',
   ),
-  'auto': ('所选范围内直接执行，不再询问', 'Acts within what you picked without asking'),
+  'confirm': (
+    '修改、写入文件或运行命令前需确认',
+    'Confirmation required before changes, file writes or commands',
+  ),
+  'auto': (
+    '在所选范围内自动执行，不再确认',
+    'Runs within the selected scope without confirmation',
+  ),
 };
 const _permissionNotes = {
   'read_only': (
-    '只能读取所选范围内的内容，不会修改事项、文件，也不会运行命令。访问网页前仍会先问你；应用在后台时会暂停并通知你回到前台继续。',
+    '仅读取所选范围内的内容，不修改事项与文件，不运行命令。访问网页前需确认；App 在后台时将暂停，并通知返回前台继续。',
     'It can only read within what you picked: no changes to items or files, and no commands. It still asks before opening web pages; in the background it pauses and notifies you to come back.',
   ),
   'confirm': (
-    '修改事项、写文件、运行命令和访问网页前都会先问你。应用在后台时会暂停这次任务，并通知你回到前台继续。',
+    '修改事项、写入文件、运行命令和访问网页前均需确认。App 在后台时将暂停本次任务，并通知返回前台继续。',
     'It asks before changing items, writing files, running commands or opening web pages. In the background it pauses the run and notifies you to come back.',
   ),
   'auto': (
-    '所选范围内的修改事项、写文件、运行命令和访问网页都会直接执行，前台后台都不再询问（后台唤醒时不能修改本机事项）。请只在信任这项任务时选择。',
+    '在所选范围内自动修改事项、写入文件、运行命令和访问网页，前台与后台均不再确认（后台唤醒时无法修改本机事项）。请仅在信任此任务时选择。',
     'Within what you picked, it changes items, writes files, runs commands and opens web pages without asking, in the foreground or background (a background wake can’t change items on this phone). Choose this only for a task you trust.',
   ),
 };
@@ -711,7 +761,7 @@ class _ScheduleFormState extends State<_ScheduleForm> {
           : e is StateError
           ? humanReason(e.message, language: widget.language, fallback: later)
           : later;
-      setState(() => _saveError = t('没有保存：$reason', 'Not saved: $reason'));
+      setState(() => _saveError = t('保存失败：$reason', 'Save failed: $reason'));
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -880,19 +930,19 @@ class _ScheduleFormState extends State<_ScheduleForm> {
         children: [
           if (_saveError != null) NovaNotice(_saveError!),
           NovaSection(
-            header: t('做什么', 'What'),
+            header: t('任务名称', 'Task'),
             surface: Nova.sheetCell,
             children: [
               _field(
                 title,
                 t('名称', 'Name'),
-                hint: t('比如：早间简报', 'e.g. Morning brief'),
+                hint: t('例如：早间简报', 'e.g. Morning brief'),
               ),
               _field(
                 goal,
-                t('具体要做什么', 'What exactly to do'),
+                t('任务说明', 'Instructions'),
                 hint: t(
-                  '比如：看看今天的日程和天气，用三句话告诉我',
+                  '例如：看看今天的日程和天气，用三句话告诉我',
                   'e.g. Check today’s plans and weather and tell me in three sentences',
                 ),
                 lines: 3,
@@ -900,11 +950,11 @@ class _ScheduleFormState extends State<_ScheduleForm> {
             ],
           ),
           NovaSection(
-            header: t('什么时候', 'When'),
+            header: t('执行时间', 'When'),
             infoLabel: t('说明', 'Explain'),
             footer: t(
-              '在前台时到点就做；在后台由系统择机唤醒，晚了 2 小时以上记为错过。',
-              'With the app open it runs on time; in the background the system wakes it when it can, and more than 2 hours late counts as missed.',
+              'App 在前台时按时执行；在后台时由系统择机唤醒，延迟超过 2 小时记为错过。',
+              'With the app in the foreground it runs on time. In the background the system wakes it when it can; a delay of more than 2 hours counts as missed.',
             ),
             surface: Nova.sheetCell,
             children: [
@@ -977,16 +1027,13 @@ class _ScheduleFormState extends State<_ScheduleForm> {
             ],
           ),
           NovaSection(
-            header: t('允许它用', 'It may use'),
+            header: t('允许访问', 'Allowed access'),
             surface: Nova.sheetCell,
             children: [
               NovaSwitchRow(
                 surface: Nova.sheetCell,
                 title: t('本机事项', 'Items on this phone'),
-                subtitle: t(
-                  '读你的待办、想法和目标',
-                  'Reads your to-dos, ideas and goals',
-                ),
+                subtitle: t('读取待办、想法和目标', 'Reads to-dos, ideas and goals'),
                 value: life,
                 onChanged: (v) => setState(() => life = v),
               ),
@@ -995,8 +1042,8 @@ class _ScheduleFormState extends State<_ScheduleForm> {
                 surface: Nova.sheetCell,
                 title: t('已连接的消息', 'Connected messages'),
                 subtitle: t(
-                  '飞书等来源里你选过的聊天',
-                  'Chats you picked in Feishu and other sources',
+                  '飞书等来源中已选择的会话',
+                  'Selected chats in Feishu and other sources',
                 ),
                 value: knowledge,
                 onChanged: (v) => setState(() => knowledge = v),
@@ -1004,21 +1051,21 @@ class _ScheduleFormState extends State<_ScheduleForm> {
               NovaSwitchRow(
                 surface: Nova.sheetCell,
                 title: t('网页', 'Web'),
-                subtitle: t('打开网页查资料', 'Opens web pages to look things up'),
+                subtitle: t('访问网页检索资料', 'Opens web pages to look things up'),
                 value: web,
                 onChanged: (v) => setState(() => web = v),
               ),
               NovaSwitchRow(
                 surface: Nova.sheetCell,
                 title: t('工作区文件与命令', 'Workspace files and commands'),
-                subtitle: t('读写文件、装软件包、运行命令', 'Files, packages and commands'),
+                subtitle: t('读写文件、安装软件包、运行命令', 'Files, packages and commands'),
                 value: workspace,
                 onChanged: (v) => setState(() => workspace = v),
               ),
             ],
           ),
           NovaSection(
-            header: t('它能做到哪一步', 'How far it may go'),
+            header: t('权限级别', 'Permission level'),
             surface: Nova.sheetCell,
             children: [
               for (final key in _permissionLabels.keys)
@@ -1111,7 +1158,7 @@ class _PresetSheetState extends State<_PresetSheet> {
       final reason = e is StateError
           ? humanReason(e.message, language: widget.language, fallback: later)
           : later;
-      setState(() => error = t('没有建成：$reason', 'Not created: $reason'));
+      setState(() => error = t('创建失败：$reason', 'Creation failed: $reason'));
     } finally {
       if (mounted) setState(() => saving = false);
     }
@@ -1149,8 +1196,8 @@ class _PresetSheetState extends State<_PresetSheet> {
             padding: const EdgeInsets.fromLTRB(24, 4, 24, 12),
             child: Text(
               t(
-                '到点自动做，每次的结果都放在这个定时任务里',
-                'Runs on time; every result stays with this schedule',
+                '按计划自动执行，每次结果保存在此任务中',
+                'Runs on schedule. Each result is saved with this task.',
               ),
               textAlign: TextAlign.center,
               style: TextStyle(color: Nova.tertiary, fontSize: 14),
@@ -1179,7 +1226,7 @@ class _PresetSheetState extends State<_PresetSheet> {
               ),
               NovaTile(
                 surface: Nova.sheetCell,
-                title: t('每次要做', 'Each time'),
+                title: t('执行内容', 'Instructions'),
                 titleLines: 1,
                 subtitle: Text(preset.goal),
               ),
@@ -1193,7 +1240,7 @@ class _PresetSheetState extends State<_PresetSheet> {
               if (widget.shared)
                 NovaTile(
                   surface: Nova.sheetCell,
-                  title: t('在哪台做', 'Runs on'),
+                  title: t('执行设备', 'Runs on'),
                   trailing: _value(t('自动', 'Automatic')),
                 ),
             ],
@@ -1201,8 +1248,8 @@ class _PresetSheetState extends State<_PresetSheet> {
           if (!widget.cloud)
             NovaNotice(
               t(
-                '定时任务要用云端模型。先在 设置 › 模型服务 里选一个。',
-                'Schedules need a cloud model. Choose one in Settings › Model service first.',
+                '定时任务需使用云端模型，请先在「设置 › 模型服务」中选择。',
+                'Scheduled tasks need a cloud model. Choose one in Settings › Model service first.',
               ),
               tone: NovaTone.warning,
             ),
@@ -1219,7 +1266,7 @@ class _PresetSheetState extends State<_PresetSheet> {
               ),
               onPressed: widget.cloud && !saving ? _start : null,
               child: Text(
-                t('开始', 'Start'),
+                t('创建', 'Create'),
                 style: const TextStyle(
                   fontSize: 17,
                   fontWeight: FontWeight.w600,

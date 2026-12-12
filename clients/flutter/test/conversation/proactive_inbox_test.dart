@@ -200,10 +200,10 @@ void main() {
         _messages(store).firstWhere((m) => m['id'] == 'scheduled-result:gone')
             as Map;
     expect(row['proactive']['kind'], 'task_outcome');
-    final (title, body) = scheduleOutcomeCopy({
-      'title': '晨报',
-    }, 'outcome_unknown');
-    expect(row['content'], '$title\n$body');
+    expect(
+      row['content'],
+      scheduleOutcomeMessage({'title': '晨报'}, 'outcome_unknown'),
+    );
   });
 
   test('runs settled elsewhere or cancelled are skipped', () async {
@@ -233,6 +233,10 @@ void main() {
             as Map;
     expect(byId('ok')['content'], '晨报\n今天没有变化');
     expect(byId('bad')['content'], contains('晨报'));
+    // In the app it says why, not where to look (feedback 12-12 ⑤).
+    for (final id in ['bad', 'gone']) {
+      expect(byId(id)['content'], isNot(contains('NearSide')));
+    }
     expect(byId('ok')['proactive']['kind'], 'task_result');
     expect(byId('bad')['proactive']['kind'], 'task_outcome');
     expect(byId('gone')['proactive']['kind'], 'task_outcome');
@@ -247,6 +251,28 @@ void main() {
       expect(envelope['admission'], 'exempt');
       expect(envelope['urgency'], 'normal');
     }
+  });
+
+  test('a failed run says its reason in the chat', () async {
+    Future<String> result(String id) async => 'r';
+    await inbox.sync(store, const [], result);
+    await inbox.sync(store, [
+      _run('bad', 'failed', reason: 'task_not_completed'),
+    ], result);
+    final row =
+        _messages(store).firstWhere((m) => m['id'] == 'scheduled-outcome:bad')
+            as Map;
+    expect(
+      row['content'],
+      scheduleOutcomeMessage(
+        {'title': '晨报'},
+        'failed',
+        reason: 'task_not_completed',
+      ),
+    );
+    expect(row['content'], contains('\n'));
+    expect(row['content'], isNot(contains('task_not_completed')));
+    expect(row['content'], isNot(contains('NearSide')));
   });
 
   test('a missed slot of a shared Space is left to its log', () async {
@@ -276,10 +302,10 @@ void main() {
     final broken = byId('scheduled-result:broken');
     expect(broken['proactive']['kind'], 'task_outcome');
     expect(validProactiveEnvelope(broken['proactive']), isTrue);
-    final (title, body) = scheduleOutcomeCopy({
-      'title': '晨报',
-    }, 'outcome_unknown');
-    expect(broken['content'], '$title\n$body');
+    expect(
+      broken['content'],
+      scheduleOutcomeMessage({'title': '晨报'}, 'outcome_unknown'),
+    );
     expect(byId('scheduled-result:fine')['content'], '晨报\n答案 fine');
     // Recorded: the next pass does not read it again.
     reads = 0;

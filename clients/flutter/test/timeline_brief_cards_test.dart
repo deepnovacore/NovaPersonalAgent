@@ -190,7 +190,7 @@ void main() {
                 : days == 0
                 ? (language == 'zh' ? '今天截止' : 'Due today')
                 : (language == 'zh'
-                      ? '原截止已过 ${-days} 天，结果以最新记录为准'
+                      ? '原截止日期已过 ${-days} 天，以最新记录为准'
                       : '${-days} days past the original deadline; check the latest record'),
           ),
           findsOneWidget,

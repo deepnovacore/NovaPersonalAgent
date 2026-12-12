@@ -355,7 +355,7 @@ void main() {
       await f.readBack();
       final item = f.work.item(scheduleKey('s1', run['slot']['scheduled_at']))!;
       expect(item['result'], {'outcome': 'completed', 'text': ''});
-      expect(f.notices.single.$1.body, '这次没有完成，打开 NearSide 查看。');
+      expect(f.notices.single.$1.body, '本次未完成，点按查看详情。');
     });
   });
 

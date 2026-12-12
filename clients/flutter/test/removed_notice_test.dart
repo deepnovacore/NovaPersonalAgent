@@ -42,8 +42,8 @@ void main() {
       expect(
         find.text(
           language == 'zh'
-              ? '另一台设备 把这台手机移出了“Home”'
-              : 'Another device removed this phone from “Home”',
+              ? '另一台设备 已将本机移出“Home”'
+              : 'Another device removed this device from “Home”',
         ),
         findsOneWidget,
       );
