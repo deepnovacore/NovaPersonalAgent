@@ -495,6 +495,7 @@ export const ENGLISH_MESSAGES = Object.freeze({
   "Agent 任务": "Agent tasks",
   "记忆": "Memory",
   "已授权资料": "Authorized sources",
+  "已连接的消息": "Connected messages",
   "联网搜索": "Web search",
   "返回": "Back",
   "载入最新版本": "Load latest version",

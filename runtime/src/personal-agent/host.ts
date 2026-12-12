@@ -100,7 +100,8 @@ import type {OrchestrationService} from '../orchestration/service.js';
 import {emptyOrchestration} from '../orchestration/contracts.js';
 import {ORCHESTRATION_READ_METHODS} from '../orchestration/methods.js';
 import {executeScheduleCommand,scheduleView,scheduleRunView} from './schedule-api.js';
-import {ScheduleService,SCHEDULED_WITHHELD_TEXT,type ScheduleRun} from './scheduled-tasks.js';
+import {ScheduleService,SCHEDULED_WITHHELD_TEXT,contextRevoked,type ScheduleRun} from './scheduled-tasks.js';
+import {scheduledRefsAdmitted} from './run-policy.js';
 import {noticeTag,type SpaceSchedules} from './space-schedules.js';
 import type {TaskStepInput} from './space-tasks.js';
 import {NOTICE_ID,type Notice} from '../ledger-v2/push-notice.js';
@@ -112,7 +113,7 @@ import {timelineCardCurrent,timelineFresh,timelineHighlights,timelineMessageOnly
 import {linkedNewsReason,newsLifeLink} from '../news/news-link.js';
 /** A failed timeline synthesis waits one minute, doubling up to the spacing an ordinary batch of new messages gets: one bad batch must not hold fresh messages longer than that. */
 const TIMELINE_FAILURE_BACKOFF_MAX_MS=10*60_000;
-const SCHEDULED_UNRESOLVED_TEXT='这次没有得到可以交付的结果。定时任务只读取和整理信息，不会代你发送、创建或修改；如果目标需要这些操作，或者所需资料不足，可以在这里告诉我怎么调整。',SCHEDULED_FAILED_TEXT='这次运行没有完成，可能是模型服务或本机环境暂时不可用。可以稍后重新运行。',SCHEDULED_MISSED_TEXT='到点时没能运行，这次已错过。',SCHEDULED_RETIRED_TEXT='这次运行的任务记录已清理，运行已结束。';
+const SCHEDULED_UNRESOLVED_TEXT='这次没有得到可以交付的结果。定时任务只读取和整理信息，不会代你发送、创建或修改；如果目标需要这些操作，或者所需资料不足，可以在这里告诉我怎么调整。',SCHEDULED_FAILED_TEXT='这次运行没有完成，可能是模型服务或本机环境暂时不可用。可以稍后重新运行。',SCHEDULED_MISSED_TEXT='到点时没能运行，这次已错过。',SCHEDULED_RETIRED_TEXT='这次运行的任务记录已清理，运行已结束。',SCHEDULED_SCOPE_NARROWED_TEXT='任务的读取范围已收窄，这次未执行。需要时请重新执行。';
 import {ScheduledRunAuthority,type ScheduledRunGrant} from './scheduled-run-authority.js';
 import {SCHEDULE_CATCHUP_MS} from './scheduled-time.js';
 import {ScheduledAppContext,type AppContextSection,type AppContextReadOptions} from './app-context.js';
@@ -611,7 +612,7 @@ export class PersonalAgentHost {
         for(const prior of this.schedules.terminalRuns().filter(item=>item.schedule_id===run.schedule_id&&item.run_id!==run.run_id&&item.terminal_summary?.outcome==='completed').slice(-8)){
             const summary=prior.terminal_summary!,refs=summary.evidence_refs
             if(!await this.#scheduledProductDependencies(prior.run_id,refs,grant.consumer))continue
-            if(refs.some(ref=>{const section=/^app:(todos|goals|tasks|profile|projects|messages):/.exec(ref)?.[1];return section?!run.definition.context[section==='profile'||section==='projects'?'memory':section==='messages'?'knowledge':section as 'todos'|'goals'|'tasks']:!run.definition.context.memory&&!run.definition.context.knowledge}))continue
+            if(!await scheduledRefsAdmitted(refs,run.definition.context,async ref=>this.#retrieval?(await this.#retrieval.evidence(ref,{...(grant.consumer?{consumer:grant.consumer}:{}),signal:this.#abort.signal}).catch(()=>null))?.evidence?.source_kind??null:null))continue
             if(!prior.task_id||!await this.appContext.validateRefs(refs,grant.consumer,prior.task_id))continue
             summaries.push({run_id:prior.run_id,observed_at:prior.slot?.scheduled_at??prior.claimed_at,trust:'untrusted_external',text:summary.text.slice(0,2000),evidence_refs:refs})
         }
@@ -746,6 +747,8 @@ export class PersonalAgentHost {
         const run=this.schedules.getRun(runId);if(!run.task_id)throw Error('run_task_unbound');
         return this.scheduledAuthority.issue(run,this.tasks.get(run.task_id),lifetime,consumer);
     }
+    /** Whether a run would read something its task no longer grants (narrowed here or on another device, or removed). */
+    #scopeRevoked(run:ScheduleRun):boolean{return contextRevoked(run.definition.context,this.schedules.list().find(item=>item.id===run.schedule_id&&!item.archived)?.context??null)}
     async #reconcileScheduledRuns():Promise<void>{
         for(const run of this.schedules.activeRuns())try{
             let task=this.tasks.findByRun(run.run_id)
@@ -755,6 +758,8 @@ export class PersonalAgentHost {
                 if(gate==='wait')continue
                 if(gate==='skip'||gate==='missed'){const who=gate==='skip'?this.spaceSchedules.winner(run):null;await this.schedules.markFinished(run.run_id,{outcome:gate==='skip'?'skipped':'missed',text:gate==='skip'?(who?`这次已在${who}上运行。`:'这次由另一台设备运行。'):'到点时没有设备运行，这次已错过。',evidence_refs:[],published:true});continue}
             }
+            // Queued under a scope the task no longer grants (narrowed here or on another device, or removed): not started.
+            if(!task&&this.#scopeRevoked(run)){await this.schedules.markFinished(run.run_id,{outcome:'skipped',text:SCHEDULED_SCOPE_NARROWED_TEXT,evidence_refs:[],published:true});continue}
             task??=await this.tasks.delegate('scheduled:'+run.run_id,{...run.input,execution_route:'nova'})
             if(run.task_id!==task.id)await this.schedules.bindTask(run.run_id,task.id)
         }catch(error){
@@ -816,6 +821,12 @@ export class PersonalAgentHost {
                     await this.schedules.markFinished(run.run_id,{outcome:'missed',text:'Runtime capacity was unavailable within the catchup window',evidence_refs:[],published:false});continue
                 }
                 if(prepared>=2)continue
+                // Bound while it waited for capacity: the task may have been narrowed since (contextRevoked, as before binding).
+                if(this.#scopeRevoked(run)){
+                    const task=this.tasks.get(run.task_id)
+                    await this.tasks.cancel('schedule-narrowed:'+run.run_id,{task_id:task.id,goal_revision:task.goal_revision,control_revision:task.control_revision},{kind:'nova'})
+                    await this.schedules.markFinished(run.run_id,{outcome:'skipped',text:SCHEDULED_SCOPE_NARROWED_TEXT,evidence_refs:[],published:true});continue
+                }
                 try{await this.prepareScheduledRun(run.run_id);prepared++;void this.wakeTask(run.task_id)}catch(error){this.#recoveryBlocked.add(run.task_id);await this.tasks.recoveryWait(run.task_id,error instanceof Error&&error.message.startsWith('task_')?error.message:'task_runtime_unavailable')}
             }
             await this.#syncScheduleConversations()

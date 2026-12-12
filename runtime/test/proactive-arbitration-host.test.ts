@@ -17,7 +17,7 @@ import type {FeedItem,PreparedMaterial} from '../src/personal-agent/contracts.js
 // waits for a text conversation to go quiet, and lowers a class after repeated negative feedback.
 
 const start=Date.parse('2026-12-06T10:00:00Z')
-const context={todos:true,goals:false,tasks:false,memory:false,search:false,knowledge:false}
+const context={todos:true,goals:false,tasks:false,memory:false,search:false,knowledge:false,messages:false}
 type Timing='now'|'digest'|'feed'
 
 async function fixture(options:{adapters?:NotificationChannelAdapter[];seed?:(state:PersonalState)=>void;news?:unknown;prepareBrief?:()=>Promise<PreparedMaterial>;settings?:Partial<PersonalState['settings']>;memory?:(gone:Set<string>)=>unknown;owner?:{all:boolean};discover?:()=>Promise<unknown[]>}={}){

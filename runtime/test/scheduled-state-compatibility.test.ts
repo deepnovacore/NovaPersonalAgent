@@ -3,9 +3,9 @@ import {test} from 'node:test'
 import {mkdtemp, readFile, realpath, rm, writeFile} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
-import {ScheduleService} from '../src/personal-agent/scheduled-tasks.js'
+import {ScheduleService,definitionHashMatches,scheduleHash} from '../src/personal-agent/scheduled-tasks.js'
 
-const context={todos:true,goals:false,tasks:false,memory:false,knowledge:false,search:false}
+const context={todos:true,goals:false,tasks:false,memory:false,knowledge:false,messages:false,search:false}
 const input={title:'Review',goal:'Report',acceptance:['Report'],rule:{kind:'daily' as const,timezone:'UTC',time:'09:00'},context}
 const authority={user_scope:'test',source:'ui' as const,origin_ref:'ui:create',source_refs:[],allowed_context:context}
 
@@ -91,4 +91,40 @@ for(const origin of [undefined,'non_product'] as const)test(`withholding preserv
   await service.close();await reopened.open()
   assert.deepEqual(reopened.getRun(run.run_id).terminal_summary,withheld)
  }finally{await service.close();await reopened.close();await rm(dir,{recursive:true,force:true})}
+})
+
+test('schedules saved before the messages scope open as not reading messages', async () => {
+  const dir = await mkdtemp(join(await realpath(tmpdir()), 'schedule-messages-')), path = join(dir, 'schedules.json')
+  const service = new ScheduleService(path), reopened = new ScheduleService(path)
+  try {
+    await service.open()
+    const mine = await service.create('create', input, authority)
+    await service.close()
+    const state = JSON.parse(await readFile(path, 'utf8')) as {items: {context: Record<string, unknown>, authority: {allowed_context: Record<string, unknown>}}[]}
+    for (const item of state.items) {delete item.context.messages;delete item.authority.allowed_context.messages}
+    await writeFile(path, JSON.stringify(state))
+    await reopened.open()
+    assert.equal(reopened.get(mine.id).context.messages, false)
+  } finally {await service.close();await reopened.close();await rm(dir, {recursive: true, force: true})}
+})
+
+test('a run saved before the messages scope still matches the hash it was bound under', async () => {
+  const dir = await mkdtemp(join(await realpath(tmpdir()), 'schedule-messages-run-')), path = join(dir, 'schedules.json')
+  const service = new ScheduleService(path), reopened = new ScheduleService(path)
+  try {
+    await service.open()
+    const mine = await service.create('create', input, authority), run = await service.runNow('run', mine.id, 1)
+    await service.close()
+    const state = JSON.parse(await readFile(path, 'utf8')) as {runs: {definition: {context: Record<string, unknown>}, definition_hash: string, authority: {allowed_context: Record<string, unknown>}}[]}
+    for (const saved of state.runs) {delete saved.definition.context.messages;delete saved.authority.allowed_context.messages;saved.definition_hash = scheduleHash(saved.definition)}
+    const older = state.runs[0]!.definition_hash
+    await writeFile(path, JSON.stringify(state))
+    await reopened.open()
+    const loaded = reopened.getRun(run.run_id)
+    assert.equal(loaded.definition.context.messages, false)
+    assert.equal(loaded.definition_hash, older)
+    assert.equal(definitionHashMatches(loaded.definition, loaded.definition_hash), true)
+    // Reading messages is not an older shape: no hash without it matches.
+    assert.equal(definitionHashMatches({...loaded.definition, context: {...loaded.definition.context, messages: true}}, older), false)
+  } finally {await service.close();await reopened.close();await rm(dir, {recursive: true, force: true})}
 })

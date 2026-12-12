@@ -33,6 +33,37 @@ String _canon(Object? v) => switch (v) {
 };
 String _hash(Object? v) => sha256b64u(utf8.encode(_canon(v)));
 
+/// A shared definition as it reads now: one saved before `messages` existed
+/// does not read messages.
+Map<String, dynamic> _current(Map<String, dynamic> def) => {
+  ...def,
+  'context': {'messages': false, ...(def['context'] as Map)},
+};
+
+/// Whether a recorded hash (the last agreed, or the one waited for) is
+/// [def]'s, also as it was hashed before `messages` existed: an upgrade alone
+/// is not an edit to send out, nor news to adopt (as on the desktop).
+bool _recorded(String? h, Map<String, dynamic>? def) {
+  if (def == null) return h == 'gone';
+  if (h == _hash(def)) return true;
+  final context = def['context'] as Map;
+  if (context['messages'] != false) return false;
+  return h ==
+      _hash({
+        ...def,
+        'context': {...context}..remove('messages'),
+      });
+}
+
+/// The hash of a schedule's shared definition, as the desktop computes it:
+/// "立即执行" on another device sends it, so that device runs only the
+/// version this phone shows.
+String sharedDefinitionHash(Map<String, dynamic> item) =>
+    _hash(sharedDefinition(item));
+
+/// The hash of a shared definition as given, as the log's are compared.
+String definitionHash(Map<String, dynamic> def) => _hash(def);
+
 /// A notice tag, as the desktop's: one per schedule, so its notices replace
 /// each other.
 String noticeTag(String schedule) =>
@@ -67,6 +98,7 @@ bool validSharedDefinition(Object? def) {
     'tasks',
     'memory',
     'knowledge',
+    'messages',
     'search',
   };
   return def['v'] == 1 &&
@@ -78,33 +110,37 @@ bool validSharedDefinition(Object? def) {
       acceptance.every((a) => text(a, _acceptanceMax)) &&
       def['rule'] is Map &&
       context is Map &&
-      context.length == contextKeys.length &&
-      contextKeys.every((k) => context[k] is bool) &&
+      context.keys.every(contextKeys.contains) &&
+      // `messages` came after the other scopes: absent reads as false.
+      contextKeys.every(
+        (k) =>
+            context[k] is bool || (k == 'messages' && !context.containsKey(k)),
+      ) &&
       def['executor'] is String &&
       RegExp(r'^(auto|[A-Za-z0-9_-]{1,256})$').hasMatch(def['executor']) &&
       const {'read_only', 'auto'}.contains(def['permission']) &&
       def['enabled'] is bool;
 }
 
-/// The phone's scopes from the shared six. The phone's `life` reaches all its
-/// records at once, so it is granted only when all four record scopes are: a
-/// narrower shared grant never widens here. `knowledge` (connected messages)
-/// maps one to one.
-({bool life, bool web, bool knowledge}) _scopes(Map context) => (
+/// The phone's scopes from the shared seven. The phone's `life` reaches all
+/// its records at once, so it is granted only when all four record scopes are:
+/// a narrower shared grant never widens here. `messages` (connected messages)
+/// maps one to one; the phone has no files, so `knowledge` stays as shared.
+({bool life, bool web, bool messages}) _scopes(Map context) => (
   life:
       context['todos'] == true &&
       context['goals'] == true &&
       context['tasks'] == true &&
       context['memory'] == true,
   web: context['search'] == true,
-  knowledge: context['knowledge'] == true,
+  messages: context['messages'] == true,
 );
 
 String _clip(String text, int max) =>
     text.length <= max ? text : text.substring(0, max);
 
 /// The shared definition of a phone schedule (15 §3.6). What the phone has no
-/// place for (several acceptance lines, the six scopes, the executor) comes
+/// place for (several acceptance lines, the seven scopes, the executor) comes
 /// from the last shared version while the phone's own fields still agree
 /// with it.
 Map<String, dynamic> sharedDefinition(Map<String, dynamic> item) {
@@ -112,25 +148,22 @@ Map<String, dynamic> sharedDefinition(Map<String, dynamic> item) {
   final context = item['context'] as Map;
   final life = context['life'] == true,
       web = context['web'] == true,
-      knowledge = context['knowledge'] == true;
+      messages = context['messages'] == true;
   final acceptance = item['acceptance'] as String;
   final kept = space['acceptance'];
   final keptContext = space['context'];
   final permission = item['permission'] == 'auto' ? 'auto' : 'read_only';
   return {
     'v': 1,
-    'title': _clip((item['title'] as String).trim(), _titleMax),
-    'goal': _clip((item['goal'] as String).trim(), _goalMax),
+    // Clipped, then trimmed: the desktop trims what it reads, and the hash
+    // must be the same on both sides.
+    'title': _clip((item['title'] as String).trim(), _titleMax).trim(),
+    'goal': _clip((item['goal'] as String).trim(), _goalMax).trim(),
     'acceptance': kept is List && kept.join('\n') == acceptance
         ? List<String>.from(kept)
-        : [_clip(acceptance.trim(), _acceptanceMax)],
+        : [_clip(acceptance.trim(), _acceptanceMax).trim()],
     'rule': item['rule'],
-    'context': _context(
-      keptContext,
-      life: life,
-      web: web,
-      knowledge: knowledge,
-    ),
+    'context': _context(keptContext, life: life, web: web, messages: messages),
     'executor': space['executor'] is String ? space['executor'] : 'auto',
     // `confirm` (ask first) is unattended `read_only` to the others.
     'permission':
@@ -143,13 +176,13 @@ Map<String, dynamic> sharedDefinition(Map<String, dynamic> item) {
   };
 }
 
-/// The six scopes for the phone's two: what the phone changed, the rest as
-/// last shared.
+/// The seven scopes for the phone's three: what the phone changed, the rest
+/// as last shared.
 Map<String, bool> _context(
   Object? kept, {
   required bool life,
   required bool web,
-  required bool knowledge,
+  required bool messages,
 }) {
   final out = kept is Map
       ? Map<String, bool>.from(kept)
@@ -159,6 +192,7 @@ Map<String, bool> _context(
           'tasks': false,
           'memory': false,
           'knowledge': false,
+          'messages': false,
           'search': false,
         };
   final was = _scopes(out);
@@ -169,7 +203,7 @@ Map<String, bool> _context(
   }
   if (was.web != web) out['search'] = web;
   // The form's switch (board schedule-run-now-1212 ①): off is sent too.
-  out['knowledge'] = knowledge;
+  out['messages'] = messages;
   return out;
 }
 
@@ -199,7 +233,7 @@ Map<String, dynamic> phoneInput(
       'life': scopes.life,
       'web': scopes.web,
       if (workspace is bool) 'workspace': workspace,
-      if (scopes.knowledge) 'knowledge': true,
+      if (scopes.messages) 'messages': true,
     },
     'permission': _permission(def['permission'], current?['permission']),
   };
@@ -207,9 +241,9 @@ Map<String, dynamic> phoneInput(
 
 /// Whether a task reads connected messages: the log's definition decides,
 /// else the local copy.
-bool _readsKnowledge(Object? def, Map? item) {
+bool _readsMessages(Object? def, Map? item) {
   final context = def is Map ? def['context'] : item?['context'];
-  return context is Map && context['knowledge'] == true;
+  return context is Map && context['messages'] == true;
 }
 
 class PhoneSpaceSchedules implements ScheduleSpaceGate {
@@ -361,7 +395,9 @@ class PhoneSpaceSchedules implements ScheduleSpaceGate {
           removed.add(id);
           remote[id] = null;
         } else if (validSharedDefinition(e.value['def'])) {
-          remote[id] = Map<String, dynamic>.from(e.value['def'] as Map);
+          remote[id] = _current(
+            Map<String, dynamic>.from(e.value['def'] as Map),
+          );
         } else {
           unreadable.add(id);
         }
@@ -406,12 +442,18 @@ class PhoneSpaceSchedules implements ScheduleSpaceGate {
             continue;
           }
           if (_waiting.containsKey(id)) {
-            if (_waiting[id] == hr) continue;
+            // Ours is on its way only while the hub has not handed it back:
+            // the same hash after that is another device's later edit.
+            if (_recorded(_waiting[id], theirs) &&
+                work.editPending(definitionKey(id))) {
+              continue;
+            }
             _waiting.remove(id);
             changed = true;
           }
           // Ours changed since the last sync (or the Space never saw it).
-          if (def != null && (last == null ? theirs == null : hl != last)) {
+          if (def != null &&
+              (last == null ? theirs == null : !_recorded(last, def))) {
             if (work.write({
               'type': 'schedule.define',
               'schedule': id,
@@ -517,7 +559,7 @@ class PhoneSpaceSchedules implements ScheduleSpaceGate {
       owner: p.owner,
       ownerSeen: p.ownerSeen,
       claimed: claim.winner != null,
-      reads: !_readsKnowledge(def, item) || (readsMessages?.call() ?? true),
+      reads: !_readsMessages(def, item) || (readsMessages?.call() ?? true),
     );
     switch (decision) {
       case PlanDecision.claim:

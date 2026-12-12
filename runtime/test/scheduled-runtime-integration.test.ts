@@ -22,7 +22,7 @@ for(const failure of [false,true])for(const persistent of [false,true])for(const
  try{
   await host.open();await host.command({type:'personal.command',method:'presentation.set',request_id:'mode',params:{mode}},{client_id:'test'})
   if(!failure){await host.submitConversationText('chat:main','普通聊天','warm');await host.waitConversation('chat:main')}
-  const context={todos:true,goals:false,tasks:false,memory:false,knowledge:false,search:false}
+  const context={todos:true,goals:false,tasks:false,memory:false,knowledge:false,messages:false,search:false}
   const schedule=await host.schedules.create('create',{title:'Review',goal:'Read todos and summarize',acceptance:['Report current todos'],rule:{kind:'daily',timezone:'UTC',time:'09:00'},context},{user_scope:'test',source:'ui',origin_ref:'test',source_refs:[],allowed_context:context})
   const run=await host.schedules.runNow('now',schedule.id,1);await host.scheduledTaskTick()
   const deadline=Date.now()+3000;while(Date.now()<deadline&&!(failure?host.tasks.findByRun(run.run_id)?.phase==='waiting':host.schedules.getRun(run.run_id).terminal_summary?.published))await new Promise(resolve=>setTimeout(resolve,10))
@@ -51,7 +51,7 @@ test('chat reads the current names on every turn; scheduled work receives only t
   assert.match(chat.at(-1)!,/"assistant_name":"小星","user_name":"小林"/u)
   await configure('rename',{assistant_name:'小月'});await turn('renamed')
   assert.match(chat.at(-1)!,/"assistant_name":"小月","user_name":"小林"/u);assert.doesNotMatch(chat.at(-1)!,/小星/u)
-  const context={todos:true,goals:false,tasks:false,memory:false,knowledge:false,search:false}
+  const context={todos:true,goals:false,tasks:false,memory:false,knowledge:false,messages:false,search:false}
   const schedule=await host.schedules.create('create',{title:'Review',goal:'Read todos',acceptance:['Report'],rule:{kind:'daily',timezone:'UTC',time:'09:00'},context},{user_scope:'test',source:'ui',origin_ref:'test',source_refs:[],allowed_context:context})
   await host.schedules.runNow('now',schedule.id,1);await host.scheduledTaskTick()
   const deadline=Date.now()+3000;while(Date.now()<deadline&&!scheduled.length)await new Promise(resolve=>setTimeout(resolve,10))

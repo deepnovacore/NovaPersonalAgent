@@ -34,7 +34,7 @@ const gateway:ModelGateway={complete:input=>{
  const refs=data.evidence.filter(row=>row.kind==='delivery').map(row=>row.ref)
  return Promise.resolve({text:JSON.stringify({kind:'complete',evidence_refs:refs,criteria:[{index:0,evidence_refs:refs}]})})
 },async *stream(){await Promise.resolve();throw Error('unexpected stream')}}
-const context={todos:true,goals:false,tasks:false,memory:false,knowledge:false,search:false}
+const context={todos:true,goals:false,tasks:false,memory:false,knowledge:false,messages:false,search:false}
 type CreateProvider=NonNullable<Parameters<typeof conversationRuntimeFactory>[0]['createTextProvider']>
 
 /** Capture the actual adapter's LLM requests, history restoration and provider context injection. */

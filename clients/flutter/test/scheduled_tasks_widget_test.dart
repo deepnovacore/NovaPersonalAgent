@@ -19,6 +19,7 @@ final sample = <String, dynamic>{
     'tasks': true,
     'memory': false,
     'knowledge': false,
+    'messages': false,
     'search': false,
   },
 };

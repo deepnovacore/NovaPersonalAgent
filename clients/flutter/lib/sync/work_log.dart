@@ -130,11 +130,12 @@ const _claims = {
   'schedule.claim',
   'credential.refresh.claim',
 };
+const _edits = {'schedule.define', 'schedule.remove'};
 
 /// This device's standing on a key it claimed (16 §3).
 enum ClaimStanding { pending, won, lost }
 
-class WorkModel implements LogModel, SettlesOwnOps {
+class WorkModel implements LogModel, SettlesOwnOps, SeesOwnOpsInFlight {
   WorkModel(this.device, {Json? state, this.budget = 47616}) {
     final saved = state ?? const <String, dynamic>{};
     _items = {
@@ -150,6 +151,12 @@ class WorkModel implements LogModel, SettlesOwnOps {
       for (final e in ((saved['claims'] as Map?) ?? const {}).entries)
         e.key as String: e.value as String,
     };
+    _ownEdits = {
+      for (final e in ((saved['edits'] as Map?) ?? const {}).entries)
+        e.key as String: e.value as int,
+    };
+    _uncounted = state != null && !state.containsKey('edits');
+    if (_uncounted) _count(_unsent);
   }
 
   final String device;
@@ -167,6 +174,10 @@ class WorkModel implements LogModel, SettlesOwnOps {
   /// Keys this device claimed: `pending`, then `won` or `lost` once its own
   /// claim was read back.
   late Map<String, String> _mine;
+
+  /// Per definition key, this device's define/remove ops written and not
+  /// read back yet.
+  late Map<String, int> _ownEdits;
   final _listeners = <void Function()>{};
 
   @override
@@ -175,6 +186,7 @@ class WorkModel implements LogModel, SettlesOwnOps {
     'finished': _finished,
     'unsent': _unsent,
     'claims': _mine,
+    'edits': _ownEdits,
   };
 
   Json? item(String key) => _items[key];
@@ -202,6 +214,7 @@ class WorkModel implements LogModel, SettlesOwnOps {
         (held == null || !_mine.containsKey(key))) {
       _mine[key] = 'pending';
     }
+    if (_edits.contains(op['type'])) _ownEdits[key] = (_ownEdits[key] ?? 0) + 1;
     onWrite?.call();
     _notify();
     return true;
@@ -226,6 +239,41 @@ class WorkModel implements LogModel, SettlesOwnOps {
     return (winner: null, standing: ClaimStanding.values.byName(mine));
   }
 
+  /// Saved before edits were counted: the count is seeded once from what is
+  /// still on its way ([inFlight]).
+  late bool _uncounted;
+
+  /// An edit queued or sent before the upgrade is still on its way: counted,
+  /// so the old definition is not adopted meanwhile.
+  @override
+  void inFlight(List<Json> ops) {
+    if (!_uncounted) return;
+    _uncounted = false;
+    _count(ops);
+  }
+
+  void _count(List<Json> ops) {
+    for (final op in ops) {
+      final key = workKey(op);
+      if (key != null && _edits.contains(op['type'])) {
+        _ownEdits[key] = (_ownEdits[key] ?? 0) + 1;
+      }
+    }
+  }
+
+  /// Whether an edit of this definition from this device is still on its way
+  /// (written, not read back).
+  bool editPending(String key) => (_ownEdits[key] ?? 0) > 0;
+
+  void _edited(String key) {
+    final left = (_ownEdits[key] ?? 0) - 1;
+    if (left > 0) {
+      _ownEdits[key] = left;
+    } else {
+      _ownEdits.remove(key);
+    }
+  }
+
   @override
   Future<List<Json>> changes() async {
     final out = _unsent;
@@ -247,6 +295,10 @@ class WorkModel implements LogModel, SettlesOwnOps {
       // This device's claim read back: it won only if it is now the holder (a
       // claim that took no effect lost).
       final key = workKey(op);
+      if (own && key != null && _edits.contains(op['type'])) {
+        _edited(key);
+        changed = true;
+      }
       if (own &&
           key != null &&
           _claims.contains(op['type']) &&
@@ -274,6 +326,11 @@ class WorkModel implements LogModel, SettlesOwnOps {
     var changed = false;
     for (final op in ops) {
       final key = workKey(op);
+      // An edit the snapshot holds: no read-back will come for it.
+      if (key != null && _edits.contains(op['type'])) {
+        _edited(key);
+        changed = true;
+      }
       if (key == null ||
           !_claims.contains(op['type']) ||
           _mine[key] != 'pending' ||

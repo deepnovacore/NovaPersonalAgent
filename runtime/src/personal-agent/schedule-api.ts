@@ -33,6 +33,12 @@ export async function executeScheduleCommand(host:PersonalAgentHost,method:strin
   return scheduleView(result)
  }
  const q=z.object({id,expected_revision:revision}).strict().parse(params)
+ // Paused or removed in the Space and not adopted here yet: refused now rather than skipped after it was accepted.
+ if(method==='schedules.run_now'&&host.spaceSchedules?.stopped(q.id))throw Error('schedule_not_active')
+ // A shared task runs the Space's current version: news not taken up yet (another device narrowed what it reads, say)
+ // is adopted first, so the revision asked for is checked against it (stale_schedule). An edit made here and not sent
+ // out yet goes out, and stays what runs.
+ if(method==='schedules.run_now'&&host.spaceSchedules?.known(q.id))await host.spaceSchedules.sync()
  if(method==='schedules.run_now'){const run=await service.runNow(requestId,q.id,q.expected_revision);void host.scheduledTaskTick().catch(()=>{/* pending run remains recoverable */});return scheduleRunView(run)}
  const operation=method.slice('schedules.'.length)
  if(operation!=='pause'&&operation!=='resume'&&operation!=='delete')throw Error('unsupported')
@@ -41,18 +47,22 @@ export async function executeScheduleCommand(host:PersonalAgentHost,method:strin
  return scheduleView(result)
 }
 
-const runNowCall=z.object({schedule:id}).strict()
+const runNowCall=z.object({schedule:id,def_hash:id}).strict()
 /**
  * A phone's "立即执行" of a schedule pinned to this desktop (`schedule.run_now`, board schedule-run-now-1212 ④): one run
  * now, outside the rule. One already running answers `running`; the result reaches the phone through the work log.
+ * It runs only the version the phone saw (`def_hash`): one changed, paused or removed since, or not taken up here
+ * yet, answers `schedule_version_changed`.
  */
 export async function serveScheduleRunNow(host:PersonalAgentHost,params:unknown):Promise<{status:'started',run_id:string}|{status:'running'}>{
  const q=runNowCall.safeParse(params)
  if(!q.success)throw new DeviceCallError('invalid_params')
  let revision:number
- try{revision=host.schedules.get(q.data.schedule).revision}catch{throw new DeviceCallError('unknown_schedule')}
+ // One the Space has but this desktop has not taken up yet: the phone saw a version this desktop cannot run yet.
+ try{revision=host.schedules.get(q.data.schedule).revision}catch{throw new DeviceCallError(host.spaceSchedules?.known(q.data.schedule)?'schedule_version_changed':'unknown_schedule')}
  // Pinned to another member since the phone last looked: the Space's choice stands.
  if(host.spaceSchedules&&!host.spaceSchedules.runsHere(q.data.schedule))throw new DeviceCallError('not_executor')
+ if(host.spaceSchedules?.currentHash(q.data.schedule)!==q.data.def_hash)throw new DeviceCallError('schedule_version_changed')
  try{
   const run=await host.schedules.runNow(randomUUID(),q.data.schedule,revision)
   void host.scheduledTaskTick().catch(()=>{/* pending run remains recoverable */})

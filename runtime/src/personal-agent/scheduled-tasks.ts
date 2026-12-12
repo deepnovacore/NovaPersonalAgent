@@ -7,7 +7,8 @@ import {internalTaskInputSchema,type TaskInput} from './tasks.js'
 import {collectDueOccurrences,nextOccurrence,scheduleRuleSchema,type ScheduleSlot} from './scheduled-time.js'
 
 const id=z.string().trim().min(1).max(512),instant=z.string().datetime()
-export const scheduleContextSchema=z.object({todos:z.boolean(),goals:z.boolean(),tasks:z.boolean(),memory:z.boolean(),knowledge:z.boolean(),search:z.boolean()}).strict()
+// `messages` came after the other scopes: a definition saved before it reads as not reading messages.
+export const scheduleContextSchema=z.object({todos:z.boolean(),goals:z.boolean(),tasks:z.boolean(),memory:z.boolean(),knowledge:z.boolean(),messages:z.boolean().default(false),search:z.boolean()}).strict()
 export type ScheduleContext=z.infer<typeof scheduleContextSchema>
 export const scheduleInputSchema=z.object({title:z.string().trim().min(1).max(200),goal:z.string().trim().min(1).max(16000),acceptance:z.array(z.string().trim().min(1).max(2000)).min(1).max(64),rule:scheduleRuleSchema,context:scheduleContextSchema}).strict()
 export type ScheduleInput=z.infer<typeof scheduleInputSchema>
@@ -26,6 +27,19 @@ type State=z.infer<typeof stateSchema>
 const empty=():State=>({items:[],runs:[],receipts:{},adoptions:{}})
 export const SCHEDULED_WITHHELD_TEXT='相关资料已变化，本次结果未发送。请重新运行以读取最新资料。'
 export const scheduleHash=(value:unknown)=>createHash('sha256').update(canonicalJson(value)).digest('hex')
+/**
+ * A definition saved before `messages` existed, in the shape it was hashed then: what it reads as now minus
+ * `messages:false`. Null when it reads messages (no older shape could have).
+ */
+export function beforeMessagesScope<T extends {context:ScheduleContext}>(value:T):(Omit<T,'context'>&{context:Omit<ScheduleContext,'messages'>})|null{
+ if(value.context.messages)return null
+ const {messages:_messages,...context}=value.context
+ return {...value,context}
+}
+/** Whether a run frozen with `granted` would read something `current` no longer allows (null: the task is gone). */
+export const contextRevoked=(granted:ScheduleContext,current:ScheduleContext|null)=>(Object.keys(granted) as (keyof ScheduleContext)[]).some(key=>granted[key]&&!current?.[key])
+/** Whether `expected` is the hash of this definition, as it reads now or as it was saved before `messages`. */
+export const definitionHashMatches=(value:ScheduleInput,expected:string)=>{const older=beforeMessagesScope(value);return scheduleHash(value)===expected||older!==null&&scheduleHash(older)===expected}
 // Key order and weekday order are not calendar changes.
 const calendar=(rule:ScheduleInput['rule'])=>scheduleHash(rule.kind==='weekly'?{...rule,weekdays:[...rule.weekdays].sort((a,b)=>a-b)}:rule)
 const definition=(item:Schedule):ScheduleInput=>({title:item.title,goal:item.goal,acceptance:item.acceptance,rule:item.rule,context:item.context})

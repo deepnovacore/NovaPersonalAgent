@@ -7,7 +7,7 @@ import {PersonalAgentHost} from '../src/personal-agent/host.js'
 import {SuggestionPool} from '../src/core/suggestions.js'
 import {emptyLifeState} from '../src/personal-agent/life.js'
 import type {PersonalMemoryResource} from '../src/memory/personal-memory.js'
-const context={todos:true,goals:false,tasks:true,memory:false,knowledge:false,search:false}
+const context={todos:true,goals:false,tasks:true,memory:false,knowledge:false,messages:false,search:false}
 test('App reads enumerate fresh authorized versions, detect changed pages and reject scope expansion',async()=>{
  const dir=await mkdtemp(join(await realpath(tmpdir()),'nova-app-context-')),path=join(dir,'personal.json')
  let allowed=true

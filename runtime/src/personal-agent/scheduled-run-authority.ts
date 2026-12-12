@@ -1,5 +1,5 @@
 import type {ScheduleService} from './scheduled-tasks.js';
-import {scheduleHash,type ScheduleRun} from './scheduled-tasks.js'
+import {definitionHashMatches,scheduleHash,type ScheduleRun} from './scheduled-tasks.js'
 import type {TaskService} from './tasks.js';
 import {type TaskRecord,type TaskFence} from './tasks.js'
 export interface ScheduledRunGrant {readonly run_id:string;readonly task_id:string;readonly definition_hash:string;readonly namespace:string;readonly consumer:string|null;readonly fence:Readonly<TaskFence>}
@@ -28,6 +28,6 @@ export class ScheduledRunAuthority{
   this.tasks.assertWritable(grant.fence,{kind:'nova'})
  }
  #binding(run:ScheduleRun,task:TaskRecord){
-  if(run.stage==='terminal'||!run.task_id||run.task_id!==task.id||scheduleHash(run.definition)!==run.definition_hash||task.trigger?.run_id!==run.run_id||task.trigger.schedule_id!==run.schedule_id||task.trigger.definition_revision!==run.definition_revision||task.trigger.definition_hash!==run.definition_hash||task.conversation_id!==run.input.conversation_id||task.conversation_generation!==0||task.origin_ref!=='schedule-run:'+run.run_id||(task.original_goal??task.goal)!==run.input.goal||(run.prepared_namespace!==null&&run.prepared_namespace!=='schedule-run:'+run.run_id))throw Error('invalid_schedule_binding')
+  if(run.stage==='terminal'||!run.task_id||run.task_id!==task.id||!definitionHashMatches(run.definition,run.definition_hash)||task.trigger?.run_id!==run.run_id||task.trigger.schedule_id!==run.schedule_id||task.trigger.definition_revision!==run.definition_revision||task.trigger.definition_hash!==run.definition_hash||task.conversation_id!==run.input.conversation_id||task.conversation_generation!==0||task.origin_ref!=='schedule-run:'+run.run_id||(task.original_goal??task.goal)!==run.input.goal||(run.prepared_namespace!==null&&run.prepared_namespace!=='schedule-run:'+run.run_id))throw Error('invalid_schedule_binding')
  }
 }

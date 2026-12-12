@@ -131,7 +131,7 @@ test('a scheduled run works in its own folder: outside paths, dangerous commands
   const names=(tools:{schemas:readonly Readonly<Record<string,JsonValue>>[]})=>tools.schemas.map(schema=>(schema.function as {name:string}).name)
   const {compileToolSchema}=await import('../src/core/tool-schema.js')
   const compiled=compileToolSchema([],{includeAppContext:true,scheduledLocalTools:scheduledLocalToolSchemas()})
-  const context={todos:false,goals:false,tasks:false,memory:false,knowledge:false,search:false}
+  const context={todos:false,goals:false,tasks:false,memory:false,knowledge:false,messages:false,search:false}
   assert.deepEqual(names(restrictedToolView('scheduled',compiled,context,()=>false)).sort(),['app__context','file_edit','file_read','file_write','shell_execute'])
   assert.deepEqual(names(restrictedToolView('workbench_voice',compiled,undefined,()=>false)),[])
   // A same-named tool that is not the schedule's own (another binding) is never shown to a scheduled run.

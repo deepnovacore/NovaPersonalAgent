@@ -15,7 +15,7 @@ import type {ModelGateway} from '../src/model/model-gateway.js'
 import type {PersonalMemoryResource} from '../src/memory/personal-memory.js'
 import {eventually} from './helpers/mem0-fixture.js'
 const title='Private orchid report title',body='Private orchid report body',unrelated='Unrelated public suggestion'
-const context={todos:true,goals:false,tasks:false,memory:false,knowledge:false,search:false}
+const context={todos:true,goals:false,tasks:false,memory:false,knowledge:false,messages:false,search:false}
 async function publish(host:PersonalAgentHost,legacy=false,consumer:string|null=null){
  const schedule=await host.schedules.create('create',{title,goal:'Review app records',acceptance:['Report'],rule:{kind:'daily',timezone:'UTC',time:'09:00'},context},{user_scope:'test',source:'ui',origin_ref:'ui:create',source_refs:[],allowed_context:context})
  const run=await host.schedules.runNow('run',schedule.id,1),task=await host.tasks.delegate('scheduled:'+run.run_id,run.input),fence={task_id:task.id,control_revision:task.control_revision,goal_revision:task.goal_revision}

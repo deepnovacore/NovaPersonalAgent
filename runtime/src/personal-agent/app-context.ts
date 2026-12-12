@@ -39,9 +39,9 @@ export class ScheduledAppContext{
  async read(section:AppContextSection,cursor:string|null,grant:ScheduledRunGrant,options:AppContextReadOptions={}):Promise<AppContextPage>{
   section=sectionSchema.parse(section);this.host.scheduledAuthority.assert(grant,grant.fence)
   const context=this.host.schedules.getRun(grant.run_id).definition.context
-  // Connected messages need the knowledge scope, as recent summaries and memory__evidence do; the processing grant then
-  // decides which model receives them.
-  if(!context[section==='profile'||section==='projects'?'memory':section==='messages'?'knowledge':section])throw Error('context_not_authorized')
+  // Connected messages have their own scope, apart from files (knowledge); the processing grant then decides which model
+  // receives them.
+  if(!context[section==='profile'||section==='projects'?'memory':section])throw Error('context_not_authorized')
   let offset=0,parsed:{section:AppContextSection;version:string;offset:number;window?:{since:string;before:string}|undefined}|undefined
   if(cursor){
    try{

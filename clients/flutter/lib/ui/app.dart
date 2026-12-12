@@ -2906,9 +2906,21 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   Future<void> _runScheduleElsewhere(String device, String scheduleId) async {
     final logs = _spaceLogs;
     if (logs == null) throw const DeviceCallError('offline');
-    await logs.sync.callDevice(device, 'schedule.run_now', {
-      'schedule': scheduleId,
-    }, timeout: peerToolTimeout);
+    final item = localSchedules?.repository.items
+        .where((i) => i['id'] == scheduleId)
+        .firstOrNull;
+    if (item == null) throw const DeviceCallError('unknown_schedule');
+    try {
+      await logs.sync.callDevice(device, 'schedule.run_now', {
+        'schedule': scheduleId,
+        // That device runs only the version shown here.
+        'def_hash': sharedDefinitionHash(item),
+      }, timeout: peerToolTimeout);
+    } on DeviceCallError catch (e) {
+      // Changed elsewhere since this phone read it: fetch the new version.
+      if (e.code == 'schedule_version_changed') logs.sync.roundNow();
+      rethrow;
+    }
   }
 
   ReminderSpace _reminderSpace() {

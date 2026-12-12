@@ -132,7 +132,7 @@ test('a failed batch is reported and not cached',async()=>{
  assert.deepEqual(result.skipped.map(s=>s.reason),['failed']);assert.equal(result.items.length,1);assert.equal(cache.size,1)
 })
 
-test('only a task with the knowledge scope reads the messages section; it keeps its window and projection across pages and stops when a digest loses authorization',async()=>{
+test('only a task with the messages scope reads the messages section; it keeps its window and projection across pages and stops when a digest loses authorization',async()=>{
  const dir=await mkdtemp(join(await realpath(tmpdir()),'nova-scheduled-messages-'))
  const groups=Array.from({length:25},(_,i)=>'g'+i),messages=groups.flatMap((group,i)=>[message(group+'m',group,'note '+i+'|'+'.'.repeat(2500),2*i),message(group+'n',group,'more '+i+'|'+'.'.repeat(2500),2*i+1)])
  const {source,cache}=fakeSource(messages,10),windows:{since:string;before:string}[]=[],pageSets=new Map<string,string[]>()
@@ -143,17 +143,17 @@ test('only a task with the knowledge scope reads the messages section; it keeps 
  const host=new PersonalAgentHost({path:join(dir,'p.json'),userScope:'test',memory:()=>memory,pool:new SuggestionPool(),evidence:()=>null})
  const {digester,calls}=fakeDigester()
  let runs=0
- const start=async(knowledge:boolean)=>{
-  const context={todos:false,goals:false,tasks:false,memory:false,knowledge,search:false}
-  const n=String(++runs),s=await host.schedules.create('create:'+knowledge+n,{title:'Weekly',goal:'Summarize my week from my messages',acceptance:['Summary'],rule:{kind:'weekly',timezone:'UTC',time:'17:00',weekdays:[5]},context},{user_scope:'test',source:'ui',origin_ref:'ui:'+knowledge+n,source_refs:[],allowed_context:context})
-  const run=await host.schedules.runNow('run:'+knowledge+n,s.id,1),task=await host.tasks.delegate('scheduled:'+run.run_id,run.input)
+ const start=async(messages:boolean)=>{
+  const context={todos:false,goals:false,tasks:false,memory:false,knowledge:false,messages,search:false}
+  const n=String(++runs),s=await host.schedules.create('create:'+messages+n,{title:'Weekly',goal:'Summarize my week from my messages',acceptance:['Summary'],rule:{kind:'weekly',timezone:'UTC',time:'17:00',weekdays:[5]},context},{user_scope:'test',source:'ui',origin_ref:'ui:'+messages+n,source_refs:[],allowed_context:context})
+  const run=await host.schedules.runNow('run:'+messages+n,s.id,1),task=await host.tasks.delegate('scheduled:'+run.run_id,run.input)
   await host.schedules.bindTask(run.run_id,task.id);await host.schedules.markPrepared(run.run_id,'schedule-run:'+run.run_id)
   return {grant:host.scheduledRunGrant(run.run_id,new AbortController().signal,'run'),task,run}
  }
  try{await host.open()
-  // Messages need the knowledge scope, as recent summaries and memory__evidence do.
+  // Messages need their own scope, apart from files (knowledge).
   const plain=await start(false)
-  await assert.rejects(host.readAppContext('messages',null,plain.grant,{digester}),/context_not_authorized/,'no knowledge scope, no messages')
+  await assert.rejects(host.readAppContext('messages',null,plain.grant,{digester}),/context_not_authorized/,'no messages scope, no messages')
   assert.equal(calls.length,0)
   const {grant,task,run}=await start(true)
   await assert.rejects(host.readAppContext('messages',null,grant),/messages_unavailable/,'no digest model, no messages')

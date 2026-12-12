@@ -10,7 +10,7 @@ import {ScheduledRunAuthority} from '../src/personal-agent/scheduled-run-authori
 test('run grants reject copies, mismatched definitions, different fences, stale control and expired lifetimes',async()=>{
  const dir=await mkdtemp(join(await realpath(tmpdir()),'nova-run-grant-')),s=new ScheduleService(join(dir,'schedules.json')),t=new TaskService(join(dir,'tasks.json'))
  try{await s.open();await t.open()
-  const context={todos:true,goals:false,tasks:false,memory:false,search:false,knowledge:false}
+  const context={todos:true,goals:false,tasks:false,memory:false,search:false,knowledge:false,messages:false}
   const schedule=await s.create('create',{title:'Review',goal:'Review priorities',acceptance:['State priorities'],rule:{kind:'daily',timezone:'UTC',time:'10:00'},context},{user_scope:'test',source:'ui',origin_ref:'ui:create',source_refs:[],allowed_context:context})
   let run=await s.runNow('run',schedule.id,1);const task=await t.delegate('run',run.input),fence={task_id:task.id,control_revision:0,goal_revision:0}
   run=await s.bindTask(run.run_id,task.id);await s.markPrepared(run.run_id,'schedule-run:'+run.run_id);run=s.getRun(run.run_id)

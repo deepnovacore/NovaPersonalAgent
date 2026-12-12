@@ -613,7 +613,7 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
         return;
       }
       final scopes = definition['context'] as Map,
-          readsMessages = scopes['knowledge'] == true,
+          readsMessages = scopes['messages'] == true,
           permission = definition['permission'] ?? 'read_only',
               // Anything but the two known write modes is read-only.
               writes =
@@ -629,7 +629,7 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
         fetch: SafeWebFetch().fetch,
         guardedFetch: SafeWebFetch().fetch,
         search: search,
-        // Connected messages need the knowledge scope, as on the computer; the
+        // Connected messages need the messages scope, as on the computer; the
         // processing grant then decides which model receives them.
         readMessages: readsMessages ? readMessages : null,
         workspace: workspace,

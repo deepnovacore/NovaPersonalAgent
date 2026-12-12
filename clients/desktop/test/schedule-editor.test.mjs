@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {ScheduleDraft,scheduleError} from '../src/renderer/schedule-editor.mjs'
-const input={title:'Daily',goal:'Read priorities',acceptance:['Give an action'],rule:{kind:'daily',time:'09:00',timezone:'Asia/Shanghai'},context:{todos:true,goals:true,tasks:true,memory:false,knowledge:false,search:false}}
+const input={title:'Daily',goal:'Read priorities',acceptance:['Give an action'],rule:{kind:'daily',time:'09:00',timezone:'Asia/Shanghai'},context:{todos:true,goals:true,tasks:true,memory:false,knowledge:false,messages:false,search:false}}
 test('only the newest preview can enable save, and invalid drafts never write',async()=>{
  const reads=[],writes=[],draft=new ScheduleDraft(input,(method,params)=>method==='schedules.preview'?new Promise(resolve=>reads.push({params,resolve})):(writes.push(params),Promise.resolve({id:'s'})))
  const first=draft.preview();draft.set('rule',{...input.rule,time:'11:00'});const second=draft.preview()

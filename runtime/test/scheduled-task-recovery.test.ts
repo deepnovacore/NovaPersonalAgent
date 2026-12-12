@@ -8,7 +8,7 @@ import {PersonalAgentHost} from '../src/personal-agent/host.js'
 import {SuggestionPool} from '../src/core/suggestions.js'
 import {PersonalStore,initialState} from '../src/personal-agent/store.js'
 import {createConversation} from '../src/personal-agent/conversations.js'
-const context={todos:true,goals:false,tasks:false,memory:false,knowledge:false,search:false}
+const context={todos:true,goals:false,tasks:false,memory:false,knowledge:false,messages:false,search:false}
 const input={title:'Review',goal:'Review priorities',acceptance:['State priorities'],rule:{kind:'daily' as const,timezone:'UTC',time:'10:00'},context}
 
 test('claim and delegate crashes reconcile one Task; first prepare never requests recovery',async()=>{

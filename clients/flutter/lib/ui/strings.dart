@@ -91,6 +91,7 @@ const _zh = <String, String>{
       "只读取你勾选的数据；整理结果后，由你决定是否转为事项。",
   "Agent tasks": "Agent 任务",
   "Authorized sources": "已授权资料",
+  "Connected messages": "已连接的消息",
   "Web search": "联网搜索",
   "Back": "返回",
   "Load latest version": "载入最新版本",

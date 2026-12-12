@@ -33,7 +33,7 @@ typedef SchedulePreset = ({
   List<int> weekdays,
   bool life,
   // Connected messages (Feishu and the like), read where they are synced.
-  bool knowledge,
+  bool messages,
   bool web,
 });
 
@@ -49,7 +49,7 @@ List<SchedulePreset> schedulePresets(String language) => language == 'zh'
           weekdays: <int>[],
           life: true,
           web: true,
-          knowledge: false,
+          messages: false,
         ),
         (
           icon: LucideIcons.languages,
@@ -61,7 +61,7 @@ List<SchedulePreset> schedulePresets(String language) => language == 'zh'
           weekdays: <int>[],
           life: false,
           web: false,
-          knowledge: false,
+          messages: false,
         ),
         (
           icon: LucideIcons.brain,
@@ -73,7 +73,7 @@ List<SchedulePreset> schedulePresets(String language) => language == 'zh'
           weekdays: <int>[],
           life: true,
           web: false,
-          knowledge: false,
+          messages: false,
         ),
         (
           icon: LucideIcons.notebookPen,
@@ -85,7 +85,7 @@ List<SchedulePreset> schedulePresets(String language) => language == 'zh'
           weekdays: <int>[5],
           life: true,
           web: false,
-          knowledge: true,
+          messages: true,
         ),
         (
           icon: LucideIcons.trendingUp,
@@ -97,7 +97,7 @@ List<SchedulePreset> schedulePresets(String language) => language == 'zh'
           weekdays: <int>[],
           life: false,
           web: true,
-          knowledge: false,
+          messages: false,
         ),
         (
           icon: LucideIcons.newspaper,
@@ -109,7 +109,7 @@ List<SchedulePreset> schedulePresets(String language) => language == 'zh'
           weekdays: <int>[],
           life: false,
           web: true,
-          knowledge: false,
+          messages: false,
         ),
       ]
     : const [
@@ -123,7 +123,7 @@ List<SchedulePreset> schedulePresets(String language) => language == 'zh'
           weekdays: <int>[],
           life: true,
           web: true,
-          knowledge: false,
+          messages: false,
         ),
         (
           icon: LucideIcons.languages,
@@ -137,7 +137,7 @@ List<SchedulePreset> schedulePresets(String language) => language == 'zh'
           weekdays: <int>[],
           life: false,
           web: false,
-          knowledge: false,
+          messages: false,
         ),
         (
           icon: LucideIcons.brain,
@@ -149,7 +149,7 @@ List<SchedulePreset> schedulePresets(String language) => language == 'zh'
           weekdays: <int>[],
           life: true,
           web: false,
-          knowledge: false,
+          messages: false,
         ),
         (
           icon: LucideIcons.notebookPen,
@@ -163,7 +163,7 @@ List<SchedulePreset> schedulePresets(String language) => language == 'zh'
           weekdays: <int>[5],
           life: true,
           web: false,
-          knowledge: true,
+          messages: true,
         ),
         (
           icon: LucideIcons.trendingUp,
@@ -176,7 +176,7 @@ List<SchedulePreset> schedulePresets(String language) => language == 'zh'
           weekdays: <int>[],
           life: false,
           web: true,
-          knowledge: false,
+          messages: false,
         ),
         (
           icon: LucideIcons.newspaper,
@@ -188,7 +188,7 @@ List<SchedulePreset> schedulePresets(String language) => language == 'zh'
           weekdays: <int>[],
           life: false,
           web: true,
-          knowledge: false,
+          messages: false,
         ),
       ];
 
@@ -207,7 +207,7 @@ Map<String, dynamic> schedulePresetInput(
     'life': preset.life,
     'web': preset.web,
     'workspace': false,
-    if (preset.knowledge) 'knowledge': true,
+    if (preset.messages) 'messages': true,
   },
   'permission': 'read_only',
   'provider': provider,
@@ -780,10 +780,10 @@ class _ScheduleFormState extends State<_ScheduleForm> {
           _day(DateTime.now().add(const Duration(days: 1))),
       life = scopes?['life'] == true,
       web = scopes?['web'] == true,
-          // A new task may read connected messages (board schedule-run-now-1212
-          // ①); an edit keeps what it had.
-          knowledge =
-          existing == null || scopes?['knowledge'] == true,
+          // Off unless chosen: a task that reads connected messages waits for
+          // a device that holds them. An edit keeps what it had.
+          messages =
+          existing != null && scopes?['messages'] == true,
       workspace = scopes?['workspace'] == true,
       permission = existing?['permission'] as String? ?? 'read_only';
   late final weekdays = <int>{
@@ -813,7 +813,7 @@ class _ScheduleFormState extends State<_ScheduleForm> {
       'life': life,
       'web': web,
       'workspace': workspace,
-      if (knowledge) 'knowledge': true,
+      if (messages) 'messages': true,
     },
     'permission': permission,
     'rule': {
@@ -1038,15 +1038,15 @@ class _ScheduleFormState extends State<_ScheduleForm> {
                 onChanged: (v) => setState(() => life = v),
               ),
               NovaSwitchRow(
-                key: const ValueKey('schedule.knowledge'),
+                key: const ValueKey('schedule.messages'),
                 surface: Nova.sheetCell,
                 title: t('已连接的消息', 'Connected messages'),
                 subtitle: t(
                   '飞书等来源中已选择的会话',
                   'Selected chats in Feishu and other sources',
                 ),
-                value: knowledge,
-                onChanged: (v) => setState(() => knowledge = v),
+                value: messages,
+                onChanged: (v) => setState(() => messages = v),
               ),
               NovaSwitchRow(
                 surface: Nova.sheetCell,

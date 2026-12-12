@@ -1903,7 +1903,7 @@ test('excluded non-product report does not taint an independent Plan publication
  const excluded='Synthetic retained non-product scheduled report L-917',content='Independent no-app plan: inspect the local project'
  const f=await fixture((request,step)=>request.tools.some(tool=>tool.name==='finish_build')?{text:'Independent Build reply'}:step===0?{call:{name:'publish_plan',arguments:{title:'Independent plan',content}}}:{text:'Independent plan ready'},'never')
  try{
-  const context={todos:true,goals:false,tasks:false,memory:false,knowledge:false,search:false}
+  const context={todos:true,goals:false,tasks:false,memory:false,knowledge:false,messages:false,search:false}
   const schedule=await f.host.schedules.create('create',{title:'Retained report',goal:'Review todos',acceptance:['Report'],rule:{kind:'daily',timezone:'UTC',time:'09:00'},context},{user_scope:'local-test',source:'ui',origin_ref:'ui:create',source_refs:[],allowed_context:context})
   const run=await f.host.schedules.runNow('run',schedule.id,1),task=await f.host.tasks.delegate('scheduled:'+run.run_id,run.input),fence={task_id:task.id,control_revision:task.control_revision,goal_revision:task.goal_revision}
   await f.host.schedules.bindTask(run.run_id,task.id);await f.host.schedules.markPrepared(run.run_id,'schedule-run:'+run.run_id)

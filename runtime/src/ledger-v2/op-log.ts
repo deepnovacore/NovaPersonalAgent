@@ -39,6 +39,8 @@ export interface LogModel {
   valid(op: Obj): boolean
   /** Own ops a restored snapshot already holds: confirmed, but never read back one by one. */
   settled?(ops: Obj[]): void
+  /** Own ops written and not read back yet (pending and outbox), told once when the engine opens. */
+  inFlight?(ops: Obj[]): void
   /** True once after `changes()` changed the model's own state without any op (a one-time migration): the engine saves it anyway. */
   unsaved?(): boolean
   /** The engine file was written with the model's state as it is now. */
@@ -106,6 +108,7 @@ export class OpLog {
   static open(args: {name: string, space: string, model: LogModel, options: OpLogOptions, file?: OpLogFile | null}): OpLog {
     const f: OpLogFile = args.file ?? {v: 1, log: args.name, space: args.space, cursor: 0, t: 0, n: 0, applied: {}, outbox: [], pending: [], compact: false}
     if (f.log !== args.name || f.space !== args.space) throw Error('foreign_log_file')
+    args.model.inFlight?.([...f.pending, ...f.outbox.flatMap(r => r.ops)])
     return new OpLog(args.name, args.space, args.model, args.options, f)
   }
 

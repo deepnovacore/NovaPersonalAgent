@@ -36,7 +36,7 @@ test('ISO Sunday renders and the editor previews and saves weekday 7',async()=>{
  const {scheduleRuleSchema}=await import('../../../runtime/dist/src/personal-agent/scheduled-time.js')
  assert.match(scheduleRuleLabel({kind:'weekly',weekdays:[7],time:'09:00',timezone:'UTC'}),/周日.*09:00/)
  globalThis.document={createElement:tag=>new Node(tag)}
- const calls=[],value={title:'Sunday review',goal:'Review',acceptance:['Summary'],rule:{kind:'weekly',weekdays:[1],time:'09:00',timezone:'UTC'},context:{todos:true,goals:false,tasks:false,memory:false,knowledge:false,search:false}}
+ const calls=[],value={title:'Sunday review',goal:'Review',acceptance:['Summary'],rule:{kind:'weekly',weekdays:[1],time:'09:00',timezone:'UTC'},context:{todos:true,goals:false,tasks:false,memory:false,knowledge:false,messages:false,search:false}}
  const command=async(method,params)=>{calls.push({method,params});scheduleRuleSchema.parse(method==='schedules.preview'?params.rule:params.input.rule);return method==='schedules.preview'?{next_slot:{scheduled_at:'2026-10-18T09:00:00Z'}}:{id:'s'}}
  const model=new ScheduleDraft(value,command),root=new Node('div')
  mountScheduleEditor(root,{model,onSaved:()=>{},onCancel:()=>{}})

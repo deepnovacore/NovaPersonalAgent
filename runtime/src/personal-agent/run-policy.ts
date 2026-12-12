@@ -28,6 +28,27 @@ export function runPolicy(input:{mode:'text'|'voice';chatMode:boolean;scheduleMo
   instructions:{schedules:scheduleMode,schedulesInChat:!execution&&!scheduleMode,scheduledTask:execution,chatToolPolicy:chatMode},
  }
 }
+/** Connected chats and mail, read under `messages`; any other evidence (files, conversations) is read under `knowledge`. */
+const MESSAGE_SOURCES:ReadonlySet<string>=new Set(['im','mail','feishu','github'])
+/** The scope that admits evidence of this source kind into a scheduled run. */
+export const evidenceScope=(sourceKind:string):'messages'|'knowledge'=>MESSAGE_SOURCES.has(sourceKind)?'messages':'knowledge'
+/**
+ * Whether a run's scopes admit every reference of an earlier report: App sections by their own scope, raw text by its
+ * source (chats and mail need messages, files need knowledge), other evidence (conversations) by memory or knowledge.
+ * `sourceKind` reads a reference's source; null (unreadable, gone) admits nothing.
+ */
+export async function scheduledRefsAdmitted(refs:readonly string[],context:ScheduleContext,sourceKind:(ref:string)=>Promise<string|null>):Promise<boolean>{
+ for(const ref of refs){
+  const section=/^app:(todos|goals|tasks|profile|projects|messages):/.exec(ref)?.[1]
+  if(section){if(!context[section==='profile'||section==='projects'?'memory':section as 'todos'|'goals'|'tasks'|'messages'])return false;continue}
+  if(!context.memory&&!context.knowledge&&!context.messages)return false
+  const kind=await sourceKind(ref)
+  if(kind===null)return false
+  const scope=evidenceScope(kind)
+  if(scope==='messages'||kind==='file'?!context[scope]:!context.memory&&!context.knowledge)return false
+ }
+ return true
+}
 const toolName=(schema:CompiledTools['schemas'][number])=>{const fn=schema.function;return fn&&typeof fn==='object'&&!Array.isArray(fn)&&typeof fn.name==='string'?fn.name:undefined}
 /** Whether a scheduled run may call this delegate binding: read-only search when its rule allows search, and read-only tools of MCP servers the user opened to scheduled tasks. */
 export function scheduledDelegateAdmitted(binding:{kind?:string;executor?:string|null;op?:string|null}|undefined,context:ScheduleContext,readonlyOperation:(executor:string,op:string)=>boolean,scheduledMcp:ReadonlySet<string>):boolean{

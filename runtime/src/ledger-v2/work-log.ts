@@ -43,7 +43,8 @@ export interface WorkItem {
   editedBy?: string
 }
 /** `claims`: keys this device claimed, and its standing once its own claim was read back. */
-interface WorkState {items: Record<string, WorkItem>, finished: number, unsent: Obj[], claims: Record<string, ClaimStanding>}
+/** `edits`: per definition key, this device's define/remove ops written and not read back yet. */
+interface WorkState {items: Record<string, WorkItem>, finished: number, unsent: Obj[], claims: Record<string, ClaimStanding>, edits: Record<string, number>}
 
 export const taskKey = (task: string): string => `task:${task}`
 export const approvalKey = (approval: string): string => `approval:${approval}`
@@ -104,6 +105,7 @@ export function workKey(op: Obj): string | null {
 }
 
 const CLAIMS = new Set(['task.claim', 'approval.answer', 'schedule.claim', 'credential.refresh.claim'])
+const EDITS = new Set(['schedule.define', 'schedule.remove'])
 
 /** This device's standing on a key it claimed (16 §3). */
 export type ClaimStanding = 'pending' | 'won' | 'lost'
@@ -114,9 +116,28 @@ export class WorkModel implements LogModel {
   /** Set by the owner of the log: saves the engine file (so a queued op survives a restart) and asks for a round. */
   onWrite: (() => void) | null = null
 
+  /** Saved before `edits` was counted: the count is seeded once from what is still on its way (inFlight). */
+  #uncounted: boolean
+
   constructor(readonly device: string, state?: Obj | null, readonly budget = opBudget()) {
     const saved = state as Partial<WorkState> | null | undefined
-    this.#state = {items: saved?.items ?? {}, finished: saved?.finished ?? 0, unsent: saved?.unsent ?? [], claims: saved?.claims ?? {}}
+    this.#state = {items: saved?.items ?? {}, finished: saved?.finished ?? 0, unsent: saved?.unsent ?? [], claims: saved?.claims ?? {}, edits: saved?.edits ?? {}}
+    this.#uncounted = !!saved && saved.edits === undefined
+    if (this.#uncounted) this.#count(this.#state.unsent)
+  }
+
+  /** An edit queued or sent before the upgrade is still on its way: counted, so the old definition is not adopted meanwhile. */
+  inFlight(ops: Obj[]): void {
+    if (!this.#uncounted) return
+    this.#uncounted = false
+    this.#count(ops)
+  }
+
+  #count(ops: Obj[]): void {
+    for (const op of ops) {
+      const key = workKey(op)
+      if (key !== null && EDITS.has(op.type as string)) this.#state.edits[key] = (this.#state.edits[key] ?? 0) + 1
+    }
   }
 
   get state(): Obj { return this.#state }
@@ -138,6 +159,7 @@ export class WorkModel implements LogModel {
     // key it cannot change the holder, so the standing stays.
     const held = this.#state.items[key]?.claimer ?? this.#state.items[key]?.answeredBy
     if (CLAIMS.has(op.type as string) && (held === undefined || !(key in this.#state.claims))) this.#state.claims[key] = 'pending'
+    if (EDITS.has(op.type as string)) this.#state.edits[key] = (this.#state.edits[key] ?? 0) + 1
     this.onWrite?.()
     this.#notify()
     return true
@@ -157,6 +179,15 @@ export class WorkModel implements LogModel {
     return {winner, standing: mine}
   }
 
+  /** Whether an edit of this definition from this device is still on its way (written, not read back). */
+  editPending(key: string): boolean { return (this.#state.edits[key] ?? 0) > 0 }
+
+  #edited(key: string): void {
+    const left = (this.#state.edits[key] ?? 0) - 1
+    if (left > 0) this.#state.edits[key] = left
+    else delete this.#state.edits[key]
+  }
+
   async changes(): Promise<Obj[]> {
     const out = this.#state.unsent
     this.#state.unsent = []
@@ -172,6 +203,7 @@ export class WorkModel implements LogModel {
       changed = this.#apply(op, from) || changed
       // This device's claim read back: it won only if it is now the holder (a claim that took no effect lost).
       const key = workKey(op)
+      if (own && key !== null && EDITS.has(op.type as string)) {this.#edited(key);changed = true}
       if (own && key !== null && CLAIMS.has(op.type as string) && key in this.#state.claims) {
         const item = this.#state.items[key]
         this.#state.claims[key] = (item?.claimer ?? item?.answeredBy) === this.device ? 'won' : 'lost'
@@ -192,6 +224,8 @@ export class WorkModel implements LogModel {
     let changed = false
     for (const op of ops) {
       const key = workKey(op)
+      // An edit the snapshot holds: no read-back will come for it.
+      if (key !== null && EDITS.has(op.type as string)) {this.#edited(key);changed = true}
       if (key === null || !CLAIMS.has(op.type as string) || this.#state.claims[key] !== 'pending' || again.has(key)) continue
       const item = this.#state.items[key]
       this.#state.claims[key] = (item?.claimer ?? item?.answeredBy) === this.device ? 'won' : 'lost'
