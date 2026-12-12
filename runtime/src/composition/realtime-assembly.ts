@@ -906,6 +906,7 @@ export class RealtimeAssembly {
                   const recipient = configuredMemoryRecipient(this.core.settings, mode)
                   return recipient ? [[recipient.provider, recipient.consumer]] : []
                 })),
+                fallbackConsumer: () => configuredMemoryRecipient(this.core.settings, 'text')?.consumer,
               }, params)
             }
             // A phone's "立即执行" of a schedule pinned here (board schedule-run-now-1212 ④).

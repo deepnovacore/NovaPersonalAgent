@@ -241,6 +241,7 @@ class SourceStore extends ChangeNotifier {
       for (final source in (next['sources'] as Map).values) {
         source['history_from'] ??= source['from'];
       }
+      _committing = null;
       change(next);
       _prune(next, refreshExpired: refreshExpired);
       final input = (previous: _data, next: next, maxBytes: maxBytes);
@@ -250,7 +251,10 @@ class SourceStore extends ChangeNotifier {
       if (_disposed) throw StateError('source_disposed');
       authorize?.call();
       final encoded = prepared.encoded;
-      if (encoded == null) return;
+      if (encoded == null) {
+        _commitRequests();
+        return;
+      }
       next['revision'] = prepared.revision;
       await persistence.write(encoded);
       try {
@@ -262,6 +266,7 @@ class SourceStore extends ChangeNotifier {
         Error.throwWithStackTrace(error, stack);
       }
       _data = next;
+      _commitRequests();
       if (prepared.processingChanged) {
         await (prepared.permissionChanged
                 ? onInvalidated
@@ -463,177 +468,242 @@ class SourceStore extends ChangeNotifier {
     List<dynamic> messages, {
     required String? nextPage,
     required DateTime windowEnd,
+    int? request,
+    void Function()? authorize,
+  }) {
+    final order = request ?? nextRequest();
+    return _write((data) {
+      _validateFence(data, expected);
+      final source = data['sources'][expected['chat_id']];
+      final cursor = expected['metadata'] == true
+          ? source['metadata']
+          : expected['head'] == true
+          ? source['head']
+          : source;
+      if (messages.length > 50 ||
+          nextPage == '' ||
+          (nextPage != null &&
+              (nextPage == expected['page_token'] ||
+                  (cursor['seen_pages'] as List? ?? []).contains(nextPage)))) {
+        throw StateError('invalid_page');
+      }
+      for (final raw in messages) {
+        _putMessage(data, source, expected['chat_id'] as String, raw, order);
+      }
+      final seen = List<String>.from(cursor['seen_pages'] as List? ?? []);
+      if (nextPage != null) seen.add(nextPage);
+      cursor['seen_pages'] = nextPage == null ? <String>[] : seen;
+      cursor['page_token'] = nextPage;
+      cursor['window_end'] = nextPage == null
+          ? null
+          : windowEnd.toUtc().toIso8601String();
+      if (nextPage == null) {
+        cursor['read_through'] = windowEnd.toUtc().toIso8601String();
+        if (expected['metadata'] == true) {
+          source['metadata_revision'] = 1;
+          source.remove('metadata');
+        } else if (expected['head'] == true) {
+          final overlap = windowEnd.subtract(const Duration(minutes: 1));
+          final boundary = DateTime.parse(
+            source['history_from'] ?? source['from'],
+          );
+          cursor['from'] = (overlap.isBefore(boundary) ? boundary : overlap)
+              .toUtc()
+              .toIso8601String();
+          if (source['page_token'] == null &&
+              source['window_end'] == null &&
+              windowEnd.isAfter(DateTime.parse(source['from']))) {
+            source['from'] = windowEnd.toUtc().toIso8601String();
+            source['read_through'] = source['from'];
+          }
+        } else {
+          final headThrough = DateTime.tryParse(
+            source['head']?['read_through'] as String? ?? '',
+          );
+          final through = headThrough != null && headThrough.isAfter(windowEnd)
+              ? headThrough
+              : windowEnd;
+          source['read_through'] = through.toUtc().toIso8601String();
+          source['from'] = source['read_through'];
+        }
+      }
+    }, authorize: authorize);
+  }
+
+  /// Stores what an on-demand read listed for [chatId] in a window (12-12),
+  /// without moving any collection cursor: the background scan goes on as
+  /// it was. The chat must still be selected under the same identity,
+  /// generation and scope as when the read began.
+  Future<void> ingestWindow(
+    String chatId,
+    List<dynamic> messages, {
+    required String? expectedIdentity,
+    required int expectedGeneration,
+    required int expectedScopeRevision,
+    required int request,
     void Function()? authorize,
   }) => _write((data) {
-    _validateFence(data, expected);
-    final source = data['sources'][expected['chat_id']];
-    final cursor = expected['metadata'] == true
-        ? source['metadata']
-        : expected['head'] == true
-        ? source['head']
-        : source;
-    if (messages.length > 50 ||
-        nextPage == '' ||
-        (nextPage != null &&
-            (nextPage == expected['page_token'] ||
-                (cursor['seen_pages'] as List? ?? []).contains(nextPage)))) {
-      throw StateError('invalid_page');
+    final source = data['sources'][chatId];
+    if (data['identity'] != expectedIdentity ||
+        data['generation'] != expectedGeneration ||
+        source == null ||
+        source['paused'] == true ||
+        source['scope_revision'] != expectedScopeRevision) {
+      throw StateError('stale_source');
     }
+    if (messages.length > 50) throw StateError('invalid_page');
     for (final raw in messages) {
-      if (raw is Map &&
-          raw['chat_id'] != null &&
-          raw['chat_id'] != expected['chat_id']) {
-        throw StateError('invalid_message_chat');
-      }
-      if (raw is! Map ||
-          raw['message_id'] is! String ||
-          (raw['message_id'] as String).isEmpty) {
-        source['invalid_records'] =
-            (source['invalid_records'] as int? ?? 0) + 1;
-        continue;
-      }
-      final timestamp = int.tryParse('${raw['create_time']}');
-      if (timestamp == null ||
-          timestamp < 0 ||
-          timestamp >
-              now().add(const Duration(minutes: 5)).millisecondsSinceEpoch) {
-        source['invalid_records'] =
-            (source['invalid_records'] as int? ?? 0) + 1;
-        continue;
-      }
-      String? text;
-      var tooLarge = false;
-      if (raw['deleted'] != true) {
-        try {
-          text = feishuMessageText(raw);
-        } on FormatException catch (error) {
-          tooLarge = const {
-            'feishu_message_too_large',
-            'feishu_message_structure_limit',
-          }.contains(error.message);
-        }
-      }
-      final id = lifeFingerprint({
-        'identity': identity,
-        'chat_id': expected['chat_id'],
-        'message_id': raw['message_id'],
-      });
-      final sender = raw['sender'] is Map ? raw['sender'] as Map : null;
-      final senderId =
-          sender?['id_type'] == 'open_id' && sender?['id'] is String
-          ? sender!['id'] as String
-          : null;
-      final senderType = const ['user', 'app'].contains(sender?['sender_type'])
-          ? sender!['sender_type'] as String
-          : 'unknown';
-      final self = senderId != null && senderId == identity?.split(':').last;
-      final mentions = raw['mentions'];
-      final mentionIds = mentions is List
-          ? mentions
-                .whereType<Map>()
-                .map((item) => item['id'])
-                .whereType<String>()
-                .where((id) => id.startsWith('ou_'))
-                .take(50)
-                .toList()
-          : <String>[];
-      final mention = self
-          ? 'none'
-          : mentions is! List
-          ? 'unknown'
-          : mentions.whereType<Map>().any(
-              (item) =>
-                  (item['id_type'] == null || item['id_type'] == 'open_id') &&
-                  item['id'] == identity?.split(':').last,
-            )
-          ? 'direct'
-          : mentions.whereType<Map>().any((item) => item['id'] == 'all')
-          ? 'all'
-          : 'none';
-      data['messages'][id] = {
-        'evidence_id': id,
-        'identity': identity,
-        'chat_id': expected['chat_id'],
-        'message_id': raw['message_id'],
-        'created_at': timestamp,
-        'fetched_at': now().millisecondsSinceEpoch,
-        'text': text,
-        'sender_id': senderId,
-        'sender_type': senderType,
-        'mention': mention,
-        'mention_ids': mentionIds,
-        for (final key in [
-          'parent_id',
-          'root_id',
-          'thread_id',
-          'upper_message_id',
-        ])
-          if (raw[key] is String &&
-              (raw[key] as String).isNotEmpty &&
-              (raw[key] as String).length <= 256)
-            key: raw[key],
-        'relation': senderType == 'app'
-            ? 'app'
-            : self
-            ? 'self'
-            : mention == 'direct'
-            ? 'addressed'
-            : senderId != null
-            ? 'participant'
-            : 'unknown',
-        'status': raw['deleted'] == true
-            ? 'deleted'
-            : tooLarge
-            ? 'too_large'
-            : text != null
-            ? 'available'
-            : const [
-                'text',
-                'post',
-                'interactive',
-              ].contains(raw['msg_type'] ?? raw['message_type'])
-            ? 'missing_body'
-            : 'unsupported_type',
-      };
-    }
-    final seen = List<String>.from(cursor['seen_pages'] as List? ?? []);
-    if (nextPage != null) seen.add(nextPage);
-    cursor['seen_pages'] = nextPage == null ? <String>[] : seen;
-    cursor['page_token'] = nextPage;
-    cursor['window_end'] = nextPage == null
-        ? null
-        : windowEnd.toUtc().toIso8601String();
-    if (nextPage == null) {
-      cursor['read_through'] = windowEnd.toUtc().toIso8601String();
-      if (expected['metadata'] == true) {
-        source['metadata_revision'] = 1;
-        source.remove('metadata');
-      } else if (expected['head'] == true) {
-        final overlap = windowEnd.subtract(const Duration(minutes: 1));
-        final boundary = DateTime.parse(
-          source['history_from'] ?? source['from'],
-        );
-        cursor['from'] = (overlap.isBefore(boundary) ? boundary : overlap)
-            .toUtc()
-            .toIso8601String();
-        if (source['page_token'] == null &&
-            source['window_end'] == null &&
-            windowEnd.isAfter(DateTime.parse(source['from']))) {
-          source['from'] = windowEnd.toUtc().toIso8601String();
-          source['read_through'] = source['from'];
-        }
-      } else {
-        final headThrough = DateTime.tryParse(
-          source['head']?['read_through'] as String? ?? '',
-        );
-        final through = headThrough != null && headThrough.isAfter(windowEnd)
-            ? headThrough
-            : windowEnd;
-        source['read_through'] = through.toUtc().toIso8601String();
-        source['from'] = source['read_through'];
-      }
+      _putMessage(data, source, chatId, raw, request);
     }
   }, authorize: authorize);
+
+  /// Which request each message's stored copy came from, in this process:
+  /// a background page and an on-demand window may list the same message,
+  /// and the reply to the older request must not undo the newer one (a
+  /// deletion, an edit). Recorded only once a write is stored; not persisted,
+  /// as the race lives only while both run.
+  final _requests = <String, int>{};
+  Map<String, int>? _committing;
+  int _requestOrder = 0;
+
+  /// Orders a Feishu request: take one just before asking.
+  int nextRequest() => ++_requestOrder;
+
+  void _commitRequests() {
+    final done = _committing;
+    _committing = null;
+    if (done != null) _requests.addAll(done);
+    // Forget messages no longer stored (expired, removed, another account).
+    final messages = _data['messages'] as Map;
+    if (_requests.length > messages.length + 1000) {
+      _requests.removeWhere((id, _) => !messages.containsKey(id));
+    }
+  }
+
+  /// Stores one listed Feishu message of [chatId] (a page's or a window's)
+  /// from [request] (see [nextRequest]).
+  void _putMessage(
+    Map<String, dynamic> data,
+    Map source,
+    String chatId,
+    Object? raw,
+    int request,
+  ) {
+    if (raw is Map && raw['chat_id'] != null && raw['chat_id'] != chatId) {
+      throw StateError('invalid_message_chat');
+    }
+    if (raw is! Map ||
+        raw['message_id'] is! String ||
+        (raw['message_id'] as String).isEmpty) {
+      source['invalid_records'] = (source['invalid_records'] as int? ?? 0) + 1;
+      return;
+    }
+    final timestamp = int.tryParse('${raw['create_time']}');
+    if (timestamp == null ||
+        timestamp < 0 ||
+        timestamp >
+            now().add(const Duration(minutes: 5)).millisecondsSinceEpoch) {
+      source['invalid_records'] = (source['invalid_records'] as int? ?? 0) + 1;
+      return;
+    }
+    String? text;
+    var tooLarge = false;
+    if (raw['deleted'] != true) {
+      try {
+        text = feishuMessageText(raw);
+      } on FormatException catch (error) {
+        tooLarge = const {
+          'feishu_message_too_large',
+          'feishu_message_structure_limit',
+        }.contains(error.message);
+      }
+    }
+    final id = lifeFingerprint({
+      'identity': identity,
+      'chat_id': chatId,
+      'message_id': raw['message_id'],
+    });
+    final sender = raw['sender'] is Map ? raw['sender'] as Map : null;
+    final senderId = sender?['id_type'] == 'open_id' && sender?['id'] is String
+        ? sender!['id'] as String
+        : null;
+    final senderType = const ['user', 'app'].contains(sender?['sender_type'])
+        ? sender!['sender_type'] as String
+        : 'unknown';
+    final self = senderId != null && senderId == identity?.split(':').last;
+    final mentions = raw['mentions'];
+    final mentionIds = mentions is List
+        ? mentions
+              .whereType<Map>()
+              .map((item) => item['id'])
+              .whereType<String>()
+              .where((id) => id.startsWith('ou_'))
+              .take(50)
+              .toList()
+        : <String>[];
+    final mention = self
+        ? 'none'
+        : mentions is! List
+        ? 'unknown'
+        : mentions.whereType<Map>().any(
+            (item) =>
+                (item['id_type'] == null || item['id_type'] == 'open_id') &&
+                item['id'] == identity?.split(':').last,
+          )
+        ? 'direct'
+        : mentions.whereType<Map>().any((item) => item['id'] == 'all')
+        ? 'all'
+        : 'none';
+    final newer = _committing?[id] ?? _requests[id];
+    if (newer != null && newer > request) return;
+    (_committing ??= {})[id] = request;
+    data['messages'][id] = {
+      'evidence_id': id,
+      'identity': identity,
+      'chat_id': chatId,
+      'message_id': raw['message_id'],
+      'created_at': timestamp,
+      'fetched_at': now().millisecondsSinceEpoch,
+      'text': text,
+      'sender_id': senderId,
+      'sender_type': senderType,
+      'mention': mention,
+      'mention_ids': mentionIds,
+      for (final key in [
+        'parent_id',
+        'root_id',
+        'thread_id',
+        'upper_message_id',
+      ])
+        if (raw[key] is String &&
+            (raw[key] as String).isNotEmpty &&
+            (raw[key] as String).length <= 256)
+          key: raw[key],
+      'relation': senderType == 'app'
+          ? 'app'
+          : self
+          ? 'self'
+          : mention == 'direct'
+          ? 'addressed'
+          : senderId != null
+          ? 'participant'
+          : 'unknown',
+      'status': raw['deleted'] == true
+          ? 'deleted'
+          : tooLarge
+          ? 'too_large'
+          : text != null
+          ? 'available'
+          : const [
+              'text',
+              'post',
+              'interactive',
+            ].contains(raw['msg_type'] ?? raw['message_type'])
+          ? 'missing_body'
+          : 'unsupported_type',
+    };
+  }
+
   void _prune(Map<String, dynamic> data, {bool refreshExpired = false}) {
     final cutoff = now()
         .subtract(const Duration(days: 30))

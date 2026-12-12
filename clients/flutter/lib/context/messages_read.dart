@@ -33,18 +33,18 @@ Map<String, dynamic> _unavailable(String reason, String message) => {
 const _remoteFailures = {
   'offline': '电脑不在线，暂时读不到飞书消息；电脑上线后再试，或如实告诉用户。',
   'device_offline': '电脑不在线，暂时读不到飞书消息；电脑上线后再试，或如实告诉用户。',
-  'not_authorized':
-      '电脑上的飞书消息只交给电脑自己在用的模型；手机现在用的模型和电脑不同，所以读不到。请如实告诉用户：把手机换成和电脑相同的模型，或让电脑来执行这项任务。',
+  'not_authorized': '电脑上还没有设置模型，读不到它的飞书消息；请如实告诉用户先在电脑上设置模型。',
   'unknown_method': '电脑上的应用版本太旧，还不能提供飞书消息。',
   'unknown_tool': '电脑上的应用版本太旧，还不能提供飞书消息。',
   'too_large': '这一页内容太大，缩小时间范围再试。',
   'timeout': '等电脑回复超时，稍后再试。',
 };
 
-/// Pulls what this phone's store lacks before a read (12-11: on demand, not
-/// only what background collection happened to fetch). Returns
+/// Pulls the read's window into this phone's store before a read (12-12: on
+/// demand, not only what background collection happened to fetch). Returns
 /// `{provider, status: fresh|partial|unavailable, code?}`; never throws.
-typedef LocalPull = Future<Map<String, dynamic>> Function();
+typedef LocalPull =
+    Future<Map<String, dynamic>> Function(DateTime since, DateTime before);
 
 /// A chat's display name on this phone (its Feishu name), or null.
 typedef ChatName = String? Function(String chatId);
@@ -74,7 +74,6 @@ Map<String, dynamic> _carryPartial(Map<String, dynamic> read, bool partial) {
 /// computer that publishes `source_read`, which pulls on its side.
 /// [interactive]: the user asked just now (a chat), not a scheduled run; only
 /// then may a connector with no chats chosen take the most active ones.
-/// [onRefused] hears that the computer refused this phone's model.
 Future<Map<String, dynamic>> readConnectedMessages({
   required Map<String, dynamic> args,
   required String? provider,
@@ -84,7 +83,6 @@ Future<Map<String, dynamic>> readConnectedMessages({
   ChatName? chatName,
   DateTime Function()? now,
   bool interactive = true,
-  void Function(String provider)? onRefused,
 }) async {
   if (provider == null || provider.isEmpty) {
     return _unavailable('model_settings_required', '没有可用的模型设置。');
@@ -127,7 +125,6 @@ Future<Map<String, dynamic>> readConnectedMessages({
       }
       return _unavailable('failed', '电脑返回的内容无法读取。');
     } on DeviceCallError catch (e) {
-      if (e.code == 'not_authorized') onRefused?.call(provider);
       return _unavailable(
         e.code == 'offline' ? 'device_offline' : e.code,
         _remoteFailures[e.code] ?? '读取电脑上的飞书消息失败（${e.code}）。',
@@ -150,7 +147,9 @@ Future<Map<String, dynamic>> readConnectedMessages({
     final localCursor = cursor != null && cursor.startsWith(_localPart)
         ? cursor.substring(_localPart.length)
         : cursor;
-    final fetched = cursor == null && pull != null ? await pull() : null;
+    final fetched = cursor == null && pull != null
+        ? await pull(since, before)
+        : null;
     final read = await _readLocal(
       local,
       provider,

@@ -206,6 +206,7 @@ void main() {
   testWidgets('a source that names an owner puts its ⓘ beside the date', (
     tester,
   ) async {
+    var taps = 0;
     final store = _store(const []);
     addTearDown(store.dispose);
     await tester.pumpWidget(
@@ -216,7 +217,7 @@ void main() {
             store: store,
             language: 'zh',
             now: DateTime(2026, 12, 11, 21),
-            sourceTimeline: const _OwnedSource(),
+            sourceTimeline: _OwnedSource(onTap: () => taps++),
           ),
         ),
       ),
@@ -236,6 +237,47 @@ void main() {
         8,
       ),
     );
+    expect(tester.getSize(info), const Size(44, 44));
+    // The whole 44×44 target takes taps, its top and bottom edges too.
+    final rect = tester.getRect(info);
+    await tester.tapAt(rect.topCenter + const Offset(0, 1));
+    await tester.tapAt(rect.bottomCenter - const Offset(0, 1));
+    expect(taps, 2);
+  });
+
+  testWidgets('the date line with its ⓘ fits a narrow phone at large text', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 640);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final store = _store(const []);
+    addTearDown(store.dispose);
+    for (final language in ['zh', 'en']) {
+      await tester.pumpWidget(
+        MediaQuery(
+          data: const MediaQueryData(
+            size: Size(320, 640),
+            textScaler: TextScaler.linear(2),
+          ),
+          child: MaterialApp(
+            theme: novaTheme(),
+            home: Scaffold(
+              body: TimelinePage(
+                store: store,
+                language: language,
+                now: DateTime(2026, 12, 11, 21),
+                sourceTimeline: const _OwnedSource(),
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(tester.takeException(), isNull);
+      final info = tester.getRect(find.byKey(const ValueKey('owner-info')));
+      expect(info.right, lessThanOrEqualTo(320));
+      expect(info.size, const Size(44, 44));
+    }
   });
 
   group('todos and pages', () {
@@ -991,11 +1033,16 @@ class _HostedHarness extends StatelessWidget implements TimelineTodoHost {
 }
 
 class _OwnedSource extends StatelessWidget implements TimelineOwnerInfoSource {
-  const _OwnedSource();
+  const _OwnedSource({this.onTap});
+  final VoidCallback? onTap;
 
   @override
-  Widget? timelineOwnerInfo() =>
-      const SizedBox(key: ValueKey('owner-info'), width: 34, height: 44);
+  Widget? timelineOwnerInfo() => GestureDetector(
+    key: const ValueKey('owner-info'),
+    behavior: HitTestBehavior.opaque,
+    onTap: onTap,
+    child: const SizedBox(width: 44, height: 44),
+  );
 
   @override
   Widget build(BuildContext context) => const SizedBox.shrink();

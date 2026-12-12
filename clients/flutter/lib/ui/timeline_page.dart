@@ -270,34 +270,33 @@ class TimelinePage extends StatelessWidget {
             letterSpacing: .4,
           ),
         ),
-        const SizedBox(height: 6),
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.center,
-          children: [
-            Expanded(
-              child: Text(
-                _todayDateLabel(current),
-                key: const ValueKey('timeline-today-date'),
-                style: TextStyle(
-                  color: Theme.of(context).colorScheme.onSurface,
-                  fontSize: 26,
-                  height: 1.25,
-                  fontWeight: FontWeight.w600,
-                  letterSpacing: -.2,
+        // The date line is always at least 44 high, so the ⓘ's whole 44×44
+        // target takes taps and nothing moves when it comes or goes; the
+        // gaps above and below are folded into that height.
+        ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 44),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              Expanded(
+                child: Text(
+                  _todayDateLabel(current),
+                  key: const ValueKey('timeline-today-date'),
+                  style: TextStyle(
+                    color: Theme.of(context).colorScheme.onSurface,
+                    fontSize: 26,
+                    height: 1.25,
+                    fontWeight: FontWeight.w600,
+                    letterSpacing: -.2,
+                  ),
                 ),
               ),
-            ),
-            // The ⓘ keeps its 44-point target without making the line
-            // taller, so nothing below moves when it comes or goes.
-            if (ownerInfo != null)
-              SizedBox(
-                width: 34,
-                height: 32,
-                child: OverflowBox(maxHeight: 44, child: ownerInfo),
-              ),
-          ],
+              if (ownerInfo != null)
+                SizedBox(width: 44, height: 44, child: ownerInfo),
+            ],
+          ),
         ),
-        const SizedBox(height: 7),
+        const SizedBox(height: 1.5),
         Text(
           _todaySummary(life, current, briefs),
           key: const ValueKey('timeline-today-summary'),

@@ -3,8 +3,12 @@ import 'dart:io';
 import 'dart:async';
 
 class FeishuFailure implements Exception {
-  const FeishuFailure(this.code);
+  const FeishuFailure(this.code, {this.apiCode});
   final String code;
+
+  /// The Open API's own `code` when it refused (99991400 rate limit,
+  /// 99991672 missing scope); never the body itself.
+  final int? apiCode;
   @override
   String toString() => 'Feishu: $code';
 }
@@ -112,8 +116,10 @@ class FeishuApi {
     if (result.status != 200 ||
         result.data['code'] != 0 ||
         result.data['data'] is! Map) {
+      final apiCode = result.data['code'];
       throw FeishuFailure(
         result.status == 429 ? 'rate_limited' : 'resource_unavailable',
+        apiCode: apiCode is int && apiCode != 0 ? apiCode : null,
       );
     }
     return Map<String, dynamic>.from(result.data['data'] as Map);

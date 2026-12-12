@@ -104,6 +104,34 @@ void main() {
     },
   );
 
+  test('Volc ASR takes a reply per chunk for a 110 s clip', () async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => server.close(force: true));
+    var chunks = 0;
+    server.listen((request) async {
+      final ws = await WebSocketTransformer.upgrade(request);
+      var first = true;
+      ws.listen((raw) {
+        final bytes = Uint8List.fromList(raw as List<int>);
+        if (first) {
+          first = false;
+          ws.add(asrFrame(''));
+          return;
+        }
+        chunks++;
+        // A partial result for every chunk, then the final one.
+        ws.add(asrFrame('部分', finalFrame: bytes[1] == 0x23));
+      });
+    });
+    final result = await VolcAsr(
+      endpoint: 'ws://127.0.0.1:${server.port}/asr',
+      apiKey: 'test-key',
+      resourceId: 'test-resource',
+    ).transcribe(Uint8List(16000 * 2 * 110), CascadeCancellation()).toList();
+    expect(chunks, 550);
+    expect(result.last.isFinal, isTrue);
+  });
+
   test('Volc TTS handshake/session events and PCM output', () async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     addTearDown(() => server.close(force: true));
@@ -488,6 +516,54 @@ void main() {
         expect(result, hasLength(1));
         expect(result.single.text, '合到 dev 分支。');
         expect(result.single.isFinal, isTrue);
+      },
+    );
+
+    test(
+      'takes up to 120 s, as the runtime does, and refuses longer',
+      () async {
+        expect(volcMaxPcmBytes, 3840000);
+        var requests = 0;
+        final server = await serve((request) async {
+          requests++;
+          await request.drain<void>();
+          request.response.headers.set('X-Api-Status-Code', '20000003');
+          await request.response.close();
+        });
+        final flash = VolcFlashAsr(
+          apiKey: 'test-key',
+          endpoint: 'http://127.0.0.1:${server.port}/flash',
+        );
+        // 100 s: past the old 65 s cap, inside the new one.
+        final result = await flash
+            .transcribe(Uint8List(16000 * 2 * 100), CascadeCancellation())
+            .toList();
+        expect(result.single.isFinal, isTrue);
+        for (final asr in <CascadeAsr>[
+          flash,
+          VolcAsr(
+            endpoint: 'ws://127.0.0.1:${server.port}/asr',
+            apiKey: 'test-key',
+            resourceId: 'volc.bigasr.sauc.duration',
+          ),
+        ]) {
+          await expectLater(
+            asr
+                .transcribe(
+                  Uint8List(volcMaxPcmBytes + 2),
+                  CascadeCancellation(),
+                )
+                .toList(),
+            throwsA(
+              isA<CascadeFailure>().having(
+                (f) => f.code,
+                'code',
+                'invalid_input_audio',
+              ),
+            ),
+          );
+        }
+        expect(requests, 1);
       },
     );
 

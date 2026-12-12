@@ -52,20 +52,18 @@ void main() {
     expect(result['message'], contains('电脑不在线'));
   });
 
-  test('a computer that has not granted this model refuses, and says what '
-      'to do', () async {
-    String? refused;
+  test('a computer with no model of its own refuses, and says what to do '
+      '(another model on the phone is no reason to)', () async {
     final result = await readConnectedMessages(
       args: {},
       provider: 'p|m',
       local: null,
       remote: (_) async => throw const DeviceCallError('not_authorized'),
-      onRefused: (p) => refused = p,
       now: () => now,
     );
     expect(result['reason'], 'not_authorized');
-    expect(result['message'], contains('模型'));
-    expect(refused, 'p|m');
+    expect(result['message'], contains('电脑上设置模型'));
+    expect(result['message'], isNot(contains('相同的模型')));
   });
 
   test('a scheduled read tells the computer nobody asked just now', () async {
@@ -224,7 +222,7 @@ void main() {
       provider: 'p|m',
       local: store,
       remote: remote,
-      pull: () async => {'provider': 'feishu', 'status': 'partial'},
+      pull: (_, _) async => {'provider': 'feishu', 'status': 'partial'},
       now: () => now,
     );
     expect(first['next_cursor'], '~R:');
@@ -264,15 +262,23 @@ void main() {
       return {'provider': 'feishu', 'status': status};
     }
 
+    final windows = <(DateTime, DateTime)>[];
     final fresh = await readConnectedMessages(
       args: {'source': 'feishu'},
       provider: 'p|m',
       local: store,
       remote: null,
-      pull: () => pull('fresh'),
+      pull: (since, before) {
+        windows.add((since, before));
+        return pull('fresh');
+      },
       now: () => now,
     );
     expect(pulls, 1);
+    // Only the read's window is pulled.
+    expect(windows, [
+      (now.toUtc().subtract(const Duration(days: 7)), now.toUtc()),
+    ]);
     expect((fresh['coverage'] as Map)['fetch'], [
       {'provider': 'feishu', 'status': 'fresh'},
     ]);
@@ -283,7 +289,7 @@ void main() {
       provider: 'p|m',
       local: store,
       remote: null,
-      pull: () => pull('partial'),
+      pull: (_, _) => pull('partial'),
       now: () => now,
     );
     expect((partial['coverage'] as Map)['complete'], isFalse);
@@ -294,7 +300,7 @@ void main() {
       provider: 'p|m',
       local: store,
       remote: null,
-      pull: () => pull('fresh'),
+      pull: (_, _) => pull('fresh'),
       now: () => now,
     );
     expect(pulls, 2);
