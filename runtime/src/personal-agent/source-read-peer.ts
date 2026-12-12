@@ -9,7 +9,8 @@ import {conversationLabel} from './message-digest.js'
 // The desktop's one published tool (15 §P3, board connector-read-1211): another device reads the connected messages
 // (Feishu IM and the like) for a time window. On demand (12-11): each connector first pulls what its cache lacks for the
 // window (`refresh`, one fetch-window interface per connector), then the cache is read provider-neutrally. Only messages
-// the caller's model may process are returned, checked against this desktop's processing grants for that model.
+// the caller's model may process are returned, checked against this desktop's processing grants for that model (or, for a
+// model this desktop does not know, for its own text model).
 
 export const SOURCE_READ_TOOL = 'source_read'
 /** Connected messages are kept this long (store.ts sets `retention_until` for IM); a longer window is only partly covered. */
@@ -69,6 +70,11 @@ export interface SourceReadDeps {
   messageWindow?: (query: WindowQuery) => Promise<WindowResult>
   /** This desktop's conversation consumers by the `endpoint|model` they send to (`configuredMemoryRecipient`). */
   recipients: () => Record<string, string>
+  /**
+   * This desktop's own text conversation consumer (`configuredMemoryRecipient(settings, 'text')`). A caller whose model
+   * this desktop does not know reads what this desktop's grants allow its own model (12-12: different models still read).
+   */
+  fallbackConsumer?: () => string | undefined
   /** Pull what each connector's cache lacks for the window (host.refreshMessages); never throws. */
   refresh?: (window: {since: string; before: string}, budgetMs: number, options: {interactive: boolean}) => Promise<MessageFetch[]>
   /** Chat names by the opaque conversation id messages carry (`sourceAlias` of the chat id). */
@@ -82,8 +88,9 @@ export async function serveSourceRead(deps: SourceReadDeps, raw: JsonValue): Pro
   if (!parsed.success) throw new DeviceCallError('invalid_params')
   const params = parsed.data
   if (!deps.messageWindow) throw new DeviceCallError('unavailable')
-  // The caller's model must be one this desktop's grants name; otherwise nothing leaves.
-  const consumer = deps.recipients()[params.recipient]
+  // The caller's model when this desktop's grants name it, else this desktop's own text model: its grants decide what
+  // may leave. Neither: nothing leaves.
+  const consumer = deps.recipients()[params.recipient] ?? deps.fallbackConsumer?.()
   if (consumer === undefined) throw new DeviceCallError('not_authorized')
   const now = deps.now?.() ?? Date.now()
   const before = params.before ? Date.parse(params.before) : now

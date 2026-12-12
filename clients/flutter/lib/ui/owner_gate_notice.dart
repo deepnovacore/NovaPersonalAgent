@@ -98,8 +98,9 @@ class OwnerGateInfo extends StatelessWidget {
               key: infoKey,
               radius: 20,
               onTap: () => unawaited(_open(anchor)),
+              // A 44×44 hit area; the icon itself stays 19.
               child: SizedBox(
-                width: 34,
+                width: 44,
                 height: 44,
                 child: ExcludeSemantics(
                   child: Stack(
@@ -109,7 +110,7 @@ class OwnerGateInfo extends StatelessWidget {
                       if (paused)
                         Positioned(
                           top: 11,
-                          right: 6,
+                          right: 11,
                           child: Container(
                             key: dotKey,
                             width: 8,

@@ -163,7 +163,7 @@ class _ScheduleEditorState extends State<ScheduleEditor> {
       ])
         key:
             (value['context'] as Map?)?[key] as bool? ??
-            ['todos', 'goals', 'tasks'].contains(key),
+            ['todos', 'goals', 'tasks', 'knowledge'].contains(key),
     };
   }
 

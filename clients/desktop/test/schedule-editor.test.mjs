@@ -25,3 +25,11 @@ test('controller-decorated refusals keep the host code for stale handling and sp
  await draft.preview();await assert.rejects(draft.save());assert.equal(draft.conflict,true);assert.equal(draft.pending,null)
  assert.equal(draft.error,'规则已更新，请载入最新版本后再保存。')
 })
+
+test('a new schedule may read connected messages by default; an existing one keeps its scopes',async()=>{
+ const {ScheduleDraft:ReactDraft}=await import('../src/renderer/react/tasks/helpers.mjs')
+ for(const Draft of [ScheduleDraft,ReactDraft]){
+  assert.equal(new Draft({},async()=>({})).value.context.knowledge,true)
+  assert.equal(new Draft({...input,id:'s',revision:1},async()=>({})).value.context.knowledge,false)
+ }
+})

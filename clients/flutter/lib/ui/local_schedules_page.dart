@@ -749,13 +749,14 @@ class _ScheduleFormState extends State<_ScheduleForm> {
     'title': title.text.trim(),
     'goal': goal.text.trim(),
     'acceptance': existing?['acceptance'] ?? scheduleDefaultAcceptance,
-    // No switch for connected messages here yet: an edit keeps what the
-    // preset or the shared definition set.
+    // No switch for connected messages here yet: a new task may read them
+    // (12-12 decision); an edit keeps what the preset or the shared
+    // definition set.
     'context': {
       'life': life,
       'web': web,
       'workspace': workspace,
-      if (scopes?['knowledge'] == true) 'knowledge': true,
+      if (existing == null || scopes?['knowledge'] == true) 'knowledge': true,
     },
     'permission': permission,
     'rule': {

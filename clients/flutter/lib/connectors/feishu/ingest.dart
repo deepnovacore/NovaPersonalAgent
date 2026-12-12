@@ -148,6 +148,7 @@ class FeishuIngest {
       final from = DateTime.parse(checkpoint['from']);
       final token = await auth.accessToken();
       _check(generation, identity, authorizationEpoch);
+      final request = sources.nextRequest();
       final page = await auth.api.get(
         auth.brand,
         '/open-apis/im/v1/messages',
@@ -180,6 +181,7 @@ class FeishuIngest {
             ? page['page_token'] as String
             : null,
         windowEnd: end,
+        request: request,
         authorize: () => _check(generation, identity, authorizationEpoch),
       );
       _check(generation, identity, authorizationEpoch);
@@ -188,5 +190,58 @@ class FeishuIngest {
     } finally {
       _busy = false;
     }
+  }
+
+  /// One page of [id]'s messages in [since]..[before] for an on-demand read
+  /// (12-12), stored without moving the collection's cursors, only while the
+  /// chat's [scope] revision still holds. Returns the
+  /// next page token, or null after the last page.
+  Future<String?> windowPage(
+    String id,
+    DateTime since,
+    DateTime before, {
+    required int scope,
+    String? pageToken,
+  }) async {
+    final generation = auth.generation,
+        identity = auth.identityKey,
+        authorizationEpoch = auth.authorizationEpoch;
+    _check(generation, identity, authorizationEpoch);
+    final token = await auth.accessToken();
+    _check(generation, identity, authorizationEpoch);
+    final request = sources.nextRequest();
+    final page = await auth.api.get(
+      auth.brand,
+      '/open-apis/im/v1/messages',
+      token,
+      query: {
+        'container_id_type': 'chat',
+        'container_id': id,
+        'page_size': '50',
+        'sort_type': 'ByCreateTimeAsc',
+        'start_time': '${since.millisecondsSinceEpoch ~/ 1000}',
+        // Whole seconds: round the end up so the window's last instant is in.
+        'end_time': '${(before.millisecondsSinceEpoch + 999) ~/ 1000}',
+        'page_token': ?pageToken,
+      },
+    );
+    _check(generation, identity, authorizationEpoch);
+    final next = page['has_more'] == true ? page['page_token'] : null;
+    if (page['items'] is! List ||
+        page['has_more'] is! bool ||
+        (page['has_more'] == true &&
+            (next is! String || next.isEmpty || next == pageToken))) {
+      throw const FeishuFailure('invalid_page');
+    }
+    await sources.ingestWindow(
+      id,
+      page['items'] as List,
+      expectedIdentity: identity,
+      expectedGeneration: generation,
+      expectedScopeRevision: scope,
+      request: request,
+      authorize: () => _check(generation, identity, authorizationEpoch),
+    );
+    return next as String?;
   }
 }

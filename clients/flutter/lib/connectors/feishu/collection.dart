@@ -390,6 +390,169 @@ class FeishuCollection extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
+  final _windowPulls = <String, Future<Map<String, dynamic>>>{};
+
+  /// An on-demand pull for a read (12-12): only [since]..[before], only the
+  /// chosen chats (every accessible one when the user allows all, found the
+  /// way [start] finds them), and no cooldown. Asked again for the same
+  /// window while it runs, it shares the one pull. Never throws: returns
+  /// `{provider: feishu, status: fresh|partial|unavailable, code?,
+  /// chats_left_out?}`. Background collection and its cursors stay as they
+  /// were.
+  Future<Map<String, dynamic>> pullWindow(DateTime since, DateTime before) {
+    // The same window of the same chats: a chat chosen meanwhile is a new pull.
+    final sources = ingest.sources;
+    final key = [
+      since.toUtc().toIso8601String(),
+      before.toUtc().toIso8601String(),
+      sources.allAccessible,
+      ...sources.sources,
+    ].join('|');
+    return _windowPulls[key] ??= _pullWindow(since.toUtc(), before.toUtc())
+        .whenComplete(() {
+          // Not `=> remove(key)`: that returns this future, which would wait on
+          // itself.
+          _windowPulls.remove(key);
+        });
+  }
+
+  static Map<String, dynamic> _fetch(
+    String status, [
+    String? code,
+    int leftOut = 0,
+  ]) => {
+    'provider': 'feishu',
+    'status': status,
+    'code': ?code,
+    if (leftOut > 0) 'chats_left_out': leftOut,
+  };
+
+  /// The Open API's refusals a read reports by name.
+  static String? _windowCode(FeishuFailure e) =>
+      e.code == 'rate_limited' || e.apiCode == 99991400
+      ? 'rate_limited'
+      : e.apiCode == 99991672 || e.apiCode == 99991679
+      ? 'missing_scopes'
+      : null;
+
+  Future<Map<String, dynamic>> _pullWindow(
+    DateTime since,
+    DateTime before,
+  ) async {
+    if (!ingest.auth.authorized) return _fetch('unavailable', 'login_required');
+    try {
+      final sources = ingest.sources;
+      // Every accessible chat: found again each time, as [start] does, so a
+      // chat joined since the last scan is read too.
+      if (sources.allAccessible) {
+        final found = await ingest.discoverAll(stopped: () => !pullsHere());
+        await sources.rememberChatNames(found.chats);
+        await ingest.selectAccessible(found);
+        chats
+          ..clear()
+          ..addAll(found.chats);
+        _notify();
+      }
+      final chosen = sources.sources;
+      if (chosen.isEmpty) return _fetch('unavailable', 'no_chats_chosen');
+      // Messages are kept 30 days; nothing before a chat's chosen start.
+      final kept = ingest.now().toUtc().subtract(const Duration(days: 30));
+      // What this read asks of each chat: paused ones and windows before a
+      // chat's start ask nothing, and are not counted as left out.
+      final reads = <(String, DateTime, int)>[];
+      for (final chat in chosen) {
+        final saved = sources.checkpoint(chat);
+        if (saved['paused'] == true) continue;
+        var from = since;
+        for (final floor in [
+          DateTime.tryParse(saved['history_from'] ?? saved['from'] ?? ''),
+          kept,
+        ]) {
+          if (floor != null && floor.isAfter(from)) from = floor;
+        }
+        // The scope the start was clipped by goes with every page: a range
+        // changed meanwhile rejects them rather than mixing the two.
+        if (from.isBefore(before)) {
+          reads.add((chat, from, saved['scope_revision'] as int));
+        }
+      }
+      var leftOut = 0;
+      // Chats from [index] on that are still chosen and not paused.
+      int unread(int index) => reads
+          .skip(index)
+          .where(
+            (read) =>
+                sources.sources.contains(read.$1) &&
+                sources.checkpoint(read.$1)['paused'] != true,
+          )
+          .length;
+      for (final (index, (chat, from, scope)) in reads.indexed) {
+        // Removed or paused since: not asked for any more.
+        if (!sources.sources.contains(chat) ||
+            sources.checkpoint(chat)['paused'] == true) {
+          continue;
+        }
+        String? token;
+        final seen = <String>{};
+        try {
+          do {
+            // A computer took Feishu over: it reads from here on.
+            if (!pullsHere()) {
+              return _fetch(
+                'partial',
+                'feishu_elsewhere',
+                leftOut + unread(index),
+              );
+            }
+            token = await ingest.windowPage(
+              chat,
+              from,
+              before,
+              scope: scope,
+              pageToken: token,
+            );
+            if (token != null && !seen.add(token)) {
+              throw const FeishuFailure('invalid_page');
+            }
+          } while (token != null);
+        } on FeishuFailure catch (e) {
+          final code = _windowCode(e);
+          if (code == 'missing_scopes') return _fetch('unavailable', code);
+          // Rate limited: the rest would be refused too.
+          if (code == 'rate_limited') {
+            return _fetch('partial', code, leftOut + unread(index));
+          }
+          if (e.code != 'resource_unavailable' && e.code != 'invalid_page') {
+            rethrow;
+          }
+          leftOut++;
+        } on StateError catch (e) {
+          if (e.message != 'stale_source') rethrow;
+          // Unselected or paused while this pull ran: not asked for any more.
+          // Still chosen with another range: this read missed it.
+          final now = sources.sources.contains(chat)
+              ? sources.checkpoint(chat)
+              : null;
+          if (now != null && now['paused'] != true) leftOut++;
+        }
+      }
+      return leftOut > 0
+          ? _fetch('partial', 'chats_unreadable', leftOut)
+          : _fetch('fresh');
+    } on FeishuFailure catch (e) {
+      // Discovery stopped: a computer took Feishu over.
+      if (e.code == 'collection_stopped' && !pullsHere()) {
+        return _fetch('partial', 'feishu_elsewhere');
+      }
+      final code = _windowCode(e);
+      return code == 'rate_limited'
+          ? _fetch('partial', code)
+          : _fetch('unavailable', code ?? e.code);
+    } catch (_) {
+      return _fetch('unavailable', 'failed');
+    }
+  }
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) ownerChanged();

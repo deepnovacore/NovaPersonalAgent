@@ -17,6 +17,11 @@ String _id() {
   return '${h.substring(0, 8)}-${h.substring(8, 12)}-${h.substring(12, 16)}-${h.substring(16, 20)}-${h.substring(20)}';
 }
 
+/// The longest clip either recognizer takes: 120 s of 16 kHz 16-bit mono,
+/// the same as the runtime's `flash-asr.ts` (`MAX_PCM_BYTES`). Longer is
+/// `invalid_input_audio`.
+const volcMaxPcmBytes = 16000 * 2 * 120;
+
 class _VolcConfig {
   _VolcConfig(String endpoint, this.apiKey, this.resourceId, this.timeout)
     : endpoint = Uri.parse(endpoint) {
@@ -197,7 +202,7 @@ class VolcAsr implements CascadeAsr {
     Uint8List pcm16,
     CascadeCancellation cancel,
   ) async* {
-    if (pcm16.isEmpty || pcm16.length.isOdd || pcm16.length > 2080000) {
+    if (pcm16.isEmpty || pcm16.length.isOdd || pcm16.length > volcMaxPcmBytes) {
       throw const CascadeFailure('invalid_input_audio');
     }
     final socket = await _config.open(cancel);
@@ -226,7 +231,9 @@ class VolcAsr implements CascadeAsr {
           }
         }
       }());
-      for (var count = 0; count < 512; count++) {
+      // One reply may come per 200 ms chunk: a 120 s clip sends 600.
+      final events = (pcm16.length + 6399) ~/ 6400 + 64;
+      for (var count = 0; count < events; count++) {
         final event = decodeVolcAsr(await socket.receive());
         if (event == null) continue;
         cancel.check();
@@ -286,7 +293,7 @@ class VolcFlashAsr implements CascadeAsr {
     Uint8List pcm16,
     CascadeCancellation cancel,
   ) async* {
-    if (pcm16.isEmpty || pcm16.length.isOdd || pcm16.length > 2080000) {
+    if (pcm16.isEmpty || pcm16.length.isOdd || pcm16.length > volcMaxPcmBytes) {
       throw const CascadeFailure('invalid_input_audio');
     }
     final String text;

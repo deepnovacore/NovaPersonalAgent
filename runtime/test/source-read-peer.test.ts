@@ -32,8 +32,20 @@ test('the desktop publishes source_read as a valid read-only tool', () => {
   assert.deepEqual(tools.tools.map(t => [t.name, t.readonly]), [[SOURCE_READ_TOOL, true]])
 })
 
-test('a recipient this desktop has no grant for gets nothing', async () => {
+test('a recipient this desktop has no grant for gets nothing when this desktop has no model either', async () => {
   await assert.rejects(serveSourceRead(deps([message(1)]), {recipient: 'https://other|m9'}), (e: unknown) => e instanceof DeviceCallError && e.code === 'not_authorized')
+  await assert.rejects(serveSourceRead({...deps([message(1)]), fallbackConsumer: () => undefined}, {recipient: 'https://other|m9'}), (e: unknown) => e instanceof DeviceCallError && e.code === 'not_authorized')
+})
+
+test('a phone on another model reads what this desktop grants its own text model (12-12)', async () => {
+  const seen: WindowQuery[] = []
+  const result = await serveSourceRead({...deps([message(1)], seen), fallbackConsumer: () => 'desktop-text'}, {recipient: 'https://other|m9'}) as Record<string, any>
+  assert.equal(result.messages.length, 1)
+  assert.deepEqual(seen[0]!.providers, ['desktop-text'])
+  // A model this desktop knows still reads under its own grants.
+  const known: WindowQuery[] = []
+  await serveSourceRead({...deps([message(1)], known), fallbackConsumer: () => 'desktop-text'}, {recipient: 'https://api.example.com/v1|m1'})
+  assert.deepEqual(known[0]!.providers, ['consumer-1'])
 })
 
 test('reads the last 7 days for the granted consumer and reports coverage', async () => {

@@ -905,6 +905,7 @@ export class RealtimeAssembly {
                   const recipient = configuredMemoryRecipient(this.core.settings, mode)
                   return recipient ? [[recipient.provider, recipient.consumer]] : []
                 })),
+                fallbackConsumer: () => configuredMemoryRecipient(this.core.settings, 'text')?.consumer,
               }, params)
             }
             const task = params !== null && typeof params === 'object' && !Array.isArray(params) ? (params as {task?: unknown}).task : undefined
