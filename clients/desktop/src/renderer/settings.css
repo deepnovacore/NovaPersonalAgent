@@ -979,6 +979,28 @@ footer { position: fixed; bottom: 0; left: 0; right: 0; z-index: 20; min-height:
 @media (max-width: 480px) { .usage-overview { grid-template-columns: 1fr; } }
 
 .usage-scope[data-empty="true"] strong { color: var(--ink-dim); font-weight: 400; }
+/* docs/specs/usage-cross-device.md §5: device switch and the merged monthly view. */
+.usage-device-switch { display: inline-flex; gap: 2px; margin: 12px 0 4px; padding: 2px; border-radius: 9px; background: var(--surface); }
+.usage-device-switch button { padding: 5px 14px; border: 0; border-radius: 7px; background: transparent; color: var(--ink-dim); font: inherit; font-size: 12px; }
+.usage-device-switch button[aria-selected="true"] { background: var(--accent-wash); color: var(--ink); font-weight: 600; }
+.usage-month-nav { display: flex; align-items: center; gap: 10px; margin: 14px 0 6px; }
+.usage-month-nav button { padding: 0 8px; border: 0; background: transparent; color: var(--accent); font-size: 16px; }
+.usage-month-nav button:disabled { color: var(--ink-faint); }
+.usage-month-nav span { margin-left: auto; color: var(--ink-dim); font-size: 12px; }
+.usage-device-total { display: flex; flex-direction: column; gap: 4px; padding: 16px 18px; border-radius: 12px; background: var(--surface); }
+.usage-device-total strong { font-size: 25px; font-weight: 600; letter-spacing: -.5px; font-variant-numeric: tabular-nums; }
+.usage-device-total span, .usage-device-parts { color: var(--ink-dim); font-size: 12px; }
+.usage-device-list { display: grid; gap: 4px; margin: 10px 0; padding: 0; list-style: none; font-size: 12px; }
+.usage-device-list li { display: flex; gap: 10px; align-items: baseline; }
+.usage-device-name { min-width: 96px; font-weight: 600; }
+.usage-sync { color: var(--ink-dim); font-size: 12px; }
+.usage-sync[data-stale="true"] { color: var(--nova-amber, #884d07); }
+.usage-device-group h3 { margin: 18px 0 6px; font-size: 13px; }
+.usage-device-row { padding: 10px 14px; border-bottom: 1px solid var(--line); }
+.usage-device-row .usage-service { display: flex; flex-direction: column; gap: 2px; }
+.usage-device-row .usage-amount { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; font-variant-numeric: tabular-nums; }
+.usage-device-row .usage-amount span { color: var(--ink-dim); font-size: 12px; }
+.usage-device-models summary { color: var(--ink-dim); font-size: 12px; cursor: pointer; }
 
 #im-section .im-card, #connections-section .im-card { position: relative; padding: 20px 24px 20px 58px; border: 1px solid var(--line); border-radius: var(--radius-xl); background: var(--surface); }
 #im-section .im-card p, #connections-section .im-card p { line-height: 1.65; color: var(--ink-dim); }

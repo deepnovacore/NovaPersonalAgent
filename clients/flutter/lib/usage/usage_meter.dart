@@ -151,6 +151,7 @@ class LlmUsageMeter {
     required UsageFeature feature,
     required UsageOutcome outcome,
     required int durationMs,
+    bool thinking = false,
   }) {
     final usage = _usage ?? const {};
     final inputDetails = usage['prompt_tokens_details'] is Map
@@ -165,10 +166,9 @@ class LlmUsageMeter {
         : const {};
     final input = _count(usage['prompt_tokens'] ?? usage['input_tokens']);
     final output = _count(usage['completion_tokens'] ?? usage['output_tokens']);
-    var cached = _count(
+    final cached = _count(
       inputDetails['cached_tokens'] ?? usage['prompt_cache_hit_tokens'],
     );
-    if (cached != null && input != null && cached > input) cached = null;
     final cost = usage['cost'];
     return UsageRecord(
       at: at,
@@ -190,6 +190,7 @@ class LlmUsageMeter {
           ? cost.toDouble()
           : null,
       durationMs: durationMs,
+      thinking: thinking,
     );
   }
 }
@@ -356,10 +357,12 @@ void recordLlmUsage(
   required DateTime at,
   required Stopwatch watch,
   required UsageOutcome outcome,
+  bool thinking = false,
   UsageLedger? ledger,
 }) => usageSafely(
   () => (ledger ?? UsageLedger.instance).record(
     meter.record(
+      thinking: thinking,
       at: at,
       provider: provider,
       billing: billing,

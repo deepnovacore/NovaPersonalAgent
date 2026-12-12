@@ -2,7 +2,8 @@
 import {randomUUID} from 'node:crypto'
 import {abortable} from '../../core/camera-session.js'
 import {readBoundedResponse} from '../../http/bounded-response.js'
-import {reportUsage, type UsageReporter} from '../usage.js'
+import {reportUsage, type UsageReport, type UsageReporter} from '../usage.js'
+import {endpointProvider} from '../../usage/model-call.js'
 import type {AsrFactory, TtsFactory} from './ports.js'
 
 import {rotatedCredential} from '../../config/credential-rotation.js'
@@ -24,8 +25,9 @@ function checkAbort(signal?:AbortSignal):void {if(signal?.aborted)throw failure(
 const transportFailed=(error:unknown)=>error instanceof TypeError&&/^(?:fetch failed|terminated)$/u.test(error.message)
 function safeError(error:unknown):Error {return error instanceof SpeechError?error:failure(transportFailed(error)?'network':'invalid_response')}
 function discard(response:Response):void {void response.body?.cancel().catch(()=>{/* Best-effort abandoned-body cleanup. */})}
-function provider(options:SpeechOptions):'openai'|'custom' {
-  return options.endpoint.replace(/\/+$/u,'')==='https://api.openai.com/v1'?'openai':'custom'
+/** The vendor by host (SiliconFlow, Groq, Together…); pricing checks the host again. */
+function provider(options:SpeechOptions):UsageReport['provider'] {
+  return endpointProvider(options.endpoint)
 }
 
 async function request(options:SpeechOptions,path:string,body:FormData|string,signal:AbortSignal):Promise<Uint8Array> {
@@ -138,7 +140,7 @@ export function createCompatibleTtsFactory(options:SpeechOptions):TtsFactory {
               const bytes=await request(options,'speech',JSON.stringify({model:options.model,input:chunk,voice:options.voice,response_format:'pcm',...(options.sampleRate===undefined?{}:{sample_rate:options.sampleRate})}),requestSignal)
               if(!bytes.length||bytes.length%2||Buffer.from(bytes.subarray(0,4)).toString('ascii')==='RIFF')throw failure('invalid_audio')
               checkAbort(requestSignal)
-              reportUsage(options.onUsage,{id:randomUUID(),provider:provider(options),service:'tts',model:options.model,status:'complete',characters:[...chunk].length,audioDurationMs:Math.round(bytes.length/48)})
+              reportUsage(options.onUsage,{id:randomUUID(),provider:provider(options),service:'tts',model:options.model,status:'complete',characters:[...chunk].length,textBytes:Buffer.byteLength(chunk,'utf8'),audioDurationMs:Math.round(bytes.length/48)})
               return bytes
             },signal)
           }

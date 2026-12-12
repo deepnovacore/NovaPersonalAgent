@@ -1,19 +1,12 @@
 import {randomUUID} from 'node:crypto'
-import {reportUsage,usageReporterForEndpoint,type UsageReport,type UsageReporter,type UsageService} from '../realtime/usage.js'
+import {hostProvider,reportUsage,usageReporterForEndpoint,type UsageReport,type UsageReporter,type UsageService} from '../realtime/usage.js'
 import {currentUsageContext} from './context.js'
 
 export function endpointProvider(endpoint:string):UsageReport['provider'] {
  try{
   const url=new URL(endpoint)
   if(url.username||url.password||(url.port&&url.port!=='443')||!['https:','wss:'].includes(url.protocol))return 'custom'
-  const host=url.hostname
-  if(['dashscope.aliyuncs.com','dashscope-intl.aliyuncs.com'].includes(host))return 'qwen'
-  if(host==='openrouter.ai')return 'openrouter'
-  if(host==='api.openai.com')return 'openai'
-  if(host==='api.deepseek.com')return 'deepseek'
-  if(host==='generativelanguage.googleapis.com')return 'gemini'
-  if(host==='ark.cn-beijing.volces.com')return 'ark'
-  if(host==='api.stepfun.com')return 'stepfun'
+  return hostProvider(url.hostname.toLowerCase())
  }catch{/* Custom endpoints have no inferred list price. */}
  return 'custom'
 }

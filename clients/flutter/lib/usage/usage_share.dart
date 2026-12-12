@@ -1,0 +1,174 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+
+import 'device_usage.dart';
+import 'usage_ledger.dart';
+import 'usage_record.dart';
+
+/// Another Space member's published usage, or null when it publishes none
+/// (an older version): shown as "not recording usage".
+class PeerUsage {
+  const PeerUsage({required this.device, required this.name, this.usage});
+  final String device, name;
+  final DeviceUsage? usage;
+}
+
+/// What the other members of the Space published, for the usage page.
+/// Empty without a Space; the page then shows this device alone.
+class UsageShare {
+  UsageShare._();
+
+  /// A share apart from [instance], for tests.
+  @visibleForTesting
+  UsageShare.detached();
+  static final instance = UsageShare._();
+
+  final revision = ValueNotifier(0);
+  List<PeerUsage> _peers = const [];
+
+  List<PeerUsage> get peers => _peers;
+
+  /// Called by the settings log after every round; [names] by device id.
+  void adopt({
+    required String? self,
+    required Map<String, String> names,
+    required Map<String, DeviceUsage> usage,
+  }) {
+    try {
+      final next = [
+        for (final e in names.entries)
+          if (e.key != self)
+            PeerUsage(device: e.key, name: e.value, usage: usage[e.key]),
+      ]..sort((a, b) => a.name.compareTo(b.name));
+      if (_same(next, _peers)) return;
+      _peers = next;
+      revision.value++;
+    } catch (_) {
+      // A broken entry only leaves the merged view as it was.
+    }
+  }
+
+  void clear() {
+    if (_peers.isEmpty) return;
+    _peers = const [];
+    revision.value++;
+  }
+
+  static bool _same(List<PeerUsage> a, List<PeerUsage> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i].device != b[i].device ||
+          a[i].name != b[i].name ||
+          a[i].usage?.updatedAt != b[i].usage?.updatedAt ||
+          a[i].usage?.content != b[i].usage?.content) {
+        return false;
+      }
+    }
+    return true;
+  }
+}
+
+/// Publishes this device's monthly totals to the settings log: when the
+/// ledger changes, only if the totals did, and at most once per
+/// [interval]. Every failure only skips a publish.
+class UsagePublisher {
+  UsagePublisher({
+    required this.publish,
+    required this.published,
+    UsageLedger? ledger,
+    DateTime Function()? now,
+    this.interval = const Duration(minutes: 30),
+    this.settle = const Duration(seconds: 5),
+    this.refresh = const Duration(hours: 12),
+  }) : _ledger = ledger ?? UsageLedger.instance,
+       _now = now ?? DateTime.now;
+
+  /// Hands the totals to the settings log and asks for a round.
+  final void Function(DeviceUsage usage) publish;
+
+  /// What the Space holds for this device now, if anything.
+  final DeviceUsage? Function() published;
+  final Duration interval, settle, refresh;
+  final UsageLedger _ledger;
+  final DateTime Function() _now;
+
+  DateTime? _last;
+  Timer? _timer;
+  bool _running = false, _stopped = false;
+
+  void start() {
+    _ledger.revision.addListener(_changed);
+    _schedule(Duration.zero);
+  }
+
+  void stop() {
+    _stopped = true;
+    _timer?.cancel();
+    _ledger.revision.removeListener(_changed);
+  }
+
+  /// A burst of calls is one check, a few seconds after the last.
+  void _changed() => _schedule(settle);
+
+  void _schedule(Duration delay) {
+    if (_stopped) return;
+    _timer?.cancel();
+    _timer = Timer(delay, () => unawaited(check()));
+  }
+
+  /// Builds the totals and publishes them if they changed and the last
+  /// publish is [interval] ago; otherwise checks again when it is.
+  @visibleForTesting
+  Future<void> check() async {
+    if (_running || _stopped) return;
+    _running = true;
+    try {
+      final now = _now();
+      final space = published();
+      // The last write survives a restart in the log itself.
+      final last = [_last, space?.updatedAt.toLocal()].nonNulls.fold<DateTime?>(
+        null,
+        (a, b) => a == null || b.isAfter(a) ? b : a,
+      );
+      if (last != null && !last.isAfter(now)) {
+        final since = now.difference(last);
+        if (since < interval) {
+          _schedule(interval - since);
+          return;
+        }
+      }
+      final oldest = DateTime(
+        now.year,
+        now.month - (DeviceUsage.maxMonths - 1),
+      );
+      final months = (await _ledger.months()).where((m) => !m.isBefore(oldest));
+      final records = <DateTime, List<UsageRecord>>{};
+      for (final m in months) {
+        final read = await _ledger.monthRead(m);
+        // A month that could not be read would publish too little.
+        if (read.failed) return;
+        records[m] = read.records;
+      }
+      if (_ledger.failed) return;
+      final usage = DeviceUsage.build(records, now: now);
+      if (usage.months.isEmpty && space == null) return;
+      // Unchanged totals go out again twice a day, so this device never
+      // looks a day behind while it is online.
+      if (space != null && usage.content == space.content) {
+        final since = now.difference(space.updatedAt);
+        if (!since.isNegative && since < refresh) {
+          _schedule(refresh - since);
+          return;
+        }
+      }
+      publish(usage);
+      _last = now;
+      _schedule(refresh);
+    } catch (_) {
+      // Metering is a bystander: try again on the next change.
+    } finally {
+      _running = false;
+    }
+  }
+}

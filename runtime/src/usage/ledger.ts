@@ -1,6 +1,7 @@
 import {Worker} from 'node:worker_threads'
 import {normalizeUsageReport,type UsageReport} from '../realtime/usage.js'
 import {accumulate,projectSummary,type UsageRow,type UsageSnapshot} from './summary.js'
+import {buildDeviceUsage,type DeviceUsage} from './device-usage.js'
 /** Storage runs off the event loop; a broken ledger must never prevent model work. */
 export class UsageLedger {
  readonly #worker:Worker
@@ -22,9 +23,17 @@ export class UsageLedger {
  }
  async snapshot():Promise<UsageSnapshot>{
   try{return await this.#request('snapshot') as UsageSnapshot}catch{
-   const view=projectSummary(this.#rows,this.#recent,this.#startedAt)
+   const view=projectSummary(new Map([...this.#rows].filter(([key])=>!key.startsWith('month:'))),this.#recent,this.#startedAt)
    return {...view,history:view,persistenceError:'storage_failed',coverage:['nova_models','external_agent_tokens_unavailable']}
   }
+ }
+ /** This device's monthly summary for the other devices; null when it cannot be built or storage failed (metering never fails the caller). */
+ async deviceUsage(now:Date=new Date()):Promise<DeviceUsage|null>{
+  try{
+   // Only the durable ledger speaks for the month: rows of this session alone would publish too little.
+   const rows=await this.#request('months') as [string,UsageRow][]|null
+   return rows===null?null:buildDeviceUsage(rows,now)
+  }catch{return null}
  }
  async close():Promise<void>{if(this.#closed)return;this.#closed=true;try{await this.#request('close')}catch{/* worker failed */}finally{await this.#worker.terminate()}}
  #request(method:string):Promise<unknown>{

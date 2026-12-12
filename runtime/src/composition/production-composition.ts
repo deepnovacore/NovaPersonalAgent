@@ -429,6 +429,8 @@ export async function buildProductionComposition({token, stop, ownership, onDiag
     phoneQueue=operation.catch(()=>{ /* the caller observes the failure through the returned operation */ })
     return operation
   }
+  // A Space member's other devices see this desktop's monthly usage; a failure only leaves it out of their merged view.
+  composition.realtime.usageSummary = () => usage.deviceUsage()
   return {
     ...composition,
     phoneControl,

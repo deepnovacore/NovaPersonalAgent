@@ -12,6 +12,7 @@ import 'background_owner.dart';
 import 'op_log.dart';
 import 'owner_prefs.dart';
 import 'task_mode.dart';
+import '../usage/device_usage.dart';
 
 // 14-conversation-sync-spec.md §3: the `settings` log. One op, `setting.set`;
 // per key the later one in hub order wins.
@@ -251,8 +252,27 @@ String? devicePushKey(String key) {
   return _deviceId.hasMatch(device) ? device : null;
 }
 
+/// `device.<id>.usage`: a device's monthly usage totals
+/// (docs/specs/usage-cross-device.md), written only by that device.
+const deviceUsageSuffix = '.usage';
+
+/// The device of a `device.<id>.usage` key, else null.
+String? deviceUsageKey(String key) {
+  if (!key.startsWith(deviceKeyPrefix) ||
+      !key.endsWith(deviceUsageSuffix) ||
+      key.length <= deviceKeyPrefix.length + deviceUsageSuffix.length) {
+    return null;
+  }
+  final device = key.substring(
+    deviceKeyPrefix.length,
+    key.length - deviceUsageSuffix.length,
+  );
+  return _deviceId.hasMatch(device) ? device : null;
+}
+
 /// The device that alone may write [key], for per-device entries.
-String? keyOwner(String key) => deviceKey(key)?.device ?? devicePushKey(key);
+String? keyOwner(String key) =>
+    deviceKey(key)?.device ?? devicePushKey(key) ?? deviceUsageKey(key);
 
 /// `device.<id>` or `device.<id>.tools` → the device and whether it is the
 /// tools entry; null for any other key. Device ids carry no dots.
@@ -283,6 +303,9 @@ bool validSettingOp(Json op) {
   final entry = deviceKey(op['key'] as String);
   if (devicePushKey(op['key'] as String) != null) {
     return op['value'] == null || DevicePush.fromJson(op['value']) != null;
+  }
+  if (deviceUsageKey(op['key'] as String) != null) {
+    return op['value'] == null || DeviceUsage.fromJson(op['value']) != null;
   }
   return (entry == null ||
           op['value'] == null ||
@@ -365,6 +388,17 @@ class SettingsSyncModel implements LogModel {
 
   /// This phone's `device.<id>.push`; null leaves it alone.
   DevicePush? noticeKey;
+
+  /// Each member's monthly usage totals, by device id.
+  Map<String, DeviceUsage> get deviceUsage => {
+    for (final e in _formal.entries)
+      if ((deviceUsageKey(e.key as String), DeviceUsage.fromJson(e.value))
+          case (final device?, final usage?))
+        device: usage,
+  };
+
+  /// This device's `device.<id>.usage`; null leaves it alone.
+  DeviceUsage? usage;
 
   /// `auto` unless a member was chosen (S7, `SpaceSync.ownerPreferences`).
   String get backgroundOwner => _choice(backgroundOwnerKey);
@@ -457,6 +491,9 @@ class SettingsSyncModel implements LogModel {
     }
     if (device != null && noticeKey != null) {
       local['$deviceKeyPrefix$device$devicePushSuffix'] = noticeKey!.toJson();
+    }
+    if (device != null && usage != null) {
+      local['$deviceKeyPrefix$device$deviceUsageSuffix'] = usage!.toJson();
     }
     local.forEach((key, value) {
       if (!_syncedKey(key)) return;

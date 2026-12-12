@@ -1,0 +1,363 @@
+{
+ "priceDate": "2026-12-11",
+ "note": "Shared by runtime/test and clients/flutter/test: both price tables must give these amounts. Prices per the vendors' pages on priceDate.",
+ "cases": [
+  {
+   "name": "DeepSeek flash, Beijing peak",
+   "provider": "deepseek",
+   "host": "api.deepseek.com",
+   "service": "llm",
+   "model": "deepseek-flash",
+   "at": "2026-12-14T02:00:00Z",
+   "inputTokens": 1000000,
+   "cachedTokens": 200000,
+   "outputTokens": 100000,
+   "expect": {
+    "cny": 2.408,
+    "usd": 0
+   }
+  },
+  {
+   "name": "DeepSeek flash, weekend is half price",
+   "provider": "deepseek",
+   "host": "api.deepseek.com",
+   "service": "llm",
+   "model": "deepseek-flash",
+   "at": "2026-12-13T02:00:00Z",
+   "inputTokens": 1000000,
+   "cachedTokens": 200000,
+   "outputTokens": 100000,
+   "expect": {
+    "cny": 1.204,
+    "usd": 0
+   }
+  },
+  {
+   "name": "qwen-flash second tier",
+   "provider": "qwen",
+   "host": "dashscope.aliyuncs.com",
+   "service": "llm",
+   "model": "qwen-flash",
+   "inputTokens": 200000,
+   "outputTokens": 10000,
+   "expect": {
+    "cny": 0.18,
+    "usd": 0
+   }
+  },
+  {
+   "name": "qwen-plus without thinking",
+   "provider": "qwen",
+   "host": "dashscope.aliyuncs.com",
+   "service": "llm",
+   "model": "qwen-plus",
+   "inputTokens": 100000,
+   "cachedTokens": 20000,
+   "outputTokens": 100000,
+   "expect": {
+    "cny": 0.2672,
+    "usd": 0
+   }
+  },
+  {
+   "name": "qwen-plus reporting reasoning tokens is thinking",
+   "provider": "qwen",
+   "host": "dashscope.aliyuncs.com",
+   "service": "llm",
+   "model": "qwen-plus",
+   "inputTokens": 100000,
+   "cachedTokens": 20000,
+   "outputTokens": 100000,
+   "reasoningTokens": 50,
+   "expect": {
+    "cny": 0.8672,
+    "usd": 0
+   }
+  },
+  {
+   "name": "qwen-plus Singapore",
+   "provider": "qwen",
+   "host": "dashscope-intl.aliyuncs.com",
+   "service": "llm",
+   "model": "qwen-plus",
+   "inputTokens": 100000,
+   "outputTokens": 100000,
+   "expect": {
+    "cny": 1.1743,
+    "usd": 0
+   }
+  },
+  {
+   "name": "qwen3.7-plus prices cached input as input",
+   "provider": "qwen",
+   "host": "dashscope.aliyuncs.com",
+   "service": "llm",
+   "model": "qwen3.7-plus",
+   "inputTokens": 100000,
+   "cachedTokens": 10000,
+   "outputTokens": 10000,
+   "expect": {
+    "cny": 0.28,
+    "usd": 0
+   }
+  },
+  {
+   "name": "Ark Doubao pro second tier",
+   "provider": "ark",
+   "host": "ark.cn-beijing.volces.com",
+   "service": "llm",
+   "model": "doubao-seed-2-0-pro-260215",
+   "inputTokens": 50000,
+   "cachedTokens": 10000,
+   "outputTokens": 1000,
+   "expect": {
+    "cny": 0.2256,
+    "usd": 0
+   }
+  },
+  {
+   "name": "Kimi in yuan",
+   "provider": "moonshot-cn",
+   "host": "api.moonshot.cn",
+   "service": "llm",
+   "model": "kimi-k2.6",
+   "inputTokens": 1000000,
+   "cachedTokens": 400000,
+   "outputTokens": 100000,
+   "expect": {
+    "cny": 7.04,
+    "usd": 0
+   }
+  },
+  {
+   "name": "Kimi abroad in dollars",
+   "provider": "moonshot-global",
+   "host": "api.moonshot.ai",
+   "service": "llm",
+   "model": "kimi-k2.6",
+   "inputTokens": 1000000,
+   "outputTokens": 0,
+   "expect": {
+    "cny": 0,
+    "usd": 0.95
+   }
+  },
+  {
+   "name": "GLM-4.5-Air short reply",
+   "provider": "zhipu",
+   "host": "open.bigmodel.cn",
+   "service": "llm",
+   "model": "glm-4.5-air",
+   "inputTokens": 10000,
+   "outputTokens": 100,
+   "expect": {
+    "cny": 0.0082,
+    "usd": 0
+   }
+  },
+  {
+   "name": "GLM-4.5 from OpenRouter",
+   "provider": "zhipu",
+   "host": "open.bigmodel.cn",
+   "service": "llm",
+   "model": "glm-4.5",
+   "inputTokens": 1000000,
+   "outputTokens": 1000000,
+   "expect": {
+    "cny": 0,
+    "usd": 2.8
+   }
+  },
+  {
+   "name": "MiniMax M3.1 Flash",
+   "provider": "minimax",
+   "host": "api.minimax.cn",
+   "service": "llm",
+   "model": "MiniMax-M3.1-Flash",
+   "inputTokens": 210,
+   "cachedTokens": 192,
+   "outputTokens": 32,
+   "expect": {
+    "cny": 0.0001652,
+    "usd": 0
+   }
+  },
+  {
+   "name": "OpenAI gpt-4.1-mini",
+   "provider": "openai",
+   "host": "api.openai.com",
+   "service": "llm",
+   "model": "gpt-4.1-mini",
+   "inputTokens": 1000000,
+   "cachedTokens": 500000,
+   "outputTokens": 100000,
+   "expect": {
+    "cny": 0,
+    "usd": 0.41
+   }
+  },
+  {
+   "name": "Claude Haiku long prompt tier",
+   "provider": "anthropic",
+   "host": "api.anthropic.com",
+   "service": "llm",
+   "model": "claude-haiku-5-5",
+   "inputTokens": 200000,
+   "outputTokens": 0,
+   "expect": {
+    "cny": 0,
+    "usd": 0.1
+   }
+  },
+  {
+   "name": "Gemini Flash-Lite",
+   "provider": "gemini",
+   "host": "generativelanguage.googleapis.com",
+   "service": "llm",
+   "model": "gemini-3.5-flash-lite",
+   "inputTokens": 1000000,
+   "outputTokens": 1000000,
+   "expect": {
+    "cny": 0,
+    "usd": 2.8
+   }
+  },
+  {
+   "name": "OpenRouter reports its own cost",
+   "provider": "openrouter",
+   "host": "openrouter.ai",
+   "service": "llm",
+   "model": "openai/gpt-4.1-mini",
+   "inputTokens": 10,
+   "outputTokens": 10,
+   "reportedCostUsd": 0.0123,
+   "expect": {
+    "cny": 0,
+    "usd": 0.0123
+   }
+  },
+  {
+   "name": "Doubao streaming recognition, one hour",
+   "provider": "volcengine",
+   "host": "openspeech.bytedance.com",
+   "service": "asr",
+   "model": "volc.seedasr.sauc.duration",
+   "audioMs": 3600000,
+   "expect": {
+    "cny": 1,
+    "usd": 0
+   }
+  },
+  {
+   "name": "Doubao synthesis 2.0",
+   "provider": "volcengine",
+   "host": "openspeech.bytedance.com",
+   "service": "tts",
+   "model": "seed-tts-2.0",
+   "characters": 10000,
+   "expect": {
+    "cny": 3,
+    "usd": 0
+   }
+  },
+  {
+   "name": "StepFun synthesis",
+   "provider": "stepfun",
+   "host": "api.stepfun.com",
+   "service": "tts",
+   "model": "stepaudio-3-tts",
+   "characters": 1000000,
+   "expect": {
+    "cny": 95,
+    "usd": 0
+   }
+  },
+  {
+   "name": "SiliconFlow synthesis by UTF-8 bytes",
+   "provider": "siliconflow",
+   "host": "api.siliconflow.cn",
+   "service": "tts",
+   "model": "FunAudioLLM/CosyVoice2-0.5B",
+   "characters": 333,
+   "textBytes": 1000,
+   "expect": {
+    "cny": 0.05,
+    "usd": 0
+   }
+  },
+  {
+   "name": "Groq bills at least ten seconds",
+   "provider": "groq",
+   "host": "api.groq.com",
+   "service": "asr",
+   "model": "whisper-large-v3-turbo",
+   "audioMs": 2000,
+   "expect": {
+    "cny": 0,
+    "usd": 0.000111111
+   }
+  },
+  {
+   "name": "Qwen realtime 3.1 plus",
+   "provider": "qwen",
+   "host": "dashscope.aliyuncs.com",
+   "service": "realtime",
+   "model": "qwen-audio-3.1-realtime-plus",
+   "inputTextTokens": 1000,
+   "inputAudioTokens": 2000,
+   "outputTextTokens": 100,
+   "outputAudioTokens": 3000,
+   "expect": {
+    "cny": 0.535,
+    "usd": 0
+   }
+  },
+  {
+   "name": "OpenAI realtime mini",
+   "provider": "openai",
+   "host": "api.openai.com",
+   "service": "realtime",
+   "model": "gpt-realtime-2.1-mini",
+   "inputTextTokens": 1000000,
+   "inputAudioTokens": 1000000,
+   "outputTextTokens": 1000000,
+   "outputAudioTokens": 1000000,
+   "expect": {
+    "cny": 0,
+    "usd": 33.0
+   }
+  },
+  {
+   "name": "More cache hits than input is a broken report",
+   "provider": "deepseek",
+   "host": "api.deepseek.com",
+   "service": "llm",
+   "model": "deepseek-flash",
+   "at": "2026-12-13T02:00:00Z",
+   "inputTokens": 10,
+   "cachedTokens": 20,
+   "outputTokens": 10,
+   "expect": null
+  },
+  {
+   "name": "Unknown model stays unpriced",
+   "provider": "deepseek",
+   "host": "api.deepseek.com",
+   "service": "llm",
+   "model": "deepseek-unknown",
+   "inputTokens": 10,
+   "outputTokens": 10,
+   "expect": null
+  },
+  {
+   "name": "Custom gateway stays unpriced",
+   "provider": "custom",
+   "host": "gateway.example",
+   "service": "llm",
+   "model": "any",
+   "inputTokens": 10,
+   "outputTokens": 10,
+   "expect": null
+  }
+ ]
+}

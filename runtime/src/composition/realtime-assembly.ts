@@ -17,6 +17,7 @@ import {SpaceTasks, fileDeliveredSet} from '../personal-agent/space-tasks.js'
 import {BuildTaskExecutor} from '../personal-agent/space-task-executor.js'
 import {SpaceSchedules} from '../personal-agent/space-schedules.js'
 import type {DeviceInfo, ExtractionOffReason} from '../personal-agent/settings-sync.js'
+import type {DeviceUsage} from '../usage/device-usage.js'
 import {backgroundAllows, timelineProfileAllows, type BackgroundWork} from '../ledger-v2/background-owner.js'
 import {factoryForMemoryComposition} from '../memory/factory.js'
 import {type MemoryComposition} from '../config/config.js'
@@ -666,6 +667,25 @@ export class RealtimeAssembly {
     return this.#spaceLogs ? this.#spaceLogs.refresher.decide(credential) : 'refresh'
   }
 
+  #usageSummary: (() => Promise<DeviceUsage | null>) | undefined
+  /** This device's monthly usage summary, published to the Space's other devices (docs/specs/usage-cross-device.md). */
+  set usageSummary(source: (() => Promise<DeviceUsage | null>) | undefined) {
+    this.#usageSummary = source
+    if (this.#spaceLogs) this.#spaceLogs.usageSource = source
+  }
+
+  /**
+   * The usage page's devices: this one with its own summary, then each other member with what it last published
+   * (null: it publishes none, an older version). Only this device while it is in no Space.
+   */
+  spaceUsageDevices(own: DeviceUsage | null): {device: string, name: string, kind: 'desktop' | 'phone', self: boolean, usage: DeviceUsage | null}[] {
+    const logs = this.#spaceLogs, settings = logs?.settings
+    if (!logs || !settings?.device) return [{device: 'local', name: thisDesktop().name, kind: 'desktop', self: true, usage: own}]
+    const members = logs.members, usage = settings.deviceUsage, names = deviceNamesOf(settings, members)
+    return [{device: settings.device, name: names[settings.device] ?? thisDesktop().name, kind: 'desktop' as const, self: true, usage: own},
+      ...delegateTargetsOf(settings, members).map(target => ({...target, self: false, usage: usage[target.device] ?? null}))]
+  }
+
   /** Members' names and models from the settings log (14 §3.1). */
   spaceDeviceNames(): Record<string, DeviceInfo> {
     return this.#spaceLogs?.settings?.deviceNames ?? {}
@@ -858,7 +878,7 @@ export class RealtimeAssembly {
         const bridge = desktopCredentials(), credentials = bridge ? composeCredentials(bridge, credentialSlots()) : undefined
         // A desktop that learns no memories says so in its device entry: no device then makes it the extraction owner (S7).
         if (this.#spaceLogs) this.#spaceLogs.setSelf(this.#thisDevice())
-        else this.#spaceLogs = new SpaceLogs({directory: this.#spaceDirectory, host: this.personalAgent, self: this.#thisDevice(), ...(credentials ? {credentials} : {})})
+        else this.#spaceLogs = new SpaceLogs({directory: this.#spaceDirectory, host: this.personalAgent, self: this.#thisDevice(), ...(credentials ? {credentials} : {}), ...(this.#usageSummary ? {usage: this.#usageSummary} : {})})
         this.#spaceLogs.start()
         // Proactive messages reach the phones once the message is in the hub. round() joins a round already running, which may
         // have read the conversations before this commit; the second round starts after the first ends, so it carries the message.

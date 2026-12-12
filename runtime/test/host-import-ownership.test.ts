@@ -155,5 +155,5 @@ test('actual desktop entry preserves production provider usage through private I
     await import(${JSON.stringify(target)});`
   const result = spawnSync(process.execPath, ['--input-type=module', '-e', script], {encoding: 'utf8', timeout: 20_000})
   assert.equal(result.status, 0, result.stderr)
-  assert.deepEqual(JSON.parse(result.stdout), [{type: 'nova.usage', report: {...report, pricingRegion: 'cn-beijing'}}])
+  assert.deepEqual(JSON.parse(result.stdout), [{type: 'nova.usage', report: {...report, pricingRegion: 'cn-beijing', host: 'dashscope.aliyuncs.com'}}])
 })

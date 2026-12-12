@@ -13,7 +13,7 @@ const COUNTER_KEYS = new Set(COUNTERS.map(([key]) => key));
 const OUTCOMES: Record<string, string> = { success: '成功', error: '失败', cancelled: '已取消' };
 
 function featureLabel(feature: any) {
-    return usageFeatureLabels[feature] ?? t('未分类');
+    return Object.hasOwn(usageFeatureLabels, feature) ? usageFeatureLabels[feature] : t('未分类');
 }
 function moneyText(view: any) {
     return usageCostValues(view).map((cost: any) => formatUsageMoney(cost.value, cost.currency)).join(' + ');
@@ -89,7 +89,153 @@ function tabKeys(keys: string[], current: string, prefix: string, select: (key: 
         document.getElementById(prefix + keys[next])?.focus();
     };
 }
-export function UsagePanel({ usage }: any) {
+// docs/specs/usage-cross-device.md §5: every device's monthly summary from the Space's settings log, merged per currency.
+const VENDORS: Record<string, string> = {
+    deepseek: 'DeepSeek', qwen: '通义千问', volcengine: '火山引擎', moonshot: 'Kimi', zhipu: '智谱', minimax: 'MiniMax', agnes: 'Agnes', stepfun: '阶跃星辰',
+    gemini: 'Gemini', openai: 'OpenAI', anthropic: 'Anthropic', openrouter: 'OpenRouter', siliconflow: 'SiliconFlow', xai: 'xAI', mistral: 'Mistral',
+    groq: 'Groq', together: 'Together', elevenlabs: 'ElevenLabs', hunyuan: '腾讯混元', qianfan: '百度千帆',
+};
+const DEVICE_FEATURES: [string, string][] = [['chat', '对话'], ['call', '语音通话'], ['speech', '听写与朗读'], ['memory', '画像与记忆'], ['background', '定时与后台'], ['other', '其他']];
+const STALE_MS = 24 * 3600_000;
+export function vendorLabel(id: string) {
+    if (id === 'custom')
+        return t('自定义服务');
+    if (id.startsWith('custom:'))
+        return id.slice(7) || t('自定义服务');
+    // Own keys only: a peer's vendor id such as `constructor` is just an id, not an inherited property.
+    return Object.hasOwn(VENDORS, id) ? t(VENDORS[id]) : id;
+}
+/** Money of a summary, yuan and dollars apart; yuan shows even at nothing when there are no dollars. */
+export function deviceMoney(v: any) {
+    const parts: string[] = [];
+    if (v.cny > 0 || !(v.usd > 0))
+        parts.push(formatUsageMoney(v.cny ?? 0, 'CNY'));
+    if (v.usd > 0)
+        parts.push(formatUsageMoney(v.usd, 'USD'));
+    return parts.join(' + ');
+}
+const sum = (rows: any[]) => rows.reduce((a, r) => ({ cny: a.cny + (r.cny ?? 0), usd: a.usd + (r.usd ?? 0), calls: a.calls + (r.calls ?? 0), unpriced: a.unpriced + (r.unpriced ?? 0) }), { cny: 0, usd: 0, calls: 0, unpriced: 0 });
+const byCost = (a: any, b: any) => b.cny - a.cny || b.usd - a.usd || b.calls - a.calls;
+/** "x 分钟前同步", and whether it is over a day old (that time's spending is not in yet). */
+export function syncAge(updatedAt: string, now: number) {
+    const at = Date.parse(updatedAt), ms = Number.isFinite(at) ? Math.max(0, now - at) : Infinity;
+    const minutes = Math.floor(ms / 60000), hours = Math.floor(minutes / 60), days = Math.floor(hours / 24);
+    const text = !Number.isFinite(ms) ? t('同步时间未知') : minutes < 1 ? t('刚刚同步') : minutes < 60 ? t('{0} 分钟前同步', minutes) : hours < 24 ? t('{0} 小时前同步', hours) : t('{0} 天前同步', days);
+    return { text, stale: !(ms <= STALE_MS) };
+}
+function SyncAge({ device, now }: any) {
+    if (device.self || !device.usage)
+        return null;
+    const age = syncAge(device.usage.updatedAt, now);
+    return <span className="usage-sync" data-stale={age.stale ? 'true' : undefined} title={age.stale ? t('这台设备之后的花费还没算进来') : undefined}>{age.text}</span>;
+}
+/** Vendors or features of [month] across [devices]: each row with every device's share. */
+function mergeRows(devices: any[], month: string, pick: (m: any) => any[], fold: (id: string) => string, withModels = false) {
+    const rows = new Map<string, {id: string, total: any, parts: any[]}>();
+    for (const device of devices) {
+        const m = device.usage?.months?.find((x: any) => x.month === month);
+        const own = new Map<string, any[]>();
+        for (const row of m ? pick(m) ?? [] : []) {
+            const id = fold(row.id);
+            own.set(id, [...(own.get(id) ?? []), row]);
+        }
+        for (const [id, list] of own) {
+            const entry = rows.get(id) ?? { id, total: sum([]), parts: [] };
+            const part = sum(list);
+            entry.total = sum([entry.total, part]);
+            // Only vendor lines carry models (§2); anything else in a model list is not shown.
+            const models = withModels ? list.flatMap((r: any) => Array.isArray(r.models) ? r.models : []).filter((m: any) => m && typeof m === 'object' && typeof m.id === 'string') : [];
+            entry.parts.push({ device, ...part, models });
+            rows.set(id, entry);
+        }
+    }
+    return [...rows.values()].sort((a, b) => byCost(a.total, b.total));
+}
+const featureId = (id: string) => DEVICE_FEATURES.some(([key]) => key === id) ? id : 'other';
+const featureName = (id: string) => t(DEVICE_FEATURES.find(([key]) => key === id)?.[1] ?? '其他');
+function deviceName(device: any) {
+    return device.self ? t('本机') : device.name;
+}
+function MonthRows({ title, rows, label, single }: any) {
+    if (!rows.length)
+        return null;
+    return <div className="usage-device-group">
+        <h3>{t(title)}</h3>
+        {rows.map((row: any) => <article className="usage-device-row" key={row.id}>
+            <div className="usage-card-header">
+                <div className="usage-service"><strong>{label(row.id)}</strong>
+                    {!single && <span className="usage-device-parts">{row.parts.map((p: any) => `${deviceName(p.device)} ${deviceMoney(p)}`).join(' · ')}</span>}
+                </div>
+                <div className="usage-amount"><strong>{deviceMoney(row.total)}</strong><span>{t('{0} 次', formatUsageCount(row.total.calls))}</span></div>
+            </div>
+            {single && row.parts[0]?.models?.length > 0 && <details className="usage-device-models"><summary>{t('{0} 个型号', row.parts[0].models.length)}</summary>
+                {[...row.parts[0].models].sort(byCost).map((m: any, i: number) => <p className="usage-model" key={i}>{m.id} · {deviceMoney(m)} · {t('{0} 次', formatUsageCount(m.calls))}</p>)}
+            </details>}
+        </article>)}
+    </div>;
+}
+/** The merged view (all devices) or one other device's read-only summary. */
+function DeviceMonthView({ devices, all, scope, now }: any) {
+    const shown = scope === 'all' ? devices.filter((d: any) => d.usage) : devices.filter((d: any) => d.device === scope);
+    const months = [...new Set<string>(shown.flatMap((d: any) => (d.usage?.months ?? []).map((m: any) => m.month)))].sort().reverse();
+    const [index, setIndex] = useState(0);
+    const at = Math.min(index, Math.max(0, months.length - 1)), month = months[at];
+    if (!month)
+        return <p className="usage-empty">{t('这台设备还没有用量记录')}</p>;
+    const [year, mon] = month.split('-');
+    const withMonth = shown.filter((d: any) => d.usage?.months?.some((m: any) => m.month === month));
+    const total = sum(withMonth.map((d: any) => d.usage.months.find((m: any) => m.month === month)));
+    const single = scope !== 'all';
+    const vendors = mergeRows(shown, month, m => m.vendors, id => id, true), features = mergeRows(shown, month, m => m.features, featureId);
+    const dates = new Set(withMonth.map((d: any) => d.usage.priceDate));
+    return <div className="usage-device-view" data-scope={single ? 'device' : 'all'}>
+        <div className="usage-month-nav">
+            <button type="button" aria-label={t('上个月')} disabled={at >= months.length - 1} onClick={() => setIndex(at + 1)}>‹</button>
+            <strong>{t('{0} 年 {1} 月', year, Number(mon))}</strong>
+            <button type="button" aria-label={t('下个月')} disabled={at <= 0} onClick={() => setIndex(at - 1)}>›</button>
+            {!single && <span>{t('{0} 台设备', withMonth.length)}</span>}
+        </div>
+        <div className="usage-device-total" role="status">
+            <strong>{deviceMoney(total)}</strong>
+            <span>{t('{0} 次调用', formatUsageCount(total.calls))}{total.unpriced ? ` · ${t('无法估价 {0} 次', formatUsageCount(total.unpriced))}` : ''}</span>
+        </div>
+        {single ? <p className="usage-note">{shown[0]?.usage && <SyncAge device={shown[0]} now={now}/>} {t('只读：逐次调用与明细留在那台设备上。')}</p>
+            : <ul className="usage-device-list">{all.map((d: any) => {
+                const m = d.usage?.months?.find((x: any) => x.month === month);
+                return <li key={d.device} data-device={d.device}>
+                    <span className="usage-device-name">{deviceName(d)}</span>
+                    <span>{!d.usage ? (d.self ? t('本月无用量') : t('未开启用量记录')) : m ? deviceMoney(m) : t('本月无用量')}</span>
+                    <SyncAge device={d} now={now}/>
+                </li>;
+            })}</ul>}
+        <MonthRows title="按厂商" rows={vendors} label={vendorLabel} single={single}/>
+        <MonthRows title="按功能" rows={features} label={featureName} single={single}/>
+        {dates.size > 1 && <p className="usage-note">{t('各设备价格表日期不同，金额口径可能略有差异。')}</p>}
+        {!single && <p className="usage-note">{t('各设备只记自己发出的调用，合在一起不会重复。按运行、按任务的明细只看本机。')}</p>}
+    </div>;
+}
+export function UsagePanel({ usage, now }: any) {
+    const devices = Array.isArray(usage?.devices) ? usage.devices.filter((d: any) => d && typeof d.device === 'string') : [];
+    // Only this device has data: no switch, the page is as before.
+    const others = devices.filter((d: any) => !d.self);
+    const [deviceScope, setDeviceScope] = useState('all');
+    if (!others.some((d: any) => d.usage))
+        return <LocalUsagePanel usage={usage}/>;
+    const self = devices.find((d: any) => d.self);
+    const keys = ['all', 'self', ...others.filter((d: any) => d.usage).map((d: any) => d.device)];
+    const active = keys.includes(deviceScope) ? deviceScope : 'all';
+    const label = (key: string) => key === 'all' ? t('全部设备') : key === 'self' ? t('本机') : others.find((d: any) => d.device === key)?.name ?? key;
+    const all = [...(self ? [self] : []), ...others];
+    const header = <div className="usage-device-switch" role="tablist" aria-label={t('设备')}>{keys.map(key => <button key={key} type="button" role="tab" id={'usage-device-' + key} aria-selected={active === key} tabIndex={active === key ? 0 : -1} onClick={() => setDeviceScope(key)} onKeyDown={tabKeys(keys, active, 'usage-device-', setDeviceScope)}>{label(key)}</button>)}</div>;
+    if (active === 'self')
+        return <LocalUsagePanel usage={usage} header={header}/>;
+    return <section className="setting-section" id="frontend-usage-section">
+        <h2>{t('用量与费用')}</h2>
+        {header}
+        <DeviceMonthView key={active} devices={all} all={all} scope={active} now={now ?? Date.now()}/>
+    </section>;
+}
+function LocalUsagePanel({ usage, header }: any) {
     const [scope, setScope] = useState('session'), [dimension, setDimension] = useState('features'), [purpose, setPurpose] = useState('all');
     const value = (scope === 'history' ? usage?.history : usage) ?? {}, requests = Number(value.requests ?? 0);
     const features = Array.isArray(value.features) ? value.features.filter((row: any) => row && typeof row.feature === 'string') : [];
@@ -115,6 +261,7 @@ export function UsagePanel({ usage }: any) {
     }
     return <section className="setting-section" id="frontend-usage-section">
         <h2>{t('用量与费用')}</h2>
+        {header}
         <div className="usage-overview">{['history', 'session'].map(s => {
             const view = (s === 'history' ? usage?.history : usage) ?? {};
             const available = view.requests && !view.unavailable, costs = available ? usageCostValues(view) : [];

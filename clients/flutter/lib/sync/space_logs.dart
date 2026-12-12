@@ -20,6 +20,7 @@ import 'owner_prefs.dart';
 import 'push_notice.dart';
 import 'settings_sync.dart';
 import 'sources_log.dart';
+import '../usage/usage_share.dart';
 import 'space_sync.dart';
 import 'sync_crypto.dart' show unb64u;
 import 'work_log.dart';
@@ -191,6 +192,16 @@ class SpaceLogs {
         for (final e in model.deviceNames.entries)
           if (e.value.feishu) e.key,
       };
+      // Members only: a removed device's entries stay in the log.
+      final members = sync.chain.members;
+      UsageShare.instance.adopt(
+        self: sync.device,
+        names: {
+          for (final e in sync.deviceNames.entries)
+            if (members.containsKey(e.key)) e.key: e.value,
+        },
+        usage: model.deviceUsage,
+      );
     }
 
     adopt();
@@ -198,6 +209,16 @@ class SpaceLogs {
     // 12 §2.7.1: this phone's notification key, once the native side holds it.
     void noticeKey(String key) => model?.noticeKey = DevicePush(key);
     sync.noticeKeyListener = noticeKey;
+    // docs/specs/usage-cross-device.md: this device's monthly totals.
+    final usage = model == null
+        ? null
+        : (UsagePublisher(
+            publish: (totals) {
+              model.usage = totals;
+              sync.nudge();
+            },
+            published: () => model.deviceUsage[sync.device],
+          )..start());
     // A first round right away: this device's entry and anything waiting.
     sync.nudge();
     late final SpaceLogs attached;
@@ -225,6 +246,8 @@ class SpaceLogs {
       results.clear();
       if (sync.afterLogs == adopt) sync.afterLogs = null;
       if (sync.noticeKeyListener == noticeKey) sync.noticeKeyListener = null;
+      usage?.stop();
+      UsageShare.instance.clear();
       sync.logs.removeWhere(logs.contains);
       // A model kept after detach must not overwrite a later log's file.
       (work.model as WorkModel).onWrite = null;

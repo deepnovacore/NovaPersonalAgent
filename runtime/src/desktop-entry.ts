@@ -104,7 +104,11 @@ const exitCode = await runDesktopEntryWithStopSources({
       onKnowledge: knowledge => { knowledgeHandle = (method, params) => knowledge.service.handle(method, params) },
       onCoding: coding => { if (coding.updateDefaultBackend) updateCodingBackend = backend => coding.updateDefaultBackend!(backend) },
     })
-    usageSnapshot=()=>composition.usage.snapshot()
+    usageSnapshot=async()=>{
+      const snapshot=await composition.usage.snapshot()
+      // Other devices' summaries are a side view: any failure shows this device alone.
+      try{return {...snapshot,devices:composition.realtime.spaceUsageDevices(await composition.usage.deviceUsage())}}catch{return snapshot}
+    }
     phoneHandle = composition.phoneControl
     capabilityView = () => ({...composition.realtime.capabilityStatus, modules: {...composition.realtime.capabilityStatus.modules, memory: composition.memoryStatus}, state: 'running'})
     clearConversation = () => composition.realtime.clearConversation()

@@ -180,7 +180,9 @@ test('Qwen Plus thinking pricing is explicit and embedding requires only input',
  const plus={...report,model:'qwen-plus',inputTokens:1000,outputTokens:100,reasoningMode:'enabled'}
  assert.equal(priceUsage(plus).costCny,.0016)
  assert.equal(priceUsage({...plus,reasoningMode:'disabled'}).costCny,.001)
- assert.equal(priceUsage({...plus,reasoningMode:undefined}).costCny,null)
+ // No mode: thinking only when reasoning tokens came back.
+ assert.equal(priceUsage({...plus,reasoningMode:undefined}).costCny,.001)
+ assert.equal(priceUsage({...plus,reasoningMode:undefined,reasoningTokens:1}).costCny,.0016)
  assert.equal(priceUsage({...report,service:'embedding',model:'text-embedding-v4',inputTokens:1000,outputTokens:undefined}).costCny,.0005)
 })
 

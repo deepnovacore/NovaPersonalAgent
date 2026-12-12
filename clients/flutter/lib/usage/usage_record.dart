@@ -80,6 +80,7 @@ class UsageRecord {
     this.textBytes,
     this.reportedCostUsd,
     this.durationMs = 0,
+    this.thinking = false,
   });
 
   final DateTime at;
@@ -108,6 +109,10 @@ class UsageRecord {
   final double? reportedCostUsd;
   final int durationMs;
 
+  /// The request asked for thinking; some vendors bill it apart even when
+  /// the reply reports no reasoning tokens.
+  final bool thinking;
+
   Map<String, Object?> toJson() => {
     'at': at.toUtc().toIso8601String(),
     'provider': provider,
@@ -131,6 +136,7 @@ class UsageRecord {
     'bytes': ?textBytes,
     'costUsd': ?reportedCostUsd,
     'ms': durationMs,
+    if (thinking) 'thinking': true,
   };
 
   /// Null for anything unreadable: one bad line never hides the rest.
@@ -174,6 +180,7 @@ class UsageRecord {
           ? cost.toDouble()
           : null,
       durationMs: count('ms') ?? 0,
+      thinking: value['thinking'] == true,
     );
   }
 }

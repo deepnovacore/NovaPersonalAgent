@@ -17,10 +17,11 @@ import {DerivedModel} from '../ledger-v2/derived-log.js'
 import type {DerivedResults} from './derived-results.js'
 import type {Hub, SyncIdentity} from '../ledger-v2/sync.js'
 import {ConversationSyncModel, type DesktopConversations} from './conversation-sync.js'
-import {BACKGROUND_OWNER_KEY, EXTRACTION_OWNER_KEY, TASK_MODE_KEY, taskMode, type TaskMode, joinSettingConflicts, personalSettingsView, SettingsSyncModel, type DeviceInfo, type SettingsBinding} from './settings-sync.js'
+import {BACKGROUND_OWNER_KEY, DEVICE_KEY_PREFIX, DEVICE_USAGE_SUFFIX, EXTRACTION_OWNER_KEY, TASK_MODE_KEY, taskMode, type TaskMode, joinSettingConflicts, personalSettingsView, SettingsSyncModel, type DeviceInfo, type SettingsBinding} from './settings-sync.js'
 import {joinPending} from '../ledger-v2/join-merge.js'
 import {initialState} from './store.js'
 import {desktopPeerTools} from './source-read-peer.js'
+import {USAGE_PUBLISH_INTERVAL_MS, usageDue, usageToPublish, type DeviceUsage} from '../usage/device-usage.js'
 
 // 14 §4.2 on the desktop: the `conversations` and `settings` logs run beside the personal host, on the main
 // thread. The memory worker owns the Space binding (13 §6) and is its only writer; this side only reads it each
@@ -179,6 +180,8 @@ export interface SpaceLogsOptions {
   credentials?: SpaceCredentials
   /** Where the one-line diagnostics go; console.error by default. */
   diagnostic?: (line: string) => void
+  /** This device's monthly usage summary (docs/specs/usage-cross-device.md); without it none is published. */
+  usage?: (() => Promise<DeviceUsage | null>) | undefined
 }
 
 export class SpaceLogs {
@@ -307,6 +310,39 @@ export class SpaceLogs {
     this.#hints = null
   }
 
+  /** Where this device's usage summary comes from; set once the usage ledger exists. */
+  set usageSource(source: (() => Promise<DeviceUsage | null>) | undefined) { this.options.usage = source }
+
+  /** A summary computed off the round path, waiting for the next round; and whether one is being computed. */
+  #usageReady: DeviceUsage | null | undefined = undefined
+  #usageComputing = false
+
+  /**
+   * Metering is a side path and never delays a round: when this device's summary is due, it is computed in the background
+   * and goes out with a later round (if it changed and the last write is 30 minutes old). Any failure only leaves the other
+   * devices' merged view one device short.
+   */
+  #publishUsage(model: SettingsSyncModel, now: number = Date.now()): void {
+    try {
+      const source = this.options.usage, device = model.device
+      if (source === undefined || device === undefined) return
+      const published = (model.state as {settings: Record<string, unknown>}).settings[DEVICE_KEY_PREFIX + device + DEVICE_USAGE_SUFFIX]
+      const ready = this.#usageReady
+      this.#usageReady = undefined
+      // A result left over from long ago (the machine slept) is recomputed rather than published with an old time.
+      const age = ready ? now - Date.parse(ready.updatedAt) : 0
+      if (ready !== undefined && age >= 0 && age < USAGE_PUBLISH_INTERVAL_MS) {
+        const next = usageToPublish(published, ready, now)
+        if (next !== null) model.usage = next
+        return
+      }
+      if (!usageDue(published, now) || this.#usageComputing) return
+      this.#usageComputing = true
+      void Promise.resolve().then(source).then(value => { this.#usageReady = value }, () => { /* Usage never holds back a round. */ })
+        .finally(() => { this.#usageComputing = false })
+    } catch { /* Usage never holds back a round. */ }
+  }
+
   /** Whether start() runs rounds now (not stopped). */
   get running(): boolean { return this.#timer !== null }
 
@@ -371,6 +407,7 @@ export class SpaceLogs {
     const marker = join(this.options.directory, PUSH_MARKER), settings = logs.settings.model as SettingsSyncModel
     const keys = pushedKeys(this.options.directory)
     if (keys !== null) settings.pushLocal(keys)
+    this.#publishUsage(settings)
     // One log stopping (capacity, a key not fetched yet) does not hold back the other.
     let failure: unknown = null
     const missing = new Set(this.#hubMissing)
