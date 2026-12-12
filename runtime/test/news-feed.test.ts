@@ -133,3 +133,46 @@ test('interests guessed from the profile can be withdrawn, but ones the user con
   assert.deepEqual(service.snapshot().interests.map(i=>i.text),['Travel'])
  }finally{await service.close();await rm(dir,{recursive:true,force:true})}
 })
+test('a failing primary ranker falls back to the allowed one, and every outcome reports a reason code that interest changes keep',async()=>{
+ const dir=await mkdtemp(join(await realpath(tmpdir()),'nova-news-'));let clock=Date.parse('2026-09-20T11:00:00Z'),primaryCalls=0,fallbackCalls=0,allowFallback=true,primaryError:Error|null=Error('jev_http_401')
+ const score=(interests:{id:string}[],articles:{id:string}[])=>articles.map(a=>({id:a.id,matches:[{interest_id:interests[0]!.id,score:0.9,quote:'AI research'}],reason:'相关'}))
+ const service=new NewsService({path:join(dir,'news.json'),sources:[source],now:()=>new Date(clock),firstRefreshMs:null,fetcher:()=>Promise.resolve(new Response(xml)),
+  rank:(interests,articles)=>{primaryCalls++;return primaryError?Promise.reject(primaryError):Promise.resolve(score(interests,articles))},
+  rankFallback:()=>allowFallback?(interests,articles)=>{fallbackCalls++;return Promise.resolve(score(interests,articles))}:undefined})
+ await service.open()
+ try{
+  await service.configure({enabled:true,interests:['AI'],explore:false});await service.refresh()
+  assert.equal(service.snapshot().items[0]!.ranking?.reason,'相关','the fallback ranks when the key is rejected')
+  assert.deepEqual([service.snapshot().rank_error,service.snapshot().rank_fallback],[null,'key_rejected'])
+  // Within the retry window the failing primary is not called again.
+  await service.configure({enabled:true,interests:['AI','Voice'],explore:false});await service.refresh()
+  assert.deepEqual([primaryCalls,fallbackCalls],[1,2])
+  // Without a fallback, the failure is reported with its code and survives an interest change until a ranking succeeds.
+  allowFallback=false;primaryError=Error('jev_http_402');await service.configure({enabled:true,interests:['AI'],explore:false});await service.refresh()
+  assert.deepEqual([service.snapshot().rank_error,service.snapshot().rank_fallback],['quota_exhausted',null])
+  await service.seedInterests(['Music']);assert.equal(service.snapshot().rank_error,'quota_exhausted','mined interests do not hide the failure')
+  // An invalid answer skips only its batch; with nothing ranked the fallback's own failure is shown beside the degraded primary.
+  primaryError=Error('jev_http_401');clock+=16*60*1000;let bad=true
+  const flaky=new NewsService({path:join(dir,'flaky.json'),sources:[source],now:()=>new Date(clock),firstRefreshMs:null,fetcher:()=>Promise.resolve(new Response(xml)),
+   rank:()=>Promise.reject(Error('jev_http_401')),rankFallback:()=>(interests,articles)=>bad?Promise.reject(Error('ranking_invalid_evidence')):Promise.resolve(score(interests,articles))})
+  await flaky.open();try{
+   await flaky.configure({enabled:true,interests:['AI'],explore:false});await flaky.refresh()
+   assert.deepEqual([flaky.snapshot().rank_error,flaky.snapshot().rank_fallback],['invalid_response','key_rejected'])
+   bad=false;await flaky.configure({enabled:true,interests:['AI','Voice'],explore:false});await flaky.refresh()
+   assert.deepEqual([flaky.snapshot().rank_error,flaky.snapshot().rank_fallback],[null,'key_rejected'])
+  }finally{await flaky.close()}
+  // A primary that recovers clears both after its retry window.
+  allowFallback=true;primaryError=null;clock+=16*60*1000;await service.configure({enabled:true,interests:['AI','Space'],explore:false});await service.refresh()
+  assert.deepEqual([service.snapshot().rank_error,service.snapshot().rank_fallback],[null,null])
+ }finally{await service.close();await rm(dir,{recursive:true,force:true})}
+})
+test('ranking failures map to stable reason codes',async()=>{
+ const {newsRankFailure}=await import('../src/news/ranking.js'),{GatewayError}=await import('../src/model/model-gateway.js')
+ assert.equal(newsRankFailure(Error('jev_not_configured')),'not_configured')
+ assert.equal(newsRankFailure(Error('jev_http_401')),'key_rejected')
+ assert.equal(newsRankFailure(new GatewayError('HTTPStatus403')),'key_rejected')
+ assert.equal(newsRankFailure(Error('jev_http_402')),'quota_exhausted')
+ assert.equal(newsRankFailure(new GatewayError('HTTPStatus429')),'rate_limited')
+ assert.equal(newsRankFailure(Error('ranking_invalid_evidence')),'invalid_response')
+ assert.equal(newsRankFailure(new GatewayError('network')),'provider_unavailable')
+})

@@ -117,9 +117,9 @@ export function ProactivityPanel({ api, diary = false, keyMissing = false, memor
                 {state && state.capabilities?.voice_messages !== true && <p className="personal-hint" data-tone="warning">{t('尚未配置语音合成。')} <Action id="voice-messages-configure" action={() => onConfigureVoice?.()}>{t('去配置')}</Action></p>}
             </Card>
             <SystemNotificationsCard api={api} />
-            {keyMissing && <Card title="资讯相关度" description="未配置资讯评分密钥时，会用对话模型判断相关度；你的兴趣、文章标题和摘要会发给它。">
+            <Card title="资讯相关度" description={keyMissing ? "未配置资讯评分密钥时，会用对话模型判断相关度；你的兴趣、文章标题和摘要会发给它。" : "资讯评分密钥失效或服务不可用时，会改用对话模型判断相关度；你的兴趣、文章标题和摘要会发给它。"}>
                 <Field label="用对话模型判断资讯相关度" type="checkbox" value={s.news_rank_fallback !== false} disabled={busy || !state} onChange={(news_rank_fallback: boolean) => void configure({ news_rank_fallback }).catch(() => { })}/>
-            </Card>}
+            </Card>
             {memory && <Card title="记忆"><p>{t(memory.enabled ? '记忆嵌入可用' : '记忆嵌入不可用')} · {memory.reason}</p></Card>}
         </>}
     </div>;

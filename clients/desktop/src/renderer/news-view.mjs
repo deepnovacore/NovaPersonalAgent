@@ -2,6 +2,7 @@ import {t} from './locale.mjs'
 import {renderCardTags} from './card-tags.mjs'
 import {confirmedInterests,renderInterests,renderWarmup} from './profile-preferences.mjs'
 import {attachSources} from './source-popover.mjs'
+import {newsRankNotice} from './news-rank-status.mjs'
 const el=(tag,text)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;return n}
 export function renderNews(panel,{news,warmup,command,button,local,preferencesLocal=local,rerender,profile,openArticle,delegate,discuss,life,connected=true,lead=[]}){
  panel.append(el('h2','Feeds · 为你发现'))
@@ -25,9 +26,9 @@ export function renderNews(panel,{news,warmup,command,button,local,preferencesLo
   empty.append(el('h3',local.saved?'还没有收藏的文章':!news.enabled?'资讯更新已关闭':news.refreshing?'正在获取资讯':'暂时没有新文章'))
   empty.append(el('p',local.saved?'看到想保留的文章时，可以点收藏。':!news.enabled?'开启后，这里会显示新文章。':news.refreshing?'获取完成后会显示在这里。':news.sources.some(s=>s.error)?'部分来源暂时无法连接；可以在下方查看来源状态。':'可以稍后刷新，或调整关注的主题。'))
  }
+ const rankNotice=newsRankNotice(news);if(rankNotice){const notice=el('p',rankNotice);notice.className='personal-hint';notice.dataset.tone='warning';notice.setAttribute('role','status');panel.append(notice)}
  const sources=el('details');sources.append(el('summary','来源与同步状态'));panel.append(sources)
  for(const source of news.sources){const row=el('div');row.append(el('p',`${source.name} · ${source.blocked?'已屏蔽':source.error?'获取失败：'+source.error:source.last_success?'最近成功：'+new Date(source.last_success).toLocaleString():'尚未获取'} · ${source.count??0} 条`));button(source.blocked?'恢复来源':'屏蔽来源',()=>command('news.action',{action:'block',source_id:source.id,value:!source.blocked}),row,`news-source:${source.id}`);sources.append(row)}
- if(news.rank_error)sources.append(el('p','推荐排序暂不可用，先展示已获取的资讯。'))
  if(!news.items.length&&!news.saved.length&&!news.sources.some(s=>s.error))sources.hidden=true
  for(const item of items){const card=el('article');card.className='personal-card news-card';card.dataset.articleId=item.id;panel.append(card)
   card.append(el('small',`${news.sources.find(s=>s.id===item.source_id)?.name??item.source_id} · ${item.published_at?new Date(item.published_at).toLocaleString():'来源未提供发布时间'}${item.read?' · 已读':''}${item.exploration?' · 探索':''}`),el('h3',item.title));const excerpt=el('p',item.summary);excerpt.className='news-excerpt';card.append(excerpt)
