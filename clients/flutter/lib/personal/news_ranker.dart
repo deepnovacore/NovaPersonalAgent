@@ -33,6 +33,12 @@ class NewsRankFailure implements Exception {
 
 String newsRankReason(Object error) {
   if (error is NewsRankFailure) return error.code;
+  // The model answered, but not in full: the batch is unusable, not the provider.
+  if (error is ModelRequestFailure &&
+      error.status == null &&
+      (error.body ?? '').contains('response.incomplete')) {
+    return 'invalid_response';
+  }
   if (error is ModelRequestFailure) {
     return switch (error.status) {
       401 || 403 => 'key_rejected',
@@ -40,12 +46,6 @@ String newsRankReason(Object error) {
       429 => 'rate_limited',
       _ => 'provider_unavailable',
     };
-  }
-  // The model answered, but not in full: the batch is unusable, not the provider.
-  if (error is ModelRequestFailure &&
-      error.status == null &&
-      (error.body ?? '').contains('response.incomplete')) {
-    return 'invalid_response';
   }
   if (error is FormatException ||
       (error is AgentFailure &&
@@ -98,6 +98,11 @@ NewsRanker settingsNewsRanker(
         jsonObject: model.supportsJsonObject,
       );
   unawaited(scope.aborted.then((_) => completion.cancel()));
+  // The switch can be turned off on another device at any time; checked every
+  // second, it stops the request and any retry still waiting to go out.
+  final watch = Timer.periodic(const Duration(seconds: 1), (_) {
+    if (!go()) completion.cancel();
+  });
   try {
     var text = '';
     await for (final delta in completion.stream(model, [
@@ -120,6 +125,7 @@ NewsRanker settingsNewsRanker(
     }
     return validateNewsScores(text, interests, articles);
   } finally {
+    watch.cancel();
     completion.cancel();
   }
 };

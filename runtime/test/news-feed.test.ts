@@ -239,15 +239,18 @@ test('second review: reused profile versions, invalid fallback answers, stale pa
 })
 test('a strong match judged thin from a teaser is judged again from the article page, once per profile',async()=>{
  const {articleExcerpt}=await import('../src/news/article-text.js')
- assert.equal(articleExcerpt('首页 新闻 AI research 正文'+'x'.repeat(200),'AI research')?.startsWith('正文'),true,'text after the headline')
+ assert.equal(articleExcerpt('AI research - 站点 首页 新闻 AI research 正文'+'x'.repeat(200),'AI research')?.startsWith('正文'),true,'text after the headline')
  assert.equal(articleExcerpt('short','AI research'),null)
  assert.equal(articleExcerpt('We value your privacy. '.repeat(20),'AI research'),null,'a page without the headline is not the article')
+ assert.equal(articleExcerpt('AI research | Site '+'We value your privacy. '.repeat(20),'AI research'),null,'a consent wall around the <title> is not the article')
+ const spaced='Twenty four characters a headline that runs on long enough to matter here'
+ assert.equal(articleExcerpt(`${spaced} | Site ${spaced}`,spaced),null,'whitespace at the cut does not let a bare headline through')
  const long='A very long headline about speech models that keeps going on and on for a while'
  assert.equal(articleExcerpt(`${long} | Site ${long}`,long),null,'a page that only repeats the headline has no body')
  const dir=await mkdtemp(join(await realpath(tmpdir()),'nova-news-'));const seen:string[]=[];let reads=0
  const judge=(substance:'thin'|'concrete')=>({provider:'jev' as const,substance,confidence:0.9,probabilities:{concrete:substance==='concrete'?0.9:0.1,thin:substance==='thin'?0.9:0.1,promotional:0}})
  const service=new NewsService({path:join(dir,'news.json'),sources:[source],now,firstRefreshMs:null,fetcher:()=>Promise.resolve(new Response(xml)),
-  articleText:()=>{reads++;return Promise.resolve('导航 首页 AI research '+'研究团队发布了新的语音模型，延迟降低到 120 毫秒，并公开了评测数据与代码。'.repeat(4))},
+  articleText:()=>{reads++;return Promise.resolve('AI research - 站点 导航 首页 AI research '+'研究团队发布了新的语音模型，延迟降低到 120 毫秒，并公开了评测数据与代码。'.repeat(4))},
   rank:(interests,articles)=>{seen.push(articles[0]!.summary);return Promise.resolve(articles.map(a=>({id:a.id,matches:[{interest_id:interests[0]!.id,score:0.95,quote:'AI research'}],reason:'相关',judgment:judge(a.summary.length>100?'concrete':'thin')})))}})
  await service.open()
  try{
@@ -259,18 +262,32 @@ test('a strong match judged thin from a teaser is judged again from the article 
 })
 
 test('a page recheck never loosens a thin verdict on a failed or judgment-less score, and stops on a provider failure',async()=>{
- const dir=await mkdtemp(join(await realpath(tmpdir()),'nova-news-'));let reads=0,calls=0
+ const dir=await mkdtemp(join(await realpath(tmpdir()),'nova-news-'));let reads=0,calls=0;const fallbackSeen:string[]=[]
  const xml=`<rss><channel>${[1,2,3].map(n=>`<item><title>AI research ${n}</title><link>https://example.com/${n}</link><description>AI research teaser</description><pubDate>${now().toUTCString()}</pubDate></item>`).join('')}</channel></rss>`
  const thin={provider:'jev' as const,substance:'thin' as const,confidence:0.9,probabilities:{concrete:0.1,thin:0.9,promotional:0}}
  const service=new NewsService({path:join(dir,'news.json'),sources:[source],now,firstRefreshMs:null,fetcher:()=>Promise.resolve(new Response(xml)),
-  articleText:()=>{reads++;return Promise.resolve('AI research '+'研究团队发布了新的语音模型，延迟降低到 120 毫秒，并公开了评测数据与代码。'.repeat(4))},
+  articleText:url=>{reads++;const title=`AI research ${url.slice(-1)}`;return Promise.resolve(`${title} - 站点 导航 ${title} `+'研究团队发布了新的语音模型，延迟降低到 120 毫秒，并公开了评测数据与代码。'.repeat(4))},
   rank:(interests,articles)=>{calls++;if(calls>1)return Promise.reject(Object.assign(Error('jev_http_429')));return Promise.resolve(articles.map(a=>({id:a.id,matches:[{interest_id:interests[0]!.id,score:0.95,quote:'AI research'}],reason:'相关',judgment:thin})))},
-  rankFallback:()=>(interests,articles)=>Promise.resolve(articles.map(a=>({id:a.id,matches:[{interest_id:interests[0]!.id,score:0.95,quote:'AI research'}],reason:'相关'})))})
+  rankFallback:()=>(interests,articles)=>{fallbackSeen.push(articles[0]!.summary);return Promise.resolve(articles.map(a=>({id:a.id,matches:[{interest_id:interests[0]!.id,score:0.95,quote:'AI research'}],reason:'相关',judgment:{...thin,substance:'concrete' as const,probabilities:{concrete:0.9,thin:0.1,promotional:0}}})))}})
  await service.open()
  try{
   await service.configure({enabled:true,interests:['AI'],explore:false});await service.refresh()
-  assert.ok(reads>=1)
-  for(const a of service.snapshot().items)assert.equal(a.ranking?.judgment?.substance,'thin','a score without judgment keeps the thin verdict')
+  assert.ok(reads>=1);assert.ok(fallbackSeen.some(t=>t.startsWith('研究团队')),'the page text reached the fallback')
+  for(const a of service.snapshot().items)assert.equal(a.ranking?.judgment?.substance,'thin','a fallback claiming a judgment keeps the thin verdict')
   assert.equal(service.pushCandidates().length,0)
+ }finally{await service.close();await rm(dir,{recursive:true,force:true})}
+})
+
+test('scores of withdrawn versions do not return when the version counts up again; reordering keeps them',async()=>{
+ const dir=await mkdtemp(join(await realpath(tmpdir()),'nova-news-'));let calls=0
+ const xml=`<rss><channel><item><title>AI and Travel news</title><link>https://example.com/x</link><description>AI and Travel</description><pubDate>${now().toUTCString()}</pubDate></item></channel></rss>`
+ const service=new NewsService({path:join(dir,'news.json'),sources:[source],now,firstRefreshMs:null,fetcher:()=>Promise.resolve(new Response(xml)),
+  rank:(interests,articles)=>{calls++;return Promise.resolve(articles.map(a=>({id:a.id,matches:interests.map(i=>({interest_id:i.id,score:0.9,quote:i.text})),reason:'相关'})))}})
+ await service.open()
+ try{
+  await service.seedInterests(['AI','Travel']);await service.refresh();assert.equal(calls,1)
+  await service.seedInterests(['Travel','AI']);assert.equal(service.snapshot().pending,0,'reordering keeps scores')
+  await service.clearSeededInterests();await service.seedInterests(['AI'])
+  assert.equal(service.snapshot().items[0]!.ranking,null,'no score from the withdrawn [AI, Travel] profile')
  }finally{await service.close();await rm(dir,{recursive:true,force:true})}
 })

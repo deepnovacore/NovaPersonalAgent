@@ -243,4 +243,33 @@ void main() {
       'invalid_response',
     );
   });
+
+  test('a truncated Responses answer skips only its batch', () {
+    expect(
+      newsRankReason(
+        const ModelRequestFailure(
+          'model_response_failed',
+          body: '{"type":"response.incomplete"}',
+        ),
+      ),
+      'invalid_response',
+    );
+  });
+
+  test('turning news off clears an earlier ranking failure', () async {
+    final news = make();
+    await news.open();
+    await news.configure({
+      'enabled': true,
+      'explore': false,
+      'interests': ['AI'],
+    });
+    news.ranker = (_, _, _) async =>
+        throw const ModelRequestFailure('http', status: 401);
+    await news.refresh();
+    expect(news.snapshot()['rank_error'], 'key_rejected');
+    await news.configure({'enabled': false, 'explore': false, 'interests': []});
+    expect(news.snapshot()['rank_error'], isNull);
+    news.dispose();
+  });
 }

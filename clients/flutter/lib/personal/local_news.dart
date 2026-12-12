@@ -664,6 +664,8 @@ class LocalNews extends ChangeNotifier {
       state['profile_version'] = (state['profile_version'] as int) + 1;
     });
     _abortRanking();
+    // A failure belongs to the profile it ranked for.
+    rankError = null;
   }
 
   Future<void> action(Map<String, dynamic> params) async {

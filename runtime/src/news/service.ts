@@ -25,8 +25,9 @@ export class NewsService{
  async #save(next:State){const prev=this.#state
   // profile_version may return to an earlier value (withdrawn mined interests reset it), so rounds in flight fence on this instead.
   if(next.profile_version!==prev.profile_version||next.enabled!==prev.enabled||interestIds(next)!==interestIds(prev))this.#generation++
-  // A reused version must not inherit scores (or page checks) made for the interests it once named.
-  if(interestIds(next)!==interestIds(prev))for(const row of next.items)if(row.ranking?.profile_version===next.profile_version||row.body_checked===next.profile_version)Object.assign(row,{ranking:null,body_checked:undefined})
+  // Withdrawing mined interests lowers the version, which later counts up again: scores (and page checks) made for the
+  // versions given up must not come back as current for whatever interests reuse them.
+  if(next.profile_version<prev.profile_version)for(const row of next.items){if((row.ranking?.profile_version??-1)>next.profile_version)row.ranking=null;if((row.body_checked??-1)>next.profile_version)row.body_checked=undefined}
   await this.#store.write(next);this.#state=next;this.options.changed?.()}
  async open(){if(this.#opened)return;this.#state=await this.#store.read(this.#state)
   // News is on by default; a never-configured file that says off is the old default, while any explicit choice advanced profile_version.
@@ -172,6 +173,8 @@ export class NewsService{
    let body:string|null=null,scores:Score[]|null=null
    try{body=articleExcerpt(await (this.options.articleText??readArticleText)(article.url,AbortSignal.any([signal,AbortSignal.timeout(15000)])),article.title)}catch{/* the article stays judged by its excerpt */}
    if(signal.aborted||!current())return
+   // The source may have been blocked, or the article changed, while its page loaded.
+   const still=this.#state.items.find(a=>a.id===article.id);if(!still||!listed(still)||still.content_hash!==article.content_hash)continue
    if(body&&body.length>article.summary.length)try{scores=await this.#rank(interests,[{...article,summary:body}],signal,current)}catch(error){
     if(signal.aborted)return
     // A provider failure leaves the page unchecked for a later refresh and ends this pass.
@@ -204,7 +207,8 @@ export class NewsService{
   if(!current())return null
   const fallback=this.options.rankFallback?.()
   if(!fallback)throw new NewsRankError(reason??'not_configured')
-  try{return await call(fallback)}
+  // Only Jev judges substance: a fallback answer that claims a judgment is not taken as one.
+  try{return (await call(fallback)).map(({judgment:_,...score})=>score)}
   catch(error){if(signal.aborted)throw error;throw new NewsRankError(moreActionable(reason,newsRankFailure(error)))}
  }
 }

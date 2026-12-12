@@ -10,7 +10,7 @@ export function validateScores(raw:unknown,interests:Interest[],articles:Article
  const rows=z.array(scoreSchema).parse(raw);if(rows.length!==articles.length||new Set(rows.map(r=>r.id)).size!==articles.length)throw Error('ranking_incomplete')
  for(const row of rows){const article=articles.find(a=>a.id===row.id);if(!article)throw Error('ranking_unknown_article')
   if(new Set(row.matches.map(m=>m.interest_id)).size!==row.matches.length)throw Error('ranking_duplicate_interest')
-  for(const m of row.matches)if(!interests.some(i=>i.id===m.interest_id)||!(article.title+'\n'+article.summary).includes(m.quote))throw Error('ranking_invalid_evidence')
+  for(const m of row.matches)if(!interests.some(i=>i.id===m.interest_id)||!(article.title.includes(m.quote)||article.summary.includes(m.quote)))throw Error('ranking_invalid_evidence')
  }
  return rows
 }
