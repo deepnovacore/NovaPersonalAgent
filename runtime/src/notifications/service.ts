@@ -101,9 +101,16 @@ export class NotificationService {
      * A message queued before NearSide always got its own copy (Feishu was then the only route) may have none, or only
      * one an old route change superseded. When its mirror copy is provably unsent (pending or retrying, no part
      * accepted) and leaves that route, it gets exactly one NearSide copy.
+     * Known leftover (accepted): a NearSide copy accepted, its mirror blocked for over 30 days and the accepted row
+     * pruned, then the mirror turned off: NearSide presents the message a second time.
      */
     #ensureLocal(s: NotificationState, n: NotificationInput) { const local = s.bindings.find(b => b.id === 'nova'); const key = this.#messageKey(n); if (local && !s.deliveries.some(x => x.binding.id === 'nova' && x.status !== 'superseded' && x.status !== 'cancelled' && x.status !== 'expired' && this.#messageKey(x.notification) === key))
         this.#enqueue(s, n, local); }
+    /** A mirror copy that definitely was not accepted, back from a send that began before the route changed, moves to the current route (NearSide always). */
+    #leaveOldRoute(s: NotificationState, current: Delivery) { if (current.route_revision === s.route_revision || current.binding.id === 'nova' || current.parts.some(p => p.receipt) || current.invalidated)
+        return; const original = s.bindings.find(b => b.id === current.binding.id); if (original?.identity !== current.binding.identity || original.generation !== current.binding.generation) { current.status = 'blocked'; current.error = 'binding_changed'; return; }
+        current.status = 'superseded'; current.updated_at = this.#now(); this.#ensureLocal(s, current.notification); const target = this.#mirror(s); if (target)
+        this.#enqueue(s, current.notification, target); }
     /** A group is part of a message's identity: the same item released again by a later digest slot is a new message. */
     #messageKey(n: NotificationInput) { return digest([this.options.userScope, n.event_key, n.revision, n.occurrence, ...(n.group === undefined ? [] : [n.group])]); }
     #enqueue(s: NotificationState, n: NotificationInput, binding: ChannelBinding) { const id = digest([this.#messageKey(n), binding.id, binding.generation, s.route_revision]); if (s.deliveries.some(d => d.id === id))
@@ -248,8 +255,9 @@ export class NotificationService {
                 current.error = 'binding_changed';
                 return null;
             } if (current.route_revision !== s.route_revision && current.binding.id !== 'nova' && !uncertain(current)) {
-                // A route change moves only the mirror; NearSide's own copy is still due.
+                // A route change moves only the mirror; NearSide's own copy is still due (and made now if an older version left none).
                 current.status = 'superseded';
+                this.#ensureLocal(s, current.notification);
                 return null;
             } const index = current.parts.findIndex(p => p.receipt === null); if (index < 0) {
                 current.status = 'accepted';
@@ -280,19 +288,14 @@ export class NotificationService {
                     current.status = current.invalidated ? 'cancelled' : 'retry_wait';
                     current.next_attempt_at = this.#now() + Math.max(outcome.retryAfterMs ?? 0, Math.min(900000, 5000 * 2 ** Math.min(current.attempts - 1, 8)) * (0.8 + (this.options.random?.() ?? Math.random()) * 0.4));
                     current.error = 'retryable';
-                    if (current.route_revision !== s.route_revision && current.binding.id !== 'nova' && !current.parts.some(p => p.receipt) && !current.invalidated) {
-                        const original=s.bindings.find(b=>b.id===current.binding.id);
-                        if(original?.identity!==current.binding.identity||original.generation!==current.binding.generation){current.status='blocked';current.error='binding_changed';return;}
-                        current.status = 'superseded';
-                        this.#ensureLocal(s, current.notification);
-                        const target = this.#mirror(s);
-                        if (target)
-                            this.#enqueue(s, current.notification, target);
-                    }
+                    this.#leaveOldRoute(s, current);
                 }
                 else {
                     current.status = outcome.kind;
                     current.error = outcome.reason.slice(0, 128);
+                    // Blocked means nothing was sent: it leaves an old route like a definite retry does.
+                    if (outcome.kind === 'blocked')
+                        this.#leaveOldRoute(s, current);
                 } });
             }
             catch {

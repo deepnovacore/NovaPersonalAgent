@@ -157,3 +157,17 @@ test('an older version\'s Feishu send that comes back unaccepted after Feishu wa
   }finally{await next.close()}
  }finally{await f.close()}
 })
+test('an older version\'s Feishu send that comes back blocked after Feishu was turned off reaches NearSide once',async()=>{
+ const f=await fixture();try{
+  await f.service.configure('im');await f.service.publish(message('legacy'))
+  const raw=JSON.parse(readFileSync(f.path,'utf8')) as {deliveries:{binding:{id:string}}[]};raw.deliveries=raw.deliveries.filter(d=>d.binding.id!=='nova')
+  await f.service.close();writeFileSync(f.path,JSON.stringify(raw))
+  const next=f.make();await next.open()
+  try{
+   let release!:()=>void,entered!:()=>void;const reached=new Promise<void>(r=>{entered=r});f.barrier(()=>{entered();return new Promise<void>(r=>{release=r})})
+   f.setOutcome({kind:'blocked',reason:'binding_changed'});const run=next.dispatch();await reached;await next.configure('nova');release();await run
+   f.barrier(()=>Promise.resolve());await next.dispatch();await next.dispatch()
+   assert.equal(f.sent.length,1);assert.equal(f.local.length,1);assert.equal(next.accepted('legacy'),true)
+  }finally{await next.close()}
+ }finally{await f.close()}
+})
