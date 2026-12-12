@@ -143,7 +143,7 @@ class SpacePush {
   final PushGatewayRequest request;
   final DateTime Function() now;
 
-  /// A registration is renewed (and the hub told again) at most this often.
+  /// The gateway lease is renewed at most this often between cold starts; the hub is told on every open.
   static const renewEvery = Duration(days: 1);
 
   static String _key(String localSpace) => 'nova.push.wake.$localSpace';
@@ -176,7 +176,8 @@ class SpacePush {
   }
 
   /// Registers or renews with the current token: on start and on every
-  /// return to the foreground (renewal itself is at most daily). Never throws.
+  /// return to the foreground (renewal at most daily after the first since
+  /// start, see [_renewDue]). Never throws.
   Future<void> refresh() async {
     if (_events == null || _stopped) return;
     try {
@@ -228,6 +229,12 @@ class SpacePush {
   Future<void> register(Map<String, dynamic> token) =>
       _registering = _registering.then((_) => _register(token));
 
+  /// Until one renewal at the gateway succeeds after start, the next
+  /// registration renews there whatever the lease says: a handle the gateway
+  /// dropped (a dead token) is replaced the same day. Also covers a token that
+  /// arrives later as an event (iOS hands it over asynchronously).
+  bool _renewDue = true;
+
   Future<void> _register(Map<String, dynamic> token) async {
     final provider = token['provider'], value = token['token'];
     if (_stopped || provider is! String || value is! String) return;
@@ -238,27 +245,54 @@ class SpacePush {
       if (provider == 'apns')
         'environment': kDebugMode ? 'sandbox' : 'production',
     };
+    // The handle whose notification key is kept current, whatever else fails.
+    String? keyHandle;
+    var keyed = false;
+    Future<void> keyReady(String handle) async {
+      keyed = true;
+      await _noticeReady(handle);
+    }
+
     try {
       final raw = await store.read(_key(localSpace));
       var saved = raw == null
           ? null
           : Map<String, dynamic>.from(jsonDecode(raw) as Map);
       if (saved != null && saved['gateway'] != gatewayUrl) saved = null;
+      keyHandle = saved?['handle'] as String?;
       final at = now().millisecondsSinceEpoch;
       final sameToken =
           saved != null &&
           wanted.entries.every((e) => saved![e.key] == e.value);
-      if (saved != null &&
+      if (!_renewDue &&
+          saved != null &&
           sameToken &&
           at - (saved['renewedAt'] as int? ?? 0) < renewEvery.inMilliseconds) {
-        await _noticeReady(saved['handle'] as String);
+        // The gateway lease is fresh, but the hub may have dropped its copy
+        // (a restore): hand it over again, it is cheap.
+        try {
+          await setHubTarget({
+            'handle': saved['handle'] as String,
+            'credential': saved['credential'] as String,
+          });
+        } finally {
+          await keyReady(saved['handle'] as String);
+        }
         return;
       }
       final before = saved?['handle'] as String?;
       // The gateway registers only members its trusted hub vouches for; a
       // removed device gets no grant and its lease runs out.
       final grant = await getGrant();
-      if (grant == null) return;
+      if (grant == null) {
+        // The hub sends no wakeups (or no longer vouches for this device):
+        // nothing to register, but the key still follows the epoch.
+        if (keyHandle != null) await keyReady(keyHandle);
+        return;
+      }
+      // A stopped instance never registers: its POST would evict the handle
+      // of the instance that replaced it.
+      if (_stopped) return;
       final body = {...wanted, 'grant': grant};
       final base = Uri.parse(gatewayUrl);
       if (saved != null) {
@@ -276,6 +310,7 @@ class SpacePush {
         }
       }
       if (saved == null) {
+        if (_stopped) return;
         final created = await request(
           'POST',
           underBase(base, 'v1/registrations'),
@@ -287,19 +322,31 @@ class SpacePush {
         };
       }
       saved = {...saved, ...wanted, 'gateway': gatewayUrl, 'renewedAt': at};
-      // The hub before the record: a failed hand-over is retried next open.
-      await setHubTarget({
-        'handle': saved['handle'] as String,
-        'credential': saved['credential'] as String,
-      });
-      if (!_stopped) await store.write(_key(localSpace), jsonEncode(saved));
       final handle = saved['handle'] as String;
+      // The record before the hub: a replacement handle is never lost to a
+      // failed hand-over, which the next foreground return repeats.
+      if (_stopped) return;
+      await store.write(_key(localSpace), jsonEncode(saved));
+      // Renewed only once the record holds it; a failed write renews again.
+      _renewDue = false;
+      keyHandle = handle;
       if (before != null && before != handle) {
         await platform.removeSpace(before).catchError((Object _) {});
       }
-      await _noticeReady(handle);
+      try {
+        await setHubTarget({
+          'handle': handle,
+          'credential': saved['credential'] as String,
+        });
+      } finally {
+        await keyReady(handle);
+      }
     } catch (error) {
       debugPrint('[NearSide] push wake registration skipped: $error');
+      // No grant or no gateway (offline, say): the key still follows the epoch.
+      if (!keyed && keyHandle != null) {
+        await _noticeReady(keyHandle).catchError((Object _) {});
+      }
     }
   }
 
@@ -318,6 +365,8 @@ class SpacePush {
         saved['key'] is! String ||
         (saved['epoch'] as int? ?? 0) < current;
     final key = fresh ? newNoticeKey() : saved['key'] as String;
+    // Stopped (or forgotten) while reading: never bring a deleted key back.
+    if (_stopped) return;
     if (fresh || saved['handle'] != handle) {
       await platform.configureSpace(handle: handle, key: key);
       await store.write(

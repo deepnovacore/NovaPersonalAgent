@@ -30,7 +30,10 @@ export class NotificationService {
     #initial(): NotificationState { return { schema_version: 1, user_scope: this.options.userScope, route_revision: 0, primary_binding_id: 'nova', configured: false, bindings: [{ id: 'nova', provider: 'nova', identity: 'local', generation: 0, user_scope: this.options.userScope, status: 'ready' }], deliveries: [], dedupe: {}, migrated: false, cutoff: 0 }; }
     register(adapter: NotificationChannelAdapter) { if (this.#opened)
         throw Error('notification_adapter_already_started'); this.#adapters.set(adapter.providerId, adapter); }
-    get local() { return this.#state.primary_binding_id === 'nova'; }
+    /** NearSide itself always presents a notification; a primary binding other than `nova` is a mirror that also receives it. */
+    readonly local = true;
+    /** The binding that mirrors every notification besides NearSide, if one is chosen. */
+    #mirror(s: NotificationState) { return s.primary_binding_id === 'nova' ? undefined : s.bindings.find(b => b.id === s.primary_binding_id); }
     get migrated() { return this.#state.migrated; }
     get configured() { return this.#state.configured; }
     binding(id: string) { return structuredClone(this.#state.bindings.find(b => b.id === id)); }
@@ -53,17 +56,22 @@ export class NotificationService {
     async close() { this.#opened = false; this.#stop.abort(); await this.#run; await this.#tail; }
     display(){return this.#state.deliveries.filter(delivery=>!['cancelled','superseded'].includes(delivery.status)).slice(-100).map(delivery=>({id:delivery.id,kind:delivery.notification.kind,title:delivery.notification.title,body:notificationDisplayBody(delivery.notification),version:delivery.notification.revision+':'+delivery.notification.occurrence,created_at:new Date(delivery.notification.created_at).toISOString()}))}
     snapshot() { const counts = Object.fromEntries(['pending', 'sending', 'accepted', 'retry_wait', 'blocked', 'unknown', 'cancelled', 'expired', 'superseded'].map(s => [s, 0])) as Record<DeliveryStatus, number>; for (const d of this.#state.deliveries)
-        counts[d.status]++; return { primary_binding_id: this.#state.primary_binding_id, route_revision: this.#state.route_revision, local: this.local, configured: this.#state.configured, bindings: this.#state.bindings.map(b => ({id:b.id,provider:b.provider,user_scope:b.user_scope,generation:b.generation,status:b.status})), counts, deliveries: this.#state.deliveries.slice(-100).map(d => ({ id: d.id, title: d.notification.title, source: d.notification.source, status: d.status, error: d.error, binding_id: d.binding.id, updated_at: d.updated_at })) }; }
+        counts[d.status]++; return { primary_binding_id: this.#state.primary_binding_id, route_revision: this.#state.route_revision, local: this.local, configured: this.#state.configured, bindings: this.#state.bindings.map(b => ({id:b.id,provider:b.provider,user_scope:b.user_scope,generation:b.generation,status:b.status})), counts, deliveries: this.#state.deliveries.slice(-100).map(d => ({ id: d.id, title: d.notification.title, source: d.notification.source, status: d.status, error: d.error, binding_id: d.binding.id, ...(d.notification.group !== undefined ? { group: d.notification.group } : {}), updated_at: d.updated_at })) }; }
     /** Accepted is the only delivered terminal status; its `updated_at` is set when the final part's receipt is stored. */
     accepted(eventKey: string): boolean { return this.#state.deliveries.some(d => d.status === 'accepted' && d.notification.event_key === eventKey); }
     /** How far an event may have reached the user: accepted (and when), `unknown` (sent but its outcome was lost), or `sending` right now; undefined when it never went out. */
     reached(eventKey: string): { status: 'accepted' | 'unknown' | 'sending'; at: number } | undefined { const rows = this.#state.deliveries.filter(d => d.notification.event_key === eventKey && !lostLocally(d)); for (const status of ['accepted', 'unknown', 'sending'] as const) { const d = rows.find(row => row.status === status); if (d) return { status, at: d.updated_at }; } return undefined; }
     /** Accepted deliveries of these kinds today; with `groups`, the messages of one `group` count once. */
-    deliveredToday(kinds: readonly NotificationInput['kind'][], timezone: string, now: number, groups = false): number { const format = new Intl.DateTimeFormat('en-CA', { timeZone: timezone, year: 'numeric', month: '2-digit', day: '2-digit' }); const today = format.format(now); return new Set(this.#state.deliveries.filter(d => d.status === 'accepted' && kinds.includes(d.notification.kind) && format.format(d.updated_at) === today).map(d => !groups || d.notification.group === undefined ? 'delivery\0' + d.id : 'group\0' + d.notification.group)).size; }
+    deliveredToday(kinds: readonly NotificationInput['kind'][], timezone: string, now: number, groups = false): number { const format = new Intl.DateTimeFormat('en-CA', { timeZone: timezone, year: 'numeric', month: '2-digit', day: '2-digit' }); const today = format.format(now);
+        // A message (or a group) counts on the date its first copy was accepted: a mirror copy accepted later is the same one.
+        const first = new Map<string, number>(); for (const d of this.#state.deliveries) { if (d.status !== 'accepted' || !kinds.includes(d.notification.kind)) continue; const key = !groups || d.notification.group === undefined ? 'message\0' + this.#messageKey(d.notification) : 'group\0' + d.notification.group; first.set(key, Math.min(first.get(key) ?? Infinity, d.updated_at)); }
+        let count = 0; for (const at of first.values()) if (format.format(at) === today) count++; return count; }
     /** Whether a message of this group, of one of these kinds, was already accepted: the group is already counted against the daily allowance. */
     groupAccepted(group: string, kinds: readonly NotificationInput['kind'][]): boolean { return this.#state.deliveries.some(d => d.status === 'accepted' && d.notification.group === group && kinds.includes(d.notification.kind)); }
     /** Whether an event may still be (or was) delivered: some record of it is neither erased nor cancelled, expired or superseded, and not past its expiry while still unsent. */
     live(eventKey: string): boolean { return this.#state.deliveries.some(d => d.notification.event_key === eventKey && !d.invalidated && d.status !== 'cancelled' && d.status !== 'expired' && d.status !== 'superseded' && !lostLocally(d) && !(['pending', 'retry_wait', 'blocked'].includes(d.status) && d.notification.expires_at !== null && d.notification.expires_at <= this.#now())); }
+    /** True once one copy of this message (NearSide's or a mirror's) was accepted: the other copy is the same message, not a new one. */
+    messageAccepted(n: NotificationInput): boolean { const key = this.#messageKey(n); return this.#state.deliveries.some(d => d.status === 'accepted' && this.#messageKey(d.notification) === key); }
     /** True once this exact message reached delivery: sending (the local adapter presents it while sending) or accepted. */
     isAdmitted(key: { event_key: string; revision: string; occurrence: string }): boolean { return this.#state.deliveries.some(d => (d.status === 'accepted' || d.status === 'sending') && d.notification.event_key === key.event_key && d.notification.revision === key.revision && d.notification.occurrence === key.occurrence); }
     async bind(value: ChannelBinding) { const binding = bindingSchema.parse(value); if (binding.user_scope !== this.options.userScope)
@@ -72,19 +80,37 @@ export class NotificationService {
     async configure(id: string) { const binding = this.binding(id); const adapter = binding && this.#adapters.get(binding.provider); if (binding?.status !== 'ready' || !adapter || !await adapter.inspect(binding, this.#stop.signal))
         throw Error('notification_channel_unavailable'); await this.#mutate(s => { const current = s.bindings.find(b => b.id === id); if (current?.identity !== binding.identity || current.generation !== binding.generation || current.status !== 'ready')
         throw Error('notification_binding_changed'); s.configured = true; s.primary_binding_id = id; s.route_revision++; for (const d of [...s.deliveries]) {
-        if (terminal.has(d.status) || uncertain(d))
+        // NearSide's own copies stay where they are; only the mirror moves (or stops, when `nova` is chosen).
+        if (terminal.has(d.status) || uncertain(d) || d.binding.id === 'nova')
             continue;
         const original = s.bindings.find(b => b.id === d.binding.id);
         if (original?.identity !== d.binding.identity || original.generation !== d.binding.generation) { d.status = 'blocked'; d.error = 'binding_changed'; continue; }
         d.status = 'superseded';
         d.updated_at = this.#now();
-        if (!d.invalidated)
+        if (d.invalidated)
+            continue;
+        this.#ensureLocal(s, d.notification);
+        if (id !== 'nova')
             this.#enqueue(s, d.notification, binding);
     } }); }
     async migrate(delivered: NotificationInput[] = []) { if (this.#state.migrated)
         return; await this.#mutate(s => { if (s.migrated)
         return; s.migrated = true; s.cutoff = this.#now() - 90 * 86400000; for (const n of delivered)
         s.dedupe[this.#messageKey(n)] = this.#now(); }); }
+    /**
+     * A message queued before NearSide always got its own copy (Feishu was then the only route) may have none, or only
+     * one an old route change superseded. When its mirror copy is provably unsent (pending or retrying, no part
+     * accepted) and leaves that route, it gets exactly one NearSide copy.
+     * Known leftover (accepted): a NearSide copy accepted, its mirror blocked for over 30 days and the accepted row
+     * pruned, then the mirror turned off: NearSide presents the message a second time.
+     */
+    #ensureLocal(s: NotificationState, n: NotificationInput) { const local = s.bindings.find(b => b.id === 'nova'); const key = this.#messageKey(n); if (local && !s.deliveries.some(x => x.binding.id === 'nova' && x.status !== 'superseded' && x.status !== 'cancelled' && x.status !== 'expired' && this.#messageKey(x.notification) === key))
+        this.#enqueue(s, n, local); }
+    /** A mirror copy that definitely was not accepted, back from a send that began before the route changed, moves to the current route (NearSide always). */
+    #leaveOldRoute(s: NotificationState, current: Delivery) { if (current.route_revision === s.route_revision || current.binding.id === 'nova' || current.parts.some(p => p.receipt) || current.invalidated)
+        return; const original = s.bindings.find(b => b.id === current.binding.id); if (original?.identity !== current.binding.identity || original.generation !== current.binding.generation) { current.status = 'blocked'; current.error = 'binding_changed'; return; }
+        current.status = 'superseded'; current.updated_at = this.#now(); this.#ensureLocal(s, current.notification); const target = this.#mirror(s); if (target)
+        this.#enqueue(s, current.notification, target); }
     /** A group is part of a message's identity: the same item released again by a later digest slot is a new message. */
     #messageKey(n: NotificationInput) { return digest([this.options.userScope, n.event_key, n.revision, n.occurrence, ...(n.group === undefined ? [] : [n.group])]); }
     #enqueue(s: NotificationState, n: NotificationInput, binding: ChannelBinding) { const id = digest([this.#messageKey(n), binding.id, binding.generation, s.route_revision]); if (s.deliveries.some(d => d.id === id))
@@ -98,7 +124,8 @@ export class NotificationService {
             if (s.dedupe[key] !== undefined)
                 return;
             this.#prune(s);
-            if (s.deliveries.length >= 10000)
+            // Room for NearSide's copy and a mirror's.
+            if (s.deliveries.length >= 9999)
                 throw Error('notification_capacity_blocked');
             if (n.created_at < s.cutoff)
                 throw Error('notification_too_old');
@@ -109,10 +136,13 @@ export class NotificationService {
                         d.updated_at = this.#now();
                     }
                 }
-            const target = s.bindings.find(b => b.id === s.primary_binding_id);
-            if (!target)
+            const local = s.bindings.find(b => b.id === 'nova');
+            if (!local)
                 throw Error('notification_binding_missing');
-            this.#enqueue(s, n, target);
+            this.#enqueue(s, n, local);
+            const mirror = this.#mirror(s);
+            if (mirror)
+                this.#enqueue(s, n, mirror);
             s.dedupe[key] = this.#now();
         });
     }
@@ -224,8 +254,10 @@ export class NotificationService {
                 current.status = 'blocked';
                 current.error = 'binding_changed';
                 return null;
-            } if (current.route_revision !== s.route_revision && !uncertain(current)) {
+            } if (current.route_revision !== s.route_revision && current.binding.id !== 'nova' && !uncertain(current)) {
+                // A route change moves only the mirror; NearSide's own copy is still due (and made now if an older version left none).
                 current.status = 'superseded';
+                this.#ensureLocal(s, current.notification);
                 return null;
             } const index = current.parts.findIndex(p => p.receipt === null); if (index < 0) {
                 current.status = 'accepted';
@@ -256,18 +288,14 @@ export class NotificationService {
                     current.status = current.invalidated ? 'cancelled' : 'retry_wait';
                     current.next_attempt_at = this.#now() + Math.max(outcome.retryAfterMs ?? 0, Math.min(900000, 5000 * 2 ** Math.min(current.attempts - 1, 8)) * (0.8 + (this.options.random?.() ?? Math.random()) * 0.4));
                     current.error = 'retryable';
-                    if (current.route_revision !== s.route_revision && !current.parts.some(p => p.receipt) && !current.invalidated) {
-                        const original=s.bindings.find(b=>b.id===current.binding.id);
-                        if(original?.identity!==current.binding.identity||original.generation!==current.binding.generation){current.status='blocked';current.error='binding_changed';return;}
-                        current.status = 'superseded';
-                        const target = s.bindings.find(b => b.id === s.primary_binding_id);
-                        if (target)
-                            this.#enqueue(s, current.notification, target);
-                    }
+                    this.#leaveOldRoute(s, current);
                 }
                 else {
                     current.status = outcome.kind;
                     current.error = outcome.reason.slice(0, 128);
+                    // Blocked means nothing was sent: it leaves an old route like a definite retry does.
+                    if (outcome.kind === 'blocked')
+                        this.#leaveOldRoute(s, current);
                 } });
             }
             catch {

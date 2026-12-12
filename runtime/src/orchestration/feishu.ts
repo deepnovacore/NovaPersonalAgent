@@ -6,14 +6,17 @@ import type {OrchCard,OrchSnapshot,FeishuChatChoice} from './contracts.js'
 export interface FeishuEvent {chat_id:string;chat_type:'group'|'p2p';message_id:string;sender_id:string;sender_type?:string|undefined;content:string;create_time:string;thread_id?:string|undefined;root_id?:string|undefined;mentions?:{id:string}[]|undefined}
 const identifier=z.string().min(1).max(256)
 const eventSchema=z.object({chat_id:identifier,chat_type:z.enum(['group','p2p']),message_id:identifier,sender_id:identifier,sender_type:z.string().max(20).optional(),content:z.string().max(128*1024),create_time:z.string().regex(/^\d{1,16}$/u),thread_id:identifier.optional(),root_id:identifier.optional(),mentions:z.array(z.object({id:identifier})).max(100).optional()})
-export function feishuGate(event:FeishuEvent,selected:ReadonlySet<string>,self:string|null,participated:boolean):boolean {
+const isBot=(event:FeishuEvent)=>event.sender_type==='bot'||event.sender_type==='app'
+/** `app` is this account's own sending app: in a private chat every other bot or app is admitted, never our own. */
+export function feishuGate(event:FeishuEvent,selected:ReadonlySet<string>,self:string|null,participated:boolean,app?:string|null):boolean {
   if(!selected.has(event.chat_id))return false
   const mentioned=!!self&&event.mentions?.some(mention=>mention.id===self)===true
-  // Bots and apps never create work; only people do.
-  if(event.sender_type==='bot'||event.sender_type==='app')return false
+  // A bot or app reaches the inbox when it mentions you, or in a private chat unless it is our own sending app; never
+  // through a thread you joined. Without a known own app a private-chat bot stays out.
+  if(isBot(event))return mentioned||event.chat_type==='p2p'&&!!app&&event.sender_id!==app
   return event.chat_type==='p2p'||mentioned||participated
 }
-export type FeishuUserIdentity = { account:string; self:string; displayName?:string }
+export type FeishuUserIdentity = { account:string; self:string; displayName?:string; app?:string }
 type FeishuMessageDetail={id:string;chatId:string;senderId:string;senderName:string;content:string}
 export interface FeishuUserReader {
   identity(signal:AbortSignal):Promise<FeishuUserIdentity>
@@ -31,6 +34,7 @@ export class FeishuSource {
   #controller:AbortController|undefined
   #pending:Promise<void>|undefined
   #self:string|null=null
+  #app:string|null=null
   #displayAccount:string|undefined
   constructor(readonly store:OrchestrationStore,readonly reader:FeishuUserReader,readonly changed:()=>void=()=>{}){}
   status():OrchSnapshot['feishu'] {return this.store.get<OrchSnapshot['feishu']>('config','feishu')??{state:'needs_setup',chats:[],last_event_at:null,error:null}}
@@ -66,11 +70,12 @@ export class FeishuSource {
     const self=this.#self,time=Number(event.create_time)
     if(!event.message_id||event.message_id.length>256||!Number.isFinite(time)||time<now-86400_000||time>now+300000||typeof event.content!=='string')return false
     const selected=new Set(this.status().chats.filter(chat=>chat.selected).map(chat=>chat.chat_id))
-    const thread=event.thread_id??event.root_id??event.message_id,key=digest(`${event.chat_id}:${thread}`)
+    // A bot message is its own card: merged into a person's thread, its text would reach a later automatic run of that thread.
+    const thread=isBot(event)?`bot:${event.message_id}`:event.thread_id??event.root_id??event.message_id,key=digest(`${event.chat_id}:${thread}`)
     if(selected.has(event.chat_id)&&self&&event.sender_id===self&&(event.thread_id||event.root_id))this.store.transaction(()=>this.store.setCursor(`feishu:participated:${key}`,String(time)))
     const participated=Number(this.store.cursor(`feishu:participated:${key}`)??0)>now-86400_000
     if(event.sender_id===self)return false
-    if(!feishuGate(event,selected,self,participated))return false
+    if(!feishuGate(event,selected,self,participated,this.#app))return false
     if(detail?.chatId!==event.chat_id||detail.senderId!==event.sender_id)detail=undefined
     const content=detail?.content||event.content
     const priorId=this.store.cursor(`feishu:thread:${key}`),prior=priorId?this.store.get<OrchCard>('card',priorId):null
@@ -80,7 +85,7 @@ export class FeishuSource {
     if(detail?.senderName)card.source.sender_name=externalText(detail.senderName,120)
     if(merge){card.id=prior.id;card.created_at=prior.created_at;card.facts=[...prior.facts,externalText(content)].slice(-6)}
     const admitted=this.store.transaction(()=>{
-      if(!this.store.admit({provider:'feishu',account:digest(self??'bot'),event_id:event.message_id,payload:JSON.stringify({content:externalText(event.content,4000)}),occurred_at:new Date(time).toISOString()},card,undefined,allowAuto))return false
+      if(!this.store.admit({provider:'feishu',account:digest(self??'bot'),event_id:event.message_id,payload:JSON.stringify({content:externalText(event.content,4000)}),occurred_at:new Date(time).toISOString()},card,undefined,allowAuto&&!isBot(event)))return false
       this.store.setCursor(`feishu:thread:${key}`,card.id)
       const status=this.status(),occurred=new Date(time).toISOString()
       this.store.put('config','feishu',{...status,last_event_at:status.last_event_at&&status.last_event_at>occurred?status.last_event_at:occurred})
@@ -119,6 +124,7 @@ export class FeishuSource {
         this.store.setCursor(ACTIVATED_KEY,String(now))
       })
       this.#self=identity.self
+      this.#app=identity.app??null
       await this.#repairDisplay(identity,chats,signal).catch(()=>signal.throwIfAborted())
       const activation=Number(this.store.cursor(ACTIVATED_KEY)??now)
       const failed:string[]=[]
@@ -136,7 +142,7 @@ export class FeishuSource {
       this.#save({...current,state:failed.length?'error':'ready',last_sync_at:!failed.length&&complete?new Date(now).toISOString():current.last_sync_at??null,error:error?.slice(0,200)??null})
     }catch(error){
       if(signal.aborted)return
-      this.#self=null
+      this.#self=null;this.#app=null
       const code=error instanceof Error?error.message:''
       const label=code==='feishu_user_account_changed'?'飞书账号已切换，请重新选择会话。':
         code==='feishu_user_authorization_required'?'请在设置中连接飞书账号并授权读取消息。':'暂时无法验证飞书用户授权，将自动重试。'
@@ -219,5 +225,6 @@ export class FeishuSource {
     this.#controller=undefined
     this.#tick=undefined
     this.#self=null
+    this.#app=null
   }
 }

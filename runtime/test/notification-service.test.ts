@@ -2,7 +2,7 @@ import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {mkdtemp,rm,realpath} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
-import {readFileSync} from 'node:fs'
+import {readFileSync,writeFileSync} from 'node:fs'
 import {join} from 'node:path'
 import {NotificationService} from '../src/notifications/service.js'
 import type {ChannelBinding,NotificationChannelAdapter,NotificationInput,SendOutcome} from '../src/notifications/contracts.js'
@@ -14,19 +14,21 @@ async function fixture(){
  const sent:{target:string,key:string,body:string}[]=[]
  let outcome:SendOutcome={kind:'accepted',receipt:{message_id:'remote'}}
  let barrier:(()=>Promise<void>)|undefined
- const adapter=(id:string):NotificationChannelAdapter=>({providerId:id,inspect:()=>Promise.resolve(true),prepare:n=>Promise.resolve([{body:n.body,title:n.title}]),send:async(part,c)=>{sent.push({target:c.binding.id,key:c.idempotency_key,body:part.body});await barrier?.();return outcome}})
+ // NearSide presents every notification (always accepted, kept apart); `sent` and `outcome` are the mirror channels'.
+ const local:string[]=[]
+ const adapter=(id:string):NotificationChannelAdapter=>({providerId:id,inspect:()=>Promise.resolve(true),prepare:n=>Promise.resolve([{body:n.body,title:n.title}]),send:async(part,c)=>{if(id==='nova'){local.push(part.body);return {kind:'accepted',receipt:{message_id:'local'}}}sent.push({target:c.binding.id,key:c.idempotency_key,body:part.body});await barrier?.();return outcome}})
  const make=()=>new NotificationService({path:join(dir,'state.json'),userScope:'u',adapters:[adapter('nova'),adapter('im'),adapter('other')],now:()=>now,random:()=>0.5})
  const service=make();await service.open();for(const id of ['nova','im','other'])await service.bind(binding(id))
- return {service,make,sent,path:join(dir,'state.json'),setNow:(v:number)=>{now=v},setOutcome:(v:SendOutcome)=>{outcome=v},barrier:(v:()=>Promise<void>)=>{barrier=v},close:async()=>{await service.close();await rm(dir,{recursive:true,force:true})}}
+ return {service,make,sent,local,path:join(dir,'state.json'),setNow:(v:number)=>{now=v},setOutcome:(v:SendOutcome)=>{outcome=v},barrier:(v:()=>Promise<void>)=>{barrier=v},close:async()=>{await service.close();await rm(dir,{recursive:true,force:true})}}
 }
 
 test('durable admission deduplicates restart and route changes do not replay accepted messages',async()=>{
- const f=await fixture();try{await f.service.configure('im');await f.service.publish(message());await f.service.publish(message());await f.service.dispatch();assert.equal(f.sent.length,1);assert.equal(f.service.snapshot().counts.accepted,1)
+ const f=await fixture();try{await f.service.configure('im');await f.service.publish(message());await f.service.publish(message());await f.service.dispatch();assert.equal(f.sent.length,1);assert.equal(f.local.length,1);assert.equal(f.service.snapshot().counts.accepted,2)
  await f.service.close();const recovered=f.make();await recovered.open();await recovered.publish(message());await recovered.configure('other');await recovered.dispatch();assert.equal(f.sent.length,1);await recovered.close()
  }finally{await f.close()}
 })
-test('switch migrates unsent notifications but never sends a racing request to both channels',async()=>{
- const f=await fixture();try{await f.service.publish(message());await f.service.configure('im');let release!:()=>void,entered!:()=>void;const reached=new Promise<void>(r=>{entered=r});f.barrier(()=>{entered();return new Promise<void>(r=>{release=r})});const run=f.service.dispatch();await reached;await f.service.configure('other');release();await run;await f.service.dispatch();assert.deepEqual(f.sent.map(x=>x.target),['im']);assert.equal(f.service.snapshot().primary_binding_id,'other')
+test('switching the mirror never sends a racing request to both mirrors; NearSide keeps its own copy',async()=>{
+ const f=await fixture();try{await f.service.configure('im');await f.service.publish(message());let release!:()=>void,entered!:()=>void;const reached=new Promise<void>(r=>{entered=r});f.barrier(()=>{entered();return new Promise<void>(r=>{release=r})});const run=f.service.dispatch();await reached;await f.service.configure('other');release();await run;await f.service.dispatch();assert.deepEqual(f.sent.map(x=>x.target),['im']);assert.equal(f.local.length,1);assert.equal(f.service.snapshot().primary_binding_id,'other')
  }finally{await f.close()}
 })
 test('unknown send outcome survives restart and is never blindly retried',async()=>{
@@ -51,8 +53,8 @@ test('multipart retry preserves receipts and does not resend accepted parts',asy
  const s=new NotificationService({path:join(dir,'state.json'),userScope:'u',adapters:[adapter],now:()=>now,random:()=>0.5});try{await s.open();await s.publish(message());await s.dispatch();assert.deepEqual(sent,['first','second']);fail=false;now=21000;await s.dispatch();assert.deepEqual(sent,['first','second','second']);assert.equal(s.snapshot().counts.accepted,1)}finally{await s.close();await rm(dir,{recursive:true,force:true})}
 })
 
-test('definitely unsent racing request follows the new route after its rejection',async()=>{
- const f=await fixture();try{await f.service.publish(message());let release!:()=>void,entered!:()=>void;const reached=new Promise<void>(r=>{entered=r});f.barrier(()=>{entered();return new Promise<void>(r=>{release=r})});f.setOutcome({kind:'retryable',definitelyNotAccepted:true});const run=f.service.dispatch();await reached;await f.service.configure('im');release();await run;f.barrier(()=>Promise.resolve());f.setOutcome({kind:'accepted',receipt:{message_id:'done'}});await f.service.dispatch();assert.deepEqual(f.sent.map(x=>x.target),['nova','im']);assert.equal(f.service.snapshot().counts.accepted,1)}finally{await f.close()}
+test('a definitely unsent mirror request follows the new mirror after its rejection',async()=>{
+ const f=await fixture();try{await f.service.configure('im');await f.service.publish(message());let release!:()=>void,entered!:()=>void;const reached=new Promise<void>(r=>{entered=r});f.barrier(()=>{entered();return new Promise<void>(r=>{release=r})});f.setOutcome({kind:'retryable',definitelyNotAccepted:true});const run=f.service.dispatch();await reached;await f.service.configure('other');release();await run;f.barrier(()=>Promise.resolve());f.setOutcome({kind:'accepted',receipt:{message_id:'done'}});await f.service.dispatch();assert.deepEqual(f.sent.map(x=>x.target),['im','other']);assert.equal(f.local.length,1);assert.equal(f.service.snapshot().counts.accepted,2)}finally{await f.close()}
 })
 test('invalidation during preparation stops the first send and erases its prepared body',async()=>{
  const dir=await mkdtemp(join(await realpath(tmpdir()),'nova-invalidate-'));let enter!:()=>void,release!:()=>void;const entered=new Promise<void>(r=>{enter=r});let sends=0;
@@ -78,5 +80,94 @@ test('invalidateByEvidence erases queued non-feed notifications citing purged ev
   const secret=rows.find(d=>d.notification.event_key==='alert')!,kept=rows.find(d=>d.notification.event_key==='other')!
   assert.equal(secret.invalidated,true);assert.equal(secret.notification.title+secret.notification.body,'')
   assert.ok(!kept.invalidated);assert.equal(kept.notification.body,'complete body')
+ }finally{await f.close()}
+})
+test('every notification reaches NearSide; a mirror gets a copy; daily counts count messages, not copies',async()=>{
+ const f=await fixture();try{
+  await f.service.publish(message('a'));await f.service.dispatch();assert.equal(f.local.length,1);assert.equal(f.sent.length,0)
+  await f.service.configure('im');await f.service.publish(message('b'));await f.service.dispatch()
+  assert.equal(f.local.length,2);assert.deepEqual(f.sent.map(x=>x.target),['im'])
+  assert.equal(f.service.deliveredToday(['suggestion'],'UTC',1000),2)
+  // Turning the mirror off leaves NearSide alone.
+  await f.service.configure('nova');await f.service.publish(message('c'));await f.service.dispatch()
+  assert.equal(f.local.length,3);assert.equal(f.sent.length,1);assert.equal(f.service.local,true)
+ }finally{await f.close()}
+})
+test('turning the mirror off or on never drops NearSide copy that is still waiting',async()=>{
+ const f=await fixture();try{
+  await f.service.configure('im');await f.service.publish({...message('later'),not_before:5000})
+  await f.service.configure('nova');await f.service.configure('other')
+  f.setNow(5000);await f.service.dispatch()
+  // NearSide's copy survives both route changes; the stopped mirror's copy is gone.
+  assert.equal(f.local.length,1);assert.deepEqual(f.sent.map(x=>x.target),[])
+  assert.equal(f.service.messageAccepted({...message('later'),not_before:5000}),true)
+  assert.equal(f.service.messageAccepted(message('never')),false)
+ }finally{await f.close()}
+})
+test('a mirror copy accepted on a later day does not count again that day',async()=>{
+ const f=await fixture();try{
+  await f.service.configure('im');f.setOutcome({kind:'retryable',definitelyNotAccepted:true,retryAfterMs:86_400_000})
+  await f.service.publish(message('day'));await f.service.dispatch()
+  assert.equal(f.service.deliveredToday(['suggestion'],'UTC',1000),1,'NearSide accepted it today')
+  f.setNow(1000+86_400_000);f.setOutcome({kind:'accepted',receipt:{message_id:'late'}});await f.service.dispatch()
+  assert.deepEqual(f.sent.map(x=>x.target),['im','im'])
+  assert.equal(f.service.deliveredToday(['suggestion'],'UTC',1000+86_400_000),0,'the late mirror copy is yesterday\'s message')
+ }finally{await f.close()}
+})
+test('a message queued for Feishu alone by an older version reaches NearSide once when the mirror is turned off',async()=>{
+ for(const mode of ['pending','retry_wait','accepted']){
+  const f=await fixture();try{
+   await f.service.configure('im');await f.service.publish(message('legacy'))
+   // What an older version left: the Feishu copy only.
+   const raw=JSON.parse(readFileSync(f.path,'utf8')) as {deliveries:{binding:{id:string}}[]};raw.deliveries=raw.deliveries.filter(d=>d.binding.id!=='nova');
+   await f.service.close();writeFileSync(f.path,JSON.stringify(raw))
+   const next=f.make();await next.open()
+   try{
+    if(mode==='retry_wait')f.setOutcome({kind:'retryable',definitelyNotAccepted:true,retryAfterMs:20000})
+    if(mode!=='pending')await next.dispatch()
+    if(mode==='accepted')f.setOutcome({kind:'accepted',receipt:{message_id:'remote'}})
+    await next.configure('nova');await next.configure('nova');f.setNow(30_100);await next.publish(message('legacy'));await next.dispatch()
+    assert.equal(f.local.length,mode==='accepted'?0:1,mode)
+    assert.equal(next.accepted('legacy'),true,mode)
+   }finally{await next.close()}
+  }finally{await f.close()}
+ }
+})
+test('an older version\'s superseded NearSide row is no copy: turning Feishu off still brings one',async()=>{
+ const f=await fixture();try{
+  await f.service.configure('im');await f.service.publish(message('legacy'))
+  // An older version: queued locally, then switched to Feishu before it was sent (the local row superseded).
+  const raw=JSON.parse(readFileSync(f.path,'utf8')) as {deliveries:{binding:{id:string};status:string}[]};for(const d of raw.deliveries)if(d.binding.id==='nova')d.status='superseded'
+  await f.service.close();writeFileSync(f.path,JSON.stringify(raw))
+  const next=f.make();await next.open()
+  try{await next.configure('nova');await next.dispatch();assert.equal(f.local.length,1);assert.equal(next.accepted('legacy'),true);await next.configure('nova');await next.dispatch();assert.equal(f.local.length,1)}finally{await next.close()}
+ }finally{await f.close()}
+})
+test('an older version\'s Feishu send that comes back unaccepted after Feishu was turned off reaches NearSide once',async()=>{
+ const f=await fixture();try{
+  await f.service.configure('im');await f.service.publish(message('legacy'))
+  const raw=JSON.parse(readFileSync(f.path,'utf8')) as {deliveries:{binding:{id:string}}[]};raw.deliveries=raw.deliveries.filter(d=>d.binding.id!=='nova')
+  await f.service.close();writeFileSync(f.path,JSON.stringify(raw))
+  const next=f.make();await next.open()
+  try{
+   let release!:()=>void,entered!:()=>void;const reached=new Promise<void>(r=>{entered=r});f.barrier(()=>{entered();return new Promise<void>(r=>{release=r})})
+   f.setOutcome({kind:'retryable',definitelyNotAccepted:true});const run=next.dispatch();await reached;await next.configure('nova');release();await run
+   f.barrier(()=>Promise.resolve());await next.dispatch()
+   assert.equal(f.sent.length,1);assert.equal(f.local.length,1);assert.equal(next.accepted('legacy'),true)
+  }finally{await next.close()}
+ }finally{await f.close()}
+})
+test('an older version\'s Feishu send that comes back blocked after Feishu was turned off reaches NearSide once',async()=>{
+ const f=await fixture();try{
+  await f.service.configure('im');await f.service.publish(message('legacy'))
+  const raw=JSON.parse(readFileSync(f.path,'utf8')) as {deliveries:{binding:{id:string}}[]};raw.deliveries=raw.deliveries.filter(d=>d.binding.id!=='nova')
+  await f.service.close();writeFileSync(f.path,JSON.stringify(raw))
+  const next=f.make();await next.open()
+  try{
+   let release!:()=>void,entered!:()=>void;const reached=new Promise<void>(r=>{entered=r});f.barrier(()=>{entered();return new Promise<void>(r=>{release=r})})
+   f.setOutcome({kind:'blocked',reason:'binding_changed'});const run=next.dispatch();await reached;await next.configure('nova');release();await run
+   f.barrier(()=>Promise.resolve());await next.dispatch();await next.dispatch()
+   assert.equal(f.sent.length,1);assert.equal(f.local.length,1);assert.equal(next.accepted('legacy'),true)
+  }finally{await next.close()}
  }finally{await f.close()}
 })

@@ -986,3 +986,50 @@ test('a synced login Feishu refused reads as expired; a network failure only fen
     assert.equal(view.state,'unauthorized');assert.equal(view.auth_issue,'expired');assert.equal(connector.pullingSynced,false);
   }finally{await connector.close();await rm(directory,{recursive:true,force:true});}
 });
+
+test('the work reader admits a bot or app that mentions you, or any other bot in a private chat, in pages and details',async()=>{
+  const directory=await mkdtemp(join(tmpdir(),'nova-feishu-work-bot-')),statePath=join(directory,'state.json');
+  await writeFile(statePath,JSON.stringify({account:'account',openId:'ou_self',name:'Self',paused:false,connected:true,bot:false,selected:[],cursors:{},deliveries:{},actions:[],generation:1,sources:[]}));
+  const now=Date.now(),chat={chat_id:'oc_group',name:'Group',kind:'group',last_active:null,selected:true} as const;
+  const at=(id:string)=>[{key:'@_user_1',id,id_type:'open_id',name:'Someone'}];
+  const row=(id:string,sender:Record<string,unknown>,mentions:unknown[])=>({message_id:id,chat_id:'oc_group',msg_type:'text',body:{content:JSON.stringify({text:'@_user_1 build failed'})},create_time:String(now),sender,mentions});
+  const app={id:'cli_testbot',id_type:'app_id',sender_type:'app'};
+  const connector=new FeishuConnector({bootstrapOnly:true,executable:'unused',credentialRoot:directory,statePath,run:async args=>{
+    await Promise.resolve();
+    if(args[0]==='api')return JSON.stringify({code:0,data:{items:[
+      row('om_bot_mention',app,at('ou_self')),
+      row('om_bot_other',app,at('ou_other')),
+      row('om_bot_plain',app,[]),
+      row('om_spoofed_app',{id:'ou_fake',id_type:'open_id',sender_type:'app'},at('ou_self')),
+      row('om_system',{id:'',sender_type:'system'},at('ou_self')),
+      row('om_person',{id:'ou_person',id_type:'open_id',sender_type:'user'},at('ou_self')),
+    ],has_more:false}});
+    if(args[1]==='+messages-mget')return JSON.stringify({messages:[
+      {message_id:'om_bot_mention',chat_id:'oc_group',content:'@_user_1 build failed',sender:{id:'cli_testbot',sender_type:'app',name:'cli_testbot'},mentions:at('ou_self')},
+      {message_id:'om_system',chat_id:'oc_group',content:'x',sender:{id:'',sender_type:'system'}},
+    ]});
+    throw Error('unexpected '+args.join(' '));
+  }});
+  try{
+    const restore=Reflect.get(connector,'restore') as (()=>Promise<void>)|undefined;
+    await restore!.call(connector);
+    const identity={account:'account',self:'ou_self'},signal=new AbortController().signal;
+    const {messages}=await connector.workReader.page(identity,chat,now-60_000,now+1000,null,signal);
+    assert.deepEqual(messages.map(message=>[message.message_id,message.sender_type,message.mentions]),[
+      ['om_bot_mention','app',[{id:'ou_self'}]],
+      ['om_person','user',[{id:'ou_self'}]],
+    ]);
+    assert.equal(messages[0]!.content,'@你 build failed');
+    const details=await connector.workReader.details!(identity,['om_bot_mention','om_system'],signal);
+    assert.deepEqual(details,[{id:'om_bot_mention',chatId:'oc_group',senderId:'cli_testbot',senderName:'',content:'@你 build failed'}]);
+    // In a private chat every other bot is read without a mention; our own sending app and an unknown own app are not.
+    const p2p={...chat,chat_id:'oc_group',kind:'p2p'} as const;
+    const own=await connector.workReader.page({...identity,app:'cli_testbot'},p2p,now-60_000,now+1000,null,signal);
+    // Our own app only by mentioning you, as anywhere else; its unmentioned private messages are not work.
+    assert.deepEqual(own.messages.map(message=>message.message_id),['om_bot_mention','om_person']);
+    const other=await connector.workReader.page({...identity,app:'cli_own'},p2p,now-60_000,now+1000,null,signal);
+    assert.deepEqual(other.messages.map(message=>[message.message_id,message.chat_type]),[['om_bot_mention','p2p'],['om_bot_other','p2p'],['om_bot_plain','p2p'],['om_person','p2p']]);
+    const unknown=await connector.workReader.page(identity,p2p,now-60_000,now+1000,null,signal);
+    assert.deepEqual(unknown.messages.map(message=>message.message_id),['om_bot_mention','om_person']);
+  }finally{await connector.close();await rm(directory,{recursive:true,force:true});}
+});

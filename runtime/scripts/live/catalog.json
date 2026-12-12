@@ -235,6 +235,22 @@
       "timeoutMs": 600000,
       "structuredReport": true,
       "scope": "Production host/provider/factory, real wall-clock timer and isolated synthetic App data. Manual and Agent creation, two presets, result delivery and adoption. No private profile or external actions."
+    },
+    {
+      "id": "inbox-proactive",
+      "layer": "end-to-end",
+      "entry": "scripts/live/inbox-proactive-live.mjs",
+      "requires": [
+        [
+          "NEARSIDE_LIVE_INBOX_REPO"
+        ],
+        [
+          "NEARSIDE_LIVE_INBOX_CHAT_ID"
+        ]
+      ],
+      "timeoutMs": 3600000,
+      "structuredReport": true,
+      "scope": "Headless host in-process on an isolated root (data, Space, lark-cli config; HOME stays real for the user's gh login). Real GitHub fixture repo (issue, PR, PR comment), real Feishu test group read as the user with a test bot @-mention (inbox only, no auto run), bot private-chat notification and a phone in the test Space. Checkpointed; reruns skip done steps. Needs the root's Space, phone and app binding prepared once by hand."
     }
   ]
 }

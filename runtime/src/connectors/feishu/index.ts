@@ -226,7 +226,7 @@ export class FeishuConnector {
       if (status.unverified) throw Error('feishu_user_verification_failed');
       if (!status.signed_in || !this.saved.account || !this.saved.openId) throw Error('feishu_user_authorization_required');
       const displayName = this.saved.name?.trim();
-      return { account: this.saved.account, self: this.saved.openId, ...(displayName && displayName !== '已登录' ? { displayName } : {}) };
+      return { account: this.saved.account, self: this.saved.openId, ...(displayName && displayName !== '已登录' ? { displayName } : {}), ...(this.currentApp ? { app: this.currentApp } : {}) };
     },
     page: async (identity, chat, start, end, page, signal) => {
       this.checkWorkIdentity(identity,signal);
@@ -238,15 +238,18 @@ export class FeishuConnector {
         const row = object(item);
         const sender = row.sender ? object(row.sender) : {};
         const senderId = str(sender.id);
-        if (row.deleted === true || sender.sender_type !== 'user' || sender.is_agent === true || sender.id_type !== 'open_id' || !senderId.startsWith('ou_') || row.chat_id !== chat.chat_id) return [];
+        const person = sender.sender_type === 'user' && sender.is_agent !== true && sender.id_type === 'open_id' && senderId.startsWith('ou_');
+        const bot = sender.sender_type === 'app' && sender.id_type === 'app_id' && senderId.startsWith('cli_');
+        if (row.deleted === true || !(person || bot) || row.chat_id !== chat.chat_id) return [];
         const type = chat.kind === 'p2p' ? 'p2p' as const : 'group' as const;
         const direct = structuredMention(row,identity.self) === 'direct';
         const thread = str(row.thread_id ?? row.root_id);
-        if (type === 'group' && !direct && !thread) return [];
+        // A bot or app reaches the inbox when it mentions you by name, or in a private chat unless it is our own sending app.
+        if (bot ? !direct && !(type === 'p2p' && identity.app && senderId !== identity.app) : type === 'group' && !direct && !thread) return [];
         let content: string|null;
         try { content = messageText(row); } catch { return []; }
         if (!content?.trim()) return [];
-        return [{chat_id:chat.chat_id,chat_type:type,message_id:str(row.message_id),sender_id:senderId,sender_type:'user',content:this.workMessageText(content,row.mentions,identity.self),create_time:str(row.create_time),...(thread?{thread_id:thread}:{}),mentions:direct?[{id:identity.self}]:[]}];
+        return [{chat_id:chat.chat_id,chat_type:type,message_id:str(row.message_id),sender_id:senderId,sender_type:bot?'app':'user',content:this.workMessageText(content,row.mentions,identity.self),create_time:str(row.create_time),...(thread?{thread_id:thread}:{}),mentions:direct?[{id:identity.self}]:[]}];
       });
       const next = data.has_more === true ? str(data.page_token) : null;
       if (next !== null && (!next || next === page)) throw Error('Invalid Feishu message cursor');
@@ -259,9 +262,9 @@ export class FeishuConnector {
       if (!Array.isArray(data.messages)) throw Error('Invalid Feishu message details');
       return data.messages.flatMap(item => {
         const row=object(item),sender=object(row.sender??{}),id=str(row.message_id);
-        if (!ids.includes(id) || row.deleted===true || sender.sender_type!=='user') return [];
+        if (!ids.includes(id) || row.deleted===true || sender.sender_type!=='user' && sender.sender_type!=='app') return [];
         const name=str(sender.name).trim();
-        return [{id,chatId:str(row.chat_id),senderId:str(sender.id),senderName:name.startsWith('ou_')||name===sender.id?'':name,content:this.workMessageText(str(row.content),row.mentions,identity.self)}];
+        return [{id,chatId:str(row.chat_id),senderId:str(sender.id),senderName:/^(ou|cli)_/u.test(name)||name===sender.id?'':name,content:this.workMessageText(str(row.content),row.mentions,identity.self)}];
       });
     },
   };

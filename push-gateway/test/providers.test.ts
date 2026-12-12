@@ -22,8 +22,10 @@ test('APNs production endpoint and status mapping',async()=>{
  const pair=await generateKeyPair('ES256',{extractable:true});const privateKey=await exportPKCS8(pair.privateKey);
  const replies=[{status:400,reason:'BadDeviceToken'},{status:429,reason:''},{status:503,reason:''},{status:400,reason:'BadPriority'}];
  const p=new ApnsProvider({teamId:'team',keyId:'key',privateKey,topic:'example.nova'},async origin=>{assert.equal(origin,'https://api.push.apple.com');return replies.shift()!});
- const statuses=[];for(let i=0;i<4;i++)statuses.push((await p.send(message)).status);
- assert.deepEqual(statuses,['invalid_token','quota_exceeded','unknown','rejected']);
+ const results=[];for(let i=0;i<4;i++)results.push(await p.send(message));
+ assert.deepEqual(results.map(r=>r.status),['invalid_token','quota_exceeded','unknown','rejected']);
+ // The provider's own code travels on for the log; an empty reason becomes the HTTP status.
+ assert.deepEqual(results.map(r=>r.reason),['BadDeviceToken','http_429','http_503','BadPriority']);
 });
 test('FCM exchanges a service-account assertion then sends a data-only high-priority wake',async()=>{
  const pair=await generateKeyPair('RS256',{extractable:true});const privateKey=await exportPKCS8(pair.privateKey);let count=0;
@@ -41,7 +43,7 @@ test('FCM exchanges a service-account assertion then sends a data-only high-prio
   return new Response(JSON.stringify({error:{details:[{errorCode:'UNREGISTERED'}]}}),{status:404});
  };
  const p=new FcmProvider({projectId:'project',clientEmail:'service@example.invalid',privateKey},request);
- assert.equal((await p.send(message)).status,'invalid_token');assert.equal((await p.send(message)).status,'invalid_token');assert.equal(count,3);
+ assert.deepEqual(await p.send(message),{status:'invalid_token',reason:'UNREGISTERED'});assert.equal((await p.send(message)).status,'invalid_token');assert.equal(count,3);
 });
 test('FCM never revokes a token on a bare HTTP 400',async()=>{
  const pair=await generateKeyPair('RS256',{extractable:true});const privateKey=await exportPKCS8(pair.privateKey);

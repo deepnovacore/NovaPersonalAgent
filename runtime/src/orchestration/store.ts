@@ -92,7 +92,8 @@ export class OrchestrationStore extends OrchDatabase {
           else {card.worker_id=null;card.source.disposition='suggest'}
         }
         if(existing?.source.disposition==='dismissed')card.source.disposition='dismissed'
-        else if(!card.worker_id&&policy.mode==='observe'&&policy.allowed_actions.length>0){
+        // Only events that auto mode could run count against the observe budget.
+        else if(allowAuto&&!card.worker_id&&policy.mode==='observe'&&policy.allowed_actions.length>0){
           const key=`budget:${at.slice(0,10)}:${event.provider}`
           const used=Number(this.cursor(key)??0)
           if(used<policy.daily_budget){card.source.disposition='would_auto_run';card.source.observe_note='策略命中；仅观察，未启动执行器';this.setCursor(key,String(used+1))}

@@ -92,6 +92,7 @@ void main() {
   late int rounds;
   late int grants;
   var hubDisabled = false;
+  Object? hubFailure;
   Object? grantFailure;
   late DateTime now;
   Object? roundFailure;
@@ -102,7 +103,10 @@ void main() {
       SpacePush(
         localSpace: 'space-1',
         store: store,
-        setHubTarget: (target) async => hub.add(target),
+        setHubTarget: (target) async {
+          if (hubFailure != null) throw hubFailure!;
+          hub.add(target);
+        },
         getGrant: () async {
           grants++;
           if (grantFailure != null) throw grantFailure!;
@@ -128,6 +132,7 @@ void main() {
     rounds = 0;
     grants = 0;
     hubDisabled = false;
+    hubFailure = null;
     grantFailure = null;
     now = DateTime.utc(2026, 12, 3);
     roundFailure = null;
@@ -194,16 +199,21 @@ void main() {
       expect(saved['handle'], 'h0');
       p.stop();
 
-      // The next open within a day: nothing to renew.
+      // The next cold start within a day renews at the gateway anyway (the
+      // handle may have been dropped) and hands the hub the target again.
       gateway.calls.clear();
       final again = push();
       await again.start();
-      expect(gateway.calls, isEmpty);
-      expect(hub, hasLength(1));
+      expect(gateway.calls, ['PUT /v1/registrations/h0']);
+      expect(hub, [
+        {'handle': 'h0', 'credential': 'ch0'},
+        {'handle': 'h0', 'credential': 'ch0'},
+      ]);
       again.stop();
 
       // A day later the lease is renewed under the same handle, and the hub told again.
       now = now.add(const Duration(days: 1));
+      gateway.calls.clear();
       final later = push();
       await later.start();
       expect(gateway.calls, ['PUT /v1/registrations/h0']);
@@ -229,7 +239,8 @@ void main() {
         'PUT /v1/registrations/h0',
       ]);
       expect(gateway.bodies.last, {'provider': 'fcm', 'token': 'rotated'});
-      expect(hub.map((t) => t['handle']), ['h0', 'h0']);
+      // The repeated `rotated` is fresh at the gateway; only the hub is told again.
+      expect(hub.map((t) => t['handle']), ['h0', 'h0', 'h0']);
 
       // The gateway dropped h0 (a dead token): a fresh handle reaches the hub.
       gateway.live.clear();
@@ -381,5 +392,152 @@ void main() {
     // Nothing registered: nothing to do, and never a throw.
     await SpacePush.forget('space-1', store, request: gateway.call);
     expect(gateway.calls, hasLength(2));
+  });
+
+  test(
+    'a cold start replaces a handle the gateway dropped, the same day',
+    () async {
+      final p = push();
+      await p.start();
+      p.stop();
+      // A dead-token answer made the gateway forget every handle of this device.
+      gateway.live.clear();
+      gateway.calls.clear();
+      final again = push();
+      await again.start();
+      expect(gateway.calls, [
+        'PUT /v1/registrations/h0',
+        'POST /v1/registrations',
+      ]);
+      expect(hub.last, {'handle': 'h1', 'credential': 'ch1'});
+      again.stop();
+    },
+  );
+
+  test(
+    'a foreground return within the day only hands the hub the target',
+    () async {
+      final p = push();
+      await p.start();
+      gateway.calls.clear();
+      await p.refresh();
+      expect(gateway.calls, isEmpty);
+      expect(hub, hasLength(2));
+      expect(hub.last, {'handle': 'h0', 'credential': 'ch0'});
+      p.stop();
+    },
+  );
+
+  test(
+    'a hub that refuses the target never holds back a new notification key',
+    () async {
+      final p = push();
+      await p.start();
+      final first = published.last;
+      // A member left (new epoch) while the hub is unreachable.
+      epoch = 2;
+      hubFailure = StateError('hub down');
+      await p.refresh();
+      expect(published.last, isNot(first));
+      expect(platform.keys['h0'], published.last);
+      // A cold start with the hub still down: the key stays maintained too.
+      p.stop();
+      final second = published.last;
+      epoch = 3;
+      final again = push();
+      await again.start();
+      expect(published.last, isNot(second));
+      expect(platform.keys['h0'], published.last);
+      again.stop();
+    },
+  );
+
+  test(
+    'a token that arrives later as an event still gets the cold-start renewal',
+    () async {
+      final p = push();
+      await p.start();
+      p.stop();
+      gateway.live.clear();
+      gateway.calls.clear();
+      platform.current = null;
+      final again = push();
+      await again.start();
+      expect(gateway.calls, isEmpty);
+      await again.register({'provider': 'fcm', 'token': 'device-token'});
+      expect(gateway.calls, [
+        'PUT /v1/registrations/h0',
+        'POST /v1/registrations',
+      ]);
+      expect(hub.last, {'handle': 'h1', 'credential': 'ch1'});
+      again.stop();
+    },
+  );
+
+  test('a replacement handle is kept even when the hub refuses it', () async {
+    final p = push();
+    await p.start();
+    p.stop();
+    gateway.live.clear();
+    hubFailure = StateError('hub down');
+    final again = push();
+    await again.start();
+    final saved = jsonDecode(store.values['nova.push.wake.space-1']!) as Map;
+    expect(saved['handle'], 'h1');
+    // The hub is back: the next foreground return hands it the new handle,
+    // with no second registration at the gateway.
+    hubFailure = null;
+    gateway.calls.clear();
+    await again.refresh();
+    expect(gateway.calls, isEmpty);
+    expect(hub.last, {'handle': 'h1', 'credential': 'ch1'});
+    again.stop();
+  });
+
+  test(
+    'without a grant on a cold start the key still follows the epoch',
+    () async {
+      final p = push();
+      await p.start();
+      p.stop();
+      final before = published.last;
+      epoch = 2;
+      grantFailure = StateError('offline');
+      final again = push();
+      await again.start();
+      expect(published.last, isNot(before));
+      expect(platform.keys['h0'], published.last);
+      again.stop();
+    },
+  );
+
+  test(
+    'a hub that sends no grant still lets the key follow the epoch',
+    () async {
+      final p = push();
+      await p.start();
+      p.stop();
+      final before = published.last;
+      epoch = 2;
+      hubDisabled = true;
+      final again = push();
+      await again.start();
+      expect(published.last, isNot(before));
+      expect(platform.keys['h0'], published.last);
+      again.stop();
+    },
+  );
+
+  test('a stopped instance never registers a new handle', () async {
+    final p = push();
+    await p.start();
+    gateway.live.clear();
+    gateway.calls.clear();
+    final again = push();
+    final run = again.start();
+    again.stop();
+    await run;
+    expect(gateway.calls.where((c) => c.startsWith('POST')), isEmpty);
+    p.stop();
   });
 }

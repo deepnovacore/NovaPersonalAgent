@@ -19,7 +19,7 @@ function feishuState(extra: any = {}) {
 }
 function deliverySnapshot(extra: any = {}) {
   return {
-    primary_binding_id: 'feishu', route_revision: 1, local: false, configured: true,
+    primary_binding_id: 'feishu', route_revision: 1, local: true, configured: true,
     bindings: [{ id: 'feishu', provider: 'feishu', user_scope: 'scope-fixture', generation: 1, status: 'ready' }],
     counts: { ...ZERO_COUNTS }, deliveries: [], ...extra,
   }
@@ -70,17 +70,17 @@ test('delivery counts are localized chips and never leak raw status keys', async
   assert.ok(!text.includes('cancelled'), 'raw delivery status keys must never reach the UI')
 })
 
-test('channel choice keeps the existing notification commands', async () => {
-  const toNova = bridge(feishuState(), deliverySnapshot({ primary_binding_id: 'feishu', local: false }))
+test('Feishu is a mirror: turning it on and off keeps the existing notification commands', async () => {
+  const toNova = bridge(feishuState(), deliverySnapshot({ primary_binding_id: 'feishu', local: true }))
   const first = render(<ImPanel api={toNova.api}/>)
-  await waitFor(() => assert.ok(first.getByRole('button', { name: '改为在 NearSide 接收' })))
-  fireEvent.click(first.getByRole('button', { name: '改为在 NearSide 接收' }))
+  await waitFor(() => assert.ok(first.getByText('主动提醒在 NearSide 和飞书都会收到')))
+  fireEvent.click(first.getByRole('button', { name: '停止发到飞书' }))
   await waitFor(() => assert.ok(toNova.calls.some(([method, params]) => method === 'notifications.configure' && params.binding_id === 'nova')))
 
   const toFeishu = bridge(feishuState({ notification_enabled: false, notification_ready: true }), deliverySnapshot({ primary_binding_id: 'nova', local: true }))
   const second = render(<ImPanel api={toFeishu.api}/>)
-  await waitFor(() => assert.ok(second.getByRole('button', { name: '改为在飞书接收' })))
-  fireEvent.click(second.getByRole('button', { name: '改为在飞书接收' }))
+  await waitFor(() => assert.ok(second.getByText('主动提醒只在 NearSide')))
+  fireEvent.click(second.getByRole('button', { name: '同时发到飞书' }))
   await waitFor(() => {
     assert.deepEqual(toFeishu.calls.find(([method]) => method === 'feishu.notification.configure')?.[1], { enabled: true })
     assert.ok(toFeishu.calls.some(([method, params]) => method === 'notifications.configure' && params.binding_id === 'feishu'))
