@@ -21,8 +21,11 @@ export interface LogModel {
   apply(ops: LoggedOp[]): Promise<void>
   /** The formal state at the engine's cursor (14 §6). */
   snapshot(): Obj
-  /** Replaces the formal state with a snapshot's; local unconfirmed changes stay. */
-  restore(snapshot: Obj): Promise<void>
+  /**
+   * Replaces the formal state with a snapshot's; local unconfirmed changes stay. `checkpoint` saves the engine file
+   * (cursor unchanged) with the model's state as it is now, for a model whose restore takes several steps.
+   */
+  restore(snapshot: Obj, checkpoint?: () => void): Promise<void>
   /** Whether a confirmed own op removed content that must leave the hub (14 §6). */
   erases(op: Obj): boolean
   /**
@@ -364,7 +367,7 @@ export class OpLog {
       throw new OpLogStop('bad_snapshot')
     }
     const applied = {...(value.applied as Record<string, number>)}
-    await this.model.restore(value.state as Obj)
+    await this.model.restore(value.state as Obj, () => { this.#save() })
     const mine = applied[this.#identity.device] ?? 0
     this.model.settled?.([...this.f.pending, ...this.f.outbox.flatMap(r => r.ops)].filter(op => (op.n as number) <= mine))
     this.f.pending = this.f.pending.filter(op => op.n > mine)
