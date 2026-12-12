@@ -864,14 +864,15 @@ export class PersonalAgentHost {
             if(!item||!this.#state.settings.discovery_enabled||!this.news.snapshot().enabled||(item.expires_at&&Date.parse(item.expires_at)<=this.#now().getTime()))return 'invalid';
             const eligibility=this.news.pushEligibility(item.source.ref);
             if(eligibility==='ineligible')return 'invalid';
-            return eligibility==='pending'||isQuietTime(this.#state.settings,this.#now())||this.notifications.deliveredToday(['news'],dailyBriefSettings(this.#state.settings).timezone,this.#now().getTime())>=NEWS_DAILY_CAP?'defer':'valid';
+            // A copy of a message already accepted elsewhere is not another one against the daily allowance.
+            return eligibility==='pending'||isQuietTime(this.#state.settings,this.#now())||!this.notifications.messageAccepted(message)&&this.notifications.deliveredToday(['news'],dailyBriefSettings(this.#state.settings).timezone,this.#now().getTime())>=NEWS_DAILY_CAP?'defer':'valid';
         }
         if(isQuietTime(this.#state.settings,this.#now()))return 'defer';
         // Someone addressed the user directly and the model judged it cannot wait: the daily allowance does not hold it back.
         if(feedId!==undefined&&this.#state.feed.find(f=>f.id===feedId)?.addressed)return 'valid';
         const proactive=['brief','suggestion'] as const;
         // A digest slot's group counts once: a message of a group already counted does not count again.
-        return proactive.some(kind=>kind===message.kind)&&!(message.group!==undefined&&this.notifications.groupAccepted(message.group,proactive))&&this.notifications.deliveredToday(proactive,dailyBriefSettings(this.#state.settings).timezone,this.#now().getTime(),true)>=(this.#state.settings.proactive_daily_cap??5)?'defer':'valid';
+        return proactive.some(kind=>kind===message.kind)&&!this.notifications.messageAccepted(message)&&!(message.group!==undefined&&this.notifications.groupAccepted(message.group,proactive))&&this.notifications.deliveredToday(proactive,dailyBriefSettings(this.#state.settings).timezone,this.#now().getTime(),true)>=(this.#state.settings.proactive_daily_cap??5)?'defer':'valid';
     }
     /** A gated message waits while the user is talking; `now` waits at most `NOW_AVOID_MAX_MS`. Scheduled results are exempt, non-feed messages count as `now`. */
     #avoidConversation(message:NotificationInput,feed:FeedItem|undefined):boolean{if(feed?.schedule_ref)return false;const now=this.#now().getTime();return avoidsConversation(feed&&!feed.snooze_until?feed.arbitration?.tier??'now':'now',message.created_at,now,conversing(this.#state.conversations,now))}

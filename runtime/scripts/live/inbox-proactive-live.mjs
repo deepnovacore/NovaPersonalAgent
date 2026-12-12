@@ -324,11 +324,14 @@ try {
       if (status.state === 'done' && !status.sent) { log('message:', status.note, '-> brief:outlook'); status = await force('brief:outlook') }
       if (status.state !== 'done' || !status.sent) throw Error('proactive_not_sent_' + (status.note ?? status.state))
       const feishuBinding = state.steps.notification_channel.data.binding_id
-      const delivery = await wait('feishu_delivery', () => host.notifications.snapshot().deliveries.find(row => !before.has(row.id) && row.status === 'accepted' && row.binding_id === feishuBinding), 300_000, 5000)
-      return {run: status, delivery: {id: delivery.id, title: delivery.title, status: delivery.status, binding_id: delivery.binding_id}}
+      // Feishu is a mirror: the same message is accepted on the Feishu binding and presented in NearSide (and so the phone).
+      const accepted = binding => () => host.notifications.snapshot().deliveries.find(row => !before.has(row.id) && row.status === 'accepted' && row.binding_id === binding)
+      const delivery = await wait('feishu_delivery', accepted(feishuBinding), 300_000, 5000)
+      // The NearSide copy of that same message (same title), not some other one that happened to arrive.
+      const local = await wait('nearside_delivery', () => host.notifications.snapshot().deliveries.find(row => !before.has(row.id) && row.status === 'accepted' && row.binding_id === 'nova' && row.title === delivery.title), 300_000, 5000)
+      return {run: status, delivery: {id: delivery.id, title: delivery.title, status: delivery.status, binding_id: delivery.binding_id}, local: {id: local.id, title: local.title}}
     }, {sends: true})
-    // One primary route at a time: with Feishu primary the NearSide conversation (and so the phone) gets nothing.
-    // The phone leg switches the route back to NearSide and brings a second, new message.
+    // The phone leg turns the Feishu mirror off (NearSide only) and brings a second, new message.
     await step('proactive_phone_message', async () => {
       if (host.notifications.snapshot().primary_binding_id !== 'nova') await command('notifications.configure', {binding_id: 'nova'})
       // A separate matter in its own source: discovery says each matter once a day, and the Feishu leg already said the first.

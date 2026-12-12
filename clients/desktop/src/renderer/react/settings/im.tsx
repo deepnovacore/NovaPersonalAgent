@@ -158,6 +158,8 @@ export function ImPanel({ api }: any) {
     const completed = connected && state?.scope_configured === true;
     const rows = chats?.chats ?? state?.chats ?? [];
     const discoveryComplete = (chats?.chat_discovery_complete ?? state?.chat_discovery_complete) !== false;
+    // NearSide always presents; a primary binding other than `nova` mirrors every notification to Feishu as well.
+    const mirrored = !!notifications && notifications.primary_binding_id !== 'nova';
     const retries = (notifications?.deliveries ?? []).filter((delivery: any) => RETRY_STATUSES.includes(delivery.status)).slice(-10);
     const unsupportedIssues: [string, number][] = Object.entries(state?.unsupported_messages ?? {}).filter(([, count]) => Number(count) > 0) as [string, number][];
 
@@ -244,23 +246,23 @@ export function ImPanel({ api }: any) {
             {notifications && <section className="im-proactive" aria-labelledby="im-proactive-title">
                 <div className="im-proactive-heading">
                     <h4 id="im-proactive-title">{t('主动消息')}</h4>
-                    <p className="im-proactive-channel" data-channel={notifications.local ? 'nova' : 'feishu'}>{t(notifications.local ? '当前渠道：Nova' : '当前渠道：飞书')}</p>
+                    <p className="im-proactive-channel" data-channel={mirrored ? 'feishu' : 'nova'}>{t(mirrored ? '主动提醒在 NearSide 和飞书都会收到' : '主动提醒只在 NearSide')}</p>
                 </div>
                 <div className="im-proactive-actions">
-                    {!notifications.local && <Action disabled={busy} action={() => call('notifications.configure', { binding_id: 'nova' })}>{t('改为在 Nova 接收')}</Action>}
+                    {mirrored && <Action disabled={busy} action={() => call('notifications.configure', { binding_id: 'nova' })}>{t('停止发到飞书')}</Action>}
                     {state?.available && state?.configured ? <>
                         {!state.notification_ready ? <>
                             <Action disabled={busy} action={authorizeNotificationDelivery}>{t('授权飞书消息接收')}</Action>
                             {outbound && <Action disabled={busy} action={completeNotificationDelivery}>{t('已完成消息接收授权')}</Action>}
-                        </> : (notifications.local || !state.notification_enabled) && <Action disabled={busy} action={switchToFeishu}>{t('改为在飞书接收')}</Action>}
-                    </> : <p className="personal-hint">{t('连接飞书应用后可改为在飞书接收。')}</p>}
+                        </> : (!mirrored || !state.notification_enabled) && <Action disabled={busy} action={switchToFeishu}>{t('同时发到飞书')}</Action>}
+                    </> : <p className="personal-hint">{t('连接飞书应用后可同时发到飞书。')}</p>}
                 </div>
                 <DeliveryCounts counts={notifications.counts}/>
                 <DeliveryRetries deliveries={retries} busy={busy} retry={retryDelivery}/>
                 <details className="im-proactive-help">
                     <summary>{t('投递说明')}</summary>
-                    <p className="personal-hint">{t('选择 Nova 主动提醒的接收位置。你发起的对话仍在 Nova 中回复。')}</p>
-                    <p className="personal-hint">{t('飞书接收无需开启会话采集。发送失败时会保留状态，不会自动改发到 Nova。审批和继续任务仍在 Nova 中操作。')}</p>
+                    <p className="personal-hint">{t('提醒总会出现在 NearSide 并推到手机；打开后飞书私聊也收一份。')}</p>
+                    <p className="personal-hint">{t('飞书接收无需开启会话采集。飞书发送失败时会保留状态并重试；审批和继续任务仍在 NearSide 中操作。')}</p>
                 </details>
                 <div className="im-proactive-footer">
                     <Action disabled={busy} action={() => call('notifications.status')}>{t('刷新投递状态')}</Action>

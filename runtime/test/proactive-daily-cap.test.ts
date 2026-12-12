@@ -72,3 +72,21 @@ test('NotificationService counts only accepted deliveries of the requested kinds
   assert.equal(service.deliveredToday(['brief','suggestion'],'UTC',now),2,'the same instant is still the same UTC date')
  }finally{await service.close();await rm(dir,{recursive:true,force:true})}
 })
+
+test('with a mirror, the last message within the cap reaches both NearSide and the mirror the same day',async()=>{
+ const dir=await mkdtemp(join(await realpath(tmpdir()),'nova-proactive-cap-mirror-')),path=join(dir,'state.json')
+ const state=initialState();state.settings={discovery_enabled:false,discovery_interval_minutes:30,timezone:'Asia/Shanghai',quiet_start:'00:00',quiet_end:'00:00'};await new PersonalStore(path).write(state)
+ const mirrored:string[]=[]
+ const host=new PersonalAgentHost({path,userScope:'u',pool:new SuggestionPool(),memory:()=>undefined,evidence:()=>null,now:()=>new Date(start),
+  notificationAdapters:[{providerId:'im',inspect:()=>Promise.resolve(true),prepare:n=>Promise.resolve([{title:n.title,body:n.body}]),send:p=>{mirrored.push(p.title);return Promise.resolve({kind:'accepted',receipt:{message_id:p.title}})}}]})
+ try{
+  await host.open();await host.notifications.bind({id:'im',provider:'im',user_scope:'u',identity:'self',generation:1,status:'ready'});await host.configureNotifications('im')
+  for(const key of ['s1','s2','s3','s4','s5'])await host.publishNotification({event_key:key,revision:'1',occurrence:'initial',kind:'suggestion',title:key,body:key,source:{type:'runtime',id:key},created_at:start,expires_at:null,not_before:0,priority:40,coalesce_key:null,feedback:[],guard:{requires_runtime:true}},()=>true)
+  await host.flushNotifications()
+  const by=(binding:string)=>host.notifications.snapshot().deliveries.filter(d=>d.binding_id===binding).map(d=>[d.title,d.status])
+  assert.deepEqual(by('nova').map(([,s])=>s),Array(5).fill('accepted'))
+  assert.deepEqual(by('im').map(([,s])=>s),Array(5).fill('accepted'),'the fifth mirror copy is the same message, not a sixth')
+  assert.deepEqual(mirrored,['s1','s2','s3','s4','s5'])
+  assert.equal(host.notifications.deliveredToday(['suggestion'],'Asia/Shanghai',start),5)
+ }finally{await host.close();await rm(dir,{recursive:true,force:true})}
+})
