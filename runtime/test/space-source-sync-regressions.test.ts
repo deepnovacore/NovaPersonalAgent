@@ -704,3 +704,13 @@ test('a page near the receipt cap is counted once and kept up as it adds receipt
     assert.equal(again[0]!.error, undefined)
   } finally { db.close() }
 })
+
+test('a page of deletes alone still lets expired receipts go', () => {
+  const {db, send} = ledger()
+  const real = Date.now, t = real()
+  try {
+    Date.now = () => t + 32 * 86_400_000
+    assert.equal(send('drop', {kind: 'delete_fact', source_id: 'calendar-1', resource_id: 'gone'}).error, undefined)
+    assert.deepEqual(db.prepare('SELECT op_id FROM space_source_receipts').all().map(r => r.op_id), ['drop'])
+  } finally { Date.now = real; db.close() }
+})

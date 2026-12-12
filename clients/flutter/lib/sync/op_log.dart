@@ -55,6 +55,9 @@ abstract interface class WithdrawsOps {
 
   /// [ops] will not go out; the model may write them again later.
   void withdrawn(List<Json> ops);
+
+  /// The hub took [ops]: they can no longer be withdrawn.
+  void sent(List<Json> ops);
 }
 
 /// A model told of own ops a restored snapshot already holds: confirmed, but
@@ -479,6 +482,12 @@ class OpLog {
       switch (result.status) {
         case 'ok' || 'duplicate' || 'compacted':
           record['sent'] = true;
+          if (model case final WithdrawsOps model) {
+            model.sent([
+              for (final op in record['ops'] as List)
+                Map<String, dynamic>.from(op as Map),
+            ]);
+          }
           _save();
         case 'conflict':
           final status = await hub.status();

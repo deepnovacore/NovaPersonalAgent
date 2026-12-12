@@ -41,9 +41,10 @@ abstract interface class StrictEvidenceSource implements EvidenceSource {
 }
 
 /// Set on the rows of a read that stopped short (the source holds more than
-/// it returned): a record missing from them was not deleted, so the
-/// `sources` log sends new and changed records but no delete.
-final partialRead = Expando<bool>('partial read');
+/// it returned): true for the evidence ids of records the read may have
+/// missed. Such a record missing from the rows was not deleted, so the
+/// `sources` log sends no delete for it; the rest of the read counts as whole.
+final partialRead = Expando<bool Function(String evidenceId)>('partial read');
 
 /// Evidence ids of every source but Feishu start with this.
 const localEvidencePrefix = 'local:';
@@ -242,7 +243,7 @@ class EvidenceHub {
               seen.add(row['evidence_id'] as String))
             row,
       ];
-      if (partialRead[rows] == true) partialRead[kept] = true;
+      if (partialRead[rows] case final missed?) partialRead[kept] = missed;
     }
     return out;
   }

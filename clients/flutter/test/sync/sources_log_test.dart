@@ -6,7 +6,9 @@ import 'package:nova_mobile/context/evidence_source.dart';
 import 'package:nova_mobile/ledger/replay.dart' show Json;
 import 'package:nova_mobile/ledger/sync.dart';
 import 'package:nova_mobile/sync/op_log.dart';
+import 'package:nova_mobile/context/local_evidence_sources.dart';
 import 'package:nova_mobile/sync/sources_log.dart';
+import 'package:nova_mobile/sync/space_logs.dart' show sourcesLogWanted;
 import 'package:nova_mobile/sync/space_sync.dart';
 
 import '../support/sync_fake_hub.dart';
@@ -202,7 +204,7 @@ void main() {
       var partial = false;
       final m = model(() {
         final read = [...rows];
-        if (partial) partialRead[read] = true;
+        if (partial) partialRead[read] = (_) => true;
         return {'calendar': read};
       });
       expect(await m.changes(), hasLength(3));
@@ -227,9 +229,9 @@ void main() {
 
   test('the truncation mark survives EvidenceHub.readSources', () async {
     final rows = [calendarRow];
-    partialRead[rows] = true;
+    partialRead[rows] = (_) => true;
     final read = await EvidenceHub.readSources([Fixed('calendar', rows)], now);
-    expect(partialRead[read['calendar']!], isTrue);
+    expect(partialRead[read['calendar']!], isNotNull);
     final whole = await EvidenceHub.readSources([
       Fixed('calendar', [calendarRow]),
     ], now);
@@ -253,6 +255,75 @@ void main() {
       expect((await m.changes()).single['type'], 'source.delete_fact');
     },
   );
+
+  test('a phone that sent records keeps its sources log, as the last member '
+      'too; a Space that never had a computer opens none', () {
+    expect(
+      sourcesLogWanted(member: true, computer: false, sentBefore: true),
+      isTrue,
+    );
+    expect(
+      sourcesLogWanted(member: true, computer: false, sentBefore: false),
+      isFalse,
+    );
+    expect(
+      sourcesLogWanted(member: true, computer: true, sentBefore: false),
+      isTrue,
+    );
+    expect(
+      sourcesLogWanted(member: false, computer: true, sentBefore: true),
+      isFalse,
+    );
+  });
+
+  // Review 1212 #4: events and reminders are read and cut apart.
+  for (final kind in ['calendar', 'reminders']) {
+    for (final n in [200, 201]) {
+      test('a delete in the whole $kind read goes when the other kind has '
+          '$n', () async {
+        final byKind = <String, List<Map<String, dynamic>>>{
+          for (final k in ['calendar', 'reminders'])
+            k: List.generate(
+              k == kind ? 1 : n,
+              (i) => {
+                'id': '$k-$i',
+                'title': '$k meeting $i',
+                k == 'calendar' ? 'start' : 'due': now
+                    .add(Duration(hours: 1 + i))
+                    .toIso8601String(),
+              },
+            ),
+        };
+        final calendar = CalendarEvidenceSource((input) async {
+          final list = byKind[input['scope']]!;
+          final limit = input['limit'] as int;
+          return {
+            'available': true,
+            'items': list.take(limit).toList(),
+            'limit': limit,
+            'truncated': list.length > limit,
+          };
+        });
+        final m = SourcesSyncModel(
+          read: (at) => EvidenceHub.readSources([calendar], at),
+          now: () => now,
+        );
+        final first = await m.changes();
+        expect(first.where((o) => o['type'] == 'source.fact'), hasLength(201));
+        final target = first.singleWhere(
+          (o) => '${o['text']}'.contains('$kind meeting 0'),
+        )['resource_id'];
+        byKind[kind]!.clear();
+        final ops = await m.changes();
+        expect(
+          ops
+              .where((o) => o['type'] == 'source.delete_fact')
+              .map((o) => o['resource_id']),
+          [target],
+        );
+      });
+    }
+  }
 
   test('a Space of phones has no computer; an unknown kind is none', () {
     expect(
@@ -355,6 +426,69 @@ class _RateHub implements Hub {
 }
 
 void hubTests() {
+  test('withdrawing an unsent edit keeps the sent version, so deleting the '
+      'record later still reaches the computer', () async {
+    final hub = FakeHub('space-1'), keys = Keyring();
+    var computer = true;
+    var row = chatRow;
+    List<Map<String, dynamic>> chat() => [row];
+    var read = chat;
+    final m = model(() => {'chat': read()}, canSend: () => computer);
+    final log = OpLog.open(
+      name: 'sources',
+      space: 'space-1',
+      model: m,
+      options: OpLogOptions(
+        identity: FakeIdentity('phone', keys),
+        save: (_) {},
+      ),
+    );
+    await log.sync(hub.as('phone'));
+    expect(hub.entries, hasLength(1));
+    // v2 is held back by the rate limit, then the computer leaves.
+    row = {...chatRow, 'text': '改到后天下午看房'};
+    final limited = _RateHub(hub.as('phone'));
+    await log.sync(limited);
+    computer = false;
+    limited.limited = false;
+    await log.sync(limited);
+    expect(hub.entries, hasLength(1));
+    expect(hub.plaintext(), isNot(contains('改到后天')));
+    // The user deletes it: the version the hub holds is deleted.
+    read = () => [];
+    await log.sync(hub.as('phone'));
+    expect(hub.entries, hasLength(2));
+    expect(hub.plaintext(), contains('source.delete_fact'));
+    expect(m.state['sent'], isEmpty);
+  });
+
+  test('a withdrawn edit falls back to the version the hub took; a taken '
+      'one keeps nothing to fall back to', () async {
+    var row = chatRow;
+    final m = model(
+      () => {
+        'chat': [row],
+      },
+    );
+    final id = chatRow['evidence_id'];
+    m.sent(await m.changes());
+    row = {...chatRow, 'text': '改到后天下午看房'};
+    final edit = await m.changes();
+    m.withdrawn(edit);
+    expect((m.state['sent'] as Map)[id], {
+      'source': 'chat',
+      'version': sourceVersion(chatRow['text'] as String),
+      'at': chatRow['created_at'],
+    });
+    final again = await m.changes();
+    m.sent(again);
+    expect(
+      (m.state['sent'] as Map)[id]['version'],
+      again.single['source_version'],
+    );
+    expect((m.state['sent'] as Map)[id], isNot(contains('prev')));
+  });
+
   test('records queued when the computer left never go out; deletes do, '
       'and a computer back later is sent them anew', () async {
     final hub = FakeHub('space-1'), keys = Keyring();

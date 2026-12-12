@@ -27,6 +27,16 @@ import 'work_log.dart';
 // 14 §4.1: the conversation, settings and work logs of one Space, their engine
 // files beside the conversation store, rounds driven by [SpaceSync].
 
+/// Whether this phone keeps a `sources` log (space-source-sync §1.3): while
+/// a member, once a computer is among the others, or ever after it sent
+/// records (its file exists), for the deletes of those, even as the last
+/// member left.
+bool sourcesLogWanted({
+  required bool member,
+  required bool computer,
+  required bool sentBefore,
+}) => member && (computer || sentBefore);
+
 class SpaceLogs {
   SpaceLogs._(this.sync, this.store, this.logs, this.derived, this._detach);
   final SpaceSync sync;
@@ -136,12 +146,18 @@ class SpaceLogs {
     // has nobody to work them up.
     OpLog? sources;
     bool openSources() {
-      // Once records went out, the log stays open without a computer too:
-      // deleting them later must still reach whoever holds them.
+      // Once records went out, the log stays open without a computer too,
+      // even with this phone the last member left: deleting them later must
+      // still reach whoever holds them, and only deletes go out then. A
+      // Space that never had a computer opens none.
       if (sources != null ||
-          !sync.shared ||
-          !(sync.hasComputer ||
-              File('${directory.path}/sources-sync.json').existsSync())) {
+          !sourcesLogWanted(
+            member: !sync.removed,
+            computer: sync.hasComputer,
+            sentBefore: File(
+              '${directory.path}/sources-sync.json',
+            ).existsSync(),
+          )) {
         return false;
       }
       final log = open(

@@ -91,7 +91,9 @@ class SourcesSyncModel implements LogModel, WritesNoSnapshot, WithdrawsOps {
   late Map<String, Json> _grants;
 
   /// Per resource (the evidence id): `{source, version, at}`, `at` the
-  /// record's time in epoch milliseconds.
+  /// record's time in epoch milliseconds. While a new version is not yet
+  /// taken by the hub, `prev` keeps the entry it replaced, so withdrawing it
+  /// leaves the version the computer has to delete later.
   late Map<String, Json> _sent;
 
   /// The last round stopped at [sourcesRoundOps] with records left over.
@@ -116,9 +118,9 @@ class SourcesSyncModel implements LogModel, WritesNoSnapshot, WithdrawsOps {
     for (final MapEntry(key: source, value: rows) in read.entries) {
       // A source that did not answer says nothing about what was deleted.
       if (rows == null || !sourceKinds.containsKey(source)) continue;
-      // Nor does one that read only part of what it holds: what it did read
-      // still goes, new or changed.
-      final complete = partialRead[rows] != true;
+      // Nor does the part of one it read short: what it did read still
+      // goes, new or changed.
+      final missed = partialRead[rows];
       final here = <String>{};
       for (final row in rows) {
         final id = row['evidence_id'] as String;
@@ -131,7 +133,7 @@ class SourcesSyncModel implements LogModel, WritesNoSnapshot, WithdrawsOps {
       }
       final grant = _grants[source];
       for (final MapEntry(key: id, value: sent) in _sent.entries) {
-        if (complete &&
+        if ((missed == null || !missed(id)) &&
             sent['source'] == source &&
             !here.contains(id) &&
             grant != null) {
@@ -184,7 +186,13 @@ class SourcesSyncModel implements LogModel, WritesNoSnapshot, WithdrawsOps {
     final created = row['created_at'] as int;
     final text = _capped(row['text'] as String);
     final version = sourceVersion(text);
-    _sent[id] = {'source': source, 'version': version, 'at': created};
+    final before = _sent[id];
+    _sent[id] = {
+      'source': source,
+      'version': version,
+      'at': created,
+      'prev': ?before,
+    };
     final time = DateTime.fromMillisecondsSinceEpoch(created, isUtc: true);
     final future = time.isAfter(at);
     return {
@@ -213,17 +221,34 @@ class SourcesSyncModel implements LogModel, WritesNoSnapshot, WithdrawsOps {
       !canSend() &&
       (op['type'] == 'source.fact' || op['type'] == 'source.grant');
 
-  /// Taken for unsent again, so a later computer is sent them anew.
+  /// Taken for unsent again, so a later computer is sent them anew; a record
+  /// sent before keeps the version the hub took. Newest first, so each
+  /// withdrawn version gives way to the one before it.
   @override
   void withdrawn(List<Json> ops) {
-    for (final op in ops) {
+    for (final op in ops.reversed) {
       if (op['type'] == 'source.grant') {
         _grants.removeWhere((_, g) => g['id'] == op['source_id']);
-      } else {
-        final sent = _sent[op['resource_id']];
-        if (sent != null && sent['version'] == op['source_version']) {
-          _sent.remove(op['resource_id']);
+      } else if (op['type'] == 'source.fact') {
+        final id = op['resource_id'] as String;
+        final sent = _sent[id];
+        if (sent == null || sent['version'] != op['source_version']) continue;
+        if (sent['prev'] case final Map prev) {
+          _sent[id] = Map<String, dynamic>.from(prev);
+        } else {
+          _sent.remove(id);
         }
+      }
+    }
+  }
+
+  @override
+  void sent(List<Json> ops) {
+    for (final op in ops) {
+      if (op['type'] != 'source.fact') continue;
+      final sent = _sent[op['resource_id']];
+      if (sent != null && sent['version'] == op['source_version']) {
+        sent.remove('prev');
       }
     }
   }

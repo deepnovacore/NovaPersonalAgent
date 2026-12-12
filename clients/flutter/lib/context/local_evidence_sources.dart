@@ -188,7 +188,7 @@ class CalendarEvidenceSource implements StrictEvidenceSource {
       }
       if (result['items'] is! List) return null;
       final rows = (result['items'] as List).whereType<Map>().toList();
-      if (result['truncated'] == true) partialRead[rows] = true;
+      if (result['truncated'] == true) partialRead[rows] = (_) => true;
       return rows;
     } catch (_) {
       return null;
@@ -309,10 +309,16 @@ class CalendarEvidenceSource implements StrictEvidenceSource {
       from,
       to,
     );
-    // More events or reminders than one read takes: the rows are not all.
-    if ((events != null && partialRead[events] == true) ||
-        (reminders != null && partialRead[reminders] == true)) {
-      partialRead[_latest] = true;
+    // More events or reminders than one read takes: the rows lack some of
+    // that kind only; the other kind's read is whole.
+    final eventsCut = events != null && partialRead[events] != null;
+    final remindersCut = reminders != null && partialRead[reminders] != null;
+    if (eventsCut || remindersCut) {
+      final eventIds = '$localEvidencePrefix$id:event:';
+      final reminderIds = '$localEvidencePrefix$id:reminder:';
+      partialRead[_latest] = (evidenceId) =>
+          (eventsCut && evidenceId.startsWith(eventIds)) ||
+          (remindersCut && evidenceId.startsWith(reminderIds));
     }
     _signature = [
       for (final row in _latest) '${row['evidence_id']}\n${row['text']}',

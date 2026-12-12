@@ -59,7 +59,9 @@ export function spaceSourceOperation(db:LedgerDatabase,operation:string,input:un
  if(operation==='space_source_inputs'){
   // One page of a sender's ops in one transaction; each op is all or nothing, and a rejected one is reported, not thrown.
   const q=z.object({...baseSchema,items:z.array(z.object({op_id:opId,input:z.unknown()}).strict()).max(SPACE_SOURCE_INPUT_MAX)}).strict().parse(input);
-  // The receipt cap is counted once a page, not once an op (a full table scan each).
+  // Expired receipts go once a page, whatever its ops (a page of deletes too); the receipt cap is counted once a page
+  // that needs it, not once an op (a full table scan each).
+  if(q.items.length>0)pruneReceipts(db,actorOf(q),Date.now());
   const ctx:Batch={};
   return q.items.map(item=>{
    db.exec('SAVEPOINT space_source_item');
@@ -83,16 +85,17 @@ function dropSource(db:LedgerDatabase,key:string,state:Source,run:Run){
 }
 /** A page's live receipt count, taken at its first op that may add one and kept up as it adds them. */
 interface Batch {live?:number}
+const actorOf=(q:Base)=>sha256(canonicalJson([q.prefix,q.space,q.sender]));
+function pruneReceipts(db:LedgerDatabase,actor:string,now:number){db.prepare('DELETE FROM space_source_receipts WHERE scope=? AND at<?').run(actor,now-RECEIPT_DAYS*DAY)}
 function applyInput(db:LedgerDatabase,q:Base,op:string,input:unknown,run:Run,batch?:Batch):unknown{
- const actor=sha256(canonicalJson([q.prefix,q.space,q.sender])),value=spaceSourceInputSchema.parse(input),digest=sha256(canonicalJson(value)),now=Date.now();
+ const actor=actorOf(q),value=spaceSourceInputSchema.parse(input),digest=sha256(canonicalJson(value)),now=Date.now();
  const prior=db.prepare('SELECT hash,result FROM space_source_receipts WHERE scope=? AND op_id=?').get(actor,op);
  if(prior){if(prior.hash!==digest)throw Error('STORE_IDEMPOTENCY_CONFLICT');return JSON.parse(String(prior.result)) as unknown}
  // Receipts outlive the 30-day retention of what they admitted by a day; the cap counts live ones only, and neither
  // stops a delete nor counts one (deletes cannot grow what is stored).
  const counted=value.kind!=='delete_fact'&&value.kind!=='delete_source',cutoff=now-RECEIPT_DAYS*DAY;
- // Expired ones are left out of the count too: a page's prune rolls back with the op that ran it if that op is rejected.
- const live=()=>{db.prepare('DELETE FROM space_source_receipts WHERE scope=? AND at<?').run(actor,cutoff);return Number(db.prepare("SELECT count(*) n FROM space_source_receipts WHERE scope=? AND at>=? AND json_extract(result,'$.deleted') IS NULL").get(actor,cutoff)!.n)};
- if(!batch){const n=live();if(counted&&n>=SPACE_SOURCE_RECEIPT_CAP)throw Error('STORE_INVALID_OPERATION')}
+ const live=()=>Number(db.prepare("SELECT count(*) n FROM space_source_receipts WHERE scope=? AND at>=? AND json_extract(result,'$.deleted') IS NULL").get(actor,cutoff)!.n);
+ if(!batch){pruneReceipts(db,actor,now);if(counted&&live()>=SPACE_SOURCE_RECEIPT_CAP)throw Error('STORE_INVALID_OPERATION')}
  else if(counted&&(batch.live??=live())>=SPACE_SOURCE_RECEIPT_CAP)throw Error('STORE_INVALID_OPERATION');
  let result:Record<string,unknown>;
  if(value.kind==='correction'){
