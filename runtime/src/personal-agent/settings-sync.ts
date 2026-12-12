@@ -1,6 +1,7 @@
 import type {LogModel, LoggedOp, Obj} from '../ledger-v2/op-log.js'
 import type {PersonalSettings} from './contracts.js'
 import {personaScopesSchema, personaStrengthSchema} from '../persona/persona.js'
+import {deviceUsage, type DeviceUsage} from '../usage/device-usage.js'
 
 // 14-conversation-sync-spec.md §3: the `settings` log. One op, `setting.set`; per key the later
 // one in hub order wins. Mirrors clients/flutter/lib/sync/settings_sync.dart.
@@ -106,8 +107,17 @@ export const devicePushKey = (key: string): string | null => {
   const device = key.slice(DEVICE_KEY_PREFIX.length, -DEVICE_PUSH_SUFFIX.length)
   return DEVICE_ID.test(device) ? device : null
 }
+/** `device.<id>.usage`: that device's monthly usage summary (docs/specs/usage-cross-device.md §2), written only by it. */
+export const DEVICE_USAGE_SUFFIX = '.usage'
+export {deviceUsage, type DeviceUsage}
+/** The device of a `device.<id>.usage` key, else null. */
+export const deviceUsageKey = (key: string): string | null => {
+  if (!key.startsWith(DEVICE_KEY_PREFIX) || !key.endsWith(DEVICE_USAGE_SUFFIX) || key.length <= DEVICE_KEY_PREFIX.length + DEVICE_USAGE_SUFFIX.length) return null
+  const device = key.slice(DEVICE_KEY_PREFIX.length, -DEVICE_USAGE_SUFFIX.length)
+  return DEVICE_ID.test(device) ? device : null
+}
 /** The device that alone may write [key], for per-device entries. */
-export const keyOwner = (key: string): string | null => deviceKey(key)?.device ?? devicePushKey(key)
+export const keyOwner = (key: string): string | null => deviceKey(key)?.device ?? devicePushKey(key) ?? deviceUsageKey(key)
 // The Space's own choices (owners, task mode) are not one device's settings: joining never pushes them.
 // Nor the phone's Feishu chats: a computer never chooses them.
 const pushedKey = (key: string): boolean => !ownerKey(key) && key !== TASK_MODE_KEY && key !== FEISHU_CHATS_KEY && !key.startsWith(DEVICE_KEY_PREFIX)
@@ -166,6 +176,8 @@ export class SettingsSyncModel implements LogModel {
   readonly #state: {settings: Record<string, unknown>, base: Record<string, string>, push?: boolean | string[]}
   /** This device's `device.<id>.tools` (15 §P3); undefined leaves the entry alone. */
   tools?: DeviceTools
+  /** This device's `device.<id>.usage`; undefined leaves the entry alone. Set only when it should be written (30 min apart). */
+  usage?: DeviceUsage
   constructor(readonly binding: SettingsBinding, state?: Obj | null, readonly device?: string, public self?: DeviceInfo) {
     this.#state = (state as {settings: Record<string, unknown>, base: Record<string, string>} | undefined) ?? {settings: {}, base: {}}
     this.#state.base ??= {}
@@ -205,6 +217,7 @@ export class SettingsSyncModel implements LogModel {
   valid(op: Obj): boolean {
     if (op.type !== 'setting.set' || !syncedKey(op.key)) return false
     if (devicePushKey(op.key) !== null) return op.value === null || devicePush(op.value) !== null
+    if (deviceUsageKey(op.key) !== null) return op.value === null || deviceUsage(op.value) !== null
     const entry = deviceKey(op.key)
     return (entry === null || op.value === null || (entry.tools ? deviceTools(op.value) : deviceInfo(op.value)) !== null) &&
       (!ownerKey(op.key) || op.value === null || typeof op.value === 'string') &&
@@ -240,6 +253,15 @@ export class SettingsSyncModel implements LogModel {
     }
     return out
   }
+  /** Each member's monthly usage summary, by device id; a value breaking any rule is left out. */
+  get deviceUsage(): Record<string, DeviceUsage> {
+    const out: Record<string, DeviceUsage> = {}
+    for (const [key, value] of Object.entries(this.#state.settings)) {
+      const device = deviceUsageKey(key), usage = device === null ? null : deviceUsage(value)
+      if (usage) out[device!] = usage
+    }
+    return out
+  }
   get backgroundOwner(): string { const v = this.#state.settings[BACKGROUND_OWNER_KEY]; return typeof v === 'string' ? v : 'auto' }
   get extractionOwner(): string { const v = this.#state.settings[EXTRACTION_OWNER_KEY]; return typeof v === 'string' ? v : 'auto' }
   erases(): boolean { return false }
@@ -252,6 +274,7 @@ export class SettingsSyncModel implements LogModel {
     delete this.#state.push
     if (this.device && this.self) local[DEVICE_KEY_PREFIX + this.device] = {...this.self}
     if (this.device && this.tools) local[DEVICE_KEY_PREFIX + this.device + DEVICE_TOOLS_SUFFIX] = structuredClone(this.tools)
+    if (this.device && this.usage) local[DEVICE_KEY_PREFIX + this.device + DEVICE_USAGE_SUFFIX] = structuredClone(this.usage)
     for (const [key, value] of Object.entries(local)) {
       if (!syncedKey(key)) continue
       // Only this device writes its own entries.

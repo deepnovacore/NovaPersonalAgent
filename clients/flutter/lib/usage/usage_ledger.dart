@@ -55,11 +55,39 @@ class UsageLedger {
   /// Set when the files could not be read or written.
   bool failed = false;
 
+  /// Whether [open] found the folder: until then nothing is saved or read
+  /// back, so an empty ledger says nothing about usage.
+  bool get isOpen => _dir != null;
+
+  /// Bumped by every [clear] that moved the records aside, so the shared
+  /// totals may go back to nothing.
+  int clears = 0;
+  int _clearsShared = 0;
+
+  /// Kept in the folder from a [clear] until the settings log shows the
+  /// cleared totals, so a quit before then (even after they were handed to
+  /// the log) still lets them go back to nothing on the next start.
+  static const _clearMark = 'share.cleared';
+
+  /// A clear the shared totals do not show yet.
+  bool get clearPending => clears != _clearsShared;
+
+  /// The shared totals now show the clears up to [upTo].
+  Future<void> clearShared(int upTo) => _serial(() async {
+    if (clears != upTo || !clearPending) return;
+    _clearsShared = upTo;
+    try {
+      final mark = File('${_dir!.path}/$_clearMark');
+      if (await mark.exists()) await mark.delete();
+    } catch (_) {}
+  });
+
   Future<void> open(Directory support) async {
     try {
       final dir = Directory('${support.path}/usage');
       await dir.create(recursive: true);
       _dir = dir;
+      if (await File('${dir.path}/$_clearMark').exists()) clears++;
     } catch (_) {
       failed = true;
       return;
@@ -71,6 +99,8 @@ class UsageLedger {
       failed = true;
     }
     _scheduleFlush();
+    // Anyone who looked before it opened (the shared totals) looks again.
+    revision.value++;
   }
 
   void record(UsageRecord record) => usageSafely(() {
@@ -123,15 +153,33 @@ class UsageLedger {
     }
     try {
       for (final entry in byMonth.entries) {
-        await File(
-          '${dir.path}/${entry.key}.jsonl',
-        ).writeAsString(entry.value.toString(), mode: FileMode.append);
+        final file = File('${dir.path}/${entry.key}.jsonl');
+        // A write cut short leaves a line without its newline; start on a
+        // line of its own so this batch is not glued to it.
+        final cut = await _endsMidLine(file);
+        await file.writeAsString(
+          '${cut ? '\n' : ''}${entry.value}',
+          mode: FileMode.append,
+        );
       }
       failed = false;
     } catch (_) {
       failed = true;
     }
     revision.value++;
+  }
+
+  static Future<bool> _endsMidLine(File file) async {
+    if (!await file.exists()) return false;
+    final raf = await file.open();
+    try {
+      final length = await raf.length();
+      if (length == 0) return false;
+      await raf.setPosition(length - 1);
+      return await raf.readByte() != 0x0a;
+    } finally {
+      await raf.close();
+    }
   }
 
   /// Saves what is pending now; for tests and before export.
@@ -185,12 +233,22 @@ class UsageLedger {
     try {
       final file = _dir == null ? null : File('${_dir!.path}/$key.jsonl');
       if (file != null && await file.exists()) {
-        for (final line in await file.readAsLines()) {
-          if (line.isEmpty) continue;
-          try {
-            final record = UsageRecord.fromJson(jsonDecode(line));
-            if (record != null) records.add(record);
-          } catch (_) {}
+        // Line by line from the bytes: a write cut short, even inside a
+        // character of a model's name, loses only its own line and is not
+        // a failed read. The next write starts on a line of its own.
+        final bytes = await file.readAsBytes();
+        var start = 0;
+        while (start < bytes.length) {
+          var end = bytes.indexOf(0x0a, start);
+          if (end < 0) end = bytes.length;
+          if (end > start) {
+            try {
+              final line = utf8.decode(bytes.sublist(start, end));
+              final record = UsageRecord.fromJson(jsonDecode(line));
+              if (record != null) records.add(record);
+            } catch (_) {}
+          }
+          start = end + 1;
         }
       }
     } catch (_) {
@@ -222,6 +280,12 @@ class UsageLedger {
         await dir.rename(trash.path);
         await dir.create(recursive: true);
       }
+      // A cleared ledger reads cleanly again, so its empty totals can sync.
+      failed = false;
+      clears++;
+      try {
+        await File('${dir.path}/$_clearMark').writeAsString('');
+      } catch (_) {}
       return true;
     } catch (_) {
       failed = true;
@@ -244,14 +308,18 @@ class UsageLedger {
       await for (final entity in dir.list()) {
         if (entity is! File) continue;
         final name = entity.uri.pathSegments.last;
+        if (name == _clearMark) continue;
         final kept = File('${trash.path}/$name');
-        await kept.writeAsString(
-          await entity.readAsString(),
-          mode: FileMode.append,
-        );
+        final cut = await _endsMidLine(kept);
+        await kept.writeAsBytes([
+          if (cut) 0x0a,
+          ...await entity.readAsBytes(),
+        ], mode: FileMode.append);
       }
       await dir.delete(recursive: true);
       await trash.rename(dir.path);
+      // The records are back: nothing to share as cleared.
+      _clearsShared = clears;
     } catch (_) {
       failed = true;
     }

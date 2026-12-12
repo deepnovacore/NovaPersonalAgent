@@ -1166,6 +1166,8 @@ const settingsGuard = createCloseGuard({
 })
 
 function openSettingsWindow(launchId, { category } = {}) {
+  // Other devices' usage arrives through the Space without a local usage event: read it again whenever settings open.
+  refreshRuntimeUsage()
   if (settingsWindow) {
     revealSettingsWindow()
     void refreshManagedWorkspaceCapabilities().then(refreshSettingsCapabilities).then(() => {

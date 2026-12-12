@@ -344,7 +344,7 @@ class ModelClient {
     final metered = _meteredProvider(configuration);
     final meter = metered == null ? null : LlmUsageMeter();
     final meterAt = DateTime.now(), meterWatch = Stopwatch()..start();
-    var meterDone = false, meterFailed = false;
+    var meterDone = false, meterFailed = false, meterThinking = false;
     final usage =
         collectUsage && configuration.protocol == ModelProtocol.chatCompletions
         ? ChatCompletionUsage(
@@ -383,6 +383,8 @@ class ModelClient {
           maxOutputTokens: maxOutputTokens,
         ),
       });
+      // Qwen bills a thinking request at its thinking price.
+      meterThinking = payload.contains('"enable_thinking":true');
       Future<HttpClientResponse> send() async {
         final request = await http.postUrl(configuration.requestUri);
         request.followRedirects = false;
@@ -554,6 +556,7 @@ class ModelClient {
           feature: usageFeature,
           at: meterAt,
           watch: meterWatch,
+          thinking: meterThinking,
           outcome: meterDone
               ? UsageOutcome.success
               : meterFailed && !_cancelled

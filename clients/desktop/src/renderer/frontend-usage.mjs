@@ -6,11 +6,11 @@ const CURRENCY_SYMBOLS = {CNY: '¥', USD: '$'}
 /**
  * Cost components that usageCostText would display, in display order.
  * Inclusion must stay identical to usageCostText: CNY only for explicit CNY
- * totals/estimated-only reports, USD for explicit USD totals or reported costs.
+ * totals/estimated-only reports (not dollar estimates), USD for explicit USD totals or reported costs.
  */
 export function usageCostValues(view) {
   const value = view ?? {}, costs = []
-  if (value.costCny > 0 || ((value.estimatedCostReports ?? value.pricedReports ?? 0) > 0 && !(value.reportedCostReports > 0))) costs.push({currency: 'CNY', value: value.costCny ?? 0})
+  if (value.costCny > 0 || ((value.estimatedCostReports ?? value.pricedReports ?? 0) > 0 && !(value.reportedCostReports > 0) && !(value.costUsd > 0))) costs.push({currency: 'CNY', value: value.costCny ?? 0})
   if (value.costUsd > 0 || value.reportedCostReports > 0) costs.push({currency: 'USD', value: value.costUsd ?? 0})
   return costs
 }
@@ -29,7 +29,7 @@ export function formatUsageCount(value) {
 export const usageFeatureLabels={get conversation() { return t("对话") },get voice() { return t("语音对话") },get profile() { return t("画像生成") },get timeline() { return t("时间线生成") },get context() { return t("上下文生成") },get digest() { return t("摘要与简报") },get embedding() { return t("向量化") },get recall() { return t("记忆检索") },get memory() { return t("记忆处理") },get compression() { return t("上下文压缩") },get verification() { return t("任务验收") },get proactivity() { return t("主动建议") },get news() { return t("新闻筛选") },get understanding() { return t("个人理解") },get scheduled() { return t("定时任务") },get source_processing() { return t("资料处理 Agent") },get vision() { return t("视觉理解") },get agent() { return t("外部 Agent") },get other() { return t("未分类") },get legacy() { return t("历史未分类") }}
 export function usageCostText(view) {
  const costs=[]
- if(view.costCny>0||((view.estimatedCostReports??view.pricedReports??0)>0&&!(view.reportedCostReports>0)))costs.push(money(view.costCny??0))
+ if(view.costCny>0||((view.estimatedCostReports??view.pricedReports??0)>0&&!(view.reportedCostReports>0)&&!(view.costUsd>0)))costs.push(money(view.costCny??0))
  if(view.costUsd>0||view.reportedCostReports>0)costs.push(money(view.costUsd??0,'$'))
  return costs.join(' + ')||t("暂无费用数据")
 }

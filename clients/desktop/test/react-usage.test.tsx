@@ -198,3 +198,57 @@ test('missing feature, row, run and recent collections degrade gracefully',()=>{
  assert.match(document.getElementById('usage-dimension-panel')!.textContent??'',/暂无该维度的用量记录/)
  assert.equal(document.querySelector('details.usage-recent'),null)
 })
+
+// docs/specs/usage-cross-device.md §5: the device switch and the merged monthly view.
+const t0=Date.parse('2026-12-12T10:00:00Z')
+function monthly(month:string,cny:number,usd:number,vendors:any[],features:any[]){const calls=vendors.reduce((n,v)=>n+v.calls,0);return {month,cny,usd,calls,unpriced:0,vendors,features}}
+const own={v:1,updatedAt:'2026-12-12T09:59:00Z',priceDate:'2026-12-11',months:[monthly('2026-12',35.87,1.92,[{id:'deepseek',cny:17.2,usd:0,calls:812,unpriced:0,models:[{id:'deepseek-flash',cny:17.2,usd:0,calls:812,unpriced:0}]},{id:'openrouter',cny:0,usd:1.92,calls:40,unpriced:0}],[{id:'chat',cny:20,usd:1.92,calls:800,unpriced:0},{id:'background',cny:15.87,usd:0,calls:52,unpriced:0}])]}
+const phone={v:1,updatedAt:'2026-12-12T09:15:00Z',priceDate:'2026-12-11',months:[monthly('2026-12',10.4,0,[{id:'deepseek',cny:4.1,usd:0,calls:300,unpriced:0}],[{id:'chat',cny:4.2,usd:0,calls:200,unpriced:0},{id:'speech',cny:6.2,usd:0,calls:100,unpriced:0},{id:'future-thing',cny:0,usd:0,calls:0,unpriced:0}]),monthly('2026-11',1,0,[{id:'qwen',cny:1,usd:0,calls:2,unpriced:0}],[])]}
+const devices=[{device:'mac',name:'MacBook',kind:'desktop',self:true,usage:own},{device:'ip',name:'iPhone',kind:'phone',self:false,usage:phone},{device:'mini',name:'Mac mini',kind:'desktop',self:false,usage:null}]
+test('without another device publishing usage the page has no device switch',()=>{
+ const v=render(<UsagePanel usage={usage({devices:[devices[0],devices[2]]})}/>)
+ assert.equal(v.queryByRole('tablist',{name:'设备'}),null)
+ assert.ok(v.getByRole('button',{name:/本次运行/}))
+})
+test('all devices sums per currency, lists each device and attributes vendor rows',()=>{
+ const v=render(<UsagePanel usage={usage({devices})} now={t0}/>)
+ const tabs=[...v.getByRole('tablist',{name:'设备'}).querySelectorAll('[role="tab"]')].map((n:any)=>n.textContent)
+ assert.deepEqual(tabs,['全部设备','本机','iPhone'])
+ const total=v.container.querySelector('.usage-device-total strong')?.textContent
+ assert.equal(total,'¥46.2700 + $1.9200')
+ const list=v.container.querySelector('.usage-device-list')?.textContent??''
+ assert.match(list,/本机¥35\.8700 \+ \$1\.9200/)
+ assert.match(list,/iPhone¥10\.4000/)
+ assert.match(list,/45 分钟前同步/)
+ assert.match(list,/Mac mini未开启用量记录/)
+ const deepseek=[...v.container.querySelectorAll('.usage-device-row')].find((n:any)=>/DeepSeek/.test(n.textContent))
+ assert.match(deepseek?.textContent??'',/本机 ¥17\.2000 · iPhone ¥4\.1000/)
+ assert.match(deepseek?.textContent??'',/¥21\.3000/)
+ // An unknown feature id folds into 其他.
+ assert.ok([...v.container.querySelectorAll('.usage-device-row')].some((n:any)=>/^其他/.test(n.textContent)))
+ fireEvent.click(v.getByRole('button',{name:'上个月'}))
+ assert.equal(v.container.querySelector('.usage-device-total strong')?.textContent,'¥1.0000')
+})
+test('another device is read-only, shows its sync age in amber after a day, and 本机 keeps local detail',()=>{
+ const v=render(<UsagePanel usage={usage({devices})} now={t0+3*24*3600_000}/>)
+ fireEvent.click(v.getByRole('tab',{name:'iPhone'}))
+ assert.equal(v.container.querySelector('.usage-device-total strong')?.textContent,'¥10.4000')
+ const sync=v.container.querySelector('.usage-sync')
+ assert.equal(sync?.getAttribute('data-stale'),'true')
+ assert.match(sync?.textContent??'',/3 天前同步/)
+ assert.equal(v.container.querySelector('.usage-recent'),null)
+ fireEvent.click(v.getByRole('tab',{name:'本机'}))
+ assert.ok(v.getByRole('button',{name:/本次运行/}))
+})
+test('a peer vendor id named like an Object property renders as an id, and feature lines never list models',()=>{
+ const odd={v:1,updatedAt:'2026-12-12T09:15:00Z',priceDate:'2026-12-11',months:[monthly('2026-12',2,0,
+  [{id:'constructor',cny:1,usd:0,calls:1,unpriced:0,models:[]},{id:'__proto__',cny:1,usd:0,calls:1,unpriced:0}],
+  [{id:'toString',cny:2,usd:0,calls:2,unpriced:0,models:[null,{id:'leak',cny:0,usd:0,calls:1,unpriced:0}]}])]}
+ const v=render(<UsagePanel usage={usage({devices:[devices[0],{device:'ip',name:'iPhone',kind:'phone',self:false,usage:odd}]})} now={t0}/>)
+ fireEvent.click(v.getByRole('tab',{name:'iPhone'}))
+ const rows=[...v.container.querySelectorAll('.usage-device-row')].map((n:any)=>n.textContent)
+ assert.ok(rows.some(text=>/^constructor/.test(text)))
+ assert.ok(rows.some(text=>/^__proto__/.test(text)))
+ assert.ok(rows.some(text=>/^其他/.test(text)),'an unknown feature id folds into 其他')
+ assert.doesNotMatch(v.container.textContent??'',/leak|个型号/)
+})

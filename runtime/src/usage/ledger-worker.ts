@@ -2,6 +2,7 @@ import {parentPort,workerData} from 'node:worker_threads'
 import {DatabaseSync} from 'node:sqlite'
 import {preparePrivateDatabasePath} from '../storage/private-database.js'
 import {normalizeUsageReport,type UsageReport} from '../realtime/usage.js'
+import {MONTH_PREFIX,recentMonths} from './device-usage.js'
 import {accumulate,addToRow,emptyRow,projectSummary,reportGroups,type UsageRow} from './summary.js'
 const {path,recentLimit}=workerData as {path:string;recentLimit:number}
 const session=new Map<string,UsageRow>(),recent:UsageReport[]=[],seen=new Set<string>(),startedAt=new Date().toISOString()
@@ -33,11 +34,18 @@ function add(report:UsageReport){
 parentPort!.on('message',(message:{id:number;method:string;report?:unknown})=>{
  try{
   if(message.method==='add'){const report=normalizeUsageReport(message.report);if(report)add(report);return}
+  if(message.method==='months'){
+   // Only the months a summary can carry; older ones stay in the database. Without durable storage, or once a write
+   // failed, the totals are short: null, so nothing is published rather than too little.
+   const since=MONTH_PREFIX+recentMonths(new Date()).at(-1)!
+   const rows=db&&persistenceError===null?db.prepare("SELECT key,data FROM usage_totals WHERE key >= ? AND key < 'month;'").all(since).map(row=>[String(row.key),JSON.parse(String(row.data)) as UsageRow] as const):null
+   parentPort!.postMessage({id:message.id,result:rows});return
+  }
   if(message.method==='close'){db?.close();parentPort!.postMessage({id:message.id,result:true});parentPort!.close();return}
   const current=projectSummary(session,recent,startedAt)
   let history=current
   if(db){try{
-   const rows=new Map(db.prepare("SELECT key,data FROM usage_totals WHERE key NOT LIKE 'run:%' OR rowid IN (SELECT rowid FROM usage_totals WHERE key LIKE 'run:%' ORDER BY rowid DESC LIMIT 100) ORDER BY rowid").all().map(row=>[String(row.key),JSON.parse(String(row.data)) as UsageRow]))
+   const rows=new Map(db.prepare("SELECT key,data FROM usage_totals WHERE (key NOT LIKE 'run:%' AND key NOT LIKE 'month:%') OR rowid IN (SELECT rowid FROM usage_totals WHERE key LIKE 'run:%' ORDER BY rowid DESC LIMIT 100) ORDER BY rowid").all().map(row=>[String(row.key),JSON.parse(String(row.data)) as UsageRow]))
    const events=db.prepare('SELECT data FROM usage_events WHERE data IS NOT NULL ORDER BY seq DESC LIMIT ?').all(recentLimit).reverse().map(row=>JSON.parse(String(row.data)) as UsageReport)
    const start=db.prepare('SELECT value FROM usage_meta WHERE key=?').get('startedAt')
    history=projectSummary(rows,events,String(start?.value??startedAt))

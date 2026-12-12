@@ -56,7 +56,9 @@ UsagePrice? _tokens(
 }) {
   final input = r.inputTokens, output = r.outputTokens;
   if (input == null || output == null) return null;
-  final cached = (r.cachedTokens ?? 0).clamp(0, input);
+  final cached = r.cachedTokens ?? 0;
+  // More hits than input is a broken report: no price, as on the computer.
+  if (cached > input) return null;
   final value =
       ((input - cached) * rates.$1 + cached * rates.$2 + output * rates.$3) /
       1e6;
@@ -100,10 +102,12 @@ UsagePrice? _llm(UsageRecord r) {
         rates.$3 * half,
       ), source: source);
     case 'qwen':
-      if (input == null || _region(r.host) != 'cn') return null;
+      final region = _region(r.host);
+      if (input == null || region == 'other') return null;
+      final sg = region == 'intl';
       switch (model) {
         case 'qwen3.7-plus':
-          if (input > 1000000) return null;
+          if (sg || input > 1000000) return null;
           // No cache price is published: cached input is priced as input.
           final tier = input <= 256000 ? (2.0, 8.0) : (6.0, 24.0);
           return _tokens(r, (
@@ -113,7 +117,9 @@ UsagePrice? _llm(UsageRecord r) {
           ), source: 'https://help.aliyun.com/zh/model-studio/model-pricing');
         case 'qwen-flash' || 'qwen-flash-2025-07-28':
           if (input > 1000000) return null;
-          final _Rates tier = input <= 128000
+          final _Rates tier = sg
+              ? (input <= 256000 ? (.367, .073, 2.936) : (1.835, .367, 14.678))
+              : input <= 128000
               ? (.15, .03, 1.5)
               : input <= 256000
               ? (.6, .12, 6)
@@ -126,21 +132,31 @@ UsagePrice? _llm(UsageRecord r) {
         case 'qwen-plus' || 'qwen-plus-latest' || 'qwen-plus-2025-12-01':
           if (input > 1000000) return null;
           // Thinking output costs more; a call that reported reasoning
-          // tokens is priced as thinking. Cached input priced as input.
-          final thinking = (r.reasoningTokens ?? 0) > 0;
-          final tier = input <= 128000
-              ? (.8, thinking ? 8.0 : 2.0)
+          // tokens is priced as thinking. Cache hits cost a fifth of input.
+          final thinking = r.thinking || (r.reasoningTokens ?? 0) > 0;
+          final _Rates tier = sg
+              ? input <= 256000
+                    ? (2.936, .587, thinking ? 29.357 : 8.807)
+                    : (8.807, 1.761, thinking ? 88.071 : 26.421)
+              : input <= 128000
+              ? (.8, .16, thinking ? 8 : 2)
               : input <= 256000
-              ? (2.4, thinking ? 24.0 : 20.0)
-              : (4.8, thinking ? 64.0 : 48.0);
-          return _tokens(r, (
-            tier.$1,
-            tier.$1,
-            tier.$2,
-          ), source: 'https://help.aliyun.com/zh/model-studio/model-pricing');
+              ? (2.4, .48, thinking ? 24 : 20)
+              : (4.8, .96, thinking ? 64 : 48);
+          return _tokens(
+            r,
+            tier,
+            source: 'https://help.aliyun.com/zh/model-studio/qwen-plus',
+          );
         case 'qwen3-vl-plus':
           if (input > 256000) return null;
-          final _Rates tier = input <= 32000
+          final _Rates tier = sg
+              ? input <= 32000
+                    ? (1.468, .294, 11.743)
+                    : input <= 128000
+                    ? (2.202, .44, 17.614)
+                    : (4.404, .881, 35.228)
+              : input <= 32000
               ? (1, .2, 10)
               : input <= 128000
               ? (1.5, .3, 15)
@@ -423,6 +439,8 @@ UsagePrice? _realtime(UsageRecord r) {
   if (inText == null || inAudio == null || outText == null) return null;
   if (outAudio == null) return null;
   if (r.provider == 'qwen') {
+    // No cache price is published for these models: never invent one.
+    if ((r.cachedTokens ?? 0) > 0) return null;
     final region = _region(r.host);
     final _Realtime? rates = switch ((region, r.model)) {
       (
@@ -431,6 +449,18 @@ UsagePrice? _realtime(UsageRecord r) {
       ) =>
         (5, 40, 40, 150),
       ('cn', 'qwen-audio-3.0-realtime-flash') => (3, 30, 30, 100),
+      ('intl', 'qwen-audio-3.0-realtime-plus') => (
+        5.995,
+        47.963,
+        47.963,
+        179.861,
+      ),
+      ('intl', 'qwen-audio-3.0-realtime-flash') => (
+        3.372,
+        33.724,
+        33.724,
+        112.413,
+      ),
       ('intl', 'qwen-audio-3.1-realtime-plus') => (
         5.833,
         46.667,
