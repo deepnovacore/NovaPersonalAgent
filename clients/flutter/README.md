@@ -1,4 +1,4 @@
-# Nova Flutter mobile client
+# NearSide Flutter mobile client
 
 Flutter mobile client, targeting iOS 17+ and Android 24+.
 Implementation is in progress and this client is not part of the 0.3.0 release:
@@ -7,7 +7,7 @@ See docs/acceptance.md, docs/parity.md and docs/environment.md for actual eviden
 and missing gates. The former native iOS client has been removed; this is the only iPhone client.
 No Apple development team is committed; select yours in Xcode or pass `DEVELOPMENT_TEAM`.
 
-The iOS project builds as **Nova Dev** (`com.nova.novaMobile.dev`) by default, so
+The iOS project builds as **NearSide Dev** (`com.nova.novaMobile.dev`) by default, so
 development and device builds install beside the TestFlight app instead of replacing it.
 All app, extension, App Group and keychain identifiers derive from `NOVA_BUNDLE_ID_BASE`.
 TestFlight builds come only from `tool/ios/archive_testflight.sh`, which switches back to

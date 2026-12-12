@@ -41,7 +41,7 @@ Local-first (full on-device runtime), voice-first (realtime calls), dual-brain (
 
 ## News
 
-- **2026-12 · [v1.2.0](https://github.com/deepnovacore/NovaPersonalAgent/releases/tag/v1.2.0)** — **One Space on all your devices, and a Nova that picks its moments.** Our encrypted sync server is the default — scan a code or paste an invitation link to join (or host your own); proactive messages arrive grouped in morning, midday and evening slots; "remind me" rings on every device; Days and home-screen widgets on iOS and Android; experience codes now cover calls, dictation and avatar video calls; the desktop app is renamed NearSide and the command is `nearside`. [Release notes](docs/releases/v1.2.0.md).
+- **2026-12 · [v1.2.0](https://github.com/deepnovacore/NovaPersonalAgent/releases/tag/v1.2.0)** — **One Space on all your devices, and a NearSide that picks its moments.** Our encrypted sync server is the default — scan a code or paste an invitation link to join (or host your own); proactive messages arrive grouped in morning, midday and evening slots; "remind me" rings on every device; Days and home-screen widgets on iOS and Android; experience codes now cover calls, dictation and avatar video calls; the desktop app is renamed NearSide and the command is `nearside`. [Release notes](docs/releases/v1.2.0.md).
 - **2026-12 · [v1.1.0](https://github.com/deepnovacore/NovaPersonalAgent/releases/tag/v1.1.0)** — **NearSide: native on-device runtime for mobile.** A standalone iPhone Space with embedded Alpine Linux (Python included), a persistent browser with picture-in-picture, fully offline voice calls (SenseVoice + MLX + Kokoro), three on-device models that read images offline, local memory extraction, and Apple Vision photo insight. Android runs the same runtime via PRoot, llama.cpp, and accessibility-driven GUI use. [Release notes](docs/releases/v1.1.0.md).
 - **2026-11 · [v1.0.0](https://github.com/deepnovacore/NovaPersonalAgent/releases/tag/v1.0.0)** — **Talks while it works, understands you over time, stays on your devices:** Space / Host / Client with end-to-end encrypted sync, a unified iOS and Android companion, a rebuilt Workbench, and specialist executors (coding, computer use, supervised mobile use). [Release notes](docs/releases/v1.0.0.md).
 - **2026-08-31 · [v0.1.0](https://github.com/deepnovacore/NovaPersonalAgent/releases/tag/v0.1.0)** — **Always-on voice assistant with dual brains:** responsive frontend conversation and background agent execution, with live steering.
@@ -50,10 +50,10 @@ Local-first (full on-device runtime), voice-first (realtime calls), dual-brain (
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/architecture/nova-overview.en.dark.svg">
-  <img src="assets/architecture/nova-overview.en.light.svg" alt="Nova architecture: devices, Space, conversation, task coordination and specialist executors" width="100%">
+  <img src="assets/architecture/nova-overview.en.light.svg" alt="NearSide architecture: devices, Space, conversation, task coordination and specialist executors" width="100%">
 </picture>
 
-Your context shapes the conversation; the front brain talks with you in real time while the back brain executes in the background. Nova speaks up only when it matters.
+Your context shapes the conversation; the front brain talks with you in real time while the back brain executes in the background. NearSide speaks up only when it matters.
 
 - **Proactive, never pushy.** Surfaces what deserves attention and saves replies to Drafts — it never sends without you.
 - **Auditable personal memory.** A source-backed Timeline, Profile, and Diary grow as you talk; every memory is traceable, editable, and forgettable.
@@ -69,7 +69,7 @@ Your context shapes the conversation; the front brain talks with you in real tim
 
 <table>
   <tr>
-    <td width="33%" valign="top"><a href="assets/gallery/stills/pc-computer-use.webp"><img src="assets/gallery/stills/pc-computer-use.webp" alt="Nova searching a video and liking it on a Mac" width="100%"></a><br><b>Works your computer</b><br><sub>Searches and likes a video in plain view — stop anytime.</sub></td>
+    <td width="33%" valign="top"><a href="assets/gallery/stills/pc-computer-use.webp"><img src="assets/gallery/stills/pc-computer-use.webp" alt="NearSide searching a video and liking it on a Mac" width="100%"></a><br><b>Works your computer</b><br><sub>Searches and likes a video in plain view — stop anytime.</sub></td>
     <td width="33%" valign="top"><a href="assets/gallery/stills/pc-timeline-cited.webp"><img src="assets/gallery/stills/pc-timeline-cited.webp" alt="An answer with citations from the Timeline" width="100%"></a><br><b>Source-backed memory</b><br><sub>Answers cite your Timeline directly; edit or forget anytime.</sub></td>
     <td width="33%" valign="top"><a href="assets/gallery/stills/pc-draft-unsent.webp"><img src="assets/gallery/stills/pc-draft-unsent.webp" alt="A reply saved to Drafts and not sent" width="100%"></a><br><b>Drafts, never sends</b><br><sub>Replies land in Drafts — sending is always your call.</sub></td>
   </tr>
@@ -187,9 +187,9 @@ Models, credentials and per-provider limits: [support matrix](docs/en/support-ma
 | [Multiple devices](docs/en/multi-device.md) · [Self-hosted sync server](docs/en/deployment/self-hosted-hub.md) · [NearSide mobile](docs/en/iphone.md) | Multi-device Spaces and the sync server |
 | [Days and widgets](docs/en/days-and-widgets.md) · [Proactive messages](docs/en/proactive-messages.md) · [Reminders](docs/en/reminders.md) · [Experience code](docs/en/experience-code.md) | New in 1.2.0 |
 | [Workbench](docs/en/workbench.md) · [Tasks](docs/en/tasks.md) · [Personal memory](docs/en/personal-memory.md) | The main window, delegated work and memory controls |
-| [Executors](docs/en/executors/overview.md) · [Coding agents](docs/en/executors/coding.md) · [Sources and connectors](docs/en/sources-and-connectors.md) | What Nova can do and what it may read |
+| [Executors](docs/en/executors/overview.md) · [Coding agents](docs/en/executors/coding.md) · [Sources and connectors](docs/en/sources-and-connectors.md) | What NearSide can do and what it may read |
 | [Support matrix](docs/en/support-matrix.md) · [Settings](docs/en/settings.md) | Providers, models and configuration |
-| [Architecture](docs/en/architecture.md) · [Security and privacy](docs/en/security.md) · [Glossary](docs/en/glossary.md) | How Nova works and what it guarantees |
+| [Architecture](docs/en/architecture.md) · [Security and privacy](docs/en/security.md) · [Glossary](docs/en/glossary.md) | How NearSide works and what it guarantees |
 | [When should a voice agent speak?](docs/en/blog/2026-08-proactive-voice-agent-design-space.md) | Voice interaction design |
 
 ## 5. Contribution
@@ -208,4 +208,4 @@ Copyright 2026 DeepNovaCore, [GNU GPL v3 or later](LICENSE).
 
 ## 7. Acknowledgements
 
-Nova builds on open-source work including OpenMinis (GPL-3.0) and Mika (Apache-2.0). See [LICENSES](LICENSES) for third-party notices.
+NearSide builds on open-source work including OpenMinis (GPL-3.0) and Mika (Apache-2.0). See [LICENSES](LICENSES) for third-party notices.

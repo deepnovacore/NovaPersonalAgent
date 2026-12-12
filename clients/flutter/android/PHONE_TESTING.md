@@ -26,7 +26,7 @@ the helper from the **minified release APK** and check each method against main
 |---|---|
 | `releaseDisplay` | Only removes/releases entries in its own display map; all others are no-ops. |
 | `displayFlags` | Returns -1 for displays absent from its own flag map. |
-| `startApp` | Returns START_ERROR for unowned display or Nova's runtime package; visible-main task stays on main. |
+| `startApp` | Returns START_ERROR for unowned display or NearSide's runtime package; visible-main task stays on main. |
 | `topTaskId`, `topActivity` | Return -1/null without a task query for unowned displays. |
 | `injectKey`, `injectTap` | Return false before injection/fallback for unowned displays. |
 | `injectStroke` | Return false for unowned displays; recheck ownership under the service lock before **every** timed event. |

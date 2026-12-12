@@ -1,10 +1,10 @@
 # Getting Started
 
-Nova runs on your computer, talks with you by voice, and hands coding tasks to a coding agent (Codex by default).
+NearSide runs on your computer, talks with you by voice, and hands coding tasks to a coding agent (Codex by default).
 
 ## 1. Prepare your computer
 
-To run from source, install Node.js 22.13 or later, npm, Git, and the coding agent you will use (Codex by default). Sign in to it before starting Nova.
+To run from source, install Node.js 22.13 or later, npm, Git, and the coding agent you will use (Codex by default). Sign in to it before starting NearSide.
 
 Only the agent you select is required: Codex is needed only for the Codex backend. To use OpenCode, CodeBuddy, Pi or DeepSeek Harness instead, install it and pick it in Settings; see [Coding](executors/coding.md#choosing-an-agent).
 
@@ -25,7 +25,7 @@ npm install --global nova-personal-agent@latest
 nearside
 ```
 
-The npm package is still `nova-personal-agent`; the command it installs is `nearside`. From 1.2.0 the old `npa`, `novapersonal` and `novaaudio` commands are gone. To upgrade, quit NearSide and run the same command. Pin a version with `nova-personal-agent@1.2.0`. Upgrades keep your local settings and data; moving back to an older version does not roll back data changes, so back up your Nova data first. An upgraded install keeps using `~/.nova-audio-agent`; moving it to `~/.nova-personal-agent` with `nearside migrate-data [--dry-run]` (with NearSide closed) is optional (see [Local data location](configuration.md#local-data-location)).
+The npm package is still `nova-personal-agent`; the command it installs is `nearside`. From 1.2.0 the old `npa`, `novapersonal` and `novaaudio` commands are gone. To upgrade, quit NearSide and run the same command. Pin a version with `nova-personal-agent@1.2.0`. Upgrades keep your local settings and data; moving back to an older version does not roll back data changes, so back up your NearSide data first. An upgraded install keeps using `~/.nova-audio-agent`; moving it to `~/.nova-personal-agent` with `nearside migrate-data [--dry-run]` (with NearSide closed) is optional (see [Local data location](configuration.md#local-data-location)).
 
 For a headless host on Ubuntu 22.04+ x64 or macOS (Apple silicon), use `npm install --global nova-personal-agent-server@latest`; its command is `nearside-server` (see the [server CLI readme](../../server-cli/README.md)).
 
@@ -54,9 +54,9 @@ When running from source, the project `.env` takes precedence over matching shel
 
 Desktop source launch commands currently provide no hot reload or file watching. `start:client` and `start:workbench` build before launching. With an existing build, `npm run start:built --workspace @nova-personal-agent/desktop` skips building for a faster launch. Changes to main, preload or runtime require quitting and restarting; runtime source changes also require rebuilding. Keep isolated build outputs and compiler caches on internal storage, namespaced per worktree and run (for example via `npm run build:space -- --output-root <dir> --run-id <id>`). Run `npm run check` and `npm test` to verify runtime, desktop, CLI, and env contracts.
 
-## 3. Give Nova a task
+## 3. Give NearSide a task
 
-Try: “Create a webpage to showcase my work.” Nova asks for any missing information, requests confirmation when creating or switching projects, and sends the task to the selected coding agent.
+Try: “Create a webpage to showcase my work.” NearSide asks for any missing information, requests confirmation when creating or switching projects, and sends the task to the selected coding agent.
 
 You can add requirements, ask about progress, or request a stop. The task banner shows work status; bubbles provide brief updates. Operations that need permission have a separate approval prompt.
 
@@ -64,7 +64,7 @@ A project is a directory containing your files. A session is an ongoing conversa
 
 ## 4. Change settings
 
-Choose Chinese or English in Settings for the interface and AI system prompts. When local wake detection is enabled, say “你好” plus the assistant’s name to wake it (by default “你好诺诺”, or “Hi Nova”); the wake phrase follows a rename, and the current one is shown under Voice wake in Settings.
+Choose Chinese or English in Settings for the interface and AI system prompts. When local wake detection is enabled, say “你好” plus the assistant’s name to wake it (by default “你好 NearSide”, or “Hi NearSide”); the wake phrase follows a rename, and the current one is shown under Voice wake in Settings.
 
 Right-click the orb and open Settings.
 
@@ -85,7 +85,7 @@ Integrated mode can also use StepFun (`INTEGRATED_PROVIDER=stepfun`, preview) wi
 
 One key per platform is reused across selected services: DeepSeek uses `DEEPSEEK_API_KEY`; Qwen uses `DASHSCOPE_API_KEY`; Volcengine speech uses `DOUBAO_BIGMODEL_API_KEY` for both ASR and TTS.
 
-Ark is an explicit cascaded LLM option using `ARK_API_KEY`. The conditional Settings Panel shows only the selected mode's controls. Service settings take effect on the backend's next launch. Nova does not automatically fail over to another provider.
+Ark is an explicit cascaded LLM option using `ARK_API_KEY`. The conditional Settings Panel shows only the selected mode's controls. Service settings take effect on the backend's next launch. NearSide does not automatically fail over to another provider.
 
 ### Enable a wake word
 
@@ -95,7 +95,7 @@ While asleep, microphone input goes to local wake detection. Explicit mute stops
 
 ### Choose the main window
 
-Desktop launches into one of three views, controlled by the `startupView` setting: `orb` starts hidden as a floating orb, `workbench` opens the full window (the default), and `last` reopens whichever view was active when Nova last closed. Run `npm run start:workbench` to open Workbench for a single launch regardless of the saved setting. See [Workbench](workbench.md).
+Desktop launches into one of three views, controlled by the `startupView` setting: `orb` starts hidden as a floating orb, `workbench` opens the full window (the default), and `last` reopens whichever view was active when NearSide last closed. Run `npm run start:workbench` to open Workbench for a single launch regardless of the saved setting. See [Workbench](workbench.md).
 
 ## 5. Memory, documents and iPhone
 

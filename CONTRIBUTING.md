@@ -1,6 +1,6 @@
 # Contributing
 
-Thank you for considering a contribution. Nova Personal Agent is an experimental control plane; the
+Thank you for considering a contribution. NearSide is an experimental control plane; the
 architecture invariants matter more than any individual feature, so please read
 [Glossary and invariants](docs/en/glossary.md) before proposing changes.
 
@@ -77,7 +77,7 @@ its name and default in the issue before writing the adapter.
 
 ### Tools and MCP servers
 
-Nova has no separate plugin system; tools arrive as manifests. The lightest contribution needs no
+NearSide has no separate plugin system; tools arrive as manifests. The lightest contribution needs no
 runtime code: an external MCP server configured in `~/.nova-personal-agent/capabilities.json`
 (parsed by `config/capability-registry.ts`, run by `executors/mcp.ts`). The names `nova_camera`
 and `nova_knowledge` are reserved. Search transports implement `SearchTransport` in

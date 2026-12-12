@@ -6,7 +6,7 @@ Open Settings from the orb menu. The desktop panel groups controls by purpose:
 |---|---|
 | General | Language, startup view, wake word, notifications, intent clarification, proactivity and display |
 | Briefings | Morning and evening briefings and quiet hours |
-| Themes | Nova Visor desktop HUD and the orb appearance |
+| Themes | NearSide Visor desktop HUD and the orb appearance |
 | Usage | Current-run and lifetime usage with estimated costs |
 | API keys | ChatGPT/Codex sign-in and provider credentials |
 | Models | Text and voice model routes, integrated or cascaded voice, speech recognition and synthesis |

@@ -1,4 +1,4 @@
-# Nova private client protocol v1
+# NearSide private client protocol v1
 
 Remote endpoint: `/client/v1`, WSS via Tailscale Serve. Local mock/simulator may use WS on loopback. This endpoint never exposes camera or debug-board requests. Desktop `/` remains a separate legacy endpoint.
 

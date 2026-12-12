@@ -11,7 +11,7 @@ management. Physical M5 acceptance was explicitly deferred.
 | M0 | Backup `backup/flutter-ios-v020-before-v030-20261003` at `a8d6f442`; merged public `v0.3.0dev` (`aacec636`) without conflicts in merge `96c9cfa8`. Updated Flutter/Gradle fixture paths after merge. |
 | M1 | Built-in Mac phone server shares the desktop PersonalAgentHost. Personal negotiation, projected snapshots/results, 1 MiB personal output, reload markers, 250 ms coalescing, command allowlist and remote non-takeover identity. Legacy clients retain their wire behavior and receive no personal snapshots on the shared endpoint. |
 | M2 | PersonalStore, versioned commands, monotonic revisions, 32 pending requests, 30-second deadlines, bounded automatic reload plus manual refresh, credential-scoped secure cache. Text/dictation bind to a conversation; text waits for semantic receipts. No write replay after reconnect. |
-| M3 | Nova/Feeds/Todos/Ideas·Goals/Profile shell, conversation switching, reminder actions, visible-read/presented receipts, global approvals with reopen entry and submission deduplication. |
+| M3 | NearSide/Feeds/Todos/Ideas·Goals/Profile shell, conversation switching, reminder actions, visible-read/presented receipts, global approvals with reopen entry and submission deduplication. |
 | M4 | Feeds with tasks and priority-sorted reminders; grouped Todos with details, swipe, creation undo; Ideas/Goals with conversion and progress; Profile with memory and connection. Five synthetic phone-size golden scenes. |
 | M5 | Pending on Xiaomi and iPhone; no physical synchronization, model execution or acoustic acceptance claimed. |
 
@@ -74,13 +74,13 @@ confirmation. Do not publish private refs or touch the internal branches.
 ## Five-tab revision (2026-10-04)
 
 User-approved navigation replaces Today/Plan/Me with Feeds/Todos/Ideas·Goals/Profile,
-keeping Nova first. Task activity opens in a sheet; extra instructions use the
+keeping NearSide first. Task activity opens in a sheet; extra instructions use the
 existing task conversation because mobile has no takeover permission. Todos use
 status/date groups and a collapsed completed section; left swipe offers reschedule
-or cancel. Idea/Goal creation follows the selected segment. Feeds and Nova share
+or cancel. Idea/Goal creation follows the selected segment. Feeds and NearSide share
 reminder rendering and the existing presented/read paths.
 
-The Nova badge includes pending decisions; the Feeds badge counts new active feeds
+The NearSide badge includes pending decisions; the Feeds badge counts new active feeds
 and waiting tasks associated with pending decisions. Task activity requests use
 `tasks.get after` and preserve event sequence deduplication. Changes are restricted
 to Flutter UI, tests and documentation; host/protocol behavior is unchanged.
@@ -103,7 +103,7 @@ origin push was performed.
 ## Topbar and independent Ideas / Goals (2026-10-04)
 
 The latest user direction supersedes the five-tab layout above. Bottom navigation
-is Nova / Feeds / Todos / Ideas / Goals. A shared topbar contains the page title,
+is NearSide / Feeds / Todos / Ideas / Goals. A shared topbar contains the page title,
 connection status, settings and Profile entry. Profile opens on its own route;
 pending decisions remain accessible there. Cards and navigation use consistent
 spacing, rounded surfaces and mint selection accents.
@@ -119,7 +119,7 @@ passed codesign verification, and was installed and launched via CoreDevice.
 ## Empty tabs and iOS-style pass (2026-10-04)
 
 Todos/Ideas/Goals looked empty on the phone because real life data was empty;
-the desktop shows Nova's suggestion cards (`workbench_context`) and the Profile
+the desktop shows NearSide's suggestion cards (`workbench_context`) and the Profile
 draft (`profile_preparation`), which the mobile projection dropped. The host now
 projects both without source excerpts or refs (only `source_count`), adds news
 `source_name`, and allows `context.adopt`/`context.dismiss`. Mobile renders the
@@ -128,7 +128,7 @@ desktop's suggestion rules, the Profile draft, and hides empty memory entries.
 UI moved from Material defaults to an inset-grouped iOS style: `theme.dart`,
 `components.dart`, custom tab bar, Cupertino action sheets and editors, large
 titles with subtitles, pull-to-refresh, relative times, Chinese strings. Feeds is
-news only; reminders and active tasks live in Nova (bell sheet and task chips).
+news only; reminders and active tasks live in NearSide (bell sheet and task chips).
 
 Codex adversarial review found three issues, all fixed with regression tests
 that fail when the fix is removed: suggestion prefill now keeps unsent drafts,

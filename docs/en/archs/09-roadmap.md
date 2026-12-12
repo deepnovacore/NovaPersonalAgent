@@ -1,6 +1,6 @@
 # Roadmap
 
-Nova v1.0.0 delivers dual-brain realtime voice and text interaction, a React-based desktop Workbench, multi-backend coding (Codex and ACP agents including OpenCode, CodeBuddy, Pi, and DeepSeek Harness), supervised Computer Use and Mobile Use (`mobile.run`), independent Loop Camera monitoring, personal memory with ledger-authoritative recall, and end-to-end encrypted Space / Host / Client connectivity across desktop and mobile (iOS & Android). See the [support matrix](../support-matrix.md) for current compatibility.
+NearSide v1.0.0 delivers dual-brain realtime voice and text interaction, a React-based desktop Workbench, multi-backend coding (Codex and ACP agents including OpenCode, CodeBuddy, Pi, and DeepSeek Harness), supervised Computer Use and Mobile Use (`mobile.run`), independent Loop Camera monitoring, personal memory with ledger-authoritative recall, and end-to-end encrypted Space / Host / Client connectivity across desktop and mobile (iOS & Android). See the [support matrix](../support-matrix.md) for current compatibility.
 
 The next directions after v1.0.0 are:
 

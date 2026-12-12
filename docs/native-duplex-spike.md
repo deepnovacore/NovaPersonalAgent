@@ -43,12 +43,12 @@ SglangNativeDuplexAdapter
 SGLang /v1/realtime WebSocket
           |
           v
-24 kHz PCM16 + assistant text -> Nova playback/captions
+24 kHz PCM16 + assistant text -> NearSide playback/captions
 ```
 
 Handshake: `session.created` -> `session.update` -> `session.updated`. All client frames include `event_id`. Audio appends carry monotonically increasing `sglang.seq` and are sent at capture speed. Final input uses `sglang.input_audio.end`; the client drains responses, awaits `sglang.input_audio.drained`, then sends `session.close`.
 
-`response.created`, output audio/transcript deltas, transcript done and `response.done` map to Nova's existing normalized events. No user speech events, user transcript, user authorization, or artificial turn-end events are manufactured.
+`response.created`, output audio/transcript deltas, transcript done and `response.done` map to NearSide's existing normalized events. No user speech events, user transcript, user authorization, or artificial turn-end events are manufactured.
 
 MiniCPM's `OutputConverter` finishes responses on model `end_of_turn` or end-of-stream. PersonaPlex retains one response for the session. Neither receives a synthetic response terminal merely because VAD observes silence. Separate user turns and durable user/assistant history require a separately designed observation/segmentation path; that path must not invent tool authorization.
 
@@ -110,7 +110,7 @@ Desktop receives generation-scoped `conversation.capabilities` and current voice
 
 ## GPU validation update (2026-10-23)
 
-PersonaPlex loaded on one RTX 4090 and completed a short audio session through Nova’s production adapter. This is **not a passing real-time acceptance**: corrected real-time replay of the 300-second fixture failed after 114.784 seconds with server `buffer_overflow`, having produced only 74.8 seconds of audio. The transcript also failed the two-to-three notebook correction. Physical audio and independent spoken-content verification remain untested.
+PersonaPlex loaded on one RTX 4090 and completed a short audio session through NearSide’s production adapter. This is **not a passing real-time acceptance**: corrected real-time replay of the 300-second fixture failed after 114.784 seconds with server `buffer_overflow`, having produced only 74.8 seconds of audio. The transcript also failed the two-to-three notebook correction. Physical audio and independent spoken-content verification remain untested.
 
 The first cold startup hit the 600-second startup timeout during slow disk reads; read-only sequential cache warming and a longer startup timeout allowed loading. The container also needed a matching CUDA compiler/runtime set (13.0.88 compiler components with the cu130 runtime), explicit CUDA_HOME, and a full Toolkit-compatible lib64 layout. A tiny CUDA compile/link/run check passed before the successful model start. The first audio request timed out during prefill JIT; its failure was retained separately from the warm request.
 
@@ -120,9 +120,9 @@ The smoke CLI now starts PCM pacing after the handshake, validated with a delaye
 
 ## Dual-GPU acceptance and diagnosis (2026-10-24)
 
-MiniCPM-o single-card startup exhausted memory during CUDA Graph capture. Splitting thinker and audio stages across two RTX 4090s completed a 300-second paced PCM replay through Nova, with 10.52 seconds of reply audio and no service error. All three transcript checks passed: Alex/two notebooks, correction to three, and recalling Alex/three. This is replay and transcript acceptance, not physical audio or independent listening acceptance.
+MiniCPM-o single-card startup exhausted memory during CUDA Graph capture. Splitting thinker and audio stages across two RTX 4090s completed a 300-second paced PCM replay through NearSide, with 10.52 seconds of reply audio and no service error. All three transcript checks passed: Alex/two notebooks, correction to three, and recalling Alex/three. This is replay and transcript acceptance, not physical audio or independent listening acceptance.
 
-PersonaPlex still failed: single GPU overflowed after 116.391 seconds; splitting LM and codecs onto two GPUs overflowed after 108.554 seconds, yielding 68.4 seconds of audio. A direct 24 kHz WebSocket client bypassing Nova reproduced slower-than-realtime throughput, including with bit-identical Nova-resampled PCM. Official per-unit profiling over 188 units measured median admitted-to-finished 128.58 ms against an 80 ms budget; LM service alone was 81.69 ms and Mimi encoding 23.68 ms. Extra VRAM does not remove same-session sequential dependencies.
+PersonaPlex still failed: single GPU overflowed after 116.391 seconds; splitting LM and codecs onto two GPUs overflowed after 108.554 seconds, yielding 68.4 seconds of audio. A direct 24 kHz WebSocket client bypassing NearSide reproduced slower-than-realtime throughput, including with bit-identical Nova-resampled PCM. Official per-unit profiling over 188 units measured median admitted-to-finished 128.58 ms against an 80 ms budget; LM service alone was 81.69 ms and Mimi encoding 23.68 ms. Extra VRAM does not remove same-session sequential dependencies.
 
 The official [session optimization roadmap #3083](https://github.com/sgl-project/sglang-omni/issues/3083) identifies one-row extend rather than the optimized decode path, missing Depformer graphs and eager Mimi encoding. Pending [warmup PR #3104](https://github.com/sgl-project/sglang-omni/pull/3104) addresses first-unit latency but explicitly does not establish the 80 ms steady budget. [Depformer graph PR #2682](https://github.com/sgl-project/sglang-omni/pull/2682) is promising but its reported offline GPU results are not 4090 session acceptance. These changes were not applied; the tested source remains the fixed commit above.
 
@@ -130,8 +130,8 @@ Environment checks found no CPU quota, CPU offload, or obvious thermal clock red
 
 ## A800 comparison (2026-10-24)
 
-A single A800-SXM4-80GB completed the same 300-second paced input through the production Nova adapter, with 303.12 seconds of PCM including the silence tail, a completed response at 303.127 seconds, and no service error. Official profiling measured 73.80 ms median per unit in the warm short test (188 units), and 73.65 ms in the latter part of the long test (1698 complete units), below the 80 ms budget. Median admission queue time remained about 0.21 ms in the long sample. This is a passing five-minute transport/throughput check; the transcript still failed initial notebook count and name recall, so full dialogue acceptance remains failed.
+A single A800-SXM4-80GB completed the same 300-second paced input through the production NearSide adapter, with 303.12 seconds of PCM including the silence tail, a completed response at 303.127 seconds, and no service error. Official profiling measured 73.80 ms median per unit in the warm short test (188 units), and 73.65 ms in the latter part of the long test (1698 complete units), below the 80 ms budget. Median admission queue time remained about 0.21 ms in the long sample. This is a passing five-minute transport/throughput check; the transcript still failed initial notebook count and name recall, so full dialogue acceptance remains failed.
 
-The SGLang commit, model revision, copied Python/Torch/SGLang dependencies and PCM inputs were unchanged. The CPU, driver, thread allocation, base system image, automatic KV pool and client location differed: Xeon Platinum 8350C, driver 595.71.05, 32 scheduled CPUs, a minimal Ubuntu 22.04 image, and a node-local Slurm probe. This is a deployment comparison, not an isolated GPU benchmark. It establishes that the current SGLang version can sustain this workload on the tested A800 deployment; previous 4090 overflow cannot be attributed solely to a universally slow SGLang path or Nova. Whether further tuning makes the 4090 deployment realtime is still unproven.
+The SGLang commit, model revision, copied Python/Torch/SGLang dependencies and PCM inputs were unchanged. The CPU, driver, thread allocation, base system image, automatic KV pool and client location differed: Xeon Platinum 8350C, driver 595.71.05, 32 scheduled CPUs, a minimal Ubuntu 22.04 image, and a node-local Slurm probe. This is a deployment comparison, not an isolated GPU benchmark. It establishes that the current SGLang version can sustain this workload on the tested A800 deployment; previous 4090 overflow cannot be attributed solely to a universally slow SGLang path or NearSide. Whether further tuning makes the 4090 deployment realtime is still unproven.
 
 The test container was stopped after evidence capture. No physical microphone/speaker, independent listening, concurrency or NVIDIA reference-backend parity acceptance was performed.

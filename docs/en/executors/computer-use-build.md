@@ -14,7 +14,7 @@ A nonvision Build model receives **no desktop tools**. The host returns `vision_
 
 ## Select and observe a window
 
-On macOS, call `computer_screenshot` with `application`, the exact running application name or bundle ID. Nova resolves that application's focused window and binds the session to it without activating the application. Ambiguous or missing applications are refused. To start an application in the background, use an authorized `/usr/bin/open -g -a` command first.
+On macOS, call `computer_screenshot` with `application`, the exact running application name or bundle ID. NearSide resolves that application's focused window and binds the session to it without activating the application. Ambiguous or missing applications are refused. To start an application in the background, use an authorized `/usr/bin/open -g -a` command first.
 
 A new session without `application` observes the whole screen; Build does not inherit `COMPUTER_MAC_WINDOW_PID` / `COMPUTER_MAC_WINDOW_ID`. Subsequent observations in a bound session retain its target. Switching to a different target requires a new session. Voice-dispatched execution may explicitly bind the configured PID/window pair.
 
@@ -38,7 +38,7 @@ Every input must carry the **latest observation's `id` as `observationId`**. Cli
 - `append` inserts at the caret, replacing a selected range as ordinary typing does.
 - `replace` overwrites the focused field. Unsupported background replacement is refused rather than silently appended. Native background input is limited to 200 UTF-16 units per action; whole-screen input permits up to 4000.
 
-Action receipts record `executionMode`: `background` for window-targeted delivery, or `activated` for foreground/global delivery, including a window that was already active. The latter is **not proof that Nova activated a window and not permission to activate another one**. There is no automatic foreground-activation fallback for unsupported background actions.
+Action receipts record `executionMode`: `background` for window-targeted delivery, or `activated` for foreground/global delivery, including a window that was already active. The latter is **not proof that NearSide activated a window and not permission to activate another one**. There is no automatic foreground-activation fallback for unsupported background actions.
 
 ## Approval, ownership and verification
 

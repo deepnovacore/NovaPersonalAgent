@@ -1,6 +1,6 @@
 <a id="qr-配对-v1"></a>
 <a id="对话呈现"></a>
-# Nova 私有客户端协议 v1
+# NearSide 私有客户端协议 v1
 
 <a id="nova-private-client-protocol-v1"></a>
 

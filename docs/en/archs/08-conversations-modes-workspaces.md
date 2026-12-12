@@ -1,6 +1,6 @@
 # 8. Conversations, Modes and Workspaces
 
-A **conversation** is the unit you talk to Nova in; a **workspace** is the unit a local Build or a
+A **conversation** is the unit you talk to NearSide in; a **workspace** is the unit a local Build or a
 coding session works inside. This volume explains how the two connect in the desktop host, how the four
 Workbench modes route work, and which host state prevents two runs from mutating one directory at the
 same time.
@@ -84,13 +84,13 @@ Workbench executor, and returns the existing task when the same plan version was
   `project` is accepted only for the Codex executor, where it is bound through the coding-target
   mechanism.
 
-## Nova-managed workspaces
+## NearSide-managed workspaces
 
-Nova keeps its own workspaces instead of asking for a directory every time. The managed root is
+NearSide keeps its own workspaces instead of asking for a directory every time. The managed root is
 `~/.nova-personal-agent/workspaces`, with `workspaces/default` as the host-approved default. Two host
 commands expose it:
 
-- `workspaces.list` returns Nova-managed workspaces plus the approved default, newest first, each as
+- `workspaces.list` returns NearSide-managed workspaces plus the approved default, newest first, each as
   `{workspace_id, name, is_default, last_used?}`. It intentionally omits absolute paths, and it does
   not list arbitrary imported executor projects.
 - `workspaces.create {name}` creates a managed workspace with a unique display name and returns the

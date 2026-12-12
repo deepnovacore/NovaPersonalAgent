@@ -1,4 +1,4 @@
-# VoiceMem 0.0.1 — Nova grounded reply-preference protocol v1
+# VoiceMem 0.0.1 — NearSide grounded reply-preference protocol v1
 
 Local modification, 2026-11-03. Modified portions licensed under Apache-2.0.
 Original package: `voicemem@0.0.1`, Apache-2.0, VoiceMem-TS repository
