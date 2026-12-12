@@ -139,11 +139,10 @@ export class SourcesLogModel implements LogModel {
     return []
   }
 
-  unsaved(): boolean {
-    const dirty = this.#dirty
-    this.#dirty = false
-    return dirty
-  }
+  /** Until a save of the engine file succeeds: a failed one is tried again with the next round. */
+  unsaved(): boolean { return this.#dirty }
+
+  saved(): void { this.#dirty = false }
 
   /** Drops the text past retention from what this desktop keeps, though no op arrives to prompt it. */
   #expire(): void {
@@ -184,16 +183,18 @@ export class SourcesLogModel implements LogModel {
     // What this batch hands memory is held, and saved, before any of it lands: if a later sender fails and the history
     // is compacted before the page is read again, the restore that follows still deletes what the log withdrew meanwhile
     // (as restore() does for what it feeds).
-    const guard = structuredClone(this.#held)
+    // Text already past retention is never written down for this.
+    const guard = structuredClone(this.#held), cutoff = this.now() - SOURCE_RETENTION_MS
     let guarded = false
     for (const [sender, list] of bySender) {
       for (const op of list) {
-        if (op.type !== 'source.grant' && op.type !== 'source.fact') continue
+        if (op.type !== 'source.grant' && !(op.type === 'source.fact' && factTime(op) > cutoff)) continue
         this.#record(guard, sender, op)
         guarded = true
       }
     }
     if (guarded) {
+      this.#prune(guard)
       this.#held = guard
       checkpoint?.()
     }
@@ -223,7 +224,6 @@ export class SourcesLogModel implements LogModel {
     this.#prune(held)
     this.#state = next
     this.#held = held
-    this.#dirty = false
   }
 
   #record(state: State, sender: string, op: Obj): void {

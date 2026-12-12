@@ -47,6 +47,16 @@ abstract interface class LogModel {
 /// device never writes one, owner or not.
 abstract interface class WritesNoSnapshot {}
 
+/// A model whose queued ops may stop being fit to send before they go out
+/// (the `sources` log once no computer is left in the Space): each round,
+/// those still unsent are taken out of the queue and handed back.
+abstract interface class WithdrawsOps {
+  bool withdraws(Json op);
+
+  /// [ops] will not go out; the model may write them again later.
+  void withdrawn(List<Json> ops);
+}
+
 /// A model told of own ops a restored snapshot already holds: confirmed, but
 /// never read back one by one.
 abstract interface class SettlesOwnOps {
@@ -340,6 +350,7 @@ class OpLog {
 
   Future<void> _collect() async {
     final ops = await model.changes();
+    _withdraw();
     if (ops.isEmpty) return;
     final at = DateTime.now().toUtc().toIso8601String();
     // Never below what the hub already holds from this device (a restored
@@ -352,6 +363,30 @@ class OpLog {
       _pending.add({...op, 'n': n, 'at': at});
     }
     _file['n'] = n;
+    _save();
+  }
+
+  /// Takes what the model withdraws out of the pending ops and the records
+  /// the hub has not taken; the rest keeps its order and is sealed again.
+  void _withdraw() {
+    final Object model = this.model;
+    if (model is! WithdrawsOps) return;
+    bool out(Object? op) =>
+        model.withdraws(Map<String, dynamic>.from(op as Map));
+    final unsent = [
+      for (final r in _outbox)
+        if ((r as Map)['sent'] != true) r,
+    ];
+    if (!_pending.any(out) && !unsent.any((r) => (r['ops'] as List).any(out))) {
+      return;
+    }
+    _reseal();
+    final gone = [
+      for (final op in _pending)
+        if (out(op)) Map<String, dynamic>.from(op as Map),
+    ];
+    _pending.removeWhere(out);
+    model.withdrawn(gone);
     _save();
   }
 

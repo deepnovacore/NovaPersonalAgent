@@ -647,6 +647,8 @@ test('text past retention leaves the saved state without any new op', async () =
   assert.deepEqual(await model.changes(), [])
   assert.ok(!JSON.stringify(model.state).includes('text of x'))
   assert.equal(model.unsaved(), true)
+  assert.equal(model.unsaved(), true, 'still unsaved until a save succeeds')
+  model.saved()
   assert.equal(model.unsaved(), false)
   // A desktop started after the month: dropped on open, held text too.
   const saved = {...structuredClone(model.state), held: {phone: {'chat-1': {grant: null, facts: {x: fact('f1', 'x', t0 - 60000)}}}}}
@@ -659,6 +661,28 @@ test('text past retention leaves the saved state without any new op', async () =
     options: {identity: new FakeIdentity('dev-mac', keys), save: file => { files.push(file) }}})
   await engine.sync(hub.as('dev-mac'))
   assert.ok(files.length > 0 && !JSON.stringify(files.at(-1)).includes('text of x'))
+  // A save that fails is tried again by the next round.
+  let failing = true
+  const written: Obj[] = []
+  const retried = OpLog.open({name: 'sources', space: 'space-1', model: new SourcesLogModel(new Host(), 'space-1', structuredClone(saved), () => t0 + 32 * DAY),
+    options: {identity: new FakeIdentity('dev-mac-2', keys), save: file => { if (failing) throw Error('disk_full'); written.push(file) }}})
+  // As SpaceLogs does on open.
+  assert.equal((retried.model as SourcesLogModel).unsaved(), true)
+  await assert.rejects(retried.persist(), /disk_full/)
+  failing = false
+  await retried.sync(hub.as('dev-mac-2'))
+  assert.ok(written.length > 0 && !JSON.stringify(written.at(-1)).includes('text of x'))
+})
+
+test('a failing page never writes down text already past retention', async () => {
+  const now = Date.now()
+  let checkpointed: Obj | null = null
+  const model = new SourcesLogModel({receiveSourceInputs: async () => { throw Error('personal_memory_unavailable') }}, 'space-1', null, () => now)
+  await assert.rejects(model.apply([{id: 'g1', type: 'source.grant', source_id: 'chat-1', revision: 1}, fact('f-old', 'old', now - 31 * 86_400_000), fact('f-new', 'new', now - 60000)].map(log(now)),
+    () => { checkpointed = structuredClone(model.state) }))
+  const text = JSON.stringify(checkpointed)
+  assert.ok(text.includes('text of new'))
+  assert.ok(!text.includes('text of old'))
 })
 
 test('a page near the receipt cap is counted once and kept up as it adds receipts', () => {

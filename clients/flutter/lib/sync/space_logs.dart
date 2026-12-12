@@ -136,7 +136,14 @@ class SpaceLogs {
     // has nobody to work them up.
     OpLog? sources;
     bool openSources() {
-      if (sources != null || !sync.hasComputer) return false;
+      // Once records went out, the log stays open without a computer too:
+      // deleting them later must still reach whoever holds them.
+      if (sources != null ||
+          !sync.shared ||
+          !(sync.hasComputer ||
+              File('${directory.path}/sources-sync.json').existsSync())) {
+        return false;
+      }
       final log = open(
         'sources',
         'sources-sync.json',

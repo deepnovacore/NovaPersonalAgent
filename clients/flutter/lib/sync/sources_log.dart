@@ -56,7 +56,7 @@ bool _isText(Object? v, [int max = 512]) =>
     v is String && v.isNotEmpty && v.length <= max;
 bool _isTime(Object? v) => v is String && DateTime.tryParse(v) != null;
 
-class SourcesSyncModel implements LogModel, WritesNoSnapshot {
+class SourcesSyncModel implements LogModel, WritesNoSnapshot, WithdrawsOps {
   SourcesSyncModel({
     required this.read,
     bool Function()? canSend,
@@ -204,6 +204,28 @@ class SourcesSyncModel implements LogModel, WritesNoSnapshot {
       'fetched_at': _iso(at),
       if (future) 'event_at': _iso(time),
     };
+  }
+
+  /// With no computer left, a fact or grant still queued stays on the phone;
+  /// deletes go on.
+  @override
+  bool withdraws(Json op) =>
+      !canSend() &&
+      (op['type'] == 'source.fact' || op['type'] == 'source.grant');
+
+  /// Taken for unsent again, so a later computer is sent them anew.
+  @override
+  void withdrawn(List<Json> ops) {
+    for (final op in ops) {
+      if (op['type'] == 'source.grant') {
+        _grants.removeWhere((_, g) => g['id'] == op['source_id']);
+      } else {
+        final sent = _sent[op['resource_id']];
+        if (sent != null && sent['version'] == op['source_version']) {
+          _sent.remove(op['resource_id']);
+        }
+      }
+    }
   }
 
   /// Nothing here reads the log back: the computer works it up, and another

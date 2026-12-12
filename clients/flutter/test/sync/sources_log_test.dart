@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nova_mobile/context/evidence_source.dart';
 import 'package:nova_mobile/ledger/replay.dart' show Json;
+import 'package:nova_mobile/ledger/sync.dart';
 import 'package:nova_mobile/sync/op_log.dart';
 import 'package:nova_mobile/sync/sources_log.dart';
 import 'package:nova_mobile/sync/space_sync.dart';
@@ -331,7 +332,78 @@ void main() {
   });
 }
 
+/// [inner] that answers `rate` to appends while [limited].
+class _RateHub implements Hub {
+  _RateHub(this.inner);
+  final Hub inner;
+  bool limited = true;
+  @override
+  Future<AppendResult> append(HubEntry entry) async =>
+      limited ? const AppendResult('rate') : inner.append(entry);
+  @override
+  Future<HubPage?> read(int after, int limit) => inner.read(after, limit);
+  @override
+  Future<HubStatus> status() => inner.status();
+  @override
+  Future<HubSnapshot?> getSnapshot() => inner.getSnapshot();
+  @override
+  Future<String> putSnapshot(HubSnapshot snapshot, int compactThrough) =>
+      inner.putSnapshot(snapshot, compactThrough);
+  @override
+  Future<String> deleteSpace(int expectLastSeq) =>
+      inner.deleteSpace(expectLastSeq);
+}
+
 void hubTests() {
+  test('records queued when the computer left never go out; deletes do, '
+      'and a computer back later is sent them anew', () async {
+    final hub = FakeHub('space-1'), keys = Keyring();
+    var computer = true;
+    var read = <String, List<Map<String, dynamic>>?>{
+      'chat': [chatRow],
+    };
+    final m = model(() => read, canSend: () => computer);
+    final log = OpLog.open(
+      name: 'sources',
+      space: 'space-1',
+      model: m,
+      options: OpLogOptions(
+        identity: FakeIdentity('phone', keys),
+        save: (_) {},
+      ),
+    );
+    await log.sync(hub.as('phone'));
+    expect(hub.entries, hasLength(1));
+    // A second record is held back by the hub's rate limit...
+    read = {
+      'chat': [chatRow, calendarRow],
+    };
+    final limited = _RateHub(hub.as('phone'));
+    await log.sync(limited);
+    expect(hub.entries, hasLength(1));
+    expect(log.hasUnsent, isTrue);
+    // ...and the computer leaves before it goes: it stays on the phone.
+    computer = false;
+    limited.limited = false;
+    await log.sync(limited);
+    expect(hub.entries, hasLength(1));
+    expect(log.hasUnsent, isFalse);
+    expect(hub.plaintext(), isNot(contains('装机评审')));
+    // A delete of what the computer was sent still goes.
+    read = {'chat': <Map<String, dynamic>>[]};
+    await log.sync(hub.as('phone'));
+    expect(hub.entries, hasLength(2));
+    expect(hub.plaintext(), contains('source.delete_fact'));
+    expect(hub.plaintext(), isNot(contains('装机评审')));
+    // A computer back: what was withdrawn goes out then.
+    computer = true;
+    read = {
+      'chat': [calendarRow],
+    };
+    await log.sync(hub.as('phone'));
+    expect(hub.plaintext(), contains('装机评审'));
+  });
+
   test('the phone never compacts the sources log, owner or not: its snapshot '
       'would be empty and drop the history the computer still needs', () async {
     final hub = FakeHub('space-1'), keys = Keyring();
