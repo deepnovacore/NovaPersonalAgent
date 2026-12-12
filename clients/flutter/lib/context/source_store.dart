@@ -134,6 +134,15 @@ class SourceStore extends ChangeNotifier {
   bool get allAccessible => _data['chat_scope'] != 'selected';
   bool excluded(String id) => (_data['tombstones'] as Map).containsKey(id);
 
+  /// Whether selecting every accessible chat has nothing left to do for [id]:
+  /// its whole history is selected already, or the user removed it.
+  bool isSelectedAll(String id) =>
+      excluded(id) || (_data['sources'] as Map)[id]?['full_history'] == true;
+
+  /// Whole-store writes queued so far; a test counts the ones a no-op skips.
+  @visibleForTesting
+  int writes = 0;
+
   /// A chat's name as last listed, so a read can name it after a restart.
   String? chatName(String id) => (_data['chat_names'] as Map?)?[id] as String?;
 
@@ -229,6 +238,7 @@ class SourceStore extends ChangeNotifier {
     bool refreshExpired = false,
     void Function()? authorize,
   }) {
+    writes++;
     final result = _tail.then((_) async {
       if (_disposed) throw StateError('source_disposed');
       authorize?.call();
@@ -301,12 +311,59 @@ class SourceStore extends ChangeNotifier {
     bool updateRange = false,
     void Function()? authorize,
   }) => _write((data) {
-    if ((expectedGeneration != null &&
-            (data['identity'] != expectedIdentity ||
-                data['generation'] != expectedGeneration)) ||
-        (requireAllAccessible &&
-            (data['chat_scope'] == 'selected' ||
-                (data['tombstones'] as Map).containsKey(id)))) {
+    _checkSelection(data, expectedIdentity, expectedGeneration);
+    if (_selectInto(data, id, from, requireAllAccessible, updateRange)) {
+      _selectionChanged(data);
+    }
+  }, authorize: authorize);
+
+  /// Selects every chat of [ids] whose whole history is wanted, in one write:
+  /// many chats chosen together must not each copy the whole store.
+  Future<void> selectMany(
+    Iterable<String> ids,
+    DateTime from, {
+    String? expectedIdentity,
+    int? expectedGeneration,
+    void Function()? authorize,
+  }) => _write((data) {
+    _checkSelection(data, expectedIdentity, expectedGeneration);
+    var changed = false;
+    for (final id in ids) {
+      // Removed by the user while this waited: leave it out, choose the rest.
+      if ((data['tombstones'] as Map).containsKey(id)) continue;
+      changed = _selectInto(data, id, from, true, false) || changed;
+    }
+    if (changed) _selectionChanged(data);
+  }, authorize: authorize);
+
+  void _checkSelection(
+    Map<String, dynamic> data,
+    String? expectedIdentity,
+    int? expectedGeneration,
+  ) {
+    if (expectedGeneration != null &&
+        (data['identity'] != expectedIdentity ||
+            data['generation'] != expectedGeneration)) {
+      throw StateError('stale_source');
+    }
+  }
+
+  void _selectionChanged(Map<String, dynamic> data) {
+    data['grants'] = {};
+    data['processing_revision'] = (data['processing_revision'] as int) + 1;
+  }
+
+  /// Selects [id] in [data]; returns whether anything changed.
+  bool _selectInto(
+    Map<String, dynamic> data,
+    String id,
+    DateTime from,
+    bool requireAllAccessible,
+    bool updateRange,
+  ) {
+    if (requireAllAccessible &&
+        (data['chat_scope'] == 'selected' ||
+            (data['tombstones'] as Map).containsKey(id))) {
       throw StateError('stale_source');
     }
     if (data['identity'] == null ||
@@ -318,7 +375,7 @@ class SourceStore extends ChangeNotifier {
     final existing = data['sources'][id];
     final expandHistory =
         requireAllAccessible && existing?['full_history'] != true;
-    if (existing != null && !updateRange && !expandHistory) return;
+    if (existing != null && !updateRange && !expandHistory) return false;
     if (updateRange) {
       (data['messages'] as Map).removeWhere(
         (_, message) =>
@@ -342,9 +399,9 @@ class SourceStore extends ChangeNotifier {
       'window_end': null,
       'read_through': null,
     };
-    data['grants'] = {};
-    data['processing_revision'] = (data['processing_revision'] as int) + 1;
-  }, authorize: authorize);
+    return true;
+  }
+
   Future<void> pause(String id, bool paused) => _write((data) {
     final source = data['sources'][id];
     if (source == null) throw StateError('source_missing');
@@ -472,7 +529,7 @@ class SourceStore extends ChangeNotifier {
     void Function()? authorize,
   }) {
     final order = request ?? nextRequest();
-    return _write((data) {
+    return _writeUnlessEmpty(messages.isEmpty, (data) {
       _validateFence(data, expected);
       final source = data['sources'][expected['chat_id']];
       final cursor = expected['metadata'] == true
@@ -527,7 +584,7 @@ class SourceStore extends ChangeNotifier {
           source['from'] = source['read_through'];
         }
       }
-    }, authorize: authorize);
+    }, authorize);
   }
 
   /// Stores what an on-demand read listed for [chatId] in a window (12-12),
@@ -542,7 +599,7 @@ class SourceStore extends ChangeNotifier {
     required int expectedScopeRevision,
     required int request,
     void Function()? authorize,
-  }) => _write((data) {
+  }) => _writeUnlessEmpty(messages.isEmpty, (data) {
     final source = data['sources'][chatId];
     if (data['identity'] != expectedIdentity ||
         data['generation'] != expectedGeneration ||
@@ -555,7 +612,37 @@ class SourceStore extends ChangeNotifier {
     for (final raw in messages) {
       _putMessage(data, source, chatId, raw, request);
     }
-  }, authorize: authorize);
+  }, authorize);
+
+  /// A page that lists nothing and leaves every cursor where it is changes
+  /// nothing: tried first on a copy without the messages, so it skips the
+  /// whole-store copy and fingerprint. Throws as [change] would.
+  Future<void> _writeUnlessEmpty(
+    bool empty,
+    void Function(Map<String, dynamic>) change,
+    void Function()? authorize,
+  ) {
+    if (!empty) return _write(change, authorize: authorize);
+    final probe = _tail.then((_) {
+      if (_disposed) throw StateError('source_disposed');
+      authorize?.call();
+      final data = copyJson(
+        Map<String, dynamic>.from(_data)..remove('messages'),
+      );
+      final before = jsonEncode(data);
+      change(data..['messages'] = <String, dynamic>{});
+      // Expired messages still on disk: the write's prune must run.
+      final cutoff = _expiryCutoff();
+      return jsonEncode(data..remove('messages')) == before &&
+          !(_data['messages'] as Map).values.any(
+            (message) => sourceAccessTime(message) <= cutoff,
+          );
+    });
+    _tail = probe.then<void>((_) {}, onError: (Object _, StackTrace _) {});
+    return probe.then((same) async {
+      if (!same) await _write(change, authorize: authorize);
+    });
+  }
 
   /// Which request each message's stored copy came from, in this process:
   /// a background page and an on-demand window may list the same message,
@@ -704,10 +791,11 @@ class SourceStore extends ChangeNotifier {
     };
   }
 
+  int _expiryCutoff() =>
+      now().subtract(const Duration(days: 30)).millisecondsSinceEpoch;
+
   void _prune(Map<String, dynamic> data, {bool refreshExpired = false}) {
-    final cutoff = now()
-        .subtract(const Duration(days: 30))
-        .millisecondsSinceEpoch;
+    final cutoff = _expiryCutoff();
     final expiredChats = <String>{};
     (data['messages'] as Map).removeWhere((_, message) {
       if (sourceAccessTime(message) > cutoff) return false;

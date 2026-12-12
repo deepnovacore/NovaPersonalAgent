@@ -102,23 +102,24 @@ class FeishuIngest {
     final authorizationEpoch =
         discovery.authorizationEpoch ?? auth.authorizationEpoch;
     _check(generation, identity, authorizationEpoch);
-    for (final chat in discovery.chats) {
-      _check(generation, identity, authorizationEpoch);
-      if (!sources.allAccessible) {
-        throw const FeishuFailure('collection_stopped');
-      }
-      final id = chat['chat_id'] as String;
-      if (!sources.excluded(id)) {
-        await sources.select(
-          id,
-          DateTime.utc(1970),
-          expectedIdentity: identity,
-          expectedGeneration: generation,
-          requireAllAccessible: true,
-          authorize: () => _check(generation, identity, authorizationEpoch),
-        );
-      }
+    if (!sources.allAccessible) {
+      throw const FeishuFailure('collection_stopped');
     }
+    // Chats already chosen whole, or removed, need nothing: re-confirming
+    // each of them rewrote the whole store once per chat on every read.
+    final fresh = [
+      for (final chat in discovery.chats)
+        if (!sources.isSelectedAll(chat['chat_id'] as String))
+          chat['chat_id'] as String,
+    ];
+    if (fresh.isEmpty) return;
+    await sources.selectMany(
+      fresh,
+      DateTime.utc(1970),
+      expectedIdentity: identity,
+      expectedGeneration: generation,
+      authorize: () => _check(generation, identity, authorizationEpoch),
+    );
     _check(generation, identity, authorizationEpoch);
   }
 
