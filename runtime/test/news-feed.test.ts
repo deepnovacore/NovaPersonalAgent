@@ -237,3 +237,20 @@ test('second review: reused profile versions, invalid fallback answers, stale pa
   }finally{await c.close()}
  }finally{await rm(dir,{recursive:true,force:true})}
 })
+test('a strong match judged thin from a teaser is judged again from the article page, once per profile',async()=>{
+ const {articleExcerpt}=await import('../src/news/article-text.js')
+ assert.equal(articleExcerpt('首页 新闻 AI research 正文'.padEnd(10,' ')+'x'.repeat(100),'AI research')?.startsWith('正文'),true,'text after the headline')
+ assert.equal(articleExcerpt('short','AI research'),null)
+ const dir=await mkdtemp(join(await realpath(tmpdir()),'nova-news-'));const seen:string[]=[];let reads=0
+ const judge=(substance:'thin'|'concrete')=>({provider:'jev' as const,substance,confidence:0.9,probabilities:{concrete:substance==='concrete'?0.9:0.1,thin:substance==='thin'?0.9:0.1,promotional:0}})
+ const service=new NewsService({path:join(dir,'news.json'),sources:[source],now,firstRefreshMs:null,fetcher:()=>Promise.resolve(new Response(xml)),
+  articleText:()=>{reads++;return Promise.resolve('导航 首页 AI research '+'研究团队发布了新的语音模型，延迟降低到 120 毫秒，并公开了评测数据与代码。'.repeat(4))},
+  rank:(interests,articles)=>{seen.push(articles[0]!.summary);return Promise.resolve(articles.map(a=>({id:a.id,matches:[{interest_id:interests[0]!.id,score:0.95,quote:'AI research'}],reason:'相关',judgment:judge(a.summary.length>100?'concrete':'thin')})))}})
+ await service.open()
+ try{
+  await service.configure({enabled:true,interests:['AI'],explore:false});await service.refresh()
+  assert.equal(reads,1);assert.equal(seen.length,2);assert.match(seen[1]!,/^研究团队/u,'judged from the page opening, not navigation')
+  assert.equal(service.snapshot().items[0]!.ranking?.judgment?.substance,'concrete');assert.equal(service.pushCandidates().length,1,'now eligible to push')
+  await service.refresh();assert.equal(reads,1,'read once per profile')
+ }finally{await service.close();await rm(dir,{recursive:true,force:true})}
+})

@@ -3,14 +3,15 @@ import {newsArticleSchema} from '../personal-agent/life.js'
 import {BoundedJsonStore} from '../storage/bounded-json.js'
 import {NEWS_MAX_AGE_MS} from '../personal-agent/contracts.js'
 import {NEWS_SOURCES,newsLanguage,digest,fetchFeed,type Article,type NewsSource} from './feeds.js'
+import {articleExcerpt,readArticleText} from './article-text.js'
 import {newsRankFailure,scoreSchema,validateScores,type NewsRanker,type Score} from './ranking.js'
 const interest=z.object({id:z.string(),text:z.string().min(1).max(100),weight:z.number().min(0).max(2),seeded:z.boolean().optional(),seeded_at:z.string().optional()})
-const article=z.object({id:z.string(),source_id:z.string(),title:z.string().max(300),summary:z.string().max(1500),url:z.string().url(),published_at:z.string().nullable(),first_seen:z.string(),content_hash:z.string(),read:z.boolean(),saved:z.boolean(),ranking:scoreSchema.extend({profile_version:z.number(),ready_at:z.string()}).nullable()})
+const article=z.object({id:z.string(),source_id:z.string(),title:z.string().max(300),summary:z.string().max(1500),url:z.string().url(),published_at:z.string().nullable(),first_seen:z.string(),content_hash:z.string(),read:z.boolean(),saved:z.boolean(),ranking:scoreSchema.extend({profile_version:z.number(),ready_at:z.string()}).nullable(),/** The profile version for which the article page was read to judge a thin excerpt again. */body_checked:z.number().optional()})
 const schema=z.object({version:z.literal(1),profile_version:z.number(),enabled:z.boolean(),explore:z.boolean(),interests:z.array(interest).max(8),/** Mined interests may rank the page (authorized), never personal facts or push authorization. */interests_seeded:z.boolean().default(false),blocked:z.array(z.string()).max(20),items:z.array(article).max(500),sources:z.array(z.object({id:z.string(),last_attempt:z.string().nullable(),last_success:z.string().nullable(),error:z.string().nullable(),count:z.number()})),rank_error:z.string().nullable()})
 type State=z.infer<typeof schema>
-export interface NewsOptions {path:string;language?:string;sources?:NewsSource[];rank?:NewsRanker;/** Consulted per batch: the ranker to use when [rank] is missing or fails; undefined while the user does not allow one. */rankFallback?:()=>NewsRanker|undefined;fetcher?:typeof fetch;changed?:()=>void;/** Called after refresh and each saved ranking batch so the host can reconsider cached push candidates. */ranked?:()=>void;now?:()=>Date;/** Delay before the first automatic refresh after open, so launch work goes first; null turns automatic refresh off. */firstRefreshMs?:number|null;/** S7: false while another device of the synced Space fetches the news. */allowed?:()=>boolean}
+export interface NewsOptions {path:string;language?:string;sources?:NewsSource[];rank?:NewsRanker;/** Consulted per batch: the ranker to use when [rank] is missing or fails; undefined while the user does not allow one. */rankFallback?:()=>NewsRanker|undefined;/** Reads an article page as text (tests inject one). */articleText?:(url:string,signal:AbortSignal)=>Promise<string>;fetcher?:typeof fetch;changed?:()=>void;/** Called after refresh and each saved ranking batch so the host can reconsider cached push candidates. */ranked?:()=>void;now?:()=>Date;/** Delay before the first automatic refresh after open, so launch work goes first; null turns automatic refresh off. */firstRefreshMs?:number|null;/** S7: false while another device of the synced Space fetches the news. */allowed?:()=>boolean}
 /** A push interrupts the user, so it needs a clearly strong match and news that is still news. */
-const PUSH_MIN_STRENGTH=0.85,PUSH_MAX_AGE_MS=NEWS_MAX_AGE_MS,PRIMARY_RETRY_MS=15*60*1000
+const PUSH_MIN_STRENGTH=0.85,PUSH_MAX_AGE_MS=NEWS_MAX_AGE_MS,PRIMARY_RETRY_MS=15*60*1000,BODY_CHECKS_PER_REFRESH=6
 /** What is ranked against: the interests' identities, not their mined timestamps or weights. */
 const interestIds=(state:{interests:{id:string}[]})=>state.interests.map(i=>i.id).join('\n')
 /** A ranking failure with its reason code, reported as `rank_error`. */
@@ -119,7 +120,7 @@ export class NewsService{
    await this.#serial(async()=>{const next=structuredClone(this.#state);if(!next.enabled||next.blocked.includes(source.id))return
     const status=next.sources.find(s=>s.id===source.id)??{id:source.id,last_attempt:null,last_success:null,error:null,count:0};if(!next.sources.includes(status))next.sources.push(status)
     status.last_attempt=this.#now().toISOString();status.error=error;status.count=articles.length;if(!error)status.last_success=status.last_attempt
-    for(const a of articles){const old=next.items.find(i=>i.id===a.id);if(old){if(old.content_hash!==a.content_hash)Object.assign(old,a,{first_seen:old.first_seen,ranking:null})}else next.items.push({...a,read:false,saved:false,ranking:null})}
+    for(const a of articles){const old=next.items.find(i=>i.id===a.id);if(old){if(old.content_hash!==a.content_hash)Object.assign(old,a,{first_seen:old.first_seen,ranking:null,body_checked:undefined})}else next.items.push({...a,read:false,saved:false,ranking:null})}
     const saved=next.items.filter(a=>a.saved),other=next.items.filter(a=>!a.saved).sort((a,b)=>b.first_seen.localeCompare(a.first_seen));next.items=[...saved,...other.slice(0,500-saved.length)];await this.#save(next)
    })
   }
@@ -152,6 +153,26 @@ export class NewsService{
   }catch(error){if(!signal.aborted)failure=error instanceof NewsRankError?error.code:newsRankFailure(error)}
   const code=failure
   if(!ranked&&code&&!signal.aborted)await this.#serial(async()=>{if(current())await this.#save({...this.#state,rank_error:code})})
+  if(!signal.aborted&&current())await this.#recheckThin(interests,version,signal,current)
+ }
+ /**
+  * Feeds often carry a one-line teaser, so a strong match for a confirmed interest can be judged thin for lack of text.
+  * Those few (the ones a push would need) are read once from the article page and judged again from its opening.
+  * The page text is used only for that judgment and is not kept.
+  */
+ async #recheckThin(interests:State['interests'],version:number,signal:AbortSignal,current:()=>boolean){
+  const now=this.#now().getTime()
+  const thin=this.#state.items.filter(a=>a.body_checked!==version&&a.ranking?.profile_version===version&&a.ranking.judgment?.substance==='thin'&&this.#pushStrength(a)>=PUSH_MIN_STRENGTH&&now-Date.parse(a.published_at??a.first_seen)<PUSH_MAX_AGE_MS)
+   .sort((a,b)=>this.#pushStrength(b)-this.#pushStrength(a)).slice(0,BODY_CHECKS_PER_REFRESH)
+  for(const article of thin){if(signal.aborted||!current())return
+   let body:string|null=null,scores:Score[]|null=null
+   try{body=articleExcerpt(await (this.options.articleText??readArticleText)(article.url,AbortSignal.any([signal,AbortSignal.timeout(15000)])),article.title)}catch{/* the article stays judged by its excerpt */}
+   if(body&&body.length>article.summary.length)try{scores=await this.#rank(interests,[{...article,summary:body}],signal,current)}catch{/* likewise */}
+   if(signal.aborted)return
+   await this.#serial(async()=>{if(!current())return;const next=structuredClone(this.#state),row=next.items.find(i=>i.id===article.id);if(!row||row.content_hash!==article.content_hash)return
+    row.body_checked=version;const score=scores?.[0];if(score)row.ranking={...score,profile_version:version,ready_at:this.#now().toISOString()};await this.#save(next)})
+   if(scores)try{this.options.ranked?.()}catch{/* optional host hook */}
+  }
  }
  /**
   * Ranks one batch with the primary ranker, or the fallback while the primary is missing or failing. A primary that

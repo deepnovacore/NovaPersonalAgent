@@ -394,7 +394,9 @@ function admittedUrl(value: string): URL {
   return url
 }
 
-const deniedAddresses = new BlockList()
+// One list per family: Node's BlockList matches an IPv4 address against IPv6 rules too, so `::ffff:0:0/96` in a shared
+// list denied every IPv4 host.
+const deniedAddresses = {ipv4: new BlockList(), ipv6: new BlockList()}
 for (const [network, prefix, family] of [
   ['0.0.0.0', 8, 'ipv4'], ['10.0.0.0', 8, 'ipv4'], ['100.64.0.0', 10, 'ipv4'],
   ['127.0.0.0', 8, 'ipv4'], ['169.254.0.0', 16, 'ipv4'], ['172.16.0.0', 12, 'ipv4'],
@@ -405,16 +407,18 @@ for (const [network, prefix, family] of [
   ['ff00::', 8, 'ipv6'], ['2001:db8::', 32, 'ipv6'],
   ['::ffff:0:0', 96, 'ipv6'], ['64:ff9b::', 96, 'ipv6'], ['64:ff9b:1::', 48, 'ipv6'],
   ['fec0::', 10, 'ipv6'], ['2001::', 23, 'ipv6'], ['2002::', 16, 'ipv6'],
-] as const) deniedAddresses.addSubnet(network, prefix, family)
+] as const) deniedAddresses[family].addSubnet(network, prefix, family)
 
-function isPublicAddress(address: string): boolean {
+/** Exported for tests. */
+export function isPublicAddress(address: string): boolean {
   const family = isIP(address)
   if (family === 0) return false
   if (family === 6) {
     const mapped = /^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/iu.exec(address)?.[1]
     if (mapped !== undefined) return isPublicAddress(mapped)
   }
-  return !deniedAddresses.check(address, family === 4 ? 'ipv4' : 'ipv6')
+  const kind = family === 4 ? 'ipv4' : 'ipv6'
+  return !deniedAddresses[kind].check(address, kind)
 }
 
 const publicLookup: LookupFunction = (hostname, options, callback) => {
