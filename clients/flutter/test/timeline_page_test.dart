@@ -471,7 +471,7 @@ void main() {
     testWidgets('an overdue todo a newer card cites is today\'s work again', (
       tester,
     ) async {
-      await pumpPage(
+      final next = await pumpPage(
         tester,
         [todo('late', due: '2026-10-10'), todo('now', due: '2026-10-17')],
         [
@@ -484,9 +484,21 @@ void main() {
           ),
         ],
       );
-      expect(find.byKey(const ValueKey('todo-card-late')), findsNothing);
-      expect(find.byKey(const ValueKey('todo-folded-late')), findsOneWidget);
+      // An older card does not take it: it stays history on its own day.
+      expect(find.byKey(const ValueKey('todo-folded-late')), findsNothing);
       expect(find.textContaining('已逾期'), findsNothing);
+      expect(find.byKey(const ValueKey('todo-card-now')), findsOneWidget);
+      // Someone brings it up again today: it goes with that card, today.
+      next([
+        _card(
+          'nudge',
+          '有人又催了',
+          evidence: ['${timelineTodoEvidencePrefix}late'],
+        ),
+      ]);
+      await tester.pump();
+      expect(folded('nudge', 'late'), findsOneWidget);
+      expect(find.byKey(const ValueKey('todo-card-late')), findsNothing);
       expect(
         timelineRevivedTodos(
           [

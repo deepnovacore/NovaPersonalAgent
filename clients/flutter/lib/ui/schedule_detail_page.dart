@@ -67,7 +67,10 @@ String scheduleProblemText(
       '$when 未执行：${space.name(owner, language)} 不在线',
       '$when not run: ${space.name(owner, language)} was offline',
     ),
-    'missed' => t('$when 未执行：计划时间无设备在线', '$when not run: no device was online'),
+    'missed' => t(
+      '$when 未执行：计划时间无设备执行',
+      '$when not run: no device ran it in time',
+    ),
     'failed' when where != null => t(
       '$when 在 $where 上未完成',
       '$when didn’t finish on $where',

@@ -33,10 +33,10 @@ String extractionOffText(String? reason, String language) {
   String t(String zh, String en) => language == 'zh' ? zh : en;
   return switch (reason) {
     'no_memory_key' => t('未配置记忆模型密钥', 'No memory model key configured'),
-    'memory_off' => t('本机已关闭记忆功能', 'Memory is turned off on this device'),
+    'memory_off' => t('该设备已关闭记忆功能', 'Memory is turned off on that device'),
     'memory_remote' => t('记忆在远程服务上整理', 'Memory runs on a remote service'),
     'memory_config' => t('记忆设置有误', 'Memory settings need fixing'),
-    _ => t('本机无法整理记忆', "This device can't sort memories"),
+    _ => t('该设备无法整理记忆', "That device can't sort memories"),
   };
 }
 

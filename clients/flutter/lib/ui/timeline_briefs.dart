@@ -347,7 +347,17 @@ class _TimelineBriefsState extends State<TimelineBriefs> {
           }
           final id = ref.substring(timelineTodoEvidencePrefix.length);
           final row = byId[id];
-          if (row != null && taken.add(id)) {
+          // An overdue todo goes only with a card dated after its due day:
+          // an older one says nothing new and would show it again.
+          final due = row == null ? null : timelineTodoDue(row);
+          final day = timelineEntryDay(entry);
+          final stale =
+              row != null &&
+              _openTodo(row) &&
+              due != null &&
+              due.isBefore(_today) &&
+              (day == null || !day.isAfter(due));
+          if (row != null && !stale && taken.add(id)) {
             folded.putIfAbsent('${entry['key']}', () => []).add(row);
           }
         }

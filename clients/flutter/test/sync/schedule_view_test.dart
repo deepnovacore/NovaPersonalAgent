@@ -64,7 +64,7 @@ void main() {
     // Alone: no device to blame.
     expect(
       scheduleProblemText(item, problem, ScheduleSpaceView.alone, now, 'zh'),
-      endsWith('未执行：计划时间无设备在线'),
+      endsWith('未执行：计划时间无设备执行'),
     );
     await work.apply([
       for (final op in [
@@ -169,7 +169,7 @@ void main() {
         now,
         'zh',
       ),
-      endsWith('未执行：计划时间无设备在线'),
+      endsWith('未执行：计划时间无设备执行'),
     );
     // Another device claimed that slot: theirs, not a miss here.
     await work.apply([

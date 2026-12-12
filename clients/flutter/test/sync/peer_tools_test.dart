@@ -99,7 +99,7 @@ void main() {
     expect(extractionOffText('no_memory_key', 'zh'), '未配置记忆模型密钥');
     expect(
       extractionOffText('something_new', 'en'),
-      "This device can't sort memories",
+      "That device can't sort memories",
     );
     expect(
       DeviceInfo.fromJson({
