@@ -40,7 +40,7 @@ internal class VoiceCallOverlay(
         android.content.res.Configuration.UI_MODE_NIGHT_MASK == android.content.res.Configuration.UI_MODE_NIGHT_YES)
         android.R.style.Theme_DeviceDefault_NoActionBar else android.R.style.Theme_DeviceDefault_Light_NoActionBar)
     private val dark get() = context.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK == android.content.res.Configuration.UI_MODE_NIGHT_YES
-    // Nova tokens (clients/flutter/lib/ui/theme.dart): surface, ink, inset, separator.
+    // NearSide tokens (clients/flutter/lib/ui/theme.dart): surface, ink, inset, separator.
     private val surface get() = if (dark) Color.rgb(23, 27, 33) else Color.WHITE
     private val ink get() = if (dark) Color.rgb(230, 233, 238) else INK
     private val controlFill get() = if (dark) Color.rgb(30, 35, 43) else Color.rgb(238, 241, 245)
@@ -253,7 +253,7 @@ internal class VoiceCallOverlay(
             rowControl(Icon.STOP, END_RED, controlFill, if (zh) "停止" else "Stop") { action("task_stop") }.apply {
                 isEnabled = !current.terminal; alpha = if (current.terminal) 0.4f else 1f
             }
-            rowControl(Icon.OPEN, ink, controlFill, if (zh) "打开 Nova" else "Open Nova", open)
+            rowControl(Icon.OPEN, ink, controlFill, if (zh) "打开 NearSide" else "Open NearSide", open)
             if (callActive) {
                 muteButton = rowControl(Icon.MIC, ink, controlFill, "") { action("mute") }; muteGlyph = visual * 13 / 24
                 rowControl(Icon.END, Color.WHITE, END_RED, if (zh) "结束通话" else "End call") { action("end") }
@@ -263,7 +263,7 @@ internal class VoiceCallOverlay(
         } else if (expanded) {
             fun control(icon: Icon, tint: Int, fill: Int?, label: String, clicked: () -> Unit) = iconButton(icon, tint, fill, label, dp(CONTROL), clicked)
                 .also { box.addView(it, LinearLayout.LayoutParams(dp(CONTROL), dp(CONTROL)).apply { topMargin = dp(4) }) }
-            control(Icon.BACK, ink, null, if (zh) "返回 Nova" else "Return to Nova", open)
+            control(Icon.BACK, ink, null, if (zh) "返回 NearSide" else "Return to NearSide", open)
             if (callActive) {
                 muteButton = control(Icon.MIC, ink, null, "") { action("mute") }; muteGlyph = dp(CONTROL) * 13 / 24
                 control(Icon.END, Color.WHITE, END_RED, if (zh) "结束通话" else "End call") { action("end") }
@@ -312,7 +312,7 @@ internal class VoiceCallOverlay(
             else -> orbRing?.setStroke(0, Color.TRANSPARENT)
         }
         mutedBadge?.visibility = if (callActive && muted) View.VISIBLE else View.GONE
-        val descriptions = mutableListOf("Nova")
+        val descriptions = mutableListOf("NearSide")
         if (callActive) descriptions.add(if (muted) { if (zh) "麦克风已静音" else "microphone muted" }
             else { if (zh) "麦克风开启" else "microphone active" })
         task?.let {
@@ -519,7 +519,7 @@ internal class VoiceCallOverlay(
         const val FRAME_CAP = 512
         const val DISPLAY_ASPECT = 1200f / 2670f
         val INK = Color.rgb(27, 32, 39)
-        /** Nova voice (iris): the live call ring. */
+        /** NearSide voice (iris): the live call ring. */
         val LIVE_RING = Color.rgb(90, 95, 214)
         val OK = Color.rgb(30, 122, 58)
         val STAR = Color.rgb(242, 154, 31)

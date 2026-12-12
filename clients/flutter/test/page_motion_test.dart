@@ -233,7 +233,7 @@ void main() {
     await tester.pumpWidget(_push(open: true, onBack: () => backs++));
     await tester.dragFrom(const Offset(5, 300), const Offset(600, 0));
     await tester.pump(const Duration(milliseconds: 16));
-    // The Nova tab: the same page, open and not sliding.
+    // The NearSide tab: the same page, open and not sliding.
     await tester.pumpWidget(_push(open: true, animated: false));
     await tester.pumpAndSettle();
     expect(backs, 0);
@@ -273,7 +273,7 @@ void main() {
     final state = listKey.currentState;
     await tester.pumpWidget(page(true, const SizedBox(key: _chat)));
     await tester.pumpAndSettle();
-    // Closed, the slot's page becomes another (the Nova chat): the task
+    // Closed, the slot's page becomes another (the NearSide chat): the task
     // still slides out, not the page that replaced it.
     await tester.pumpWidget(page(false, const SizedBox(key: ValueKey('nova'))));
     await tester.pump(NovaMotion.exit(NovaMotion.page) * .4);

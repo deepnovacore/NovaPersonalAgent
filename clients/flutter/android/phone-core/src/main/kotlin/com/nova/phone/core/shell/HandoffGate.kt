@@ -1,5 +1,5 @@
 // Derived from Mika (https://github.com/wangzan101/Mika, Apache-2.0, commit 5f630d9),
-// Copyright 2026 wangzan101. Modified by Nova: extract and test ordered credential handoff.
+// Copyright 2026 wangzan101. Modified by NearSide: extract and test ordered credential handoff.
 package com.nova.phone.core.shell
 
 /** Called under the hub's lock: never contact an uncredentialed Binder or consume before identity. */

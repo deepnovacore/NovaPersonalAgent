@@ -16,7 +16,7 @@ typedef Reminder = ({
 /// and whether it rings on the minute.
 typedef ReminderReadiness = ({String notifications, bool exact});
 
-/// A button pressed on a todo's reminder while Nova may not have run:
+/// A button pressed on a todo's reminder while NearSide may not have run:
 /// `done`, `snooze` (with [until]), `undo_done` or `undo_snooze`. [due] is
 /// the reminder the button belonged to, so a stale one changes nothing.
 typedef ReminderAction = ({
@@ -54,7 +54,7 @@ class ScheduleWake {
     _listen();
   }
 
-  /// Called when a reminder's button was pressed while Nova runs: the
+  /// Called when a reminder's button was pressed while NearSide runs: the
   /// action waits in [takeReminderActions].
   static void onReminderAction(void Function()? listener) {
     _reminderAction = listener;
@@ -186,7 +186,7 @@ class ScheduleWake {
     }
   }
 
-  /// What the notification that opened Nova pointed at, once: a task, a
+  /// What the notification that opened NearSide pointed at, once: a task, a
   /// conversation and a message in it, or a todo whose reminder it was.
   /// Null when nothing opened it.
   static Future<

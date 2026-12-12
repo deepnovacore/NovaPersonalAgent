@@ -1,5 +1,5 @@
 // Derived from Mika (https://github.com/wangzan101/Mika, Apache-2.0, commit 5f630d9),
-// Copyright 2026 wangzan101. Modified by Nova: package names and scoped native phone integration.
+// Copyright 2026 wangzan101. Modified by NearSide: package names and scoped native phone integration.
 package com.nova.nova_mobile.phone.shell
 
 import android.content.ContentProvider
@@ -29,7 +29,7 @@ class HelperHub private constructor(context: Context) {
     /** 现在手里的助手接口;助手进程死了就变回 null。 */
     val shell: StateFlow<INovaShell?> = _shell.asStateFlow()
 
-    /** 交给助手的本进程令牌:Nova 进程一死,助手就从它的死亡通知得知,撤掉 Nova 留下的改动。 */
+    /** 交给助手的本进程令牌:NearSide 进程一死,助手就从它的死亡通知得知,撤掉 NearSide 留下的改动。 */
     private val token = Binder()
     private val nonces: HandoffNonces by lazy { HandoffNonces(PrefsNonceStore(app), SystemClock::elapsedRealtime) }
 
@@ -109,7 +109,7 @@ class HelperHub private constructor(context: Context) {
         override fun load() = NonceSlots(
             prefs.getString("resume", null), prefs.getString("launch", null), prefs.getLong("launchAt", 0),
         )
-        // 同步写:助手拿到新口令后 Nova 可能马上被杀,新进程要认得它
+        // 同步写:助手拿到新口令后 NearSide 可能马上被杀,新进程要认得它
         override fun save(slots: NonceSlots) {
             prefs.edit().putString("resume", slots.resume).putString("launch", slots.launch).putLong("launchAt", slots.launchAt)
                 .remove("usb").remove("usbAt").commit().also { check(it) { "nonce_persistence_failed" } }

@@ -35,7 +35,7 @@ final class PromptCacheTests: XCTestCase {
         parameters.temperature = 0
         func session(_ history: [Chat.Message]) -> ChatSession {
             ChatSession(
-                container, instructions: "你是 Nova。用中文简短回答。", history: history, generateParameters: parameters,
+                container, instructions: "你是 NearSide。用中文简短回答。", history: history, generateParameters: parameters,
                 processing: UserInput.Processing(maxPixels: 512 * 32 * 32), additionalContext: ["enable_thinking": false])
         }
         func ask(_ session: ChatSession, _ question: String, _ images: [UserInput.Image]) async throws -> (reply: String, cached: Int, read: Int) {

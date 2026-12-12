@@ -39,7 +39,9 @@ test('memory not open throws, and the model keeps its state for the retry',async
  const before=structuredClone(model.state)
  host.failing=true
  await assert.rejects(model.apply([logged(fact('f1','m1'))]),/personal_memory_unavailable/)
- assert.deepEqual(model.state,before)
+ // What it published is unchanged; what it was about to hand memory stays held, so a restore can still delete it.
+ assert.deepEqual(model.state.senders,before.senders)
+ assert.deepEqual(Object.keys(model.state.held.phone['chat-1'].facts),['m1'])
 })
 
 test('deletes leave the state, and are what a compaction must erase',async()=>{

@@ -650,7 +650,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   OwnerGate? ownerGate;
   String? _demoRemark;
 
-  /// What the run under way last said, for Nova's progress line.
+  /// What the run under way last said, for NearSide's progress line.
   ProfileProgress? profileProgress;
   final _profileChanges = ValueNotifier<int>(0);
   Future<void>? _profileOpening;
@@ -760,7 +760,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     unawaited(callController?.refreshStanding());
     // New photos since the last visit, or access changed in Settings.
     // Until that run has checked the index, readers get nothing: the
-    // selection may have shrunk while Nova was away.
+    // selection may have shrunk while NearSide was away.
     if (_photos case final photos?) photos.recheck();
     // 15 §P4: tasks handed to the phone run only in the foreground.
     _tasks.poke();
@@ -867,7 +867,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       PersonaStore.shared.addListener(_publishHomeWidgets);
     }
     // Waits for the persona too: its preset decides the default portrait, so a
-    // cold start never pushes Nova first.
+    // cold start never pushes NearSide first.
     if (pets.loaded && !pets.busy && (_ownPersona?.loaded ?? true)) {
       // A video portrait reaches the native widget as its poster.
       final file = pets.stillPath;
@@ -1025,7 +1025,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     return true;
   }
 
-  /// Moves what was shared to Nova from outside the app into the main chat.
+  /// Moves what was shared to NearSide from outside the app into the main chat.
   /// An item leaves the native inbox only once the chat has it.
   Future<void> _takeShared() async {
     final workspace = agentCore?.tools?.registry.workspace;
@@ -1143,7 +1143,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         policy: BrowserPolicy(ownPages: Platform.isIOS),
       )..onUserStop = _stopBrowserTurn;
     }
-    // Native tells the chat when the command Nova keeps running changes.
+    // Native tells the chat when the command NearSide keeps running changes.
     if (!kIsWeb && Platform.isIOS) ShellJobs.instance.attach();
     lifeHost = widget.lifeHost ?? LifeHost();
     lifeHost.addListener(_lifeChanged);
@@ -1613,7 +1613,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                         : null,
                     // No native chat task here: the iPhone writes Calendar
                     // and Reminders through calendar_save / reminders_save,
-                    // and Nova items through the life tools.
+                    // and NearSide items through the life tools.
                     cancelChatTask: nativeTasks.cancel,
                     deviceReadiness: _phoneReadiness,
                     listDeviceApps: listDeviceApps,
@@ -2261,7 +2261,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
 
   /// "@" in the chat (board cross-device-1206 ③): the other devices, and on
   /// a phone 「本机」 too, meaning "operate this phone"; nothing while this
-  /// device is alone. 「@本机 …」 names no other device, so it goes to Nova
+  /// device is alone. 「@本机 …」 names no other device, so it goes to NearSide
   /// here like any message.
   List<DelegateTarget> _mentionTargets() {
     final others = _delegateTool.mentionTargets();
@@ -3296,7 +3296,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     return !calendar && !photos;
   }
 
-  /// The pet portrait beside Nova's progress lines.
+  /// The pet portrait beside NearSide's progress lines.
   Widget get _progressAvatar => PetAvatar(
     store: petAvatarStore,
     size: 24,
@@ -3398,7 +3398,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   Future<void> _delegate(String text) async {
     if (!mounted) return;
     if (startupError != null) {
-      // The chat did not open; its retry is on the Nova tab.
+      // The chat did not open; its retry is on the NearSide tab.
       setState(() => _tab = HomeTab.chat);
       return;
     }
@@ -3408,8 +3408,8 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         context,
         title: named(
           _t(
-            'Nova 还在准备，稍等再点一次。',
-            'Nova is still getting ready. Tap again in a moment.',
+            'NearSide 还在准备，稍等再点一次。',
+            'NearSide is still getting ready. Tap again in a moment.',
           ),
         ),
         tone: NovaNoticeTone.warning,
@@ -3554,7 +3554,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       ..addListener(_photosChanged);
     setState(() => _photos = photos);
     _permissions.addListener(_photoAccessChanged);
-    // The coordinator may have been made while Nova was already on screen,
+    // The coordinator may have been made while NearSide was already on screen,
     // so it has not read the statuses yet; the readers' gate needs them.
     unawaited(_permissions.refresh());
     unawaited(photos.run());
@@ -3617,7 +3617,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     );
   }
 
-  /// The diary Nova writes on this phone; null outside a personal standalone
+  /// The diary NearSide writes on this phone; null outside a personal standalone
   /// Space and while its file cannot be read.
   LocalDiary? _diary;
   AppLifecycleListener? _diaryLifecycle;
@@ -4009,7 +4009,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     });
   }
 
-  /// A task ended while Nova is open: say so unless that task is on screen.
+  /// A task ended while NearSide is open: say so unless that task is on screen.
   void _showTaskNotice(TaskNotice notice) {
     if (!mounted ||
         (_tab == HomeTab.tasks && _taskOpen && taskChatId == notice.id)) {
@@ -4395,7 +4395,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   );
 
   /// 「关于你」 in local mode: the device's profile result, the user's own
-  /// introduction and what Nova remembers.
+  /// introduction and what NearSide remembers.
   Widget _profilePage() => ListenableBuilder(
     listenable: Listenable.merge([lifeHost, _profileChanges, _photoChanges]),
     builder: (context, _) {
@@ -4600,7 +4600,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     );
   }
 
-  /// The empty profile's way in: Nova opens the conversation in the main
+  /// The empty profile's way in: NearSide opens the conversation in the main
   /// chat, so the user answers a question instead of writing an essay.
   Future<void> _chatAboutYou() async {
     final shell = ModalRoute.of(context);
@@ -4970,7 +4970,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
 
   final _scaffold = GlobalKey<ScaffoldState>();
 
-  /// The Nova chat's header floats over its messages; true once they have
+  /// The NearSide chat's header floats over its messages; true once they have
   /// scrolled up under it (the pet then folds into a pill).
   final _chatHeaderCollapsed = ValueNotifier<bool>(false);
 
@@ -5064,7 +5064,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     bottom: bottom,
   );
 
-  /// The Nova chat: settings, the pet that folds as it scrolls, and a call.
+  /// The NearSide chat: settings, the pet that folds as it scrolls, and a call.
   PreferredSizeWidget _novaBar() => _homeBar(
     floating: true,
     settings: true,
@@ -5222,7 +5222,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     search.dispose();
   }
 
-  /// Where Nova runs, as Settings' identity card says it.
+  /// Where NearSide runs, as Settings' identity card says it.
   String get _whereNovaRuns =>
       widget.space?.name ?? _t('在这台手机上', 'On this phone');
 
@@ -5459,7 +5459,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       tooltip: live
           ? _t('回到通话', 'Back to the call')
           : _t(
-              named('给 Nova 打电话聊这个任务', _assistantName),
+              named('给 NearSide 打电话聊这个任务', _assistantName),
               'Call $_assistantName about this task',
             ),
       color: Nova.voice,
@@ -5570,7 +5570,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     // stacking under it; other pages keep their bar and show it below.
     final taskChat = _tab == HomeTab.tasks && _taskOpen && host != null;
     final callInHeader = compactCall && (_tab == HomeTab.chat || taskChat);
-    // Only the Nova chat floats its header over the messages.
+    // Only the NearSide chat floats its header over the messages.
     final floatingHeader = !callInHeader && _tab == HomeTab.chat;
     final bar = callInHeader
         ? _callBar(back: taskChat)
@@ -5670,7 +5670,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                                 },
                                 children: [
                                   TaskPushStack(
-                                    // The Nova chat is the same page, always on top; on the Tasks tab an
+                                    // The NearSide chat is the same page, always on top; on the Tasks tab an
                                     // open task slides over the list (board ios-motion-1211, moment 09).
                                     open:
                                         host != null &&
@@ -6248,7 +6248,7 @@ class _ResumeObserver with WidgetsBindingObserver {
   }
 }
 
-/// Nova's scroll edge under a still header: the page runs on beneath it,
+/// NearSide's scroll edge under a still header: the page runs on beneath it,
 /// clear behind the top half of the pet and coming in over
 /// [novaScrollEdgeLength] points down to just above the header's bottom
 /// edge. At rest the page's top padding sits there, so nothing shows; only
@@ -6381,7 +6381,7 @@ class _TaskPushStackState extends State<TaskPushStack>
   }
 
   /// The page on top as it was while open: closing slides that one out, not
-  /// what [TaskPushStack.over] became (the Nova chat once the task closed).
+  /// what [TaskPushStack.over] became (the NearSide chat once the task closed).
   late Widget _over = widget.over;
 
   /// Bumped by every new spring or animation, so a spring that was caught
@@ -6394,7 +6394,7 @@ class _TaskPushStackState extends State<TaskPushStack>
     if (widget.open || _t.value <= 0) _over = widget.over;
     final target = widget.open ? 1.0 : 0.0;
     if (!widget.animated) {
-      // A tab switch, or the Nova chat: no slide, even one under way.
+      // A tab switch, or the NearSide chat: no slide, even one under way.
       if (_t.value != target || _t.isAnimating || _dragging) {
         _run++;
         _dragging = false;

@@ -5,10 +5,10 @@ import 'package:flutter/widgets.dart';
 
 import 'apple_connector.dart';
 
-/// What became of one of Nova's alarms.
+/// What became of one of NearSide's alarms.
 enum AlarmState { scheduled, done, cancelled }
 
-/// One alarm Nova set (AlarmKit), as the phone's ledger has it.
+/// One alarm NearSide set (AlarmKit), as the phone's ledger has it.
 @immutable
 class NovaAlarm {
   const NovaAlarm({
@@ -47,7 +47,7 @@ class NovaAlarm {
   }
 }
 
-/// Nova's alarms for every place that shows them: the chat card, 朝暮 and
+/// NearSide's alarms for every place that shows them: the chat card, 朝暮 and
 /// the Alarms connector page all read this one list, so a change made in
 /// one shows in the others. It refreshes when the connector changes, when
 /// the app comes back, and after any alarm tool the chat ran.

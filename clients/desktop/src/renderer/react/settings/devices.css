@@ -1,4 +1,4 @@
-/* Settings › Devices (board C). Nova tokens only; the QR code alone is black on white so any camera reads it. */
+/* Settings › Devices (board C). NearSide tokens only; the QR code alone is black on white so any camera reads it. */
 #devices-section { display: grid; gap: 20px; max-width: 620px; }
 #devices-section > h2 { margin: 0; }
 /* Board C ①: Add device sits on the title's line, at the right; the title keeps the settings section-label look. */

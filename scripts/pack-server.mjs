@@ -87,7 +87,7 @@ export async function packServer({root = resolve(import.meta.dirname, '..'), des
     const platforms = Object.keys(SERVER_TARGETS).filter(key => targets.includes(SERVER_TARGETS[key])).map(key => key.split('-'))
     const manifest = {
       name: 'nova-personal-agent-server', version: cli.version,
-      description: 'Headless Nova Personal Agent service and terminal Space management.',
+      description: 'Headless NearSide service and terminal Space management.',
       type: 'module', bin: {'nearside-server': 'bin/nearside-server.mjs'},
       engines: {node: '>=22.14.0'}, os: [...new Set(platforms.map(([os]) => os))], cpu: [...new Set(platforms.map(([, cpu]) => cpu))],
       files: ['bin/', 'src/', 'runtime/dist/src/', 'runtime/dist/eval/', 'runtime/scripts/pair-device.mjs', 'runtime/scripts/space-device.mjs', 'resources/', 'README.md', 'LICENSE'],

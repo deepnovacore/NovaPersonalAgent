@@ -42,7 +42,7 @@
 
 ## News
 
-- **2026-12 · [v1.2.0](https://github.com/deepnovacore/NovaPersonalAgent/releases/tag/v1.2.0)** — **一个 Space，多台设备；Nova 学会挑时机开口。** 默认使用官方加密同步服务器，扫码或粘贴邀请链接即可加入（也可自建）；主动消息按早、午、晚时段分组送达；「提醒我」在每台设备上准时响；手机新增朝暮页与 iOS / Android 桌面小组件；体验码可直接打电话、听写和数字人视频通话；桌面端改名 NearSide，命令行改为 `nearside`。[发布说明](docs/releases/v1.2.0.md)。
+- **2026-12 · [v1.2.0](https://github.com/deepnovacore/NovaPersonalAgent/releases/tag/v1.2.0)** — **一个 Space，多台设备；NearSide 学会挑时机开口。** 默认使用官方加密同步服务器，扫码或粘贴邀请链接即可加入（也可自建）；主动消息按早、午、晚时段分组送达；「提醒我」在每台设备上准时响；手机新增朝暮页与 iOS / Android 桌面小组件；体验码可直接打电话、听写和数字人视频通话；桌面端改名 NearSide，命令行改为 `nearside`。[发布说明](docs/releases/v1.2.0.md)。
 - **2026-12 · [v1.1.0](https://github.com/deepnovacore/NovaPersonalAgent/releases/tag/v1.1.0)** — **NearSide：手机端原生实现。** iPhone 独立 Space 原生内置 Alpine Linux（含 Python）、带画中画的持久化浏览器、全离线语音通话（SenseVoice + MLX + Kokoro）、三款可离线读图的端侧模型、端侧记忆抽取与 Apple Vision 相册洞察；Android 同步通过 PRoot、llama.cpp 与无障碍虚拟屏跑通同套端侧运行时。[发布说明](docs/releases/v1.1.0.md)。
 - **2026-11-19 · [v1.0.0](https://github.com/deepnovacore/NovaPersonalAgent/releases/tag/v1.0.0)** — **端侧原生闭环，边干活边聊天，越聊越懂你：** 支持单设备多空间、手机电脑互联、手机原生任务执行、重写 Workbench、加入更多执行器（coding、computer-use、mobile-use）。[发布说明](docs/releases/v1.0.0.md)。
 - **2026-08-31 · [v0.1.0](https://github.com/deepnovacore/NovaPersonalAgent/releases/tag/v0.1.0)** — **常驻语音助手，前后双脑协作：** 前台持续对话，后台 Agent 执行，途中随时补充需求。
@@ -51,10 +51,10 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/architecture/nova-overview.zh-CN.dark.svg">
-  <img src="assets/architecture/nova-overview.zh-CN.light.svg" alt="Nova 架构：设备、Space、对话、任务协调与专长执行器" width="100%">
+  <img src="assets/architecture/nova-overview.zh-CN.light.svg" alt="NearSide 架构：设备、Space、对话、任务协调与专长执行器" width="100%">
 </picture>
 
-你的上下文驱动对话，前脑负责实时陪你聊，后脑在后台默默把活干完。Nova 主动但克制，只在真正值得开口时提醒你。
+你的上下文驱动对话，前脑负责实时陪你聊，后脑在后台默默把活干完。NearSide 主动但克制，只在真正值得开口时提醒你。
 
 - **主动而克制。** 识别真正重要的信号并主动开口，邮件与回复只落草稿箱，绝不越权代发。
 - **可审计的长期记忆。** 时间线、个人画像与日记随对话持续生长；每条记忆自带原文出处，随时可查、可改、可一键遗忘。
@@ -70,7 +70,7 @@
 
 <table>
   <tr>
-    <td width="33%" valign="top"><a href="assets/gallery/stills/pc-computer-use.webp"><img src="assets/gallery/stills/pc-computer-use.webp" alt="Nova 在 Mac 上搜索视频并点赞" width="100%"></a><br><b>操作你的电脑</b><br><sub>搜索视频并点赞，全程可见、随时接管。</sub></td>
+    <td width="33%" valign="top"><a href="assets/gallery/stills/pc-computer-use.webp"><img src="assets/gallery/stills/pc-computer-use.webp" alt="NearSide 在 Mac 上搜索视频并点赞" width="100%"></a><br><b>操作你的电脑</b><br><sub>搜索视频并点赞，全程可见、随时接管。</sub></td>
     <td width="33%" valign="top"><a href="assets/gallery/stills/pc-timeline-cited.webp"><img src="assets/gallery/stills/pc-timeline-cited.webp" alt="带 Timeline 出处的回答" width="100%"></a><br><b>有出处的长期记忆</b><br><sub>回答直接关联时间线证据，可溯源、可遗忘。</sub></td>
     <td width="33%" valign="top"><a href="assets/gallery/stills/pc-draft-unsent.webp"><img src="assets/gallery/stills/pc-draft-unsent.webp" alt="回复存入草稿箱，未发送" width="100%"></a><br><b>只起草，不替你发</b><br><sub>邮件回复落进草稿箱，发不发由你拍板。</sub></td>
   </tr>
@@ -191,7 +191,7 @@ open ios/Runner.xcworkspace                         # 选你的 team，传入 NO
 | [多设备](docs/zh-CN/multi-device.md) · [自建同步服务器](docs/zh-CN/deployment/self-hosted-hub.md) · [NearSide 手机端](docs/zh-CN/iphone.md) | 多设备空间与同步服务器 |
 | [朝暮与小组件](docs/zh-CN/days-and-widgets.md) · [主动消息](docs/zh-CN/proactive-messages.md) · [提醒](docs/zh-CN/reminders.md) · [体验码](docs/zh-CN/experience-code.md) | 1.2.0 新功能 |
 | [Workbench](docs/zh-CN/workbench.md) · [任务](docs/zh-CN/tasks.md) · [个人记忆](docs/zh-CN/personal-memory.md) | 主窗口、交办的任务与记忆管理 |
-| [执行器](docs/zh-CN/executors/overview.md) · [编码 Agent](docs/zh-CN/executors/coding.md) · [资料来源与连接器](docs/zh-CN/sources-and-connectors.md) | Nova 能做什么、能读取哪些资料 |
+| [执行器](docs/zh-CN/executors/overview.md) · [编码 Agent](docs/zh-CN/executors/coding.md) · [资料来源与连接器](docs/zh-CN/sources-and-connectors.md) | NearSide 能做什么、能读取哪些资料 |
 | [支持矩阵](docs/zh-CN/support-matrix.md) · [设置](docs/zh-CN/settings.md) | 服务商、模型与配置 |
 | [架构](docs/zh-CN/architecture.md) · [安全与隐私](docs/zh-CN/security.md) · [术语表](docs/zh-CN/glossary.md) | 工作原理与系统保证 |
 | [语音助手什么时候该开口？](docs/zh-CN/blog/2026-08-proactive-voice-agent-design-space.md) | 语音交互设计 |
@@ -210,4 +210,4 @@ npm ci && npm run check && npm run build && npm test
 
 ## 7. 致谢
 
-Nova 建立在多个开源项目之上，包括 OpenMinis（GPL-3.0）与 Mika（Apache-2.0）。第三方声明见 [LICENSES](LICENSES)。
+NearSide 建立在多个开源项目之上，包括 OpenMinis（GPL-3.0）与 Mika（Apache-2.0）。第三方声明见 [LICENSES](LICENSES)。

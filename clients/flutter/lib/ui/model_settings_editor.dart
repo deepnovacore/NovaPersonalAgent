@@ -728,7 +728,7 @@ class _ModelSettingsPageState extends State<ModelSettingsPage> {
   // --- rows ----------------------------------------------------------------
 
   /// Label on the left, its value on the right: the grouped-row form of iOS
-  /// Settings, at Nova's row metrics.
+  /// Settings, at NearSide's row metrics.
   Widget _row({
     Key? key,
     required String label,

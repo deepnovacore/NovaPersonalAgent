@@ -1,5 +1,5 @@
 // Derived from Mika (https://github.com/wangzan101/Mika, Apache-2.0, commit 5f630d9),
-// Copyright 2026 wangzan101. Modified by Nova: Flutter reimplementation of
+// Copyright 2026 wangzan101. Modified by NearSide: Flutter reimplementation of
 // PhoneSetupScreen.kt (numbered steps, auto-tick plus manual next, revisitable
 // rows, per-step failure card, always-available "not now") driven by the
 // nova/phone/v1 status; no Mika code or assets are copied.

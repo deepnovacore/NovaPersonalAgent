@@ -205,7 +205,7 @@ object NovaReminders {
             "exact" to exact(app))
     }
 
-    /** The reminders channel's page when that channel is off, else Nova's notification page; app details as a fallback. */
+    /** The reminders channel's page when that channel is off, else NearSide's notification page; app details as a fallback. */
     fun openSettings(host: Context) {
         val flags = if (host is Activity) 0 else Intent.FLAG_ACTIVITY_NEW_TASK
         val pkg = host.packageName
@@ -245,7 +245,7 @@ class NovaReminderReceiver : BroadcastReceiver() {
         val app = context.applicationContext
         val entry = NovaReminders.fire(app, tag, intent.getLongExtra("at", 0)) ?: return
         if (entry.personal) {
-            // The owner set this one by hand: it rings through Nova's quiet hours.
+            // The owner set this one by hand: it rings through NearSide's quiet hours.
             if (NovaReminders.notificationsAllowed(app)) NovaScheduleBridge.remindPersonal(app, entry)
             else NovaReminders.record(app, listOf(ReminderMiss(entry.todo, tag, entry.title, entry.at, "notifications_off")))
             return
@@ -269,7 +269,7 @@ class NovaReminderBootReceiver : BroadcastReceiver() {
     }
 }
 
-/** A personal reminder's buttons. Not exported: only Nova's own pending intents reach it. */
+/** A personal reminder's buttons. Not exported: only NearSide's own pending intents reach it. */
 class NovaReminderActions : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val app = context.applicationContext

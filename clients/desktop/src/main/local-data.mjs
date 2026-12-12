@@ -1,7 +1,7 @@
 import * as nodeFs from 'node:fs'
 import {dataRootPaths, LEGACY_DATA_ROOT_TILDE, resolveDataRoot} from './data-root.mjs'
 
-/** The command that moves the legacy data root; it must run with Nova closed. */
+/** The command that moves the legacy data root; it must run with NearSide closed. */
 export const MIGRATE_DATA_COMMAND = 'nearside migrate-data'
 
 /**

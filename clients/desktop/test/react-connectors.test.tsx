@@ -36,7 +36,7 @@ function personalState(extra: any = {}) {
 function feishuState(extra: any = {}) {
   return {
     available: true, configured: true, state: 'ready', scope_configured: true,
-    account_name: 'Nova 用户', chats: [], notification_ready: true, notification_enabled: true,
+    account_name: 'NearSide 用户', chats: [], notification_ready: true, notification_enabled: true,
     bot_enabled: true, app_setup: { state: 'idle' }, ...extra,
   }
 }

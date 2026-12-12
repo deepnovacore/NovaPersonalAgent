@@ -10,7 +10,7 @@ import kotlinx.coroutines.flow.StateFlow
 
 enum class CallPhase { NONE, DIALING, RINGING, ACTIVE, HOLDING, ENDING, SEVERAL }
 
-/** What Nova currently knows about the phone's carrier calls, fed by [NovaInCallService]. */
+/** What NearSide currently knows about the phone's carrier calls, fed by [NovaInCallService]. */
 @RequiresApi(Build.VERSION_CODES.S)
 object CallLine {
     @Volatile private var service: NovaInCallService? = null
@@ -28,7 +28,7 @@ object CallLine {
         changed()
     }
 
-    /** The next outgoing call Telecom reports is Nova's; other calls are never touched. */
+    /** The next outgoing call Telecom reports is NearSide's; other calls are never touched. */
     @Synchronized
     fun claimNextOutgoing(): CallClaim = CallClaim().also { claim = it }
 
@@ -66,8 +66,8 @@ object CallLine {
     internal fun liveCalls(): Set<Call> = service?.calls?.filter { it.details.state != Call.STATE_DISCONNECTED }?.toSet().orEmpty()
 
     /**
-     * Disconnects live outgoing calls that are not in [known] and are not the call of Nova's running [CallRuns.current];
-     * true when any was found. While Nova's own call is being placed (claimed, not yet reported) nothing is touched.
+     * Disconnects live outgoing calls that are not in [known] and are not the call of NearSide's running [CallRuns.current];
+     * true when any was found. While NearSide's own call is being placed (claimed, not yet reported) nothing is touched.
      */
     @Synchronized
     internal fun disconnectUnexpectedOutgoing(known: Set<Call>): Boolean {
@@ -104,7 +104,7 @@ object CallLine {
     }
 }
 
-/** The call Nova placed, as Telecom last reported it. Read from any thread. */
+/** The call NearSide placed, as Telecom last reported it. Read from any thread. */
 @RequiresApi(Build.VERSION_CODES.S)
 class CallClaim internal constructor() {
     @Volatile var call: Call? = null
@@ -140,7 +140,7 @@ class MuteLease(private val wasMuted: Boolean, private val apply: (Boolean) -> U
 }
 
 /**
- * A lookup's net for a call it might have started anyway: outgoing calls that appear after [start] and are not Nova's own
+ * A lookup's net for a call it might have started anyway: outgoing calls that appear after [start] and are not NearSide's own
  * are disconnected. Without the companion binding (not granted, or no call) it finds nothing.
  */
 @RequiresApi(Build.VERSION_CODES.S)

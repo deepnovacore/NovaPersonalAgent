@@ -73,7 +73,7 @@ class _SharedIdeaSuggestionsState extends State<SharedIdeaSuggestions> {
   }
 }
 
-/// Nova's first words: two short messages, the second with one topic. While
+/// NearSide's first words: two short messages, the second with one topic. While
 /// they can still be answered, the topic can be taken up or swapped; afterwards
 /// they are plain history.
 class NovaOpeningMessage extends StatefulWidget {

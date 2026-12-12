@@ -1,6 +1,6 @@
 // Derived from Mika (https://github.com/wangzan101/Mika, Apache-2.0, commit 5f630d9),
-// Copyright 2026 wangzan101. Modified by Nova: preset catalogue and capability
-// defaults ported from ProviderPresets.kt; Nova keeps its own ids, endpoints and
+// Copyright 2026 wangzan101. Modified by NearSide: preset catalogue and capability
+// defaults ported from ProviderPresets.kt; NearSide keeps its own ids, endpoints and
 // OpenAI-compatible routes for Anthropic and Gemini.
 import 'package:flutter/foundation.dart' show TargetPlatform;
 
@@ -20,13 +20,13 @@ class ProviderCapabilities {
 }
 
 /// Placeholder bearer for services that need no key (a custom loopback
-/// address): Nova's client and credential store require a value.
+/// address): NearSide's client and credential store require a value.
 const keylessServiceKey = 'not-needed';
 
 /// A provider with a fixed endpoint: the user only pastes a key.
 /// `recommendedModels` are offline fallbacks; `/models` is the source of truth.
 ///
-/// [providerKind] is the provider's own API family. [protocol] is what Nova's
+/// [providerKind] is the provider's own API family. [protocol] is what NearSide's
 /// model client speaks to [endpoint]; Anthropic and Gemini stay on their
 /// OpenAI-compatible routes because the client has no Messages or
 /// generateContent adapter, and OpenAI stays on Chat Completions so saved
@@ -79,7 +79,7 @@ class ModelPreset {
   /// The overseas site of a brand that also has a mainland one.
   bool get international => _international.contains(id);
 
-  /// Whether Nova's chat on [platform] can use this provider. The session id
+  /// Whether NearSide's chat on [platform] can use this provider. The session id
   /// header is sent only by the Dart model client; iOS chats through the native
   /// transfer (`IosModelClient`), which does not send it, so every request to a
   /// provider that requires one would be refused there.

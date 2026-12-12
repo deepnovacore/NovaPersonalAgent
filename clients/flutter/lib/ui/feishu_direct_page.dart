@@ -1424,8 +1424,8 @@ class _FeishuDirectPageState extends State<FeishuDirectPage>
                   ? t('等待应用绑定', 'Waiting for app connection')
                   : t('等待飞书授权', 'Waiting for authorization'),
               subtitle: t(
-                '请在飞书网页完成${registering ? '应用绑定' : '授权'}，然后返回 Nova。',
-                'Finish ${registering ? 'connecting the app' : 'authorization'} in Feishu, then return to Nova.',
+                '请在飞书网页完成${registering ? '应用绑定' : '授权'}，然后返回 NearSide。',
+                'Finish ${registering ? 'connecting the app' : 'authorization'} in Feishu, then return to NearSide.',
               ),
               children: [
                 TextButton(

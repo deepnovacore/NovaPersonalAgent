@@ -717,6 +717,19 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
   /// Synced with other members (15 §3.2: scheduled runs go by claims).
   bool get shared => !removed && chain.members.length > 1;
 
+  /// Whether another member told the hub it is a computer, as of the last
+  /// round (a member of unknown kind is not taken for one): the phone's raw
+  /// sources go only where a computer can work them up.
+  bool get hasComputer =>
+      shared && computerAmong(chain.members.keys, device, _seenKinds);
+
+  /// Whether a member other than [self] is a computer by [kinds].
+  static bool computerAmong(
+    Iterable<String> members,
+    String self,
+    Map<String, String?> kinds,
+  ) => members.any((d) => d != self && kinds[d] == 'desktop');
+
   /// Whether the last decision written for [directory] found other members,
   /// at any age: a synced Space even before its logs are read.
   static bool cachedShared(Directory directory) {

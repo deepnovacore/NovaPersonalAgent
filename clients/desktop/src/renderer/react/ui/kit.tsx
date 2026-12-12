@@ -3,7 +3,7 @@ import {ChevronDown} from 'lucide-react'
 import {currentLanguage} from '../../locale.mjs'
 
 /**
- * Nova UI kit: the few shared pieces every desktop page builds from. Styling lives in ui/kit.css and only reads Nova
+ * NearSide UI kit: the few shared pieces every desktop page builds from. Styling lives in ui/kit.css and only reads NearSide
  * tokens; these components own structure and keyboard behaviour so the same thing looks and works the same everywhere.
  */
 

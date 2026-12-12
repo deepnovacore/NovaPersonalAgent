@@ -1,5 +1,5 @@
 // Derived from Mika (https://github.com/wangzan101/Mika, Apache-2.0, commit 5f630d9),
-// Copyright 2026 wangzan101. Modified by Nova: threads instead of coroutines, close() tests.
+// Copyright 2026 wangzan101. Modified by NearSide: threads instead of coroutines, close() tests.
 package com.nova.nova_mobile.phone.display
 
 import org.junit.Assert.assertEquals

@@ -1,5 +1,5 @@
 // Derived from Mika (https://github.com/wangzan101/Mika, Apache-2.0, commit 5f630d9),
-// Copyright 2026 wangzan101. Modified by Nova: package names and scoped native phone integration.
+// Copyright 2026 wangzan101. Modified by NearSide: package names and scoped native phone integration.
 package com.nova.nova_mobile.phone.shell
 
 import android.annotation.SuppressLint
@@ -61,17 +61,17 @@ object HelperProcess {
         private val context: Context = ShellContext.create()
         private val authority = HelperHandoff.authority(packageName)
         private val userId = appUid / PER_USER_RANGE
-        /** 交接、Nova 死亡处理都排在这一条线程上,彼此不交错,也不堵主线程。 */
+        /** 交接、NearSide 死亡处理都排在这一条线程上,彼此不交错,也不堵主线程。 */
         private val worker = Handler(HandlerThread("helper-handoff").apply { start() }.looper)
-        /** 下次交接用的口令(Nova 上次收下时换发的)。 */
+        /** 下次交接用的口令(NearSide 上次收下时换发的)。 */
         private var nonce: String? = null
-        /** Nova 进程交给我们的令牌;为 null 表示 Nova 现在不在。 */
+        /** NearSide 进程交给我们的令牌;为 null 表示 NearSide 现在不在。 */
         private var appToken: IBinder? = null
         private var retrying = false
         fun start(launchNonce: String) = worker.post {
             when (deliver(launchNonce)) {
                 Outcome.Accepted -> {
-                    // Nova 收下了这一个:之前起的(或残留的)助手实例都该走了
+                    // NearSide 收下了这一个:之前起的(或残留的)助手实例都该走了
                     killOtherInstances()
                     watchUid()
                 }
@@ -82,7 +82,7 @@ object HelperProcess {
 
         private enum class Outcome { Accepted, Rejected, Failed }
 
-        /** 经 ActivityManager 拿 Nova 的 provider(同 `content call` 的做法),把 Binder 和自报的 uid/pid 交过去。 */
+        /** 经 ActivityManager 拿 NearSide 的 provider(同 `content call` 的做法),把 Binder 和自报的 uid/pid 交过去。 */
         @SuppressLint("PrivateApi", "DiscouragedPrivateApi")
         private fun deliver(n: String?): Outcome {
             if (n == null) return Outcome.Rejected
@@ -104,7 +104,7 @@ object HelperProcess {
                 return Outcome.Failed
             } ?: return Outcome.Failed
             try {
-                // 同名 authority 只可能属于一个包;还是核对一下,不把 Binder 交给 Nova 以外的 App
+                // 同名 authority 只可能属于一个包;还是核对一下,不把 Binder 交给 NearSide 以外的 App
                 val info = holder.javaClass.getField("info").get(holder) as? ProviderInfo
                 if (info == null || info.packageName != packageName || info.applicationInfo?.uid != appUid) {
                     Log.e(TAG, "provider $authority does not belong to $packageName/$appUid")
@@ -150,7 +150,7 @@ object HelperProcess {
             }
         }
 
-        /** Nova 进程没了:它建的屏、静音、剪贴板改动跟着撤掉(和服务结束时一样),助手本身留着。 */
+        /** NearSide 进程没了:它建的屏、静音、剪贴板改动跟着撤掉(和服务结束时一样),助手本身留着。 */
         private fun onAppDied(token: IBinder) {
             if (appToken !== token) return
             appToken = null
@@ -174,9 +174,9 @@ object HelperProcess {
         }
 
         /**
-         * 盯着 Nova 的 uid:进程重新起来时(从不存在变成任一状态)系统会报一次,这时把 Binder 再交过去。
+         * 盯着 NearSide 的 uid:进程重新起来时(从不存在变成任一状态)系统会报一次,这时把 Binder 再交过去。
          * 用的是 ActivityManager 的 uid 重要性监听(要 PACKAGE_USAGE_STATS,shell 有),回调在 binder 线程。
-         * 注册不上时由 Nova 那边兜底:等不到交接就经 adbd 另起一个助手,新的收下后会结束这个。
+         * 注册不上时由 NearSide 那边兜底:等不到交接就经 adbd 另起一个助手,新的收下后会结束这个。
          */
         @SuppressLint("PrivateApi", "DiscouragedPrivateApi")
         private fun watchUid() {
@@ -204,12 +204,12 @@ object HelperProcess {
             worker.post { if (appToken == null && !retrying) redeliver(0) }
         }
 
-        /** 重新交接;provider 暂时不可用时隔一会儿再试几次,还不行就等下一次 Nova 起来。 */
+        /** 重新交接;provider 暂时不可用时隔一会儿再试几次,还不行就等下一次 NearSide 起来。 */
         private fun redeliver(attempt: Int) {
             if (appToken != null) return
             when (deliver(nonce)) {
                 Outcome.Accepted -> retrying = false
-                // Nova 不认这个助手了(重装过、解除了配对、或者已经换了新的):退出
+                // NearSide 不认这个助手了(重装过、解除了配对、或者已经换了新的):退出
                 Outcome.Rejected -> { service.releaseAll(); exitProcess(0) }
                 Outcome.Failed -> {
                     retrying = attempt + 1 < RETRY_DELAYS_MS.size
@@ -218,7 +218,7 @@ object HelperProcess {
             }
         }
 
-        /** 现在装着的 [packageName] 仍是这个 uid、签名证书指纹与启动时 Nova 给的一致。看不清一律当不一致。 */
+        /** 现在装着的 [packageName] 仍是这个 uid、签名证书指纹与启动时 NearSide 给的一致。看不清一律当不一致。 */
         @SuppressLint("DiscouragedPrivateApi")
         private fun signedAsPinned(): Boolean = runCatching {
             val pm = context.packageManager

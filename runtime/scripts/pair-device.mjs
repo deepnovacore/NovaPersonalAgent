@@ -67,7 +67,7 @@ export async function terminalPair(config, {input = process.stdin, output = proc
     if (stop.signal.aborted) return
     const qr = await terminalQr({...template, code})
     if (stop.signal.aborted) return
-    output.write(`使用 iPhone Nova 扫码连接：${server}\n${qr.text}仅可使用一次。Ctrl+C 取消配对；重新运行此命令可生成新码。\n`)
+    output.write(`使用 iPhone NearSide 扫码连接：${server}\n${qr.text}仅可使用一次。Ctrl+C 取消配对；重新运行此命令可生成新码。\n`)
     while (!stop.signal.aborted) {
       await delay(3000, undefined, {signal: stop.signal}).catch(() => {})
       if (stop.signal.aborted) break

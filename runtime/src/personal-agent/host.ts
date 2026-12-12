@@ -90,7 +90,7 @@ import { nonProductMemory, type PersonalMemoryResource } from '../memory/persona
 import type { MemoryEntry } from '../memory/entry.js';
 import { memoryRefSchema } from '../core/memory.js';
 import type { Suggestion, SuggestionPool } from '../core/suggestions.js';
-import { DEFAULT_ASSISTANT_NAME, type PersonalIdentity } from '../composition/identity-context.js';
+import { DEFAULT_ASSISTANT_NAME, isDefaultAssistantName, type PersonalIdentity } from '../composition/identity-context.js';
 import { ProfileRemark, profileText, type ProfileRemarkInput, type ProfileRemarkWriter } from '../persona/profile-remark.js';
 import { PersonaAvatarStore, personaAvatarDirectory, personaPresetIdSchema, personaScopes, personaScopesSchema, personaStrength, personaStrengthSchema, personaStyleSchema, personaStyles, PERSONA_HINT_MAX, type PersonaScope, type PersonaSettings } from '../persona/persona.js';
 import { identityNameSchema, userNameSchema, personalCommandSchema, personalSettingsSchema, VOICE_MESSAGE_PROBABILITY, preparedContentSchema, discussionReferenceSchema, proposalSchema, MAX_PROPOSALS_PER_DISCOVERY, NEWS_DAILY_CAP, NEWS_MAX_AGE_MS, versionSchema, goalProgressSchema, type GoalProgress, type DiscussionReference, type PreparedMaterial, type Proposal, type FeedItem, type DeadlineTodoRef, type TimelineCardRef } from './contracts.js';
@@ -834,7 +834,7 @@ export class PersonalAgentHost {
         const message=feedNotification(item);
         const task=this.tasks.list().find(t=>item.task_ref?.work_id==='verified:'+t.id+':'+t.goal_revision);
         if(task){const evidence=this.tasks.evidence(task.id).filter(e=>e.goal_revision===task.goal_revision&&e.kind!=='input').at(-1);let value:unknown;try{value=evidence?.kind==='delivery'?{text:evidence.content}:evidence?JSON.parse(evidence.content):undefined}catch{/* use the verified summary */}
-            const body=notificationResultText(value,message.body);message.body=body.length>130000?body.slice(0,130000)+'\n（结果过长，请在 Nova 任务详情查看其余内容）':body;message.revision=hash([message.revision,message.body]);}
+            const body=notificationResultText(value,message.body);message.body=body.length>130000?body.slice(0,130000)+'\n（结果过长，请在 NearSide 任务详情查看其余内容）':body;message.revision=hash([message.revision,message.body]);}
         return message;
     }
     /** Quota-bound proactive feeds (same scope as notificationValidity's cap) may be spoken only after the notification service admitted them. */
@@ -986,7 +986,7 @@ export class PersonalAgentHost {
         const state=this.#pendingDecisions();const now=this.#now().getTime();
         const rows=[...state.pending_approvals.map(x=>({type:'approval',id:x.approval_id,text:x.summary})),...state.pending_confirmations.filter(x=>!!x.proposal_id).map(x=>({type:'confirmation',id:x.proposal_id!,text:x.summary})),// An unattended run has nobody to answer its wait: the scheduler ends it and reports the outcome in fixed copy.
             ...this.tasks.list().filter(t=>t.phase==='waiting'&&!t.trigger).map(t=>({type:'task_waiting',id:t.id,text:notificationTaskWaitingText(t.waiting_reason)}))];
-        for(const row of rows)await this.notifications.publish({event_key:row.type+':'+row.id,revision:hash(row.text),occurrence:'initial',kind:'attention_required',title:'需要你处理',body:row.text+'\n请在 Nova 中查看并处理。',source:{type:row.type,id:row.id},created_at:now,expires_at:null,not_before:0,priority:60,coalesce_key:row.type+':'+row.id,feedback:[]});
+        for(const row of rows)await this.notifications.publish({event_key:row.type+':'+row.id,revision:hash(row.text),occurrence:'initial',kind:'attention_required',title:'需要你处理',body:row.text+'\n请在 NearSide 中查看并处理。',source:{type:row.type,id:row.id},created_at:now,expires_at:null,not_before:0,priority:60,coalesce_key:row.type+':'+row.id,feedback:[]});
     }
     #urgentIntents():boolean{return Object.values(this.#state.notification_intents).some(m=>!VOICE_KINDS.includes(m.kind)||m.priority>=100)}
     flushNotifications():Promise<void>{
@@ -2767,11 +2767,13 @@ export class PersonalAgentHost {
             await saveAssistantName();
         }else{await this.#saveUserName(q.user_name);await saveAssistantName()}
     }
-    /** The old default was stored as the lowercase product name; a stored `Nova` is a choice. */
+    /** The old default was stored as the lowercase product name; a stored default name (`NearSide`, or the old `Nova`) is a choice. */
     #assistantNameUnset():boolean{const name=this.#state.settings.assistant_name;return name===undefined||name==='nova'}
-    identity(){return {assistant_name:this.#assistantNameUnset()?DEFAULT_ASSISTANT_NAME:this.#state.settings.assistant_name!,user_name:this.#state.settings.user_name??''}}
+    /** The stored name as shown: the old default `Nova` reads as NearSide. */
+    #assistantNameShown():string{const name=this.#state.settings.assistant_name!;return isDefaultAssistantName(name)?DEFAULT_ASSISTANT_NAME:name}
+    identity(){return {assistant_name:this.#assistantNameUnset()?DEFAULT_ASSISTANT_NAME:this.#assistantNameShown(),user_name:this.#state.settings.user_name??''}}
     /** Names for a model. A name set back to its default is told apart from one never set, so it can end an earlier name's use. */
-    modelIdentity():PersonalIdentity{const s=this.#state.settings;return {...this.identity(),...(s.assistant_name===DEFAULT_ASSISTANT_NAME?{assistant_reset:true}:{}),...(s.user_name===''?{user_reset:true}:{})}}
+    modelIdentity():PersonalIdentity{const s=this.#state.settings;return {...this.identity(),...(s.assistant_name!==undefined&&s.assistant_name!=='nova'&&isDefaultAssistantName(s.assistant_name)?{assistant_reset:true}:{}),...(s.user_name===''?{user_reset:true}:{})}}
     /**
      * Names and style for a conversation with the user. Before an older role is adopted the style is absent and memory still supplies it.
      * The style is sent only where the persona's scopes allow it (`chat` for the main chat, `tasks` for every other conversation) and

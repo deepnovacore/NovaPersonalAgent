@@ -286,7 +286,7 @@ void main() {
     );
     addTearDown(channel.close);
     await _pump(tester, channel);
-    expect(find.textContaining('Nova 会自己读出来'), findsOneWidget);
+    expect(find.textContaining('NearSide 会自己读出来'), findsOneWidget);
     expect(find.textContaining('点「填配对码」'), findsNothing);
   });
 
@@ -302,7 +302,7 @@ void main() {
     );
     addTearDown(channel.close);
     await _pump(tester, channel, startAtPairing: true);
-    expect(find.text('配对码要在通知里填，先允许 Nova 发通知。'), findsOneWidget);
+    expect(find.text('配对码要在通知里填，先允许 NearSide 发通知。'), findsOneWidget);
     await tester.tap(find.widgetWithText(FilledButton, '允许通知').last);
     await tester.pump();
     expect(channel.calls, contains('requestNotifications'));

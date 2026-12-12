@@ -40,7 +40,7 @@ export function renderNews(panel,{news,warmup,command,button,local,preferencesLo
   button('阅读原文',async()=>{await openArticle(item.url);await command('news.action',{action:'read',id:item.id,value:true})},actions)
   button(item.saved?'取消收藏':'收藏',()=>command('news.action',{action:'save',id:item.id,value:!item.saved}),actions,`news-save:${item.id}`)
   if(discuss&&item.content_hash){
-   const details=el('details');details.className='news-discussion';details.append(el('summary',t('在 Nova 讨论')));card.append(details)
+   const details=el('details');details.className='news-discussion';details.append(el('summary',t('在 NearSide 讨论')));card.append(details)
    const select=el('select');select.setAttribute('aria-label',t('结合哪个事项'))
    const options=[{value:'',title:t('只讨论这篇资讯')},...(life?.todos??[]).filter(row=>!['done','cancelled'].includes(row.status)).map(row=>({value:'todo:'+row.id,title:row.title,reference:{kind:'todo',id:row.id,version:row.version}})),...(life?.goals??[]).filter(row=>['active','paused'].includes(row.status)).map(row=>({value:'goal:'+row.id,title:row.title,reference:{kind:'goal',id:row.id,version:row.version}}))]
    for(const option of options){const node=el('option',option.title);node.value=option.value;select.append(node)}
@@ -56,7 +56,7 @@ export function renderNews(panel,{news,warmup,command,button,local,preferencesLo
   if(!draft)button('转为个人事项',()=>{local[conversionKey]={id:item.id,content_hash:item.content_hash,kind:'idea',title:item.title.slice(0,200),note:''};rerender()},actions)
   else{
    const form=el('div');form.className='life-form';card.append(form)
-   form.append(el('p','把这篇资讯作为参考，写下你自己的想法、目标或待办。保存不会授权 Nova 执行。'))
+   form.append(el('p','把这篇资讯作为参考，写下你自己的想法、目标或待办。保存不会授权 NearSide 执行。'))
    const select=el('select');select.pendingKey=`news-convert:${item.id}`;select.setAttribute('aria-label','个人事项类型');for(const [value,label]of [['idea','想法'],['todo','待办'],['goal','目标']]){const option=el('option',label);option.value=value;select.append(option)}select.value=draft.kind;select.addEventListener('change',()=>{draft.kind=select.value});form.append(select)
    for(const [key,label,tag,limit]of [['title','个人事项标题','input',200],['note','我的补充说明','textarea',4000]]){const wrapper=el('label',label),input=el(tag);input.pendingKey=`news-convert:${item.id}`;input.value=draft[key];input.maxLength=limit;input.setAttribute('aria-label',label);input.addEventListener('input',()=>{draft[key]=input.value});wrapper.append(input);form.append(wrapper)}
    if(draft.content_hash!==item.content_hash)form.append(el('p','资讯已更新，请取消后重新打开转换。'))

@@ -12,7 +12,7 @@ test('work target cannot change, and GUI completion requires the matching work/s
   const root = await mkdtemp(join(await realpath(tmpdir()), 'nova-gui-evidence-'))
   t.after(() => rm(root, {recursive: true, force: true}))
   const tasks = new TaskService(join(root, 'tasks.json')); await tasks.open()
-  const task = await tasks.delegate('request', {conversation_id: 'c', execution_route: 'browser', goal: 'Confirm Nova', acceptance: ['Confirmed Nova is visible'], origin_ref: 'user:1'})
+  const task = await tasks.delegate('request', {conversation_id: 'c', execution_route: 'browser', goal: 'Confirm NearSide', acceptance: ['Confirmed NearSide is visible'], origin_ref: 'user:1'})
   const fence = {task_id: task.id, control_revision: 0, goal_revision: 0}
   await tasks.bindWork(fence, 'work', 'session', true, 'browser:page-a')
   await assert.rejects(() => tasks.bindWork(fence, 'work', 'session', true, 'browser:page-b'), /work_target_conflict/u)
@@ -27,7 +27,7 @@ test('work target cannot change, and GUI completion requires the matching work/s
   assert.equal(resolveGuiFrame(imageRef, {work: 'other', session: 'session', target: 'browser:page-a'}), undefined)
   for (const [index, target] of ['browser:page-b', 'browser:page-a'].entries()) {
     await tasks.appendEvent({task_id: task.id, work_id: 'work', session_id: 'session', thread_id: 'session', turn_id: 'turn', item_id: String(index), stage: 'completed', kind: 'tool', refs: [],
-      text: JSON.stringify({type: 'guiObservation', status: 'completed', target, steps: 0, image_ref: imageRef, visible_state_matches: true, readback: 'Confirmed Nova is visible'})}, String(index))
+      text: JSON.stringify({type: 'guiObservation', status: 'completed', target, steps: 0, image_ref: imageRef, visible_state_matches: true, readback: 'Confirmed NearSide is visible'})}, String(index))
     assert.equal(await decide(), index === 0 ? 'wait' : 'complete')
   }
 })

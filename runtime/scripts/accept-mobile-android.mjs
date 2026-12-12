@@ -12,7 +12,7 @@ import {loadSettings} from '../dist/src/config/config.js';
 import {parseCapabilityRegistry} from '../dist/src/config/capability-registry.js';
 import {buildProductionRealtimeAssembly} from '../dist/src/composition/cascaded-realtime-assembly.js';
 import {NullTelemetry} from '../dist/src/realtime/telemetry.js';
-// Opt-in real Nova text frontend -> host.dispatch -> mobile -> Midscene -> ADB.
+// Opt-in real NearSide text frontend -> host.dispatch -> mobile -> Midscene -> ADB.
 // Arguments: env-file, private-model-json, device-serial, instruction, output-json.
 const [envFile,modelFile,serial,instruction,output]=process.argv.slice(2);
 if(!envFile||!modelFile||!serial||!instruction||!output) throw Error('usage: node accept-mobile-android.mjs env-file model-json serial instruction output-json');

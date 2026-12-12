@@ -1,6 +1,6 @@
 # NearSide
 
-**A voice-first, local-first personal agent. Nova talks while it works, understands you over time, and keeps your data on devices you control.**
+**A voice-first, local-first personal agent. NearSide talks while it works, understands you over time, and keeps your data on devices you control.**
 
 [Website](https://deepnovacore.github.io/NovaPersonalAgent/) · [Documentation](https://deepnovacore.github.io/NovaPersonalAgent/en/docs/) · [GitHub](https://github.com/deepnovacore/NovaPersonalAgent)
 
@@ -11,7 +11,7 @@ nearside
 
 The npm package is still called `nova-personal-agent`; the command it installs is `nearside`.
 
-![NearSide: context, memory, interaction and execution around Nova, inside a local-first device boundary with optional cloud models and end-to-end encrypted sync](https://raw.githubusercontent.com/deepnovacore/NovaPersonalAgent/main/assets/architecture/nova-overview.en.webp)
+![NearSide: context, memory, interaction and execution around NearSide, inside a local-first device boundary with optional cloud models and end-to-end encrypted sync](https://raw.githubusercontent.com/deepnovacore/NovaPersonalAgent/main/assets/architecture/nova-overview.en.webp)
 
 ## Why NearSide
 
@@ -21,7 +21,7 @@ The npm package is still called `nova-personal-agent`; the command it installs i
 
 <table>
   <tr>
-    <td width="62%" valign="top"><img src="https://raw.githubusercontent.com/deepnovacore/NovaPersonalAgent/main/assets/gallery/stills/pc-computer-use.webp" alt="Nova searching a video and liking it on a Mac" width="100%"><br><b>Works your computer</b> — in plain view, with approvals you control.</td>
+    <td width="62%" valign="top"><img src="https://raw.githubusercontent.com/deepnovacore/NovaPersonalAgent/main/assets/gallery/stills/pc-computer-use.webp" alt="NearSide searching a video and liking it on a Mac" width="100%"><br><b>Works your computer</b> — in plain view, with approvals you control.</td>
     <td width="38%" valign="top" align="center"><img src="https://raw.githubusercontent.com/deepnovacore/NovaPersonalAgent/main/assets/gallery/stills/phone-voice-site.webp" alt="A website requested by voice on a phone" height="360"><br><b>Chats while it works</b> — describe a site by voice and keep talking.</td>
   </tr>
 </table>

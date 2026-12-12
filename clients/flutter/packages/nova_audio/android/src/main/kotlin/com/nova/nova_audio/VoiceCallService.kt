@@ -33,7 +33,7 @@ class VoiceCallService : Service() {
         current = this
         if (Build.VERSION.SDK_INT >= 26) {
             getSystemService(NotificationManager::class.java).createNotificationChannel(
-                NotificationChannel(CHANNEL, "Nova calls", NotificationManager.IMPORTANCE_LOW))
+                NotificationChannel(CHANNEL, "NearSide calls", NotificationManager.IMPORTANCE_LOW))
         }
         VoicePetHost.initialize(this)
         VoicePetHost.callAction = ::action
@@ -91,7 +91,7 @@ class VoiceCallService : Service() {
         val builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, CHANNEL) else Notification.Builder(this)
         val zh = resources.configuration.locales[0].language == "zh"
         return builder.setSmallIcon(R.drawable.nova_audio_ic_stat_call)
-            .setContentTitle(if (zh) "Nova 实时通话" else "Nova call")
+            .setContentTitle(if (zh) "NearSide 实时通话" else "NearSide call")
             .setContentText(if (muted) { if (zh) "麦克风已静音" else "Microphone muted" } else { if (zh) "正在使用麦克风" else "Microphone active" })
             .setCategory(Notification.CATEGORY_CALL).setOngoing(true).setOnlyAlertOnce(true)
             .setVisibility(Notification.VISIBILITY_PUBLIC).setContentIntent(open)

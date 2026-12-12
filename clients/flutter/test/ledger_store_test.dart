@@ -102,7 +102,7 @@ void _sameJson(Object? actual, Object? expected, [String? reason]) => expect(
 const _memoryFile = '''
 {"schema_version":1,"entries":[
  {"id":"0b9f8c1e-1d2a-4c3b-9e8f-7a6b5c4d3e2f","kind":"preference","text":"喜欢绿茶","quote":"我喜欢绿茶","createdAt":"2026-11-01T08:00:00.000Z","forgottenAt":null},
- {"id":"persona:nova:rain","kind":"fact","text":"Nova likes rain","quote":"I like rain","createdAt":"2026-10-01T00:00:00.000Z","forgottenAt":null},
+ {"id":"persona:nova:rain","kind":"fact","text":"NearSide likes rain","quote":"I like rain","createdAt":"2026-10-01T00:00:00.000Z","forgottenAt":null},
  {"id":"1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f","kind":"fact","text":"住在杭州","quote":"我住在杭州西湖边","createdAt":"2026-11-02T08:00:00.123456Z","forgottenAt":null,"origin":"observed","source":"message:c1:3"},
  {"id":"2d3e4f5a-6b7c-4d8e-9f0a-1b2c3d4e5f6a","kind":"fact","text":"","quote":"","createdAt":"2026-11-03T08:00:00.000Z","forgottenAt":"2026-11-04T09:00:00.000Z","origin":"observed","source":"message:c1:5"},
  {"id":"3e4f5a6b-7c8d-4e9f-8a1b-2c3d4e5f6a7b","kind":"preference","text":"","quote":"","createdAt":"2026-11-03T16:00:00+08:00","forgottenAt":"2026-11-05T10:00:00.000Z"},
@@ -134,7 +134,7 @@ final _memoryExpected = [
     'origin': 'stated',
     'written_by': 'user',
     'deleted': null,
-    'content': {'text': 'Nova likes rain'},
+    'content': {'text': 'NearSide likes rain'},
     'evidence': [
       {'ref': 'legacy:memory:persona:nova:rain', 'quote': 'I like rain'},
     ],
@@ -976,7 +976,7 @@ void main() {
       );
       expect(over.outcome, LedgerOutcome.applied);
       expect((ledger.entries['persona:nova:rain'] as Map)['content'], {
-        'text': 'Nova likes rain',
+        'text': 'NearSide likes rain',
       });
       final next = await ledger.append(
         type: 'entry.put',

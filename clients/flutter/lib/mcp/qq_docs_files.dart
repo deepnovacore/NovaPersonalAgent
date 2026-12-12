@@ -1,7 +1,7 @@
 import 'dart:convert';
 
 /// The names of Tencent Docs files seen in tool answers this run, by link,
-/// and which of them Nova created. The chat's document card reads them, so
+/// and which of them NearSide created. The chat's document card reads them, so
 /// a file shows by its real name whatever the reply's words say about it.
 final class QqDocsFiles {
   static final _names = <String, String>{};

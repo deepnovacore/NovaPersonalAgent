@@ -1,6 +1,6 @@
 # Proactive notification channels
 
-Nova stores a single primary channel per local user profile. In Settings → IM → Proactive messages, choose Nova or Feishu. Direct user conversations stay in Nova. Task history, approvals and task controls remain available in the Workbench; external notification delivery does not approve or continue a task.
+NearSide stores a single primary channel per local user profile. In Settings → IM → Proactive messages, choose NearSide or Feishu. Direct user conversations stay in NearSide. Task history, approvals and task controls remain available in the Workbench; external notification delivery does not approve or continue a task.
 
 ```mermaid
 flowchart LR
@@ -9,7 +9,7 @@ flowchart LR
   Decisions[Current pending decisions] --> Outbox
   Intent --> Outbox[NotificationService outbox]
   Outbox --> Route[Primary binding]
-  Route --> Nova[Nova presentation adapter]
+  Route --> NearSide[NearSide presentation adapter]
   Route --> Feishu[Feishu adapter]
   Route -. future .-> Other[Other IM adapter]
 ```
@@ -28,9 +28,9 @@ A binding has a provider, user scope, identity and generation. Changing accounts
 
 Feed changes and pending notification intents commit together in PersonalStore. The relay writes the notification before clearing its source intent. Completed tasks remain durable in TaskService and are reconciled through TaskLoop on startup and periodic retries; publication does not repeat task execution. Realtime notices retain task goal revisions, evidence references and producer lifecycle guards, checked before every part. Runtime-only guards cannot be recovered after a restart: those queued notices are invalidated rather than delivered from unverifiable state. Feed and verified task results remain recoverable. Pending decisions are reconciled against current approval state; old notices cannot restore approval authority.
 
-Business event, content revision and reminder occurrence provide deduplication. A snooze creates a new occurrence. Prepared multipart messages and per-part receipts are frozen; retries resume only the remaining parts. Feishu uses plain-text cards and chunks long content. Very large results beyond the notification body limit are explicitly marked with a direction to the task details in Nova.
+Business event, content revision and reminder occurrence provide deduplication. A snooze creates a new occurrence. Prepared multipart messages and per-part receipts are frozen; retries resume only the remaining parts. Feishu uses plain-text cards and chunks long content. Very large results beyond the notification body limit are explicitly marked with a direction to the task details in NearSide.
 
-- `accepted` means the platform accepted a message (or Nova durably presented it), not that the recipient read or heard it.
+- `accepted` means the platform accepted a message (or NearSide durably presented it), not that the recipient read or heard it.
 - `retry_wait` means the adapter can prove no acceptance; bounded backoff retains the same idempotency key.
 - `unknown` means the request may have arrived. A crash while sending, lost response, or failure saving a receipt never triggers automatic resend. The settings action explicitly acknowledges possible duplication.
 - `blocked` preserves the message until the binding or content becomes usable. There is no automatic local fallback.
@@ -58,8 +58,8 @@ Deterministic tests cover route migration, legacy compatibility, durable dedupe,
 | Verified durable task results | TaskLoop → Feed intent | Full verified prose, with explicit size-limit notice |
 | Unbound executor results and deadlines | ProviderProjection | Structured result text, excluding internal work instructions |
 | Progress and monitor alerts | ProviderProjection | Current lifecycle/evidence checked before each part |
-| Approval, confirmation and waiting-task notices | PersonalAgentHost reconciliation | Reminder to act in Nova; no remote execution authority |
-| User-initiated replies and synchronous tools | Existing conversation path | Reply stays with the user's active Nova conversation |
+| Approval, confirmation and waiting-task notices | PersonalAgentHost reconciliation | Reminder to act in NearSide; no remote execution authority |
+| User-initiated replies and synchronous tools | Existing conversation path | Reply stays with the user's active NearSide conversation |
 
 A Feed item's speech selection refers to an already admitted notification and does not publish a second message. Locally generated autonomous task prose retains its original conversation entry; verified-result projection avoids repeating that prose. External delivery keeps generated evidence distinct from spoken or read acceptance.
 

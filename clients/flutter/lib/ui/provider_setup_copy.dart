@@ -1,6 +1,6 @@
 // Derived from Mika (https://github.com/wangzan101/Mika, Apache-2.0, commit 5f630d9),
-// Copyright 2026 wangzan101. Modified by Nova: ModelSetupCopy / ModelsCopy
-// wording reused with Nova's name and bilingual (zh/en) lookups.
+// Copyright 2026 wangzan101. Modified by NearSide: ModelSetupCopy / ModelsCopy
+// wording reused with NearSide's name and bilingual (zh/en) lookups.
 import '../agent_core/model_catalog.dart';
 import '../agent_core/model_presets.dart';
 import '../agent_core/model_probe.dart';
@@ -166,8 +166,8 @@ class ProviderSetupCopy {
   );
   String get urlUnencrypted => named(
     t(
-      '这个地址不加密，API Key 和对话内容可能被同一网络里的人看到。Nova 只连接 https 地址或这台手机自己。',
-      'This address is not encrypted, so the key and chat could be seen by others on the network. Nova only connects over https or to this phone itself.',
+      '这个地址不加密，API Key 和对话内容可能被同一网络里的人看到。NearSide 只连接 https 地址或这台手机自己。',
+      'This address is not encrypted, so the key and chat could be seen by others on the network. NearSide only connects over https or to this phone itself.',
     ),
   );
   String presetMatch(String name) => t(
@@ -178,8 +178,8 @@ class ProviderSetupCopy {
   String failed(String reason) => t('连接失败：$reason', 'Failed: $reason');
   String get allWrongProtocol => named(
     t(
-      '这家的模型都要用 Nova 还不支持的接口，所以什么都没有保存。',
-      'All of this provider’s models use an API Nova does not support yet, so nothing was saved.',
+      '这家的模型都要用 NearSide 还不支持的接口，所以什么都没有保存。',
+      'All of this provider’s models use an API NearSide does not support yet, so nothing was saved.',
     ),
   );
   String get saveFailed => t(
@@ -258,8 +258,8 @@ class ProviderSetupCopy {
     ),
     ProbeProblem.noTools => named(
       t(
-        '${f.model} 没有调用工具，Nova 干活需要会调用工具的模型，换一个当主模型。',
-        '${f.model} did not call a tool. Nova needs a model that can; pick another one.',
+        '${f.model} 没有调用工具，NearSide 干活需要会调用工具的模型，换一个当主模型。',
+        '${f.model} did not call a tool. NearSide needs a model that can; pick another one.',
       ),
     ),
     ProbeProblem.wrongProtocol => t(
@@ -279,7 +279,7 @@ class ProviderSetupCopy {
   /// Short reason a rejected model did not pass.
   String rejectionReason(ProbeRejection r) => switch (r.failure.problem) {
     ProbeProblem.noTools => named(
-      t('它不会调用工具，Nova 干活需要会调用工具的模型', 'it cannot call tools, which Nova needs'),
+      t('它不会调用工具，NearSide 干活需要会调用工具的模型', 'it cannot call tools, which NearSide needs'),
     ),
     ProbeProblem.notAvailable => t(
       '这个账号没开通或没权限用这个模型（服务商说：${r.failure.detail}）',
@@ -328,8 +328,8 @@ class ProviderSetupCopy {
 
   String noToolsKept(String model) => named(
     t(
-      '$model 没有调用工具，Nova 干活需要会调用工具的模型。服务商已保存，但没有拿这个模型当主模型。',
-      '$model did not call a tool, which Nova needs. The provider is saved, but this model is not used as the main model.',
+      '$model 没有调用工具，NearSide 干活需要会调用工具的模型。服务商已保存，但没有拿这个模型当主模型。',
+      '$model did not call a tool, which NearSide needs. The provider is saved, but this model is not used as the main model.',
     ),
   );
 

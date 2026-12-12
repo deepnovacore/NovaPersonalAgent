@@ -67,5 +67,9 @@ PersonaFile parsePersonaFile(List<int> bytes, String language) {
       throw const FormatException('persona_file_invalid');
     }
   }
-  return (name: name, style: style.trim(), avatar: avatar);
+  return (
+    name: assistantNameIn(name, ''),
+    style: style.trim(),
+    avatar: avatar,
+  );
 }

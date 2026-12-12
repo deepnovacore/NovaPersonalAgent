@@ -39,7 +39,7 @@ export function BackgroundHandoffPanel({ api, onNavigate }: { api: any; onNaviga
             <b id="background-handoff-label">{t('关掉 NearSide 后在后台继续')}</b>
             <span>{t('定时任务、记忆整理和没做完的活照常进行，再打开时自动接回。')}</span>
             {preparing && on && <p className="background-handoff-status" role="status"><span className="background-handoff-spinner" aria-hidden="true" />{t('正在准备后台…')}</p>}
-            {!busy && status.enabled && status.state === 'waiting' && <p className="background-handoff-status" role="status">{t('Nova 启动好后开始准备后台')}</p>}
+            {!busy && status.enabled && status.state === 'waiting' && <p className="background-handoff-status" role="status">{t('NearSide 启动好后开始准备后台')}</p>}
             {(failure || (!busy && status.enabled && status.state === 'failed')) && <p className="background-handoff-status" data-tone="warning" role="alert">{t('后台服务没能启动，再试一次')}</p>}
             {limitation && <p className="background-handoff-status" data-tone="warning"><i aria-hidden="true" />{t(limitation.text)} · <button type="button" className="link-button" onClick={() => onNavigate(limitation.category)}>{t(limitation.link)}</button></p>}
             {settled && !limitation && <p className="background-handoff-status" data-tone="ok" role="status"><i aria-hidden="true" />{t('已就绪 · 关掉后由后台接着做')}</p>}

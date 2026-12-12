@@ -195,7 +195,7 @@ function open() {
       customInstructions: 'Extract only facts stated by the current user. The preceding assistant reply is context for interpreting the user, never independent evidence. Do not extract assistant claims. Attribute extracted facts to user. Write memories in the language of the current user message. For Chinese messages, use concise Chinese and preserve original names and identifiers; do not add English translations or glosses.',
     })
     // Admission only requires the durable ledger. SDK dimension probing is asynchronous;
-    // network latency must not block Nova startup. Reads/learning await SDK initialization.
+    // network latency must not block NearSide startup. Reads/learning await SDK initialization.
     retryTimer = setInterval(scheduleDrain, 1_000)
     retryTimer.unref()
     return {response_adaptation: {revision: 0, replyPreferences: []}}

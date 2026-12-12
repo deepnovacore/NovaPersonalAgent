@@ -63,8 +63,16 @@ export function followInterfaceLanguage(target = bridge(), win = globalThis.wind
 }
 export function t(source, ...values) {
   const text = language === 'en' ? ENGLISH_MESSAGES[source] ?? source : source
-  return text.replace(/\{(\d+)\}/g, (match, index) => index < values.length ? String(values[index]) : match)
+  return text.replace(/\{(\d+)\}/g, (match, index, at) => {
+    if (index >= values.length) return match
+    const value = String(values[index])
+    // A Latin word meeting Chinese gets a space on that side ("NearSide 现在…"); Chinese names stay tight.
+    const before = /[A-Za-z]/.test(value[0] ?? '') && HAN.test(text[at - 1] ?? '') ? ' ' : ''
+    const after = /[A-Za-z]/.test(value.at(-1) ?? '') && HAN.test(text[at + match.length] ?? '') ? ' ' : ''
+    return before + value + after
+  })
 }
+const HAN = /[\u3400-\u4dbf\u4e00-\u9fff]/
 // Only the initial, developer-owned HTML. Never walk chat messages or imported content.
 export function localizeDocument(document) {
   document.documentElement.lang = language

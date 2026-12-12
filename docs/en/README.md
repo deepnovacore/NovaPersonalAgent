@@ -8,7 +8,7 @@
 [![License](https://img.shields.io/badge/License-GPL--3.0--or--later-blue.svg)](../../LICENSE)
 [![Node.js](https://img.shields.io/badge/Node.js-22.13%2B-339933.svg)](../../package.json)
 
-**Documentation for NearSide (`v1.2.0`)** — Nova's dual-brain realtime voice & text interaction, ledger-authoritative personal memory, specialist executors, and one end-to-end encrypted Space shared by your phones and computers.
+**Documentation for NearSide (`v1.2.0`)** — NearSide's dual-brain realtime voice & text interaction, ledger-authoritative personal memory, specialist executors, and one end-to-end encrypted Space shared by your phones and computers.
 
 [Getting Started](getting-started.md) · [Architecture](architecture.md) · [Support Matrix](support-matrix.md) · [Security & Privacy](security.md) · [v1.2.0 Release Notes](../releases/v1.2.0.md)
 
@@ -60,7 +60,7 @@
       <ul>
         <li><a href="iphone.md"><strong>NearSide on your phone</strong></a> — What runs on iOS &amp; Android, and its limits.</li>
         <li><a href="days-and-widgets.md"><strong>Days &amp; widgets</strong></a> — The Days page and home-screen widgets.</li>
-        <li><a href="proactive-messages.md"><strong>Proactive messages</strong></a> — When Nova speaks up, and how to tune it.</li>
+        <li><a href="proactive-messages.md"><strong>Proactive messages</strong></a> — When NearSide speaks up, and how to tune it.</li>
         <li><a href="reminders.md"><strong>Reminders</strong></a> — Reminders that ring on every device.</li>
         <li><a href="experience-code.md"><strong>Experience code</strong></a> — Calls, dictation and avatar video calls with a code.</li>
         <li><a href="multi-device.md"><strong>Multiple Devices</strong></a> — Add a device, join by code or link, recovery code, removing devices, background work.</li>
@@ -94,7 +94,7 @@
     <td width="50%" valign="top">
       <h3>6. Architecture, Protocol &amp; Security</h3>
       <ul>
-        <li><a href="architecture.md"><strong>How Nova Works</strong></a> — System overview, task loop, and state boundaries.</li>
+        <li><a href="architecture.md"><strong>How NearSide Works</strong></a> — System overview, task loop, and state boundaries.</li>
         <li><a href="security.md"><strong>Security &amp; Privacy Architecture</strong></a> — E2EE boundaries, consent separation, and executor gates.</li>
         <li><a href="glossary.md"><strong>Glossary &amp; Invariants</strong></a> — Shared terminology and system guarantees.</li>
         <li><a href="protocols/client-v1.md"><strong>Client Protocol v1</strong></a> — Remote frames, audio format, and control receipts.</li>

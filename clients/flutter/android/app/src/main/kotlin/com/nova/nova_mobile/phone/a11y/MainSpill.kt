@@ -38,7 +38,7 @@ internal object MainSpill {
     /**
      * A touch, click or long click on the main display is the user's (the run never acts there). So is a window of
      * another app coming up there: the user navigating (launcher, recents, another app). Windows of [target] are what
-     * the action itself opens, and [own] is Nova's overlay; neither counts.
+     * the action itself opens, and [own] is NearSide's overlay; neither counts.
      */
     fun isUserSignal(signal: Signal, target: String, own: String): Boolean = when (signal.type) {
         AccessibilityEvent.TYPE_VIEW_CLICKED,

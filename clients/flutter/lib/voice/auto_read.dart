@@ -6,7 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../ui/markdown_plain.dart';
 
-/// Whether Nova's chat replies are read aloud as soon as they finish. One
+/// Whether NearSide's chat replies are read aloud as soon as they finish. One
 /// device-wide switch, off by default, set in voice settings.
 class AutoRead {
   AutoRead._();

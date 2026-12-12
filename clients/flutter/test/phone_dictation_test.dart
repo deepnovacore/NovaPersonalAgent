@@ -67,7 +67,7 @@ class DictationAsr implements CascadeAsr {
     return events.stream;
   }
 
-  void finalText([String text = '你好 Nova']) =>
+  void finalText([String text = '你好 NearSide']) =>
       events.add(CascadeTranscript(text, isFinal: true));
 }
 
@@ -133,10 +133,10 @@ void main() {
       expect(output, isEmpty);
       asr.finalText();
       await ending;
-      expect(output, ['你好 Nova']);
+      expect(output, ['你好 NearSide']);
       expect(input.busy, false);
       asr.finalText('late duplicate');
-      expect(output, ['你好 Nova']);
+      expect(output, ['你好 NearSide']);
     },
   );
   for (final (code, notice) in [
@@ -214,7 +214,7 @@ void main() {
       expect(asr.inputs.single, [1, 0, 2, 0]);
       asr.finalText();
       await ending;
-      expect(output, ['你好 Nova']);
+      expect(output, ['你好 NearSide']);
     },
   );
   test(
@@ -468,7 +468,7 @@ void main() {
       expect(audio.stopCount, 1);
       asr.finalText();
       await until(() => !input.busy);
-      expect(output, ['你好 Nova']);
+      expect(output, ['你好 NearSide']);
     },
   );
   test('45 second deadline stops capture and requests ASR', () {
@@ -494,7 +494,7 @@ void main() {
       expect(recognition.inputs, hasLength(1));
       recognition.finalText();
       clock.flushMicrotasks();
-      expect(drafts, ['你好 Nova']);
+      expect(drafts, ['你好 NearSide']);
       expect(controller.busy, false);
       controller.dispose();
       clock.flushMicrotasks();
@@ -521,7 +521,7 @@ void main() {
     expect(asr.inputs.single, [5, 0, 6, 0, 7, 0]);
     asr.finalText();
     await ending;
-    expect(output, ['你好 Nova']);
+    expect(output, ['你好 NearSide']);
   });
 
   test('a slow setup check does not hold back the microphone', () async {

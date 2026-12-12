@@ -445,7 +445,7 @@ test('a host response disables tools and targets only the injected fact', async 
     response: {
       modalities: ['audio', 'text'],
       tool_choice: 'none',
-      instructions: 'Nova Personal Agent host 已注入一条新事实。只转述最后一条尚未转述的 host 事实一次；不得调用工具，不得重复更早的提交、启动、进度或确认结果。',
+      instructions: 'NearSide host 已注入一条新事实。只转述最后一条尚未转述的 host 事实一次；不得调用工具，不得重复更早的提交、启动、进度或确认结果。',
     },
   })
 
@@ -1536,14 +1536,14 @@ test('language switches only system instructions, serializes updates, and restor
   const adapter = adapterFor(scripted, {language: 'en'})
   await adapter.connect({tools: [{name: 'dispatch'}], signal: new AbortController().signal})
   const initial = scripted.sent[0]?.session as Record<string, unknown>
-  assert.match(String(initial.instructions), /^You are Nova/)
+  assert.match(String(initial.instructions), /^You are NearSide/)
   await Promise.all([adapter.setLanguage('zh-CN'), adapter.setLanguage('en')])
   await adapter.setLanguage('zh-CN')
   await adapter.setLanguage()
   const updates = scripted.sent.slice(1).map(frame => frame.session as Record<string, unknown>)
   assert.equal(updates.length, 4)
   assert.ok(updates.every(update => Object.keys(update).join() === 'instructions'))
-  assert.match(String(updates.at(-1)?.instructions), /^You are Nova/)
+  assert.match(String(updates.at(-1)?.instructions), /^You are NearSide/)
   await adapter.close()
 })
 
@@ -1557,7 +1557,7 @@ test('language selected during provider handshake reaches the connected session'
   scripted.push(handshake[1]!)
   await connecting
   assert.equal(scripted.sent.length, 2)
-  assert.match(String((scripted.sent[1]?.session as Record<string, unknown>).instructions), /^You are Nova/)
+  assert.match(String((scripted.sent[1]?.session as Record<string, unknown>).instructions), /^You are NearSide/)
   await adapter.close()
 })
 

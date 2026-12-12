@@ -39,8 +39,8 @@ import WebKit
   private var loopback = false
   /// Folder behind `nova-file:///workspace/…`, sent with each navigate.
   private var workspaceRoot: URL?
-  /// The address the agent asked for last; only it, or a page of Nova's own,
-  /// may open another page of Nova's own.
+  /// The address the agent asked for last; only it, or a page of NearSide's own,
+  /// may open another page of NearSide's own.
   private var requested: URL?
   /// Where the agent's own `back` goes; it lets only that history move through.
   private var returning: URL?
@@ -103,7 +103,7 @@ import WebKit
     return a == b || (key(a).map { $0 == key(b) } ?? false)
   }
 
-  /// A page Nova made: a workspace file, or (when allowed) a server on this device.
+  /// A page NearSide made: a workspace file, or (when allowed) a server on this device.
   static func own(_ url: URL?, loopback: Bool) -> Bool {
     guard let url, let scheme = url.scheme?.lowercased() else { return false }
     if scheme == WorkspaceSchemeHandler.scheme { return true }
@@ -486,7 +486,7 @@ import WebKit
         // No frame inside a page loads the workspace or this device, whoever embeds it.
         decisionHandler(.cancel)
       } else if Self.own(url, loopback: loopback) {
-        // Only the agent, or a page of Nova's own, opens Nova's own pages; a website
+        // Only the agent, or a page of NearSide's own, opens NearSide's own pages; a website
         // never reaches them by a link or a redirect.
         // A frame inside a page is judged by the document that started the load, not by
         // the top page it happens to sit in.
@@ -755,7 +755,7 @@ extension BrowserWebHost {
   }()
 
   /// Websites never reach a server on this device: requests to it are blocked unless the
-  /// top page is itself one of Nova's own. (Navigations are judged in decidePolicyFor.)
+  /// top page is itself one of NearSide's own. (Navigations are judged in decidePolicyFor.)
   private static var loopbackRules: WKContentRuleList?
   private static var loopbackWaiting: [(WKContentRuleList?) -> Void]?
 

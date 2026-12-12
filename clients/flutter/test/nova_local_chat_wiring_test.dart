@@ -17,7 +17,7 @@ import 'support/fake_audio.dart';
 import 'support/mobile_navigation.dart';
 
 void main() {
-  testWidgets('Nova tab shows local chat when an agent core is available', (
+  testWidgets('NearSide tab shows local chat when an agent core is available', (
     tester,
   ) async {
     SharedPreferences.setMockInitialValues({'language': 'en'});
@@ -57,7 +57,7 @@ void main() {
     await tester.tap(
       find.descendant(
         of: find.byType(BottomAppBarTabs),
-        matching: find.text('Nova'),
+        matching: find.text('NearSide'),
       ),
     );
     await tester.pumpAndSettle();

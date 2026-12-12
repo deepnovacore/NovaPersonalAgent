@@ -1,10 +1,10 @@
 # NearSide server
 
-The headless NearSide host: Nova's runtime as a background service, without the desktop app. It can start a Space and let your phones join it through the encrypted sync server.
+The headless NearSide host: NearSide's runtime as a background service, without the desktop app. It can start a Space and let your phones join it through the encrypted sync server.
 
 [Website](https://deepnovacore.github.io/NovaPersonalAgent/) · [Release notes](https://github.com/deepnovacore/NovaPersonalAgent/releases/tag/v1.2.0)
 
-Run Nova without Electron on Ubuntu 22.04+ x64 or macOS on Apple silicon using Node.js >=22.14.0.
+Run NearSide without Electron on Ubuntu 22.04+ x64 or macOS on Apple silicon using Node.js >=22.14.0.
 
 ```sh
 npm install --global nova-personal-agent-server@latest

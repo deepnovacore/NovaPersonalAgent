@@ -1962,7 +1962,7 @@ test('a leftover that cannot be verified pauses plainly, and Resume is the ackno
   await host.submitConversationText(id,'再改一处',undefined,undefined,{local_desktop:true});await host.waitConversation(id)
   const paused=buildView(host,id)
   assert.equal(paused.status,'paused');assert.equal(paused.reason,'cleanup_unconfirmed');assert.match(paused.reason_detail!,/没法确认「sleep 1」/)
-  assert.match(host.conversationSnapshot().messages.at(-1)!.text,/Nova 没法确认「sleep 1」留下的进程是否已退出。你确认没问题后点「继续」，Nova 会接着做。/)
+  assert.match(host.conversationSnapshot().messages.at(-1)!.text,/NearSide 没法确认「sleep 1」留下的进程是否已退出。你确认没问题后点「继续」，NearSide 会接着做。/)
   await assert.rejects(readFile(join(f.root,'after.txt')),{code:'ENOENT'})
   const result=await host.command({type:'personal.command',request_id:'ack',method:'build.resume',params:{id}},{client_id:'desktop:local'}) as {ok:boolean;error?:string};assert.equal(result.ok,true,result.error)
   await host.waitConversation(id)

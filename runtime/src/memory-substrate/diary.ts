@@ -53,7 +53,7 @@ function instructions(voice:DiaryVoice):string{
  ].join('\n')
 }
 export async function generateDiary(plan:DiaryPlan,options:{gateway:ModelGateway;model:string;signal:AbortSignal;voice?:DiaryVoice}){
- const timeout=AbortSignal.timeout(60000),signal=AbortSignal.any([options.signal,timeout]),voice=options.voice??{assistantName:'Nova',userName:''}
+ const timeout=AbortSignal.timeout(60000),signal=AbortSignal.any([options.signal,timeout]),voice=options.voice??{assistantName:'NearSide',userName:''}
  // Short aliases: a model cannot be expected to copy a 100-character ledger id exactly.
  const items=[
   ...plan.entries.map((row,index)=>({ref:`m${index+1}`,kind:row.kind,origin:row.origin,text:entryText(row).slice(0,row.kind==='profile'?1200:500),source:entryText(row),...(row.content.legacy===true?{legacy:true}:{})})),

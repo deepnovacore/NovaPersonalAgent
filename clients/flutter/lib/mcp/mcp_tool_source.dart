@@ -24,7 +24,7 @@ final class McpServer {
   final Map<String, String> headers;
   final bool builtin;
 
-  /// The only tools offered from this server, when it lists more than Nova
+  /// The only tools offered from this server, when it lists more than NearSide
   /// should use (or more than [McpToolSource.toolLimit]); null takes all.
   final Set<String>? allowedTools;
 
@@ -32,7 +32,7 @@ final class McpServer {
   /// server that reports those inside the call rather than as HTTP status.
   final String? Function(String text)? keyFailure;
 
-  /// Appended to every tool's description: how Nova wants this service used.
+  /// Appended to every tool's description: how NearSide wants this service used.
   final String hint;
 
   /// Rewrites a successful call's text before anyone reads it (DiDi's ride
@@ -55,7 +55,7 @@ enum McpStatus {
   rateLimited,
 }
 
-/// One remote server's tools as Nova tools named `mcp.<server>.<tool>`.
+/// One remote server's tools as NearSide tools named `mcp.<server>.<tool>`.
 ///
 /// The tool list is pinned the first time it is read. A list that later
 /// differs is only offered: the model keeps seeing the pinned one until the
@@ -163,7 +163,7 @@ final class McpToolSource implements ExternalToolSource {
     }
     // A replaced source must not write over its successor's pin.
     if (_closed) return;
-    // Reached, but nothing usable came back (an empty list, or names Nova
+    // Reached, but nothing usable came back (an empty list, or names NearSide
     // does not allow): not "connected", or the chat would offer no tools
     // while the Connectors page said it works.
     if (listed.isEmpty) {

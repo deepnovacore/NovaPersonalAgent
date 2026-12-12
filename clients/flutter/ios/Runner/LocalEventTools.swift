@@ -15,7 +15,7 @@ import CryptoKit
       NovaPermissionLog.info("\(scope) needs Settings (status \(status.rawValue))")
       throw LocalAgentError("permission_required_in_settings")
     }
-    // Undecided: only Nova on screen may show the dialog; a background wake
+    // Undecided: only NearSide on screen may show the dialog; a background wake
     // asks the user to come back rather than sending them to Settings.
     guard requestIfNeeded else { throw LocalAgentError("foreground_required") }
     guard await NovaPermissionPrompts.readyToPrompt() else {
@@ -37,8 +37,8 @@ import CryptoKit
     let after = EKEventStore.authorizationStatus(for: entity)
     NovaPermissionLog.info("\(scope) prompt result allowed=\(allowed) status=\(after.rawValue)")
     // Still undecided means the dialog never got an answer: EventKit failed or
-    // the dialog timed out while Nova is on screen (permission_request_failed),
-    // or Nova left the screen before it came up (foreground_required). Every
+    // the dialog timed out while NearSide is on screen (permission_request_failed),
+    // or NearSide left the screen before it came up (foreground_required). Every
     // caller that shared the dialog reports the same one.
     guard allowed else {
       guard after == .notDetermined else { throw LocalAgentError("permission_denied") }
@@ -84,11 +84,15 @@ import CryptoKit
     let skipHolidays = input["skip_holidays"] as? Bool == true
     let calendars = store.calendars(for: type).filter { !skipHolidays || !Self.holidayCalendar($0.title) }
     let rows: [[String: Any]]
+    // More found than `limit`: what the rows lack was not deleted (the `sources` log must not delete it).
+    let truncated: Bool
     if type == .event {
       let from = input["start"] == nil ? Calendar.current.startOfDay(for: Date()) : date(input["start"])
       let to = input["end"] == nil ? from?.addingTimeInterval(30 * 86400) : date(input["end"])
       guard let from, let to, to > from, to.timeIntervalSince(from) <= 366 * 86400 else { throw LocalAgentError("invalid_query_dates") }
-      rows = store.events(matching: store.predicateForEvents(withStart: from, end: to, calendars: calendars)).sorted { $0.startDate < $1.startDate }.prefix(limit).map(event)
+      let found = store.events(matching: store.predicateForEvents(withStart: from, end: to, calendars: calendars)).sorted { $0.startDate < $1.startDate }.prefix(limit + 1)
+      truncated = found.count > limit
+      rows = found.prefix(limit).map(event)
     } else {
       let found: [EKReminder] = try await withCheckedThrowingContinuation { continuation in
         store.fetchReminders(matching: store.predicateForReminders(in: calendars)) { values in
@@ -96,9 +100,11 @@ import CryptoKit
           continuation.resume(returning: values)
         }
       }
-      rows = found.filter { includeCompleted || !$0.isCompleted }.sorted { ($0.creationDate ?? .distantPast) > ($1.creationDate ?? .distantPast) }.prefix(limit).map(reminder)
+      let kept = found.filter { includeCompleted || !$0.isCompleted }.sorted { ($0.creationDate ?? .distantPast) > ($1.creationDate ?? .distantPast) }.prefix(limit + 1)
+      truncated = kept.count > limit
+      rows = kept.prefix(limit).map(reminder)
     }
-    return ["scope": scope, "available": true, "items": rows, "limit": limit, "window": scope == "calendar" ? "requested_range_or_next_30_days" : (includeCompleted ? "all" : "incomplete"),
+    return ["scope": scope, "available": true, "items": rows, "limit": limit, "truncated": truncated, "window": scope == "calendar" ? "requested_range_or_next_30_days" : (includeCompleted ? "all" : "incomplete"),
       "calendars": calendars.map { ["id": $0.calendarIdentifier, "title": $0.title, "editable": $0.allowsContentModifications] as [String: Any] }]
   }
   // Validation runs before approval and immediately before committing the write.

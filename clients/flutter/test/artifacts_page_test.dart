@@ -120,24 +120,24 @@ void main() {
   ) async {
     await tester.pumpWidget(_app(_Workspace([])));
     await tester.pumpAndSettle();
-    expect(find.text('Nova 做好的网页和文档会出现在这里'), findsOneWidget);
+    expect(find.text('NearSide 做好的网页和文档会出现在这里'), findsOneWidget);
     expect(find.byType(TextField), findsNothing);
     await tester.pumpWidget(_app(_Workspace([]), language: 'en'));
     await tester.pumpAndSettle();
     expect(
-      find.text('Pages and documents Nova makes will appear here'),
+      find.text('Pages and documents NearSide makes will appear here'),
       findsOneWidget,
     );
   });
 
-  testWidgets('a kind Nova cannot make offers nothing', (tester) async {
+  testWidgets('a kind NearSide cannot make offers nothing', (tester) async {
     final drafts = <String>[];
     await tester.pumpWidget(_app(_Workspace([]), onCreate: drafts.add));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('artifact-type-image')));
     await tester.pumpAndSettle();
     expect(find.text('还没有图片'), findsOneWidget);
-    expect(find.text('让 Nova 做一个'), findsNothing);
+    expect(find.text('让 NearSide 做一个'), findsNothing);
   });
 
   testWidgets('a kind with nothing yet offers to make one', (tester) async {
@@ -149,10 +149,10 @@ void main() {
     await tester.pumpAndSettle();
     expect(drafts, isEmpty);
     expect(find.text('还没有网页'), findsOneWidget);
-    await tester.tap(find.text('让 Nova 做一个'));
+    await tester.tap(find.text('让 NearSide 做一个'));
     await tester.tap(find.byKey(const ValueKey('artifact-type-sheet')));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('让 Nova 做一个'));
+    await tester.tap(find.text('让 NearSide 做一个'));
     expect(drafts, ['帮我做一个网页：', '帮我做一个表格：']);
     // A second tap on the chosen kind shows everything again.
     await tester.tap(find.byKey(const ValueKey('artifact-type-sheet')));

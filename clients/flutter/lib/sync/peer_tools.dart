@@ -209,7 +209,7 @@ DeviceTools phonePeerTools({required bool calendar}) => DeviceTools(
         name: 'calendar_read',
         title: '读日历',
         description:
-            'Read the phone\'s system Calendar (not the Nova todo list). Optional ISO8601 start/end, default today through the next 30 days; limit caps the events.',
+            'Read the phone\'s system Calendar (not the NearSide todo list). Optional ISO8601 start/end, default today through the next 30 days; limit caps the events.',
         parameters: {
           'type': 'object',
           'properties': {

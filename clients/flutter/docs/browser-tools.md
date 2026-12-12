@@ -161,9 +161,9 @@ Wire names use `_` (`browser_navigate`). Every result is wrapped as untrusted da
 ## 5. Limits to state to users
 
 - The page text the agent reads is sent to the model provider you configured. Cookies, passwords and the values of sensitive fields are not.
-- Nova does not type passwords, card details or verification codes, and does not pay. It hands the page to you.
+- NearSide does not type passwords, card details or verification codes, and does not pay. It hands the page to you.
 - It cannot read cross-origin frames, images, maps, canvases or picture challenges.
-- Sites that refuse embedded browsers or challenge automated visits will not work; Nova reports that instead of working around it.
+- Sites that refuse embedded browsers or challenge automated visits will not work; NearSide reports that instead of working around it.
 - No downloads, uploads, hover, drag or multiple tabs.
 - On iPhone, controls that accept only trusted input events may not respond.
 - Browsing pauses when the app leaves the foreground.

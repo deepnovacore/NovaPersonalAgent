@@ -158,7 +158,7 @@ test('Qwen joins fragmented tool calls and retains a matched tool result with it
   })
   const answer = await collect(session.stream({
     inputs: [{kind: 'tool_result', call_id: 'call-1', output: {temperature: 20}},
-      {kind: 'host_activation', content: 'Nova Personal Agent 宿主激活事实：最新问题'}, {kind: 'packed_history', content: '只读历史'}],
+      {kind: 'host_activation', content: 'NearSide 宿主激活事实：最新问题'}, {kind: 'packed_history', content: '只读历史'}],
     tools, signal: new AbortController().signal,
   }))
   assert.equal(answer.at(-1)?.kind, 'response_completed')
@@ -172,7 +172,7 @@ test('Qwen joins fragmented tool calls and retains a matched tool result with it
   assert.ok(messages.some(message => message.role === 'tool' && message.tool_call_id === 'call-1'))
   assert.equal(messages.some(message => message.content === '只读历史'), false)
   assert.equal(messages.at(-1)?.role, 'user')
-  assert.deepEqual(JSON.parse(messages.at(-1)?.content as string), {text_to_say: 'Nova Personal Agent 宿主激活事实：最新问题'})
+  assert.deepEqual(JSON.parse(messages.at(-1)?.content as string), {text_to_say: 'NearSide 宿主激活事实：最新问题'})
 })
 
 for (const factOnly of [false, true]) test(`Qwen completes two sequential tool hops (factOnly=${factOnly})`, async () => {
@@ -814,7 +814,7 @@ test('cascaded English translates conversation and narration prompts but preserv
   const signal = new AbortController().signal
   await collect(llm.stream({language: 'en', inputs: [{kind: 'user_text', text: '用户原话不翻译'}], tools: [], signal}))
   await collect(llm.stream({language: 'en', inputs: [{kind: 'host_activation', content: '任务已完成'}], tools: [], signal}))
-  assert.match(requests[0]!.messages[0]!.content, /^You are Nova/)
+  assert.match(requests[0]!.messages[0]!.content, /^You are NearSide/)
   assert.equal(requests[0]!.messages[1]!.content, '用户原话不翻译')
   assert.match(requests[1]!.messages[0]!.content, /text_to_say/)
   assert.doesNotMatch(requests[1]!.messages[0]!.content, /[\u3400-\u9fff]/u)

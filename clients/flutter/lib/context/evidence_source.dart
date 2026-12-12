@@ -40,6 +40,12 @@ abstract interface class StrictEvidenceSource implements EvidenceSource {
   Future<List<Map<String, dynamic>>> readStrict(DateTime from, DateTime to);
 }
 
+/// Set on the rows of a read that stopped short (the source holds more than
+/// it returned): true for the evidence ids of records the read may have
+/// missed. Such a record missing from the rows was not deleted, so the
+/// `sources` log sends no delete for it; the rest of the read counts as whole.
+final partialRead = Expando<bool Function(String evidenceId)>('partial read');
+
 /// Evidence ids of every source but Feishu start with this.
 const localEvidencePrefix = 'local:';
 
@@ -54,7 +60,7 @@ String localDay(DateTime time) {
 }
 
 /// A record of a source on this phone. [relation] is `self` for what the
-/// user wrote or keeps, `app` for text Nova wrote about the user.
+/// user wrote or keeps, `app` for text NearSide wrote about the user.
 Map<String, dynamic> localEvidenceRecord({
   required String source,
   required String id,
@@ -228,7 +234,7 @@ class EvidenceHub {
         continue;
       }
       final seen = <String>{};
-      out[source.id] = [
+      final kept = out[source.id] = [
         for (final row in rows)
           if (isLocalEvidence(row['evidence_id']) &&
               row['text'] is String &&
@@ -237,6 +243,7 @@ class EvidenceHub {
               seen.add(row['evidence_id'] as String))
             row,
       ];
+      if (partialRead[rows] case final missed?) partialRead[kept] = missed;
     }
     return out;
   }

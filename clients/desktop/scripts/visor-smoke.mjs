@@ -88,7 +88,7 @@ async function run(){
  clearTimeout(deadline)
  if(keep){
   const target=new BrowserWindow({width:950,height:610,x:260,y:145,title:'Visor · Click-through validation',webPreferences:{nodeIntegration:false,contextIsolation:true,sandbox:true}})
-  await target.loadURL('data:text/html;charset=utf-8,'+encodeURIComponent(`<body style="background:#eef2f5;color:#152a3c;font:18px system-ui;padding:50px"><h1>Nova Visor · 桌面交互验收</h1><p>这是测试窗口。覆盖层保持打开时，在下方输入并点击。</p><input id="input" placeholder="输入穿透测试文字" style="font-size:24px;padding:12px;width:85%"><p><button onclick="this.textContent='点击成功 · PASS'" style="font-size:22px;padding:16px">点击验证</button></p><p>验证：点击、输入、拖动窗口、切换模式、收起。</p></body>`))
+  await target.loadURL('data:text/html;charset=utf-8,'+encodeURIComponent(`<body style="background:#eef2f5;color:#152a3c;font:18px system-ui;padding:50px"><h1>NearSide Visor · 桌面交互验收</h1><p>这是测试窗口。覆盖层保持打开时，在下方输入并点击。</p><input id="input" placeholder="输入穿透测试文字" style="font-size:24px;padding:12px;width:85%"><p><button onclick="this.textContent='点击成功 · PASS'" style="font-size:22px;padding:16px">点击验证</button></p><p>验证：点击、输入、拖动窗口、切换模式、收起。</p></body>`))
   target.on('moved',()=>writeFileSync(join(out,'target-bounds.json'),JSON.stringify(target.getBounds())))
   writeFileSync(join(out,'target-bounds.json'),JSON.stringify(target.getBounds()))
   if(systemPreferences.getMediaAccessStatus('screen')==='granted'){

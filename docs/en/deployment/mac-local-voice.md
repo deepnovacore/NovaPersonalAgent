@@ -31,9 +31,9 @@ A healthy stack returns HTTP 200 with top-level `ready` and `asr`, `tts`, `embed
 1. On the same Mac that runs the stack, open NearSide and go to **Settings → Models → Voice pipeline**.
 2. Click **Import voice preset** and choose [mac-local-voice-preset.json](../../zh-CN/deployment/mac-local-voice-preset.json). If you are reading this on the web, download the raw JSON to your Mac first.
 3. After the "Preset imported. Save to apply." note appears, confirm that the pipeline is cascaded, that speech recognition, the conversation model and speech synthesis are all self-hosted, that all three endpoints point to `127.0.0.1:18134`, and that the conversation model is `openbmb/minicpm-v4.7:1b`. Leave the API key empty for the local gateway. Click **Save** and restart when the settings page asks.
-4. Open the [local dashboard](http://127.0.0.1:18134/), start a new voice session in Nova and say "你好，请用一句话介绍自己" ("Hi, introduce yourself in one sentence"). Confirm that Nova shows the transcript and speaks a reply, and that the dashboard shows new ASR, LLM and TTS requests for this turn. That confirms the turn went through the local gateway.
+4. Open the [local dashboard](http://127.0.0.1:18134/), start a new voice session in NearSide and say "你好，请用一句话介绍自己" ("Hi, introduce yourself in one sentence"). Confirm that NearSide shows the transcript and speaks a reply, and that the dashboard shows new ASR, LLM and TTS requests for this turn. That confirms the turn went through the local gateway.
 
-This preset configures only the three stages of a voice session. Test the embedding endpoint separately as shown below; Nova's memory embedding settings are managed on their own.
+This preset configures only the three stages of a voice session. Test the embedding endpoint separately as shown below; NearSide's memory embedding settings are managed on their own.
 
 ## Verify real inference
 
@@ -116,4 +116,4 @@ On 2026-11-20, on an Apple Silicon Mac, reusing existing models and install dire
 | Text embeddings | Returned a 512-dimensional vector. |
 | Speech synthesis | Received 142,080 bytes of PCM (`Content-Type: audio/pcm`), 2.96 s of audio at the endpoint format. Data only; not listened to. |
 | Chinese recognition | Final transcript "报告警告称没" (the sample is a cut-off sentence), exit code 0. |
-| Nova protocol smoke | `node serving/smoke.mjs` in the repository with this preset and the sample above: Nova runtime's ASR, LLM and TTS clients passed through the gateway — recognition reached final, the LLM made a tool call and received its result, TTS cancelled cleanly, and the full pipeline produced 545,280 bytes of audio. |
+| NearSide protocol smoke | `node serving/smoke.mjs` in the repository with this preset and the sample above: NearSide runtime's ASR, LLM and TTS clients passed through the gateway — recognition reached final, the LLM made a tool call and received its result, TTS cancelled cleanly, and the full pipeline produced 545,280 bytes of audio. |

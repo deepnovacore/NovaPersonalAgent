@@ -3,7 +3,7 @@ import '../memory/local_memory_store.dart';
 import 'local_diary.dart';
 
 /// What the on-device diary may read: what the user said on this phone, what
-/// Nova was asked to remember and the personal items kept here. Replies, tool
+/// NearSide was asked to remember and the personal items kept here. Replies, tool
 /// results and connected sources are never part of it.
 DiaryMaterial diaryMaterial({
   required ConversationStore conversations,

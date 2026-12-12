@@ -4,7 +4,7 @@ import { playPcm, stopPcm } from '../pcm-player';
 
 export type PreviewState = 'idle' | 'loading' | 'playing';
 // One short sentence per UI language; the same text goes to whichever voice is being tried.
-export const PREVIEW_SENTENCE = '你好，我是 Nova。这是当前音色的试听。';
+export const PREVIEW_SENTENCE = '你好，我是 NearSide。这是当前音色的试听。';
 // Closed error codes from main; the service's own text never reaches the page.
 export const PREVIEW_MESSAGES: Record<string, string> = {
     speech_not_configured: '语音合成还没配置完整，请补全服务地址与密钥。',

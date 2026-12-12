@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {timelineGroups,renderTimeline,effectiveTimelineAnchor} from '../src/renderer/timeline-view.mjs'
 import {disposeSources} from '../src/renderer/source-popover.mjs'
 import {setLanguage} from '../src/renderer/locale.mjs'
-const snapshot={settings:{timezone:'Asia/Shanghai'},life:{goals:[{id:'g',title:'Ship Nova'}],todos:[
+const snapshot={settings:{timezone:'Asia/Shanghai'},life:{goals:[{id:'g',title:'Ship NearSide'}],todos:[
  {id:'date',title:'Draft',status:'open',due:'2026-10-12',version:1,goal_id:'g'},
  {id:'wait',title:'Reply',status:'waiting',due:null,version:3,updated_at:'2026-09-01T00:00:00Z'},
  {id:'past',title:'Late',status:'open',due:'2026-10-10',version:1},
@@ -12,7 +12,7 @@ const snapshot={settings:{timezone:'Asia/Shanghai'},life:{goals:[{id:'g',title:'
 test('timeline honors configured timezone, date-only deadlines and undated waits',()=>{
  const groups=timelineGroups(snapshot,new Date('2026-10-10T18:00:00Z'))
  assert.deepEqual(groups.map(g=>g.id),['overdue','soon','waiting'])
- assert.equal(groups[1].items[0].date,'2026-10-12');assert.equal(groups[1].items[0].goal,'Ship Nova')
+ assert.equal(groups[1].items[0].date,'2026-10-12');assert.equal(groups[1].items[0].goal,'Ship NearSide')
  assert.equal(groups[2].items[0].date,null);assert.equal(groups[2].items[0].elapsed,undefined)
  assert.equal(groups.flatMap(g=>g.items).length,3)
 })

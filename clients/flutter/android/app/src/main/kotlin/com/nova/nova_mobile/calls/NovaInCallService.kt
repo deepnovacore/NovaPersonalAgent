@@ -9,7 +9,7 @@ import androidx.annotation.RequiresApi
 
 /**
  * Companion view of carrier calls. It shows no UI: the system dialer keeps its own call screen
- * and ringtone. Telecom binds it only while a call exists and Nova holds the companion grant.
+ * and ringtone. Telecom binds it only while a call exists and NearSide holds the companion grant.
  */
 @RequiresApi(Build.VERSION_CODES.S)
 class NovaInCallService : InCallService() {

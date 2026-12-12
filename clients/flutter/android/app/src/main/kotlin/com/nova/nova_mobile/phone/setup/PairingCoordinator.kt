@@ -1,5 +1,5 @@
 // Derived from Mika (https://github.com/wangzan101/Mika, Apache-2.0, commit 5f630d9),
-// Copyright 2026 wangzan101. Modified by Nova: notification copy and narrow accessibility reader seam.
+// Copyright 2026 wangzan101. Modified by NearSide: notification copy and narrow accessibility reader seam.
 package com.nova.nova_mobile.phone.setup
 
 import android.app.RemoteInput
@@ -28,7 +28,7 @@ import kotlinx.coroutines.launch
 /**
  * 一次配对的全过程:找配对窗口、无障碍开着时自己读配对码([PairingCodeReader])、
  * 读不到就弹带输入框的通知、把码交给内置助手 [control]、显示结果。
- * 跟着进程走,不跟界面(用户在系统设置里看配对码时 Nova 的界面已经不在前台):由 [com.nova.nova_mobile.phone.PhoneBridge] 建一份。
+ * 跟着进程走,不跟界面(用户在系统设置里看配对码时 NearSide 的界面已经不在前台):由 [com.nova.nova_mobile.phone.PhoneBridge] 建一份。
  */
 class PairingCoordinator(context: Context, private val control: BuiltinShellControl, val windowReader: () -> PairingWindowReader?) {
     private val app = context.applicationContext

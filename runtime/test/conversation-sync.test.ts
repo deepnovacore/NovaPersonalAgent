@@ -327,18 +327,18 @@ test('the schedule backup holds conversations inline and stays readable after a 
 
 test('keeping this device\'s value for one setting pushes only that key; the rest follow the Space', async () => {
   const {hub, settingsHub, keys, a} = pair()
-  a.settings.values = {user_name: 'Yu', assistant_name: '诺诺', diary_enabled: true}
+  a.settings.values = {user_name: 'Yu', assistant_name: 'NearSide', diary_enabled: true}
   await a.round()
   const c = device(hub, settingsHub, keys, 'c')
-  c.settings.values = {user_name: 'Mine', assistant_name: 'Nova', diary_enabled: false}
+  c.settings.values = {user_name: 'Mine', assistant_name: 'NearSide', diary_enabled: false}
   const model = c.settingsLog.model as SettingsSyncModel
   model.pushLocal(['user_name'])
   await c.round()
   await a.round()
   assert.equal(a.settings.values.user_name, 'Mine')
-  assert.equal(a.settings.values.assistant_name, '诺诺')
+  assert.equal(a.settings.values.assistant_name, 'NearSide')
   assert.equal(a.settings.values.diary_enabled, true)
-  assert.equal(c.settings.values.assistant_name, '诺诺')
+  assert.equal(c.settings.values.assistant_name, 'NearSide')
   assert.equal(c.settings.values.diary_enabled, true)
 })
 

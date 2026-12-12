@@ -10,13 +10,13 @@ void main() {
     NovaAppearance.accent.value = NovaTint.nova;
   });
 
-  test('the accent is Nova blue until one is chosen', () {
+  test('the accent is NearSide blue until one is chosen', () {
     expect(NovaAppearance.accent.value, NovaTint.nova);
     expect(NovaTint.parse('auto'), isNull);
     expect(NovaTint.parse('rose'), NovaTint.rose);
   });
 
-  test('Nova blue is unchanged; only accent tokens follow the tint', () {
+  test('NearSide blue is unchanged; only accent tokens follow the tint', () {
     expect(Nova.accent, const Color(0xff2f62de));
     expect(Nova.wash, const Color(0xffe4edfe));
     final ok = Nova.ok, red = Nova.red;
@@ -96,7 +96,7 @@ void main() {
     await tester.tap(find.text('open'));
     await tester.pumpAndSettle();
     expect(find.text('跟随形象'), findsNothing);
-    expect(find.text('Nova 蓝'), findsOneWidget);
+    expect(find.text('NearSide 蓝'), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('accent.sprig')));
     await tester.pump();
     await tester.tap(find.byKey(const ValueKey('accent.done')));

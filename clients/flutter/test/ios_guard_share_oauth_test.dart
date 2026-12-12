@@ -32,7 +32,7 @@ List<String> _texts(WidgetTester tester) => [
     text.data ?? text.textSpan?.toPlainText() ?? '',
 ];
 
-/// Nova leaves for an in-app browser and comes back without the redirect.
+/// NearSide leaves for an in-app browser and comes back without the redirect.
 void _awayAndBack() {
   final binding = TestWidgetsFlutterBinding.instance;
   for (final state in [
@@ -53,7 +53,7 @@ const _settle = Duration(seconds: 3);
 void main() {
   final ios = TargetPlatformVariant.only(TargetPlatform.iOS);
 
-  group('Share to Nova page on iOS', () {
+  group('Share to NearSide page on iOS', () {
     const zh = [
       '从任意 App',
       '1',
@@ -63,7 +63,7 @@ void main() {
       '3',
       '选 NearSide，想说的写一句',
       '4',
-      '点开通知，Nova 已经在办',
+      '点开通知，NearSide 已经在办',
       '敲两下手机背面',
       '1',
       '「快捷指令」新建：截屏 → 发给 NearSide',
@@ -80,7 +80,7 @@ void main() {
       '3',
       'Choose NearSide and add a line if you like',
       '4',
-      'Open the notification; Nova is on it',
+      'Open the notification; NearSide is on it',
       'Double-tap the back',
       '1',
       'In Shortcuts: Take Screenshot → Send to NearSide',

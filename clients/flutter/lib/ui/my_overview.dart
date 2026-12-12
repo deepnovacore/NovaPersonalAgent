@@ -7,7 +7,7 @@ import 'connectors_page.dart' show ConnectorItem;
 import 'motion.dart';
 import 'profile/knowledge_card.dart';
 import 'theme.dart';
-import '../persona/persona.dart' show defaultAssistantName;
+import '../persona/persona.dart' show defaultAssistantName, named;
 
 /// The desktop the 我的 tab's device card shows, already decided: which one
 /// (the most recently seen), and whether the hub heard from it lately.
@@ -373,7 +373,7 @@ class MyDeviceCard extends StatelessWidget {
         ? null
         : status.online
         ? t(
-            '$assistantName可在此电脑上读写文件、运行浏览器。',
+            named('NearSide 可在此电脑上读写文件、运行浏览器。', assistantName),
             '$assistantName can use files and a browser on this computer.',
           )
         : t(

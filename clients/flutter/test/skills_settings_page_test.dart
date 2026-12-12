@@ -81,7 +81,7 @@ void main() {
       find.descendant(of: browser, matching: find.byType(CupertinoSwitch)),
     );
     expect(store.isEnabled('browser'), isFalse);
-    expect(find.text('关闭后 Nova 不会再用浏览器'), findsOneWidget);
+    expect(find.text('关闭后 NearSide 不会再用浏览器'), findsOneWidget);
     expect(enabledSkillCount(store), 1);
   });
 

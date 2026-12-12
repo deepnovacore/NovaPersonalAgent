@@ -35,7 +35,7 @@ abstract interface class CallPlatform {
   Stream<Map<String, Object?>> get events;
   Future<CallReadiness> status();
 
-  /// Returns a failure code, or null once Nova may manage calls.
+  /// Returns a failure code, or null once NearSide may manage calls.
   Future<String?> prepare();
   Future<bool> requestPhonePermission();
 

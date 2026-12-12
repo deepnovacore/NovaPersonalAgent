@@ -104,7 +104,7 @@
         ]
       ],
       "timeoutMs": 480000,
-      "scope": "Explicit opt-in real workspace and Codex execution; shared Codex login, isolated temporary Nova state. Text or synthetic audio input; no physical device/GUI acceptance."
+      "scope": "Explicit opt-in real workspace and Codex execution; shared Codex login, isolated temporary NearSide state. Text or synthetic audio input; no physical device/GUI acceptance."
     },
     {
       "id": "memory-architecture",

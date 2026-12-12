@@ -290,7 +290,7 @@ test('the stored lowercase default reads as the product name',async()=>{
  const f=await fixture()
  try{
   const state=initialState();state.user_scope='test';state.settings.assistant_name='nova';await new PersonalStore(f.path).write(state)
-  assert.equal((await f.create()).identity().assistant_name,'Nova')
+  assert.equal((await f.create()).identity().assistant_name,'NearSide')
  }finally{await f.close()}
 })
 
@@ -371,8 +371,8 @@ test('a graph outside the conversation pool answers under its host names; resets
    await board(host,'rename','identity.configure',{assistant_name:'小月'})
    await graph.service.submitText('二');await graph.service.submitText('三')
    assert.equal(contexts.length,2);assert.match(contexts[1]!.content!,/"assistant_name":"小月"/u)
-   await board(host,'reset','identity.configure',{assistant_name:'Nova'})
-   await graph.service.submitText('四');assert.match(contexts[2]!.content!,/Your name is Nova\./u)
+   await board(host,'reset','identity.configure',{assistant_name:'NearSide'})
+   await graph.service.submitText('四');assert.match(contexts[2]!.content!,/Your name is NearSide\./u)
    assert.deepEqual(texts,['一','二','三','四'])
   }finally{await graph.stop()}
  }finally{await f.close()}
@@ -395,12 +395,12 @@ test('only a chosen name going back to the default is a reset, and migration nev
  try{
   let host=await f.create()
   const patch=(id:string,params:Record<string,unknown>)=>board(host,id,'identity.configure',params)
-  assert.equal((await patch('same-default',{assistant_name:'Nova'})).ok,true);assert.equal((await patch('same-empty',{user_name:''})).ok,true)
-  assert.deepEqual(host.modelIdentity(),{assistant_name:'Nova',user_name:''})
+  assert.equal((await patch('same-default',{assistant_name:'NearSide'})).ok,true);assert.equal((await patch('same-empty',{user_name:''})).ok,true)
+  assert.deepEqual(host.modelIdentity(),{assistant_name:'NearSide',user_name:''})
   assert.equal((await patch('migrate',{assistant_name:'旧名',if_default:true})).ok,true);assert.equal(host.identity().assistant_name,'旧名')
-  assert.equal((await patch('reset',{assistant_name:'Nova'})).ok,true)
+  assert.equal((await patch('reset',{assistant_name:'NearSide'})).ok,true)
   assert.equal((await patch('migrate-again',{assistant_name:'旧名',if_default:true})).ok,true)
   await host.close();host=await f.create()
-  assert.deepEqual(host.modelIdentity(),{assistant_name:'Nova',user_name:'',assistant_reset:true})
+  assert.deepEqual(host.modelIdentity(),{assistant_name:'NearSide',user_name:'',assistant_reset:true})
  }finally{await f.close()}
 })

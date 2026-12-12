@@ -1,6 +1,6 @@
 # 2. Memory
 
-Nova uses several memory layers with deliberately different authority. They are not one global bag
+NearSide uses several memory layers with deliberately different authority. They are not one global bag
 of prompt text.
 
 ## Layers

@@ -24,7 +24,7 @@ void main() {
     );
     files.decorate(
       'doc.create_with_markdown',
-      {'title': 'Nova acceptance test'},
+      {'title': 'NearSide acceptance test'},
       'created: https://docs.qq.com/doc/DWU9jYXVnTUhCZmZ1',
     );
     final form = Uri.parse(
@@ -33,7 +33,7 @@ void main() {
     expect(QqDocsFiles.nameOf(form), '赛里木湖景区无人机信息登记报备');
     expect(QqDocsFiles.createdNow(form), isFalse);
     final doc = Uri.parse('https://docs.qq.com/doc/DWU9jYXVnTUhCZmZ1');
-    expect(QqDocsFiles.nameOf(doc), 'Nova acceptance test');
+    expect(QqDocsFiles.nameOf(doc), 'NearSide acceptance test');
     expect(QqDocsFiles.createdNow(doc), isTrue);
   });
 
@@ -95,7 +95,7 @@ void main() {
       DocLink(
         Uri.parse('https://docs.qq.com/doc/DWU9jYXVnTUhCZmZ1'),
         'doc',
-        name: 'Nova acceptance test',
+        name: 'NearSide acceptance test',
         created: true,
       ),
       for (var i = 0; i < 6; i++)

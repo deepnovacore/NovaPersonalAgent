@@ -9,7 +9,7 @@ const PI_BEFORE = `            if (assistantMsg.stopReason === "error" || assist
                 continue;
             }`
 const PI_LEGACY_AFTER = `            if (assistantMsg.stopReason === "error" || assistantMsg.stopReason === "aborted") {
-                // Nova compatibility: retain a truthful runtime boundary, never replay partial/error content.
+                // NearSide compatibility: retain a truthful runtime boundary, never replay partial/error content.
                 result.push({...assistantMsg, content:[{type:"text",text:${JSON.stringify(RECOVERY_STATUS)}}], stopReason:"stop", errorMessage:undefined});
                 continue;
             }`
@@ -17,7 +17,7 @@ const PI_INTERMEDIATE_AFTER = PI_LEGACY_AFTER.replace('                result.pu
 const PI_BOUNDARY_AFTER = PI_LEGACY_AFTER.replace('                result.push(', '                if (transformed[i + 1]?.role === "user") result.push(')
 const DSH_BEFORE = '\t\tconst boundaryMessages = session.deriveMessages();'
 const DSH_LEGACY_AFTER = `\t\tconst boundaryMessages = session.deriveMessages();
-        // Nova compatibility: failed no-reply turns still separate successive user requests.
+        // NearSide compatibility: failed no-reply turns still separate successive user requests.
         const currentUser = boundaryMessages.findLastIndex(message => message.role === "user" && message.source?.kind === "user");
         let previousEnd;
         for (let seq = session.seq - 1; seq >= 0; seq--) {
@@ -31,7 +31,7 @@ const DSH_LEGACY_AFTER = `\t\tconst boundaryMessages = session.deriveMessages();
             }
         }`
 const DSH_BOUNDARY_AFTER = `\t\tconst boundaryMessages = [...session.deriveMessages()];
-        // Nova compatibility: stable input-only boundaries for failed no-reply requests.
+        // NearSide compatibility: stable input-only boundaries for failed no-reply requests.
         const failedUsers = new Set();
         let userId;
         for (let seq = 0; seq < session.seq; seq++) {

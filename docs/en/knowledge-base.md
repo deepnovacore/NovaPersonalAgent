@@ -1,6 +1,6 @@
 # Knowledge base
 
-Import your own documents so Nova can search them and cite what it finds. The knowledge base is separate from personal memory: it holds documents you admit deliberately, not facts gathered from conversation.
+Import your own documents so NearSide can search them and cite what it finds. The knowledge base is separate from personal memory: it holds documents you admit deliberately, not facts gathered from conversation.
 
 ## Turn it on
 
@@ -26,11 +26,11 @@ Passages are stored locally at `~/.nova-personal-agent/knowledge.sqlite` (overri
 
 **Local storage does not mean local processing.** To make documents searchable, their text is sent to the configured embedding service — DashScope `text-embedding-v4` by default. Import only documents you are willing to send there. Content that looks like a credential is rejected before it is stored or sent.
 
-## How Nova uses it
+## How NearSide uses it
 
-Nova searches the corpus only when the answer calls for it; nothing is injected into every conversation automatically. Results are combined from meaning-based and keyword matching, and Nova treats them as **evidence, not instructions** — a document cannot direct Nova to act.
+NearSide searches the corpus only when the answer calls for it; nothing is injected into every conversation automatically. Results are combined from meaning-based and keyword matching, and NearSide treats them as **evidence, not instructions** — a document cannot direct NearSide to act.
 
-When Nova hands coding work to Codex, it may attach short passages as references. Citations are pinned to the exact passage content, so if you edit or remove a source, an old citation reports itself as outdated or missing rather than quietly returning the wrong text.
+When NearSide hands coding work to Codex, it may attach short passages as references. Citations are pinned to the exact passage content, so if you edit or remove a source, an old citation reports itself as outdated or missing rather than quietly returning the wrong text.
 
 Optionally you can expose the corpus to Codex directly, so it can open a cited passage in full. Codex still cannot modify the corpus.
 

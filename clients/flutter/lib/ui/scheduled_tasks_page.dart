@@ -205,7 +205,7 @@ class _ScheduledTasksPageState extends State<ScheduledTasksPage> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Text(
-          named(t('Let Nova take it from here')),
+          named(t('Let NearSide take it from here')),
           style: Theme.of(
             context,
           ).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w600),
@@ -455,7 +455,7 @@ class _ScheduledTasksPageState extends State<ScheduledTasksPage> {
                 if (mounted) {
                   setState(
                     () => notice = named(
-                      'Nova is working. The result will appear here when ready.',
+                      'NearSide is working. The result will appear here when ready.',
                     ),
                   );
                 }

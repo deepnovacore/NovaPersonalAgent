@@ -30,7 +30,7 @@ test('every desktop orch command returns the shared response contract through re
   const command=async(method:string,params:unknown={})=>{const value=await service.command(method,params,true);parseOrchResponse(method,value);seen.add(method);return value}
   for(const method of ['orch.workspace.list','orch.workspace.backends','orch.github.status','orch.github.connect','orch.github.repos','orch.feishu.status','orch.feishu.chats'])await command(method)
   gitWorkspace(directory,'acme/repo')
-  execFileSync('git',['-C',directory,'-c','user.name=Nova Test','-c','user.email=fixture@example.com','commit','--allow-empty','-qm','fixture'])
+  execFileSync('git',['-C',directory,'-c','user.name=NearSide Test','-c','user.email=fixture@example.com','commit','--allow-empty','-qm','fixture'])
   await command('orch.workspace.validate',{directory,repo_url:'acme/repo'})
   await command('orch.workspace.bind',{name:'Test',directory,repo_url:'acme/repo',backend:'opencode'})
   const workspace=service.snapshot().workspaces[0]!

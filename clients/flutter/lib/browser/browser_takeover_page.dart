@@ -142,8 +142,8 @@ class _BrowserTakeoverPageState extends State<BrowserTakeoverPage> {
           children: [
             Text(
               t(
-                named('你在这里输入的内容不会交给 Nova'),
-                named('What you type here is not shared with Nova'),
+                named('你在这里输入的内容不会交给 NearSide'),
+                named('What you type here is not shared with NearSide'),
               ),
               textAlign: TextAlign.center,
               maxLines: 1,

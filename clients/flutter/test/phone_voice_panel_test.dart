@@ -459,11 +459,11 @@ void main() {
         panelHost(session, compact: true, topic: '整理这周的发票'),
       );
       expect(find.textContaining('整理这周的发票 ·'), findsOneWidget);
-      expect(find.textContaining('Nova ·'), findsNothing);
+      expect(find.textContaining('NearSide ·'), findsNothing);
       await tester.pumpWidget(panelHost(session));
       expect(find.byKey(const ValueKey('call-topic')), findsNothing);
       await tester.pumpWidget(panelHost(session, compact: true));
-      expect(find.textContaining('Nova ·'), findsOneWidget);
+      expect(find.textContaining('NearSide ·'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );
@@ -482,7 +482,7 @@ void main() {
       expect(find.text(session.caption), findsNothing);
       expect(find.byType(VoicePetVisual), findsNothing);
       expect(find.byKey(const ValueKey('voice-task')), findsNothing);
-      await tester.tap(find.textContaining('Nova ·'));
+      await tester.tap(find.textContaining('NearSide ·'));
       expect(expansions, 1);
       expect(session.endings, 0);
     },
@@ -548,7 +548,7 @@ void main() {
     await tester.tap(find.byTooltip('扬声器'));
     await tester.pump();
     expect(session.speaker, isTrue);
-    // Speaking interrupts Nova; the call screen has no button for it.
+    // Speaking interrupts NearSide; the call screen has no button for it.
     expect(find.text('打断播放'), findsNothing);
     session.finishStop = Completer<void>();
     await tester.tap(find.byTooltip('挂断'));
@@ -626,7 +626,7 @@ void main() {
     );
     expect(find.byKey(const ValueKey('voice-clip-idle')), findsOneWidget);
     expect(find.byKey(const ValueKey('home.onDevice')), findsOneWidget);
-    expect(find.text('诺诺'), findsOneWidget);
+    expect(find.text('NearSide'), findsOneWidget);
     session
       ..userSpeaking = true
       ..notifyListeners();
@@ -653,7 +653,7 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('waves follow your voice and the glow follows Nova', (
+  testWidgets('waves follow your voice and the glow follows NearSide', (
     tester,
   ) async {
     final session = PanelSession();

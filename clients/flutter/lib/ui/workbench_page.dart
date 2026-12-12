@@ -93,7 +93,7 @@ class WorkbenchPage extends StatefulWidget {
   final VoidCallback onSettings;
   final VoidCallback? onOpenConversation;
 
-  /// Hands a prepared request to the Nova conversation.
+  /// Hands a prepared request to the NearSide conversation.
   final ValueChanged<String>? onDelegate, onSharedIdea;
   @override
   State<WorkbenchPage> createState() => _WorkbenchPageState();
@@ -1100,7 +1100,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
         EmptyNote(
           named(
             t(
-              'Pick a direction and tell Nova what you’d like to get done. I’ll break it into small steps.',
+              'Pick a direction and tell NearSide what you’d like to get done. I’ll break it into small steps.',
             ),
           ),
           title: t('No goals yet'),
@@ -1204,7 +1204,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
                           ? 'Pick up next'
                           : tab == 'goals'
                           ? 'Directions to set'
-                          : 'Nova\'s ideas',
+                          : 'NearSide\'s ideas',
                     ),
                   ),
                   style: TextStyle(
@@ -1310,7 +1310,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
     );
   }
 
-  /// A direction Nova suggests, drawn like the goals it would become: the
+  /// A direction NearSide suggests, drawn like the goals it would become: the
   /// plus sets it; the rest is one tap away.
   Widget _goalSuggestion(Map<String, dynamic> card) {
     final id = card['id'] as String?;
@@ -1732,7 +1732,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
     }
     if (interests.isEmpty) {
       return EmptyNote(
-        named(t('Add a topic and Nova picks a few stories each day.')),
+        named(t('Add a topic and NearSide picks a few stories each day.')),
         title: t('What would you like to read?'),
         icon: LucideIcons.rss,
         actions: [

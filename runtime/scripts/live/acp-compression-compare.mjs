@@ -27,4 +27,4 @@ console.log(JSON.stringify({ok: true, progress: [before.progress.length, after.p
   compressorCalls: [before.compressorJobs.length, after.compressorJobs.length],
   compressorInputTokens: [before.compressorInputTokens, after.compressorInputTokens],
   measuredCompressorShare: [before.totalCompressorShare, after.totalCompressorShare],
-  scope: 'Measured Nova host and OpenCode session input tokens; OpenCode auxiliary calls without recorded token usage are excluded.'}, null, 2))
+  scope: 'Measured NearSide host and OpenCode session input tokens; OpenCode auxiliary calls without recorded token usage are excluded.'}, null, 2))

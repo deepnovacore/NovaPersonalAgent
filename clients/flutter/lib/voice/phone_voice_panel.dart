@@ -49,7 +49,7 @@ class PhoneVoicePanel extends StatefulWidget {
   final bool lookDot;
 
   /// The task this call is about, when it was started in a task: the full
-  /// panel shows it at the top and the compact bar names it instead of Nova.
+  /// panel shows it at the top and the compact bar names it instead of NearSide.
   /// Read again whenever [topicChanges] fires, since a new task takes its
   /// name from the first thing said in the call.
   final String? Function()? topic;
@@ -107,7 +107,7 @@ class CallPalette {
   /// A key at rest; a key that is on swaps [key] and [ink].
   final Color key;
 
-  /// The rings and waves around the pet, and Nova's glow.
+  /// The rings and waves around the pet, and NearSide's glow.
   final Color wave, glow;
 
   static const light = CallPalette._(
@@ -379,7 +379,7 @@ class _PhoneVoicePanelState extends State<PhoneVoicePanel>
                 padding: const EdgeInsets.symmetric(vertical: 12),
                 child: _withTopic(
                   (topic) => Text(
-                    _actionError ?? '${topic ?? named('Nova')} · $_status',
+                    _actionError ?? '${topic ?? named('NearSide')} · $_status',
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(color: Nova.text, fontSize: 13),
@@ -469,7 +469,7 @@ class _PhoneVoicePanelState extends State<PhoneVoicePanel>
       child: Stack(
         children: [
           // The room lights up once the call connects, and dims while
-          // Nova can't hear you.
+          // NearSide can't hear you.
           Positioned.fill(
             child: AnimatedOpacity(
               opacity: live && !session.muted ? 1 : .5,
@@ -580,10 +580,10 @@ class _PhoneVoicePanelState extends State<PhoneVoicePanel>
                   t(
                     defaultTargetPlatform == TargetPlatform.iOS
                         ? '画中画暂不可用，通话仍在继续。请稍后重试。'
-                        : '请允许 Nova 显示在其他应用上层，然后返回点击悬浮通话。',
+                        : '请允许 {app} 显示在其他应用上层，然后返回点击悬浮通话。',
                     defaultTargetPlatform == TargetPlatform.iOS
                         ? 'Picture in Picture is unavailable. Your call continues; try again shortly.'
-                        : 'Allow Nova to display over other apps, then return and tap Float call.',
+                        : 'Allow {app} to display over other apps, then return and tap Float call.',
                   ),
                 ),
               );
@@ -687,12 +687,18 @@ class _PhoneVoicePanelState extends State<PhoneVoicePanel>
                   children: [
                     // Balances the dot, so the name stays centred.
                     if (widget.onDevice) const SizedBox(width: 14),
-                    Text(
-                      assistantNameIn(activeAssistantName, widget.language),
-                      style: TextStyle(
-                        color: _palette.ink,
-                        fontSize: tight ? 20 : 26,
-                        fontWeight: FontWeight.w600,
+                    // A long name ends in an ellipsis rather than pushing
+                    // the row past a narrow phone.
+                    Flexible(
+                      child: Text(
+                        assistantNameIn(activeAssistantName, widget.language),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: _palette.ink,
+                          fontSize: tight ? 20 : 26,
+                          fontWeight: FontWeight.w600,
+                        ),
                       ),
                     ),
                     if (widget.onDevice) ...[
@@ -1157,7 +1163,7 @@ class VoicePetVisual extends StatefulWidget {
 
 class _VoicePetVisualState extends State<VoicePetVisual>
     with TickerProviderStateMixin {
-  /// Breathing: the glow while Nova talks, a slow sway otherwise.
+  /// Breathing: the glow while NearSide talks, a slow sway otherwise.
   late final _pulse = AnimationController(vsync: this);
 
   /// Two iris rings closing in on the pet while the call connects.
@@ -1358,7 +1364,7 @@ class _VoicePetVisualState extends State<VoicePetVisual>
 const double _auraRoom = 40;
 
 /// What surrounds the pet on the call screen: rings closing in while the call
-/// connects, waves going out while you speak, a breathing glow while Nova
+/// connects, waves going out while you speak, a breathing glow while NearSide
 /// talks. Each is null when not shown; a negative [closing] (reduced motion)
 /// draws one still ring.
 class _CallAura extends CustomPainter {

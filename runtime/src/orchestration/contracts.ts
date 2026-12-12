@@ -118,7 +118,7 @@ export const orchCardSchema = z.object({
 }).strict()
 export type OrchCard = z.infer<typeof orchCardSchema>
 
-export const COPY = {run: '交给 Nova 执行', steps: '给我行动步骤'} as const
+export const COPY = {run: '交给 NearSide 执行', steps: '给我行动步骤'} as const
 
 /** Plugin manifest: declarative, built in, never loads third-party code. */
 export const pluginManifestSchema = z.object({

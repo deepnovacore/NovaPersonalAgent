@@ -111,7 +111,7 @@ import ObjectiveC
         if window != nil { attached?(self) }
     }
 
-    /// The persona's portrait; nil restores the bundled Nova orb.
+    /// The persona's portrait; nil restores the bundled NearSide orb.
     func setAvatar(_ image: UIImage?) {
         guard let image else {
             #if SWIFT_PACKAGE
@@ -143,7 +143,7 @@ import ObjectiveC
             default: status.text = zh ? "我在听" : "Listening"
             }
         }
-        accessibilityLabel = "Nova · \(status.text ?? "")"
+        accessibilityLabel = "NearSide · \(status.text ?? "")"
         if changed || ring.animationKeys() == nil { refreshMotion() }
     }
 

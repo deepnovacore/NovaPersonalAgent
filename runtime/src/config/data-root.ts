@@ -6,7 +6,7 @@
  * Resolution everywhere: an explicit path (environment or a user setting) is honoured as-is; otherwise the new root
  * once the move is done or when there is no legacy data; otherwise the legacy root (a real directory, or a link the
  * user created). Nothing moves on startup: existing users keep working from the legacy root until they run
- * `nearside migrate-data` with Nova closed. A pending move journal blocks every writer until that command finishes or
+ * `nearside migrate-data` with NearSide closed. A pending move journal blocks every writer until that command finishes or
  * rolls it back. A fresh install never creates the legacy root.
  */
 import * as nodeFs from 'node:fs'
@@ -54,7 +54,7 @@ export interface DataRootMigrationOptions {
   readonly fs?: DataRootFs
   readonly platform?: NodeJS.Platform
   readonly now?: () => Date
-  /** True when any Nova process may still be using either root. Asked before planning and again before the first rename. */
+  /** True when any NearSide process may still be using either root. Asked before planning and again before the first rename. */
   readonly locksHeld?: () => boolean
   /** Runs after every entry moved and the link is verified, before the marker; a throw keeps the journal for a rerun. */
   readonly beforeCommit?: () => void
@@ -66,8 +66,8 @@ export class DataRootMigrationPendingError extends Error {
   readonly code = 'data_root_migration_pending'
   constructor(readonly journal: string, readonly lock?: string) {
     super(lock === undefined
-      ? `Nova data migration is incomplete (${journal}). Quit Nova and run \`nearside migrate-data\` to finish or roll it back.`
-      : `Nova data migration is running or was interrupted (${lock}). Wait for \`nearside migrate-data\` to finish; if none is running, run it again.`)
+      ? `NearSide data migration is incomplete (${journal}). Quit NearSide and run \`nearside migrate-data\` to finish or roll it back.`
+      : `NearSide data migration is running or was interrupted (${lock}). Wait for \`nearside migrate-data\` to finish; if none is running, run it again.`)
   }
 }
 
@@ -412,7 +412,7 @@ export function inspectDataRootMigration(options: {readonly home: string; readon
 
 /**
  * The explicit, idempotent move of the legacy data root into the new root by same-volume, no-clobber renames.
- * Called only by `nearside migrate-data` while holding the migrator lock with Nova stopped. Never copies, never
+ * Called only by `nearside migrate-data` while holding the migrator lock with NearSide stopped. Never copies, never
  * overwrites, refuses on any conflict before the first rename, and removes the journal only once every step is
  * either committed or exactly reverted; otherwise the journal stays and blocks every writer.
  */
@@ -451,7 +451,7 @@ export function migrateDataRoot(options: DataRootMigrationOptions): DataRootMigr
       const plan = planDataRootMigration(fs, legacyRoot, root, stamp)
       if (plan.conflicts.length > 0) return skipped('conflict', plan.conflicts.map(conflict => conflict.path))
       ops = plan.ops
-      // Publish the journal first (from now on Nova refuses to start), then make the final check.
+      // Publish the journal first (from now on NearSide refuses to start), then make the final check.
       writeAtomic(fs, journalPath, {version: 1, createdAt: new Date().toISOString(), root, legacyRoot, ops})
       if (options.locksHeld?.() === true) {
         fs.unlinkSync(journalPath)

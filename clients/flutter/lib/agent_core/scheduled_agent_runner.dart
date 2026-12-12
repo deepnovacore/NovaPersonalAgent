@@ -462,7 +462,7 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
-  /// A run that ended while Nova was not on screen; the page shows the rest.
+  /// A run that ended while NearSide was not on screen; the page shows the rest.
   Future<void> _announce(String runId, Map definition, String outcome) async {
     if (foreground || _nativeWake == null) return;
     final (title, body) = scheduleOutcomeCopy(definition, outcome);

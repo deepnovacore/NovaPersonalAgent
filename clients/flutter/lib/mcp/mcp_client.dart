@@ -49,7 +49,7 @@ final class McpFailure implements Exception {
   String toString() => 'McpFailure($code)';
 }
 
-/// The part of remote MCP that Nova uses: tools over Streamable HTTP. One
+/// The part of remote MCP that NearSide uses: tools over Streamable HTTP. One
 /// request per POST; the answer is read whether the server replies with JSON
 /// or with an event stream. No server-initiated messages, no resumption.
 final class McpClient {

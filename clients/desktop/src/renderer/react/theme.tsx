@@ -28,6 +28,6 @@ export function DesktopTheme({children,transparent=false}:{children:ReactNode,tr
 export class ErrorBoundary extends Component<{children:ReactNode},{error:Error|null}>{
  state={error:null as Error|null}
  static getDerivedStateFromError(error:Error){return {error}}
- componentDidCatch(error:Error){console.error('Nova renderer failed',error)}
+ componentDidCatch(error:Error){console.error('NearSide renderer failed',error)}
  render(){if(!this.state.error)return this.props.children;return <main className="renderer-failure"><Callout.Root color="red"><Callout.Icon><TriangleAlert/></Callout.Icon><Callout.Text>界面暂时无法显示，未发送的草稿和本地数据会保留。</Callout.Text></Callout.Root><p>{this.state.error.message}</p><Button onClick={()=>location.reload()}><RotateCcw size={16}/>重新加载界面</Button></main>}
 }

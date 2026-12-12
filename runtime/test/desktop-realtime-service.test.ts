@@ -887,7 +887,7 @@ class DesktopAsrSession implements AsrSession {
 
   async *events(): AsyncIterable<AsrTranscript> {
     await this.#finished.promise
-    yield {text: '你好 Nova', final: true}
+    yield {text: '你好 NearSide', final: true}
   }
 
   close(): Promise<void> {

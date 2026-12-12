@@ -144,7 +144,7 @@ export function markConversationRead(conversation:Conversation,throughId:string)
  for(const message of conversation.messages.slice(0,index+1))message.read=true
  conversation.read_through_id=throughId
 }
-/** Only messages Nova sent on its own (notifications, scheduled results) count; replies to the user never do. */
+/** Only messages NearSide sent on its own (notifications, scheduled results) count; replies to the user never do. */
 export function conversationUnreadCount(conversation:Readonly<Conversation>):number {
  return conversation.messages.filter(message=>message.role==='assistant'&&message.read!==true&&(message.origin==='proactive'||message.schedule_ref?.run_id!==undefined)).length
 }

@@ -1,5 +1,5 @@
 // Layout and interaction rules adapted from Mika (https://github.com/wangzan101/Mika,
-// Apache-2.0, commit 5f630d9), Copyright 2026 wangzan101. Modified by Nova:
+// Apache-2.0, commit 5f630d9), Copyright 2026 wangzan101. Modified by NearSide:
 // reimplemented in Flutter on the nova/phone/frames JPEG stream (AgentPip.kt:
 // 96/220 widths, drag-and-snap to corners, state shown by border glow only,
 // auto-expand on takeover, reduced motion); no Mika code or assets are copied.

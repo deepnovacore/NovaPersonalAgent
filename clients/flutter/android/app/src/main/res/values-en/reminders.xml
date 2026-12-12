@@ -7,7 +7,7 @@
     <string name="reminder_done_plain">Done</string>
     <string name="reminder_snoozed">Snoozed until %1$s</string>
     <string name="reminder_missed_title">Missed %1$d reminders while off</string>
-    <string name="channel_tasks">Nova task results</string>
-    <string name="channel_schedules">Nova scheduled tasks</string>
-    <string name="channel_schedules_quiet">Nova scheduled tasks (quiet hours)</string>
+    <string name="channel_tasks">NearSide task results</string>
+    <string name="channel_schedules">NearSide scheduled tasks</string>
+    <string name="channel_schedules_quiet">NearSide scheduled tasks (quiet hours)</string>
 </resources>

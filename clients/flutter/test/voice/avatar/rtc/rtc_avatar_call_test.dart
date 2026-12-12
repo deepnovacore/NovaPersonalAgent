@@ -121,7 +121,7 @@ void main() {
     joinTimeout: joinTimeout,
     api: api,
     engine: () async => engine,
-    look: const AvatarLook(name: 'Nova'),
+    look: const AvatarLook(name: 'NearSide'),
     requestMicrophone: () async => mic,
     context: const {'v': 1},
     onTurn: saved.add,

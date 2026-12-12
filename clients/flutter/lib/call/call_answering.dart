@@ -1,4 +1,4 @@
-/// How a ringing call reaches Nova: the owner taps to hand it over, or Nova
+/// How a ringing call reaches NearSide: the owner taps to hand it over, or NearSide
 /// picks it up after [CallAnsweringConfig.waitSeconds] unless the owner stops it.
 enum CallAnswerMode {
   ask,
@@ -8,7 +8,7 @@ enum CallAnswerMode {
       wire == 'auto' ? CallAnswerMode.auto : CallAnswerMode.ask;
 }
 
-/// Which incoming calls Nova offers to take.
+/// Which incoming calls NearSide offers to take.
 enum CallAnswerScope {
   /// Numbers that are not saved contacts (and the "always" list).
   unknown,
@@ -25,8 +25,8 @@ enum CallAnswerScope {
   );
 }
 
-/// The owner's choices for Nova answering incoming calls. By default each call
-/// is offered to the owner first; [CallAnswerMode.auto] lets Nova pick up on
+/// The owner's choices for NearSide answering incoming calls. By default each call
+/// is offered to the owner first; [CallAnswerMode.auto] lets NearSide pick up on
 /// its own after a short wait (see CallAnswering.kt).
 class CallAnsweringConfig {
   const CallAnsweringConfig({
@@ -44,11 +44,11 @@ class CallAnsweringConfig {
   final bool enabled, keepAlive;
   final CallAnswerMode mode;
 
-  /// Seconds the phone rings for the owner before Nova picks up (auto only).
+  /// Seconds the phone rings for the owner before NearSide picks up (auto only).
   final int waitSeconds;
   final CallAnswerScope scope;
 
-  /// The owner's own opening line; empty uses Nova's default.
+  /// The owner's own opening line; empty uses NearSide's default.
   final String greeting;
 
   /// Numbers that always ask / never ask, as the owner typed and validated them.
@@ -159,7 +159,7 @@ class CallAnsweringStatus {
   });
   final bool enabled, keepAlive, keepAliveRunning, contactsPermission;
 
-  /// The offer notification can reach the owner; without it Nova never
+  /// The offer notification can reach the owner; without it NearSide never
   /// answers by itself.
   final bool offerNotifications;
   final List<String> always, never;

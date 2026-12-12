@@ -1,10 +1,10 @@
 # 上手指南
 
-Nova 运行在电脑上，通过语音与你交流，并把编码任务交给编码 Agent（默认 Codex）完成。
+NearSide 运行在电脑上，通过语音与你交流，并把编码任务交给编码 Agent（默认 Codex）完成。
 
 ## 1. 准备环境
 
-源码运行需要 Node.js 22.13 或更新版本、npm、Git，以及你要用的编码 Agent（默认 Codex），并在启动 Nova 前登录它。
+源码运行需要 Node.js 22.13 或更新版本、npm、Git，以及你要用的编码 Agent（默认 Codex），并在启动 NearSide 前登录它。
 
 只需安装你所选的那一个编码 Agent：只有选用 Codex 后端时才需要 Codex。如果想改用 OpenCode、CodeBuddy、Pi 或 DeepSeek Harness，安装它并在设置中选择即可，见 [Coding](executors/coding.md#选择执行器)。
 
@@ -25,7 +25,7 @@ npm install --global nova-personal-agent@latest
 nearside
 ```
 
-npm 包名仍是 `nova-personal-agent`，安装后的命令是 `nearside`；1.2.0 起旧命令 `npa`、`novapersonal`、`novaaudio` 已删除。升级时先退出 NearSide，再运行同一条命令。如需固定版本，使用 `nova-personal-agent@1.2.0`。升级会保留本地设置与数据；改回旧版本不会回滚数据变化，请先备份 Nova 数据。升级后的安装继续使用 `~/.nova-audio-agent`；在 NearSide 关闭时用 `nearside migrate-data [--dry-run]` 迁移到 `~/.nova-personal-agent` 是可选操作（见[本地数据位置](configuration.md#本地数据位置)）。
+npm 包名仍是 `nova-personal-agent`，安装后的命令是 `nearside`；1.2.0 起旧命令 `npa`、`novapersonal`、`novaaudio` 已删除。升级时先退出 NearSide，再运行同一条命令。如需固定版本，使用 `nova-personal-agent@1.2.0`。升级会保留本地设置与数据；改回旧版本不会回滚数据变化，请先备份 NearSide 数据。升级后的安装继续使用 `~/.nova-audio-agent`；在 NearSide 关闭时用 `nearside migrate-data [--dry-run]` 迁移到 `~/.nova-personal-agent` 是可选操作（见[本地数据位置](configuration.md#本地数据位置)）。
 
 Ubuntu 22.04+ x64 或 macOS（Apple 芯片）上的无头服务使用 `npm install --global nova-personal-agent-server@latest`，命令是 `nearside-server`，见 [server-cli 说明](../../server-cli/README.md)（英文）。
 
@@ -56,7 +56,7 @@ npm run start:client
 
 ## 3. 交办第一个任务
 
-直接说：“帮我创建一个展示个人作品的网页。”Nova 会询问必要的信息，并在需要新建或切换项目时请求确认，然后交给所选的编码 Agent 执行。
+直接说：“帮我创建一个展示个人作品的网页。”NearSide 会询问必要的信息，并在需要新建或切换项目时请求确认，然后交给所选的编码 Agent 执行。
 
 任务开始后，可以补充要求、询问进度或要求停止。任务横幅显示工作状态，进度气泡用于提醒；需要授权的操作会单独请求确认。
 
@@ -64,7 +64,7 @@ npm run start:client
 
 ## 4. 调整设置
 
-在设置中选择中文或 English，可切换界面和 AI 系统提示词语言。开启本地唤醒后，说“你好＋助手名”即可唤醒（默认“你好诺诺”，也可以说“Hi Nova”）；改名后唤醒词随之更新，当前唤醒词在设置的“语音唤醒”里可见。
+在设置中选择中文或 English，可切换界面和 AI 系统提示词语言。开启本地唤醒后，说“你好＋助手名”即可唤醒（默认“你好 NearSide”，也可以说“Hi NearSide”）；改名后唤醒词随之更新，当前唤醒词在设置的“语音唤醒”里可见。
 
 右键悬浮球打开「设置」。
 

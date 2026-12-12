@@ -334,8 +334,8 @@ class _LocalTasksPageState extends State<LocalTasksPage>
                       Text(
                         named(
                           t(
-                            '可在目标 App 上的 Nova 提示中批准；回到任务页面会使原界面审批失效。',
-                            'Approve it from Nova’s prompt in the target app; coming back to this page cancels that approval.',
+                            '可在目标 App 上的 NearSide 提示中批准；回到任务页面会使原界面审批失效。',
+                            'Approve it from NearSide’s prompt in the target app; coming back to this page cancels that approval.',
                           ),
                         ),
                         style: _metaStyle,

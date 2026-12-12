@@ -102,7 +102,7 @@ void main() {
       reason: 'the model is not asked',
     );
 
-    // 「@本机 …」 stays with Nova here, so the name is still taken.
+    // 「@本机 …」 stays with NearSide here, so the name is still taken.
     await tester.enterText(find.byType(TextField), '@本机 叫我小明');
     await tester.pump(const Duration(milliseconds: 600));
     await tester.tap(find.byTooltip('Send'));

@@ -231,23 +231,23 @@ export function ImPanel({ api }: any) {
             {[['sync', '立即同步'], [state.state === 'paused' ? 'resume' : 'pause', state.state === 'paused' ? '恢复同步' : '暂停同步'], ['disconnect', '断开（保留历史）']].map(([method, label]) => <Action key={method} disabled={busy} action={async () => { await call(method); if (method === 'disconnect') setChats(null); }}>{t(label)}</Action>)}
         </div>
         <details className="im-bot-setup">
-            <summary>{t('设置 Nova 的飞书机器人')}</summary>
+            <summary>{t('设置 NearSide 的飞书机器人')}</summary>
             <p className="personal-hint">{t('在应用后台添加机器人能力，按页面提示配置权限、发布应用并确认你在可用范围内，再到飞书打开机器人私聊。完成后开启下方提醒。')}</p>
             <Action disabled={busy} action={() => api.openFeishuVerification(state.app_id ? 'https://open.feishu.cn/app/' + encodeURIComponent(state.app_id) : 'https://open.feishu.cn/app')}>{t('打开应用后台')}</Action>
         </details>
-        {!notifications?.configured && <Field label="在飞书私聊中接收 Nova 提醒" type="checkbox" value={state.bot_enabled === true} disabled={busy} onChange={(enabled: boolean) => void call('bot.configure', { enabled }).catch(() => { })}/>}
+        {!notifications?.configured && <Field label="在飞书私聊中接收 NearSide 提醒" type="checkbox" value={state.bot_enabled === true} disabled={busy} onChange={(enabled: boolean) => void call('bot.configure', { enabled }).catch(() => { })}/>}
     </>; }
 
     return <div aria-busy={busy}>
         <p role="alert" hidden={!error}>{error}</p>
-        <Card title="飞书" description="同步飞书会话，并在飞书中接收 Nova 的主动消息。">
+        <Card title="飞书" description="同步飞书会话，并在飞书中接收 NearSide 的主动消息。">
             {notifications && <section className="im-proactive" aria-labelledby="im-proactive-title">
                 <div className="im-proactive-heading">
                     <h4 id="im-proactive-title">{t('主动消息')}</h4>
-                    <p className="im-proactive-channel" data-channel={notifications.local ? 'nova' : 'feishu'}>{t(notifications.local ? '当前渠道：Nova' : '当前渠道：飞书')}</p>
+                    <p className="im-proactive-channel" data-channel={notifications.local ? 'nova' : 'feishu'}>{t(notifications.local ? '当前渠道：NearSide' : '当前渠道：飞书')}</p>
                 </div>
                 <div className="im-proactive-actions">
-                    {!notifications.local && <Action disabled={busy} action={() => call('notifications.configure', { binding_id: 'nova' })}>{t('改为在 Nova 接收')}</Action>}
+                    {!notifications.local && <Action disabled={busy} action={() => call('notifications.configure', { binding_id: 'nova' })}>{t('改为在 NearSide 接收')}</Action>}
                     {state?.available && state?.configured ? <>
                         {!state.notification_ready ? <>
                             <Action disabled={busy} action={authorizeNotificationDelivery}>{t('授权飞书消息接收')}</Action>
@@ -259,8 +259,8 @@ export function ImPanel({ api }: any) {
                 <DeliveryRetries deliveries={retries} busy={busy} retry={retryDelivery}/>
                 <details className="im-proactive-help">
                     <summary>{t('投递说明')}</summary>
-                    <p className="personal-hint">{t('选择 Nova 主动提醒的接收位置。你发起的对话仍在 Nova 中回复。')}</p>
-                    <p className="personal-hint">{t('飞书接收无需开启会话采集。发送失败时会保留状态，不会自动改发到 Nova。审批和继续任务仍在 Nova 中操作。')}</p>
+                    <p className="personal-hint">{t('选择 NearSide 主动提醒的接收位置。你发起的对话仍在 NearSide 中回复。')}</p>
+                    <p className="personal-hint">{t('飞书接收无需开启会话采集。发送失败时会保留状态，不会自动改发到 NearSide。审批和继续任务仍在 NearSide 中操作。')}</p>
                 </details>
                 <div className="im-proactive-footer">
                     <Action disabled={busy} action={() => call('notifications.status')}>{t('刷新投递状态')}</Action>

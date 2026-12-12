@@ -2,13 +2,13 @@
 
 小诺把对话、授权上下文和后台执行连接起来。Workbench 让时间线、想法、目标和交出去的任务与对话并排；宿主管理权限和任务状态，执行结果带着证据返回。
 
-[![Nova 个人 Agent 架构：交互、上下文、协调、执行与表达](../../assets/architecture/nova-personal-agent.zh-CN.webp)](../../assets/architecture/nova-personal-agent.zh-CN.webp)
+[![NearSide 个人 Agent 架构：交互、上下文、协调、执行与表达](../../assets/architecture/nova-personal-agent.zh-CN.webp)](../../assets/architecture/nova-personal-agent.zh-CN.webp)
 
 ## 系统与 Monorepo 全景
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../../assets/architecture/system-overview.zh-CN.dark.svg">
-  <img src="../../assets/architecture/system-overview.zh-CN.light.svg" alt="Nova Personal Agent 系统与 Monorepo 架构" width="100%">
+  <img src="../../assets/architecture/system-overview.zh-CN.light.svg" alt="NearSide 系统与 Monorepo 架构" width="100%">
 </picture>
 
 ## Workbench 与上下文
@@ -31,7 +31,7 @@ flowchart LR
   R --> E
 ```
 
-对话模型理解需求，Nova 管理执行位置确认、权限和任务状态；任务循环对照验收标准核对执行器证据，再决定完成、修正或等待，执行器结束本身不等于任务完成。你可以接管，直接与执行器交流，再交还给小诺。详见[任务](tasks.md)。
+对话模型理解需求，NearSide 管理执行位置确认、权限和任务状态；任务循环对照验收标准核对执行器证据，再决定完成、修正或等待，执行器结束本身不等于任务完成。你可以接管，直接与执行器交流，再交还给小诺。详见[任务](tasks.md)。
 
 创建或切换项目需要确认。权限请求只针对具体操作，不会因之前批准过其他事情就自动放行。识别失败不会被当作同意、拒绝或取消。
 
@@ -45,7 +45,7 @@ flowchart LR
 
 默认集成模式使用 Qwen 直接处理语音。级联模式把语音识别、语言模型和语音合成分开配置。
 
-你可以打断播报。Nova 跟踪每次回复，避免把迟到的音频或结果混入新回复。恢复播报不会重新执行任务，进度播报也不能授权新的操作。
+你可以打断播报。NearSide 跟踪每次回复，避免把迟到的音频或结果混入新回复。恢复播报不会重新执行任务，进度播报也不能授权新的操作。
 
 ## 三类状态与记忆
 
@@ -65,7 +65,7 @@ flowchart LR
 
 对话视觉按需开启，需要支持图片的级联模型。独立监控按照你指定的条件观察选定摄像头，结束时释放设备。
 
-视觉监控与直接工具调用各自管理生命周期，不会全部经过任务循环。MCP 连接已配置的外部服务，只开放选中的工具。Nova 不会为了迁就模型的数量上限而擅自添加服务或丢弃工具。
+视觉监控与直接工具调用各自管理生命周期，不会全部经过任务循环。MCP 连接已配置的外部服务，只开放选中的工具。NearSide 不会为了迁就模型的数量上限而擅自添加服务或丢弃工具。
 
 ## 桌面与手机
 

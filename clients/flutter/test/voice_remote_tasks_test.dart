@@ -282,7 +282,7 @@ void main() {
       'request': '修掉仓库的 lint 报错',
       'device': '电脑',
     });
-    // Nova speaks the hand-over receipt.
+    // NearSide speaks the hand-over receipt.
     provider.emit(VoiceEventKind.responseStart, id: 'ack', hostOrigin: true);
     provider.emit(VoiceEventKind.text, id: 'ack', text: '好，交给电脑了。');
     provider.emit(VoiceEventKind.responseEnd, id: 'ack');

@@ -1,4 +1,4 @@
-/* Skill Hub: a two-column catalogue; every card carries the Nova avatar as its icon. */
+/* Skill Hub: a two-column catalogue; every card carries the NearSide avatar as its icon. */
 .skills-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .skills-head>.hint{flex:1 1 100%;margin:0}
 .skills-search-field{position:relative;display:flex;align-items:center;flex:1 1 180px;min-width:0;color:var(--ink-faint)}

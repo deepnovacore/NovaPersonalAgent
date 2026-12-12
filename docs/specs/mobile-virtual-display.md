@@ -11,7 +11,7 @@ Scope: Android Flutter client, standalone Space only. Hub/client mode is unchang
 
 ```
 Flutter ── nova/phone/v1 (MethodChannel, JSON strings) ───────┐
-        ◄─ nova/phone/events (JSON) / nova/phone/frames (JPEG) ┤  app process (uid = Nova)
+        ◄─ nova/phone/events (JSON) / nova/phone/frames (JPEG) ┤  app process (uid = NearSide)
                                                                │
  PairingCoordinator ─ AdbPairing(SPAKE2) ─► local adbd ◄─ AdbConnection(TLS) ─ BuiltinShellManager (watchdog)
                                               │ exec: "read n; (echo $n | CLASSPATH=<base.apk> setsid app_process
@@ -87,8 +87,8 @@ that would take over the user's screen. Reasons keep the loop's stage prefix (`o
 ### App scope (virtual tier)
 
 The user consents to one app, the run's `target_package`. `open_app` accepts only `target_package` (anything else, and
-always Nova's own package, fails with `app_not_allowed`). Observations and actions are allowed while the display's
-foreground package is `target_package`, a system mediator, the default IME package, or any package (except Nova's own)
+always NearSide's own package, fails with `app_not_allowed`). Observations and actions are allowed while the display's
+foreground package is `target_package`, a system mediator, the default IME package, or any package (except NearSide's own)
 whose page is on top of a task the run launched or brought back (`VirtualDevice.inRunTask`: a page the target opened
 inside its own flow, such as a login SDK or an OEM dialog). System mediators are `android`, `com.android.systemui` and the
 system apps that handle the standard permission and picker intents on this device (`VirtualScope.MEDIATOR_INTENTS`:
@@ -96,7 +96,7 @@ system apps that handle the standard permission and picker intents on this devic
 `queryIntentActivities` because OEMs replace them; a non-system handler never counts. Any other foreground package stops acting and starts a takeover
 (`by:"model"`, `reason:"outside_target_app"`); if the takeover cannot start, the run is interrupted with
 `observation_outside_target_app`. The first observation after launch keeps the existing launch grace (it waits for an
-allowed package). Nova's own package is never allowed. Chat, workbench `device.run_task` and voice delegation all reach
+allowed package). NearSide's own package is never allowed. Chat, workbench `device.run_task` and voice delegation all reach
 `NativeChatTaskRunner` → `nova/local_agent/v1 run`; native code picks the tier.
 
 ## Numbered snapshots
@@ -135,7 +135,7 @@ element `{ref:"@eN", role, name, bounds:[l,t,r,b] 0..999, resource_id?, clickabl
 | `swipe` | `x, y, to_x, to_y` | both | as today |
 | `type` | `text` [+ `ref, snapshot_id`] | both (ref: virtual) | text string <= 4000; ref and snapshot_id both present or both absent |
 | `scroll` | `direction` [+ `ref, snapshot_id`] | virtual | direction in `up|down|left|right` |
-| `open_app` | `package` | virtual | `^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$`, <= 255; anything but the run's `target_package` (and always Nova's own package) → `app_not_allowed` at execution |
+| `open_app` | `package` | virtual | `^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$`, <= 255; anything but the run's `target_package` (and always NearSide's own package) → `app_not_allowed` at execution |
 | `back` | (none) | both | |
 | `submit` | (none) | virtual | `injectKey(KEYCODE_ENTER)` on the run's display (the keyboard's action key: search, send); `type` never submits |
 | `hand_to_user` | `reason` | virtual | trimmed string 1..500 chars; needs no ActionApproval; starts a takeover |
@@ -170,7 +170,7 @@ An `observe` decision waits once. When the next observation is unchanged, the mo
 on it is rejected with `observe_unchanged_screen` (same repair path).
 
 `HandoverNotice`: while a takeover is `requested` by the model, a high-importance notification (channel
-`phone_handover`, private on the lock screen) says why; tapping it opens Nova, its action runs `takeover`. It is removed
+`phone_handover`, private on the lock screen) says why; tapping it opens NearSide, its action runs `takeover`. It is removed
 when the takeover leaves `requested` or the run ends. In the app, `PhoneHandoverStrip` shows the same above the chat,
 and the picture-in-picture keeps the live frame until the takeover is `active`. Repeating an action that keeps having an effect is never stuck. `TapGuard`
 (`repeat_tap_same_element`) now applies only to consequential controls (`ConsequentialControl`: send, pay, confirm,
@@ -231,7 +231,7 @@ helper_fix?:"retry"|"re_pair"|"open_wifi"|"open_wireless_debugging"}`.
 rule as run admission; changing the acknowledgement does not change an already running task's fixed tier.
 `notifications` opens app notification settings (or the selected pairing channel when only that channel is blocked),
 with app details as a fallback on older Android versions. `app_info` opens `ACTION_APPLICATION_DETAILS_SETTINGS`
-for Nova's package so the user can allow restricted settings.
+for NearSide's package so the user can allow restricted settings.
 
 Native permission polling runs only while at least one app activity is resumed. Pausing the last activity stops
 polling, not the event subscription; helper state events continue using the last permission flags, and resume
@@ -270,7 +270,7 @@ No frames are sent during takeover or for secure (black) frames; Dart shows a pl
 
 ### Floating pet
 
-Outside Nova, a virtual run is mirrored on the floating pet of `packages/nova_audio` (`FLOATING_PET.md`), wired by
+Outside NearSide, a virtual run is mirrored on the floating pet of `packages/nova_audio` (`FLOATING_PET.md`), wired by
 `lib/voice/phone_task_pet.dart` from the same `PhoneRunTracker`: step → `running`, takeover `requested`/`active` →
 `needs_user`, `done` → `done`/`failed` (`cancelled` hides). Its preview reuses the shared `nova/phone/frames`
 subscription and `setPreview` count, at most 5 fps, only while the pet's preview is expanded and the run is not waiting
@@ -311,7 +311,7 @@ None of these may be weakened. Each must have a JVM or device test where practic
 12. Trusted display flags are dropped only after a SecurityException. Displays always use `OWN_CONTENT_ONLY|DESTROY_CONTENT_ON_REMOVAL`.
 13. When the app dies, the helper calls `releaseAll()` and stays alive. It exits only when the handoff is rejected or the package is uninstalled. `killOtherInstances` kills only processes whose argv0 equals `<pkg>:helper`.
 14. The ADB key is Keystore-wrapped and is never logged, exported or backed up. If it cannot be read, the user re-pairs (`key_unreadable`); the key is never silently regenerated.
-15. The Nova AIDL has no command execution, clipboard, devtools or credential methods. Adding any of them is a contract change.
+15. The NearSide AIDL has no command execution, clipboard, devtools or credential methods. Adding any of them is a contract change.
 16. Frames, snapshots, element names and typed text are never logged or put into error codes.
 
 ## Android versions

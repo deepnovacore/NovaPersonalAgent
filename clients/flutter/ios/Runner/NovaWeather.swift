@@ -55,7 +55,7 @@ import WeatherKit
       }
       return status == "granted"
     }
-    // The prompt gave up (timed out, or Nova left the screen before iOS
+    // The prompt gave up (timed out, or NearSide left the screen before iOS
     // showed it): nobody waits for an answer that may never come.
     if manager.authorizationStatus == .notDetermined {
       let waiting = answered

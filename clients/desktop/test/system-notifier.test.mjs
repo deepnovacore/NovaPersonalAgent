@@ -48,7 +48,7 @@ test('a background arrival shows one notification and a click brings the workben
 test('arrivals together become one merged notification listing at most three titles',()=>{
  const {notifier,shown}=setup()
  notifier.notify({items:['A','B','C','D'].map(t=>item('feed:'+t,'事项'+t))})
- assert.equal(shown.length,1);assert.equal(shown[0].init.title,'Nova · 4 条新提醒');assert.equal(shown[0].init.body,'事项A · 事项B · 事项C')
+ assert.equal(shown.length,1);assert.equal(shown[0].init.title,'NearSide · 4 条新提醒');assert.equal(shown[0].init.body,'事项A · 事项B · 事项C')
 })
 test('nothing is shown while the workbench is visible and focused, and those messages never fire later',()=>{
  const {notifier,shown,state}=setup()
@@ -107,7 +107,7 @@ test('system notification settings open the right pane per platform',async()=>{
 
 test('the merged notification title follows the interface language',()=>{
  const shown=[];class N{static isSupported(){return true}constructor(init){shown.push(init)}on(){return this}show(){}}
- const translate=(source,...values)=>source==='Nova · {0} 条新提醒'?`Nova · ${values[0]} new reminders`:source
+ const translate=(source,...values)=>source==='NearSide · {0} 条新提醒'?`NearSide · ${values[0]} new reminders`:source
  const notifier=createSystemNotifier({Notification:N,platform:'darwin',isEnabled:()=>true,windowState:()=>({visible:false,focused:false}),activate(){},shell:{openExternal:async()=>{}},translate})
- notifier.notify({items:[{id:'a',title:'一',body:''},{id:'b',title:'二',body:''}]});assert.equal(shown[0].title,'Nova · 2 new reminders')
+ notifier.notify({items:[{id:'a',title:'一',body:''},{id:'b',title:'二',body:''}]});assert.equal(shown[0].title,'NearSide · 2 new reminders')
 })

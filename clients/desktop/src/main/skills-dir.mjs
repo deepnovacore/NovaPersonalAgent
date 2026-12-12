@@ -9,7 +9,7 @@ name: Computer Use
 description: 真实截图与鼠标键盘操作，在 Build 会话中按需开启
 ---
 
-在 Build 会话中按需开启。开启后 Nova 可以截取屏幕、移动鼠标、点击和输入，并在屏幕上显示操作指示；你随时可以停止。
+在 Build 会话中按需开启。开启后 NearSide 可以截取屏幕、移动鼠标、点击和输入，并在屏幕上显示操作指示；你随时可以停止。
 `
 
 /** The first run seeds Computer Use as an ordinary skill folder; an existing SKILL.md is never overwritten. */

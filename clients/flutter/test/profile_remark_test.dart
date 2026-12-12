@@ -3,12 +3,12 @@ import 'package:nova_mobile/persona/profile_remark.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
-  const input = (name: '阿简', style: '温和', profile: '在做 Nova 的发布\n关注：骑行');
+  const input = (name: '阿简', style: '温和', profile: '在做 NearSide 的发布\n关注：骑行');
 
   test('a remark that invents a fact is dropped', () {
     expect(
-      acceptProfileRemark('{"remark":"你忙着 Nova 的发布，也爱骑行。"}', input.profile),
-      '你忙着 Nova 的发布，也爱骑行。',
+      acceptProfileRemark('{"remark":"你忙着 NearSide 的发布，也爱骑行。"}', input.profile),
+      '你忙着 NearSide 的发布，也爱骑行。',
     );
     expect(
       acceptProfileRemark('{"remark":"你上周骑了 120 公里。"}', input.profile),
@@ -28,7 +28,7 @@ void main() {
     );
     expect(
       profileRemarkMessages((
-        name: 'Nova',
+        name: 'NearSide',
         style: '',
         profile: 'x',
       )).first['content'],
@@ -46,7 +46,7 @@ void main() {
         Future<void> cancelled,
       ) async {
         calls++;
-        return '{"remark":"你在忙 Nova 的发布。"}';
+        return '{"remark":"你在忙 NearSide 的发布。"}';
       }
 
       final remark = ProfileRemark(model: model);
@@ -55,7 +55,7 @@ void main() {
       await remark.refresh(input);
       await remark.refresh(input);
       expect(calls, 1);
-      expect(remark.current(input), '你在忙 Nova 的发布。');
+      expect(remark.current(input), '你在忙 NearSide 的发布。');
       expect(
         remark.current((name: '小满', style: '温和', profile: input.profile)),
         isNull,
@@ -64,7 +64,7 @@ void main() {
 
       final reopened = ProfileRemark(model: model);
       await reopened.open();
-      expect(reopened.current(input), '你在忙 Nova 的发布。');
+      expect(reopened.current(input), '你在忙 NearSide 的发布。');
       reopened.dispose();
     },
   );

@@ -1,6 +1,6 @@
 // Derived from Mika (https://github.com/wangzan101/Mika, Apache-2.0, commit 5f630d9),
-// Copyright 2026 wangzan101. Modified by Nova: ported ModelCatalog.kt to Dart on
-// dart:io, added a `speaks` filter for the protocols Nova's model client can call.
+// Copyright 2026 wangzan101. Modified by NearSide: ported ModelCatalog.kt to Dart on
+// dart:io, added a `speaks` filter for the protocols NearSide's model client can call.
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -74,7 +74,7 @@ class ListedModel {
   final bool? toolCalls, vision, reasoning, chat;
   final int? contextTokens;
 
-  /// The endpoint among those Nova can speak, if the listing names several.
+  /// The endpoint among those NearSide can speak, if the listing names several.
   final ModelEndpoint? endpoint;
 
   /// Protocol names the listing states but the caller cannot speak at all.
@@ -179,7 +179,7 @@ String catalogBase(String endpoint) => endpoint
 ///   `architecture`, `capabilities`, `limit`, `modalities`, the `api` table, and
 ///   the ChatGPT `models` table with `slug` / `visibility`).
 /// - Anthropic: `GET {root}/v1/models` with `x-api-key`, paged by `after_id`.
-///   Nova's Anthropic base URL ends in `/v1` (its OpenAI-compatible route), so
+///   NearSide's Anthropic base URL ends in `/v1` (its OpenAI-compatible route), so
 ///   the root is the base without that version.
 /// - Gemini is listed through its OpenAI-compatible route like any other
 ///   OpenAI-compatible provider.

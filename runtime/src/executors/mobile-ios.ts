@@ -1,4 +1,4 @@
-/** Native SDK planner; Nova alone grants authority for each atomic device write. */
+/** Native SDK planner; NearSide alone grants authority for each atomic device write. */
 import {createAndroidDevice} from './mobile-android.js'
 import {execFile} from 'node:child_process'
 import {basename} from 'node:path'

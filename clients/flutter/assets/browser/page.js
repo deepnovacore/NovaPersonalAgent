@@ -4,7 +4,7 @@
  * Adapted from Mika (https://github.com/wangzan101/Mika), app/src/main/assets/web/page.js at
  * revision a40f6a98. Copyright 2026 wangzan101. Licensed under the Apache License, Version 2.0
  * (http://www.apache.org/licenses/LICENSE-2.0).
- * Nova modifications: reshaped to the API in docs/browser-tools.md (interactive-only snapshot with
+ * NearSide modifications: reshaped to the API in docs/browser-tools.md (interactive-only snapshot with
  * form grouping and submit flags, resolve/reveal/focus/clear/value/read/mark/barrier), wider
  * sensitive-field detection, synthetic tap/text/key/scroll for hosts without native input
  * injection; the DevTools, script-sandbox, digest, lazy-scroll and download helpers were removed.

@@ -1,6 +1,6 @@
 # 手机通用文件与 Linux 工具
 
-Flutter 手机端继续使用 Nova 自己的 `AgentCoreHost` 模型/工具循环。此次替换的是工具层：移除模型可见的 `artifact_*`，使用 `file_read`、`file_write`、`file_edit`、`shell_execute`。iOS 的 Linux 内核来自 iSH ARM64，Android 使用 PRoot；两端使用 Alpine 用户空间，具体版本与校验值固定在 `tool/linux/` 的构建脚本中。
+Flutter 手机端继续使用 NearSide 自己的 `AgentCoreHost` 模型/工具循环。此次替换的是工具层：移除模型可见的 `artifact_*`，使用 `file_read`、`file_write`、`file_edit`、`shell_execute`。iOS 的 Linux 内核来自 iSH ARM64，Android 使用 PRoot；两端使用 Alpine 用户空间，具体版本与校验值固定在 `tool/linux/` 的构建脚本中。
 
 ## 工具契约
 

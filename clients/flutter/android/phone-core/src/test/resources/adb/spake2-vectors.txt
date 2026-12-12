@@ -1,5 +1,5 @@
 # Derived from Mika (https://github.com/wangzan101/Mika, Apache-2.0, commit 5f630d9),
-# Copyright 2026 wangzan101. Modified by Nova: attribution only; test vectors unchanged.
+# Copyright 2026 wangzan101. Modified by NearSide: attribution only; test vectors unchanged.
 # SPAKE2 + HKDF + AES-128-GCM golden vectors for adb pairing, produced by the reference C implementation used on devices (test oracle, built outside the repo).
 # *_seed = the 64 random bytes before mod-L reduction; *_sealed<n> = alice encrypting plaintext with sequence n.
 

@@ -7,7 +7,7 @@ import '../agent/phone_run.dart';
 import '../ui/pet_avatar.dart';
 import 'voice_companion.dart';
 
-/// A running Nova agent turn (text lane or delegated task) for the pet.
+/// A running NearSide agent turn (text lane or delegated task) for the pet.
 /// [id] is stable for the turn; [label] names the current step.
 class AgentActivity {
   const AgentActivity(this.id, this.label);
@@ -27,8 +27,8 @@ class AgentActivity {
 /// `failed`. A cancelled run (the user stopped it) or a run that ended without
 /// a `done` event releases the overlay at once. Pet actions are executed here:
 /// `task_stop` through [onStop] (the PiP Stop path), `open` through [onOpen]
-/// (native has already brought Nova forward); takeover stays in the app. A
-/// task whose overlay could not be shown is not retried until Nova is resumed
+/// (native has already brought NearSide forward); takeover stays in the app. A
+/// task whose overlay could not be shown is not retried until NearSide is resumed
 /// again, so a blocked overlay never turns into a retry loop.
 ///
 /// While the pet carries an active run, its stop covers the run:
@@ -47,7 +47,7 @@ class PhoneTaskPet with WidgetsBindingObserver {
     this.onStopAgent,
   }) : _actionSource = actions;
 
-  /// Nova's own running turn, shown as `running` while no virtual-screen run
+  /// NearSide's own running turn, shown as `running` while no virtual-screen run
   /// is active. Its stop is not covered: native keeps its own stop button.
   final ValueListenable<AgentActivity?>? agentActivity;
 
@@ -64,7 +64,7 @@ class PhoneTaskPet with WidgetsBindingObserver {
   /// Stops the run [taskId] natively and cancels the turn that owns it.
   final void Function(String taskId) onStop;
 
-  /// The user tapped the pet; Nova is already being brought to the front.
+  /// The user tapped the pet; NearSide is already being brought to the front.
   final void Function()? onOpen;
 
   /// The overlay needs the display-over-other-apps permission. Called at most
@@ -283,7 +283,7 @@ class PhoneTaskPet with WidgetsBindingObserver {
     _sent = null;
     // `expired` ends a terminal state and `hidden` is our own hide; anything
     // else (permission revoked, OEM block, notification stop) is not re-shown
-    // for this task until Nova is resumed.
+    // for this task until NearSide is resumed.
     if (gone.reason != 'expired' && gone.reason != 'hidden') {
       _blocked.add(gone.taskId);
       _uncover(gone.taskId);
@@ -363,7 +363,7 @@ class PhoneTaskPet with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state != AppLifecycleState.resumed || _blocked.isEmpty) return;
-    // Back in Nova: a permission may have been granted and the task service
+    // Back in NearSide: a permission may have been granted and the task service
     // may start again. One retry per resume.
     _blocked.clear();
     _sync();

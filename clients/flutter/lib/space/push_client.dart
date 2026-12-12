@@ -299,7 +299,7 @@ class SpacePush {
       }
       await _noticeReady(handle);
     } catch (error) {
-      debugPrint('[Nova] push wake registration skipped: $error');
+      debugPrint('[NearSide] push wake registration skipped: $error');
     }
   }
 

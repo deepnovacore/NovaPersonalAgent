@@ -8,7 +8,7 @@ import android.os.ParcelFileDescriptor;
  * Audio of an ongoing cellular call, served by the shell-uid helper. Far-end speech is read as
  * 16 kHz mono PCM16 and the agent's speech is written as 24 kHz mono PCM16. Never dials, answers
  * or mutes: call control stays with the app's Telecom companion service.
- * Every call is rejected unless Binder.getCallingUid() is Nova's app uid.
+ * Every call is rejected unless Binder.getCallingUid() is NearSide's app uid.
  * Transaction ids are explicit and must never be renumbered or reused.
  */
 interface INovaCallAudio {
@@ -42,7 +42,7 @@ interface INovaCallAudio {
     void close() = 7;
 
     /**
-     * Lets Nova's own InCallService observe carrier calls beside the system dialer, or undoes it.
+     * Lets NearSide's own InCallService observe carrier calls beside the system dialer, or undoes it.
      * Android forgets the registration at reboot.
      */
     boolean setCallCompanion(boolean enabled) = 8;

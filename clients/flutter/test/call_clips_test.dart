@@ -74,7 +74,7 @@ void main() {
         await callClipsFor(presetId: 'sprig', avatar: avatar),
         sprig.callClips,
       );
-      // Nova's loops never play over 芽芽's portrait.
+      // NearSide's loops never play over 芽芽's portrait.
       expect(await callClipsFor(presetId: 'nova', avatar: avatar), isNull);
       // A portrait of the user's own replaces it: no clips.
       await avatar.installImage(
@@ -82,9 +82,9 @@ void main() {
       );
       expect(await callClipsFor(presetId: 'sprig', avatar: avatar), isNull);
       await avatar.resetToDefault();
-      await persona.apply(name: 'Nova', style: '', preset: 'nova');
+      await persona.apply(name: 'NearSide', style: '', preset: 'nova');
       expect(await callClipsFor(presetId: 'nova', avatar: avatar), nova);
-      // A persona written by hand counts as Nova's.
+      // A persona written by hand counts as NearSide's.
       await persona.apply(name: 'Hand', style: 'x');
       expect(await callClipsFor(presetId: null, avatar: avatar), nova);
     });

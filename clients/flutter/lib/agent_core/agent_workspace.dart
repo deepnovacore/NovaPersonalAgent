@@ -346,7 +346,7 @@ class AgentWorkspace {
     });
   }
 
-  /// Finished files, newest first: documents and media Nova published to
+  /// Finished files, newest first: documents and media NearSide published to
   /// /workspace/outputs plus HTML anywhere, which is what [openFile] accepts.
   /// Every level is opened relative to its parent's held descriptor, so no
   /// symlink is followed even if the guest swaps one in mid-walk.

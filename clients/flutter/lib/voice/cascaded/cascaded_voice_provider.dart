@@ -173,7 +173,7 @@ class CascadedVoiceProvider implements VoiceProvider, VoiceMemoryContext {
         _speechId = 'speech-$_epoch-${++_serial}';
         _utterance.clear();
         _voicedBytes = 0;
-        // While Nova answers, a short "嗯" or a breath must not cut her off: the turn is held
+        // While NearSide answers, a short "嗯" or a breath must not cut her off: the turn is held
         // until it has lasted long enough or is heard to be words.
         _tentative = _responseId != null || _audible;
         debugPrint(
@@ -252,7 +252,7 @@ class CascadedVoiceProvider implements VoiceProvider, VoiceMemoryContext {
     _emit(VoiceEventKind.speechStart, itemId: _speechId);
   }
 
-  /// A short sound heard while Nova answers: transcribed without stopping her, and only a
+  /// A short sound heard while NearSide answers: transcribed without stopping her, and only a
   /// real turn (not "嗯", "哦" or nothing) interrupts and is answered.
   Future<void> _hearAside(Uint8List pcm, String itemId) async {
     final epoch = _epoch, turn = _turn;
