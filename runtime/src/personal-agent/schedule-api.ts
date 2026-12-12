@@ -1,5 +1,7 @@
+import {randomUUID} from 'node:crypto'
 import {effectiveTimezone} from './daily-brief.js'
 import {z} from 'zod'
+import {DeviceCallError} from '../ledger-v2/device-calls.js'
 import {scheduleInputSchema,type Schedule,type ScheduleRun,type ScheduleCreateAuthority} from './scheduled-tasks.js'
 import {nextOccurrence,scheduleRuleSchema} from './scheduled-time.js'
 import {schedulePresets} from './schedule-presets.js'
@@ -37,4 +39,26 @@ export async function executeScheduleCommand(host:PersonalAgentHost,method:strin
  const result=await service[operation](requestId,q.id,q.expected_revision)
  void host.scheduledTaskTick().catch(()=>{/* persisted definitions retry on the next tick */})
  return scheduleView(result)
+}
+
+const runNowCall=z.object({schedule:id}).strict()
+/**
+ * A phone's "立即执行" of a schedule pinned to this desktop (`schedule.run_now`, board schedule-run-now-1212 ④): one run
+ * now, outside the rule. One already running answers `running`; the result reaches the phone through the work log.
+ */
+export async function serveScheduleRunNow(host:PersonalAgentHost,params:unknown):Promise<{status:'started',run_id:string}|{status:'running'}>{
+ const q=runNowCall.safeParse(params)
+ if(!q.success)throw new DeviceCallError('invalid_params')
+ let revision:number
+ try{revision=host.schedules.get(q.data.schedule).revision}catch{throw new DeviceCallError('unknown_schedule')}
+ try{
+  const run=await host.schedules.runNow(randomUUID(),q.data.schedule,revision)
+  void host.scheduledTaskTick().catch(()=>{/* pending run remains recoverable */})
+  return {status:'started',run_id:run.run_id}
+ }catch(error){
+  const code=error instanceof Error?error.message:''
+  if(code==='schedule_running')return {status:'running'}
+  if(code==='schedule_not_found')throw new DeviceCallError('unknown_schedule')
+  throw new DeviceCallError(/^[a-z_]{1,64}$/u.test(code)?code:'failed')
+ }
 }

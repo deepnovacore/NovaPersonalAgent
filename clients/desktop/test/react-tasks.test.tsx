@@ -87,7 +87,7 @@ test('schedule editing preserves stale text, requires reload and keeps timezone 
 test('schedule pause and task cancellation stay separate; active runs disable run now', async () => {
  const calls:any[]=[],item=schedule(); const c=controller(async(method:string,params:any)=>{calls.push([method,params]);if(method==='schedules.get'||method==='schedules.pause')return item;return {items:[]}}, {schedules:{items:[item],active_runs:[{schedule_id:'s',task_id:'t'}]},tasks:[task()]})
  const v=render(<ScheduledTasksPage c={c} selectedId="s" openTask={()=>{}} />)
- await waitFor(()=>assert.ok(v.getByText('暂停定时')));assert.equal((v.getByText('现在运行') as HTMLButtonElement).disabled,true)
+ await waitFor(()=>assert.ok(v.getByText('暂停定时')));assert.equal((v.getByText('立即执行') as HTMLButtonElement).disabled,true)
  fireEvent.click(v.getByText('暂停定时'));await waitFor(()=>assert.ok(calls.find(c=>c[0]==='schedules.pause')));assert.equal(calls.some(c=>c[0]==='tasks.cancel'),false)
  fireEvent.click(v.getByText('停止当前任务'));await waitFor(()=>assert.ok(calls.find(c=>c[0]==='tasks.cancel')))
  assert.deepEqual(calls.find(c=>c[0]==='tasks.cancel')[1],{task_id:'t',control_revision:0,goal_revision:0})

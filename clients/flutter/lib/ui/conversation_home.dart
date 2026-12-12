@@ -57,6 +57,7 @@ class ConversationHome extends StatefulWidget {
     this.schedules,
     this.scheduleSpace,
     this.scheduleSpaceChanges,
+    this.scheduleRunElsewhere,
     this.permissions,
     this.workspace,
     this.segment,
@@ -82,6 +83,10 @@ class ConversationHome extends StatefulWidget {
   final ScheduledAgentRunner? schedules;
   final ScheduleSpaceView Function()? scheduleSpace;
   final Listenable? scheduleSpaceChanges;
+
+  /// "立即执行" on another device of the Space; null outside one.
+  final Future<void> Function(String device, String scheduleId)?
+  scheduleRunElsewhere;
   final PermissionCoordinator? permissions;
 
   /// The phone agent's files; null until its tools have opened.
@@ -281,6 +286,7 @@ class _ConversationHomeState extends State<ConversationHome> {
         language: widget.language,
         space: widget.scheduleSpace,
         spaceChanges: widget.scheduleSpaceChanges,
+        runElsewhere: widget.scheduleRunElsewhere,
         permissions: widget.permissions,
       ),
     );

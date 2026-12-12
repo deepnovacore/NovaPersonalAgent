@@ -35,6 +35,13 @@ void main() {
 
   late DateTime clock;
 
+  // A run not yet settled spins "立即执行", so the page never fully settles.
+  Future<void> settle(WidgetTester tester) async {
+    for (var i = 0; i < 6; i++) {
+      await tester.pump(const Duration(milliseconds: 200));
+    }
+  }
+
   Future<(_Runner, String, Map<String, dynamic>)> open(
     WidgetTester tester,
   ) async {
@@ -105,12 +112,12 @@ void main() {
   ) async {
     final (runner, id, run) = await open(tester);
     await tester.pumpWidget(page(runner, id));
-    await tester.pumpAndSettle();
+    await settle(tester);
     expect(find.text('Here is the answer'), findsNothing);
     // It settles: the answer read while it was going is not kept.
     runner.answers[run['run_id']] = 'Here is the answer';
     await runner.cancel(run['run_id'], run['control_revision']);
-    await tester.pumpAndSettle();
+    await settle(tester);
     expect(find.text('Here is the answer'), findsOneWidget);
   });
 
@@ -145,11 +152,11 @@ void main() {
         space: ScheduleSpaceView(self: 'phone', work: work),
       ),
     );
-    await tester.pumpAndSettle();
+    await settle(tester);
     expect(find.text('The whole answer'), findsOneWidget);
     expect(find.text('The whole'), findsNothing);
     await tester.tap(find.text('The whole answer'));
-    await tester.pumpAndSettle();
+    await settle(tester);
     // Full screen, under when and how it went.
     expect(find.byKey(const ValueKey('message.reader')), findsOneWidget);
     expect(
@@ -186,11 +193,11 @@ void main() {
       work: work,
     );
     await tester.pumpWidget(page(runner, id, space: space));
-    await tester.pumpAndSettle();
+    await settle(tester);
     expect(find.text('在 MacBook 上运行，结果还没同步过来'), findsOneWidget);
     // Nothing to open yet: no dialog with an empty result.
     await tester.tap(find.text('在 MacBook 上运行，结果还没同步过来'));
-    await tester.pumpAndSettle();
+    await settle(tester);
     expect(find.byKey(const ValueKey('message.reader')), findsNothing);
 
     await work.apply([
@@ -207,9 +214,9 @@ void main() {
       ),
     ]);
     await tester.pumpWidget(page(runner, id, space: space));
-    await tester.pumpAndSettle();
+    await settle(tester);
     await tester.tap(find.text('Quotes from the computer'));
-    await tester.pumpAndSettle();
+    await settle(tester);
     expect(find.byKey(const ValueKey('message.reader')), findsOneWidget);
     expect(
       find.textContaining(RegExp(r'^今天 .* · MacBook · 完成$')),
@@ -220,7 +227,7 @@ void main() {
   testWidgets('delete is one trash key', (tester) async {
     final (runner, id, _) = await open(tester);
     await tester.pumpWidget(page(runner, id));
-    await tester.pumpAndSettle();
+    await settle(tester);
     final key = find.byKey(const ValueKey('schedule.delete'));
     expect(key, findsOneWidget);
     expect(find.byTooltip('删除定时任务'), findsOneWidget);
@@ -254,7 +261,7 @@ void main() {
             : null,
       ),
     );
-    await tester.pumpAndSettle();
+    await settle(tester);
     expect(find.byKey(const ValueKey('schedule.setup')), findsOneWidget);
     expect(find.text('Every morning, read'), findsOneWidget);
     expect(find.text('2 条消息'), findsOneWidget);
@@ -286,7 +293,7 @@ void main() {
             : null,
       ),
     );
-    await tester.pumpAndSettle();
+    await settle(tester);
     expect(find.text('Every morning, read'), findsOneWidget);
     expect(find.text('Old ask'), findsNothing);
     expect(find.text('2 条消息'), findsOneWidget);

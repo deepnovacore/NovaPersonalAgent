@@ -28,7 +28,7 @@ test('presets remain editable drafts; pausing and stopping are visibly distinct 
  assert.equal(local.editor,true);assert.equal(local.draft.value.title,'Daily');assert.equal(calls.length,0)
  const detailRoot=new Node('div'),item={...input,id:'s',revision:1,enabled:true};Object.assign(local,{editor:false,selected:'s',detail:item,history:{items:[]}})
  renderScheduledTasksPage(detailRoot,{...options,snapshot:{schedules:{items:[item],active_runs:[{schedule_id:'s',task_id:'task'}]},tasks:[{id:'task',control_revision:0,goal_revision:0}]}})
- assert.ok(all(detailRoot).some(node=>node.textContent==='暂停定时'));assert.ok(all(detailRoot).some(node=>node.textContent==='停止当前任务'));assert.equal(all(detailRoot).find(node=>node.textContent==='现在运行').disabled,true)
+ assert.ok(all(detailRoot).some(node=>node.textContent==='暂停定时'));assert.ok(all(detailRoot).some(node=>node.textContent==='停止当前任务'));assert.equal(all(detailRoot).find(node=>node.textContent==='立即执行').disabled,true)
 })
 
 test('ISO Sunday renders and the editor previews and saves weekday 7',async()=>{

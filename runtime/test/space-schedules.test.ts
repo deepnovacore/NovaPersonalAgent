@@ -7,6 +7,9 @@ import {OWNER_FILE} from '../src/ledger-v2/background-owner.js'
 import {WorkModel, definitionKey, scheduleKey} from '../src/ledger-v2/work-log.js'
 import {ScheduleService, type ScheduleCreateAuthority, type ScheduleInput} from '../src/personal-agent/scheduled-tasks.js'
 import {SpaceSchedules, type SharedDefinition} from '../src/personal-agent/space-schedules.js'
+import {serveScheduleRunNow} from '../src/personal-agent/schedule-api.js'
+import {DeviceCallError} from '../src/ledger-v2/device-calls.js'
+import type {PersonalAgentHost} from '../src/personal-agent/host.js'
 
 // 15 §3 (P6) on the desktop: definitions mirrored through the `work` log, claim before running, result and notice.
 
@@ -193,4 +196,43 @@ test('a won slot that could not start within the window is missed; a Space pause
   const def = f.work.item(definitionKey(created.id))!.def as Record<string, unknown>
   await f.remote('iphone', {type: 'schedule.define', schedule: created.id, def: {...def, enabled: false}})
   assert.equal(f.space.gate(run!), 'skip')
+}))
+
+test('立即执行 here: the claim goes out once under the moment it was asked, and the result follows under the same slot', () => fixture(async f => {
+  const created = await f.schedules.create('c1', input, authority)
+  const run = await f.schedules.runNow('r1', created.id, created.revision)
+  assert.equal(run.slot, null)
+  assert.equal(f.space.gate(run), 'run')
+  await f.readBack()
+  const key = scheduleKey(created.id, run.claimed_at)
+  // Once: asked again, nothing more goes out.
+  assert.equal(f.space.gate(run), 'run')
+  assert.deepEqual(await f.work.changes(), [])
+  assert.equal(f.work.item(key)!.state, 'running')
+  assert.equal(f.work.item(key)!.claimer, 'mac')
+  const done = await f.schedules.markFinished(run.run_id, {outcome: 'completed', text: '跑完了', evidence_refs: [], published: true})
+  f.space.finished(done)
+  f.space.finished(done)
+  await f.readBack()
+  assert.equal(f.work.item(key)!.state, 'finished')
+  assert.deepEqual(f.work.item(key)!.result, {outcome: 'completed', text: '跑完了'})
+}))
+
+test('schedule.run_now from a phone: checks its params, knows the schedule, starts one run, a second is running', () => fixture(async f => {
+  const created = await f.schedules.create('c1', input, authority)
+  let ticks = 0
+  const host = {schedules: f.schedules, scheduledTaskTick: () => { ticks++; return Promise.resolve() }} as unknown as PersonalAgentHost
+  const code = async (params: unknown): Promise<string> => {
+    try { await serveScheduleRunNow(host, params); return 'ok' } catch (error) { assert.ok(error instanceof DeviceCallError); return error.code }
+  }
+  assert.equal(await code({}), 'invalid_params')
+  assert.equal(await code({schedule: created.id, extra: 1}), 'invalid_params')
+  assert.equal(await code({schedule: 'nope'}), 'unknown_schedule')
+  const started = await serveScheduleRunNow(host, {schedule: created.id})
+  assert.equal(started.status, 'started')
+  assert.equal(f.schedules.getRun((started as {run_id: string}).run_id).trigger, 'manual')
+  assert.equal(ticks, 1)
+  assert.deepEqual(await serveScheduleRunNow(host, {schedule: created.id}), {status: 'running'})
+  await f.schedules.delete('d1', created.id, f.schedules.get(created.id).revision)
+  assert.equal(await code({schedule: created.id}), 'unknown_schedule')
 }))

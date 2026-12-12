@@ -7,9 +7,11 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../agent_core/scheduled_agent_runner.dart';
 import '../conversation/local_conversation_store.dart' show shownMessages;
 import '../conversation/proactive_message_view.dart' show showMessageReader;
+import '../sync/device_calls.dart' show DeviceCallError;
 import '../sync/schedule_view.dart';
 import 'assistant_text.dart';
 import 'components.dart';
+import 'nova_notice.dart';
 import 'pending_delete.dart';
 import 'reason_copy.dart';
 import 'scheduled_tasks_page.dart' show scheduleRuleText;
@@ -97,6 +99,7 @@ class ScheduleDetailPage extends StatefulWidget {
     this.changes,
     this.conversationOf,
     this.onOpenConversation,
+    this.runElsewhere,
     this.language = 'zh',
     DateTime Function()? now,
   }) : now = now ?? DateTime.now;
@@ -114,6 +117,10 @@ class ScheduleDetailPage extends StatefulWidget {
   /// The stored conversation the schedule was set up in, and how to open it.
   final Map<String, dynamic>? Function(String id)? conversationOf;
   final ValueChanged<String>? onOpenConversation;
+
+  /// Asks [device] to run the schedule once now (`schedule.run_now` over the
+  /// Space); null outside a Space, where "立即执行" always runs here.
+  final Future<void> Function(String device, String scheduleId)? runElsewhere;
   final String language;
   final DateTime Function() now;
 
@@ -287,25 +294,243 @@ class _ScheduleDetailPageState extends State<ScheduleDetailPage> {
       await action();
       if (mounted) setState(() => error = null);
     } catch (e) {
-      if (!mounted) return;
-      final later = t('请稍后再试', 'Please try again later');
-      final reason = switch (e) {
-        PlatformException() => humanReason(
-          e.message ?? e.code,
-          language: widget.language,
-          fallback: later,
-        ),
-        StateError() => humanReason(
-          e.message,
-          language: widget.language,
-          fallback: later,
-        ),
-        _ => later,
-      };
-      setState(() => error = t('操作未完成：$reason', 'That didn’t work: $reason'));
+      if (mounted) setState(() => error = _failure(e));
     } finally {
       if (mounted) setState(() => busy = false);
     }
+  }
+
+  String _failure(Object e) {
+    final later = t('请稍后再试', 'Please try again later');
+    final reason = switch (e) {
+      PlatformException() => humanReason(
+        e.message ?? e.code,
+        language: widget.language,
+        fallback: later,
+      ),
+      StateError() => humanReason(
+        e.message,
+        language: widget.language,
+        fallback: later,
+      ),
+      DeviceCallError() => humanReason(
+        e.code,
+        language: widget.language,
+        fallback: later,
+      ),
+      _ => later,
+    };
+    return t('操作未完成：$reason', 'That didn’t work: $reason');
+  }
+
+  /// A local "立即执行" still on its way (claimed, then run to the end).
+  bool _starting = false;
+
+  /// Another device accepted "立即执行": the keys "每次结果" had then, until
+  /// a new run of that device shows there or two minutes pass.
+  ({String device, Set<String> before})? _asked;
+  Timer? _askedTimer;
+
+  @override
+  void dispose() {
+    _askedTimer?.cancel();
+    super.dispose();
+  }
+
+  /// Where "立即执行" runs: another device only when the task is pinned to
+  /// one that is in the Space and this phone can ask it.
+  String? _elsewhere(String executor, ScheduleSpaceView space) =>
+      widget.runElsewhere == null ||
+          executor == 'auto' ||
+          executor == space.self ||
+          !space.shared ||
+          !space.devices.contains(executor)
+      ? null
+      : executor;
+
+  static const _unsettled = {
+    'claimed',
+    'bound',
+    'running',
+    'waiting_approval',
+    'deferred',
+  };
+
+  bool _running(List<ScheduleEntry> recent) {
+    if (_starting || _asked != null) return true;
+    if (widget.runner.repository.runs.any(
+      (r) => r['schedule_id'] == widget.id && _unsettled.contains(r['status']),
+    )) {
+      return true;
+    }
+    return const {
+      'running',
+      'bound',
+      'claimed',
+    }.contains(recent.firstOrNull?.status);
+  }
+
+  void _started() {
+    if (!mounted) return;
+    NovaFloatingNotice.show(
+      context,
+      title: t(
+        '正在执行，结果会出现在「每次结果」里',
+        'Running now; the result will show under “Each run”',
+      ),
+      duration: const Duration(seconds: 3),
+    );
+  }
+
+  /// Why the last "立即执行" did not start, shown under its button.
+  String? _runError;
+
+  Future<void> _runNow(String? device, List<ScheduleEntry> recent) async {
+    setState(() => _runError = null);
+    if (device == null) {
+      setState(() => _starting = true);
+      _started();
+      // runNow waits for the whole run; the page follows it through the
+      // runner's changes.
+      unawaited(
+        widget.runner
+            .runNow(widget.id)
+            .then<void>(
+              (_) {},
+              onError: (Object e) {
+                if (mounted) setState(() => _runError = _failure(e));
+              },
+            )
+            .whenComplete(() {
+              if (mounted) setState(() => _starting = false);
+            }),
+      );
+      return;
+    }
+    final space = widget.space();
+    setState(() => _asked = (device: device, before: {}));
+    try {
+      await widget.runElsewhere!(device, widget.id);
+      if (!mounted) return;
+      setState(
+        () => _asked = (
+          device: device,
+          before: {for (final e in recent) e.at.toIso8601String()},
+        ),
+      );
+      _askedTimer?.cancel();
+      _askedTimer = Timer(const Duration(minutes: 2), () {
+        if (mounted) setState(() => _asked = null);
+      });
+      _started();
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _asked = null;
+        _runError =
+            e is DeviceCallError &&
+                const {
+                  'offline',
+                  'timeout',
+                  'disconnected',
+                  'unavailable',
+                }.contains(e.code)
+            ? t(
+                '${space.name(device, widget.language)} 现在不在线，上线后再点一次',
+                '${space.name(device, widget.language)} is offline; try again once it is back',
+              )
+            : _failure(e);
+      });
+    }
+  }
+
+  /// "立即执行" and where it runs (board schedule-run-now-1212 ②–④).
+  List<Widget> _runNowButton(
+    String executor,
+    ScheduleSpaceView space,
+    List<ScheduleEntry> recent,
+  ) {
+    // The run asked of another device has reached "每次结果".
+    final asked = _asked;
+    if (asked != null &&
+        recent.any(
+          (e) =>
+              e.device == asked.device &&
+              !asked.before.contains(e.at.toIso8601String()),
+        )) {
+      _asked = null;
+      _askedTimer?.cancel();
+    }
+    final device = _elsewhere(executor, space);
+    final running = _running(recent);
+    final color = running ? Nova.tertiary : Nova.accent;
+    return [
+      Padding(
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+        child: SizedBox(
+          height: 44,
+          child: TextButton(
+            key: const ValueKey('schedule.runNow'),
+            style: TextButton.styleFrom(
+              backgroundColor: running
+                  ? Nova.sheetCell
+                  : Nova.accent.withValues(alpha: 0.12),
+              disabledBackgroundColor: Nova.sheetCell,
+              foregroundColor: color,
+              disabledForegroundColor: color,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
+            ),
+            onPressed: running ? null : () => _runNow(device, recent),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                if (running)
+                  SizedBox(
+                    width: 14,
+                    height: 14,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: Nova.tertiary,
+                    ),
+                  )
+                else
+                  Icon(LucideIcons.circlePlay, size: 18, color: color),
+                const SizedBox(width: 8),
+                Text(
+                  running ? t('正在执行…', 'Running…') : t('立即执行', 'Run now'),
+                  style: TextStyle(
+                    color: color,
+                    fontSize: 16,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+      Padding(
+        padding: const EdgeInsets.fromLTRB(28, 6, 28, 4),
+        child: Text(
+          device == null
+              ? t(
+                  '在这台手机上马上跑一次，不影响到点运行',
+                  'Runs once now on this phone; the schedule is unchanged',
+                )
+              : t(
+                  '让 ${space.name(device, widget.language)} 马上跑一次，结果会同步过来',
+                  'Asks ${space.name(device, widget.language)} to run it once '
+                      'now; the result syncs here',
+                ),
+          key: const ValueKey('schedule.runNow.caption'),
+          style: TextStyle(color: Nova.tertiary, fontSize: 12),
+        ),
+      ),
+      if (_runError != null)
+        NovaNotice(_runError!, key: const ValueKey('schedule.runNow.error')),
+    ];
   }
 
   /// Leaves at once; the list no longer shows it, and the delete is written
@@ -428,7 +653,7 @@ class _ScheduleDetailPageState extends State<ScheduleDetailPage> {
       }
       final space = widget.space(), now = widget.now();
       final runs = widget.runner.repository.runs;
-      final recent = scheduleRecent(item, runs, space);
+      final recent = scheduleRecent(item, runs, space, now: now);
       final executor =
           (item['space'] as Map?)?['executor'] as String? ?? 'auto';
       final goal = '${item['goal'] ?? ''}'.trim();
@@ -524,6 +749,7 @@ class _ScheduleDetailPageState extends State<ScheduleDetailPage> {
                 ),
               ],
             ),
+            ..._runNowButton(executor, space, recent),
             ?_setup(item),
             NovaSection(
               key: const ValueKey('schedule.results'),

@@ -57,8 +57,13 @@ export const noticeTag = (schedule: string): string => createHash('sha256').upda
 /** An approval's notice tag: opaque too, so the gateway sees neither the kind nor the id. */
 export const approvalNoticeTag = (approval: string): string => createHash('sha256').update(`approval\0${approval}`).digest('base64url').slice(0, 22)
 
+/** The slot a run is reported under: its own, or for "立即执行" the moment it was asked. */
+const slotOf = (run: ScheduleRun): string | null => run.slot?.scheduled_at ?? (run.trigger === 'manual' ? run.claimed_at : null)
+
 export class SpaceSchedules {
   readonly #reported = new Set<string>()
+  /** Manual runs whose claim went out from here (once each). */
+  readonly #claimed = new Set<string>()
   #file: SyncFile
 
   constructor(private readonly options: SpaceSchedulesOptions) {
@@ -153,6 +158,15 @@ export class SpaceSchedules {
    */
   gate(run: ScheduleRun): Gate {
     const logs = this.options.logs(), work = logs?.work
+    // "立即执行" (board schedule-run-now-1212): runs here at once; its claim under the moment it was asked tells the
+    // other devices, and finished() reports its result under the same slot.
+    if (run.trigger === 'manual' && !run.slot) {
+      const slot = run.claimed_at
+      if (work && logs.device && WORK_ID.test(run.schedule_id) && !this.#claimed.has(run.run_id) && !work.item(scheduleKey(run.schedule_id, slot))) {
+        if (work.write({type: 'schedule.claim', schedule: run.schedule_id, slot})) this.#claimed.add(run.run_id)
+      }
+      return 'run'
+    }
     if (!run.slot || !WORK_ID.test(run.schedule_id)) return 'run'
     const slot = run.slot.scheduled_at, late = this.#now() > Date.parse(slot) + CATCHUP_MS
     // Logs not read yet (startup, before the first round): a synced Space waits for them, a plain local one runs.
@@ -193,12 +207,13 @@ export class SpaceSchedules {
   /** A terminal run this desktop won: its result to the log. Once per run. */
   finished(run: ScheduleRun): void {
     const logs = this.options.logs(), work = logs?.work, summary = run.terminal_summary
-    if (!run.slot || !logs || !work || !summary || !logs.device || !WORK_ID.test(run.schedule_id)) return
-    const key = scheduleKey(run.schedule_id, run.slot.scheduled_at), item = work.item(key)
+    const slot = slotOf(run)
+    if (slot === null || !logs || !work || !summary || !logs.device || !WORK_ID.test(run.schedule_id)) return
+    const key = scheduleKey(run.schedule_id, slot), item = work.item(key)
     if (this.#reported.has(key) || item?.state !== 'running' || item.claimer !== logs.device) return
     this.#reported.add(key)
     const done = summary.outcome === 'completed'
-    work.write({type: 'schedule.result', schedule: run.schedule_id, slot: run.slot.scheduled_at, status: done ? 'done' : 'failed', result: {outcome: summary.outcome, text: summary.text.slice(0, 2000)}})
+    work.write({type: 'schedule.result', schedule: run.schedule_id, slot, status: done ? 'done' : 'failed', result: {outcome: summary.outcome, text: summary.text.slice(0, 2000)}})
   }
 
   /** The definitions the Space holds (devices that never ran them here included), for clients. */
