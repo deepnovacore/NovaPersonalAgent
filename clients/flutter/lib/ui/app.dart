@@ -5089,15 +5089,13 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         leading: ListenableBuilder(
           listenable: _scheduleSpaceChanges,
           builder: (context, _) => switch (_spaceDevices()) {
-            final devices
-                when hasOtherDevices(devices) &&
-                    _taskSegment == HomeSegment.all =>
-              TaskDeviceFilter(
-                devices: devices,
-                value: _taskFilter(devices),
-                language: language,
-                onChanged: (v) => setState(() => _taskDevice = v),
-              ),
+            // Both segments: a schedule counts for the device that runs it.
+            final devices when hasOtherDevices(devices) => TaskDeviceFilter(
+              devices: devices,
+              value: _taskFilter(devices),
+              language: language,
+              onChanged: (v) => setState(() => _taskDevice = v),
+            ),
             _ => const SizedBox.shrink(),
           },
         ),

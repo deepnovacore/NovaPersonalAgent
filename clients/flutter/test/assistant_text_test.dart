@@ -480,4 +480,35 @@ void main() {
     );
     expect([for (final (_, gap) in rhythm) gap], [0, 14, 4, 4, 12, 6, 14]);
   });
+
+  testWidgets('a wide table scroll bar ignores the screen padding', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: MediaQuery(
+          // The chat page pads for the floating input and tab bars.
+          data: const MediaQueryData(
+            padding: EdgeInsets.only(top: 60, bottom: 220),
+          ),
+          child: Scaffold(
+            body: SizedBox(
+              width: 240,
+              child: AssistantText(
+                '| 车型 | 价格 | 品类代码 |\n|---|---|---|\n'
+                '| 特惠快车 | 约 20 元，券后约 15 元 | 201 |\n'
+                '| 专车 | 约 37 元，券后约 35 元 | 8 |',
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    expect(tester.takeException(), isNull);
+    final table = find.byWidgetPredicate(
+      (w) => w is SingleChildScrollView && w.scrollDirection == Axis.horizontal,
+    );
+    expect(table, findsOneWidget);
+    expect(MediaQuery.paddingOf(tester.element(table)), EdgeInsets.zero);
+  });
 }
