@@ -20,6 +20,8 @@ extension _SettingsRoutes on _WorkbenchShellState {
 
   Future<void> _settings() async {
     if (!mounted) return;
+    // Opened here once, so 「模型服务」 does not wait on it.
+    unawaited(LocalRuntime.instance.manager());
     // Read before the push, so the model line is there on the first frame.
     await _readConversationLabel();
     _usageDetail = await usageSettingsDetail(language);

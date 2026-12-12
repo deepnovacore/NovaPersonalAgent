@@ -63,7 +63,11 @@ extension _ModelRoutes on _WorkbenchShellState {
   /// The conversation model as people name it: the provider, and the model.
   /// Null when nothing is chosen, which is the trial model once a code has
   /// been redeemed.
-  Future<(String, String)?> _conversationInUse() async {
+  /// [saved] is the saved providers when the caller has already asked for
+  /// them, so they are read once.
+  Future<(String, String)?> _conversationInUse({
+    Future<List<SavedProvider>>? saved,
+  }) async {
     final settings = agentCore?.settings;
     if (settings == null) return null;
     Map<String, dynamic>? draft;
@@ -93,10 +97,11 @@ extension _ModelRoutes on _WorkbenchShellState {
     // says), then the preset of its address, then the address itself.
     final credential = draft['credentialId'] as String?;
     try {
-      final saved = await LocalModelSettingsBackend(settings).savedProviders();
+      final providers =
+          await (saved ?? LocalModelSettingsBackend(settings).savedProviders());
       final match =
-          saved.where((p) => p.id == credential).firstOrNull ??
-          saved.where((p) => p.endpoint == endpoint).firstOrNull;
+          providers.where((p) => p.id == credential).firstOrNull ??
+          providers.where((p) => p.endpoint == endpoint).firstOrNull;
       if (match != null) return (match.labelFor(language), model);
     } catch (_) {
       // Falls back to the address below.
@@ -209,11 +214,66 @@ extension _ModelRoutes on _WorkbenchShellState {
 
   Future<void> _modelServices() async {
     final settings = agentCore?.settings ?? ModelSettings();
+    Future<int> keyCount([Future<List<SavedProvider>>? saved]) async {
+      try {
+        return (await (saved ??
+                LocalModelSettingsBackend(settings).savedProviders()))
+            .length;
+      } catch (_) {
+        return 0;
+      }
+    }
+
     try {
-      var support = await settings.readSupportDraft();
+      // Read before the push: what decides the page's layout, each quick.
       // Null off iOS and Android: the on-device group is not shown at all
       // there. Chat rows appear where this phone runs its default chat model.
-      final localModels = await LocalRuntime.instance.manager();
+      // Only someone with a redeemed code has two models to choose between,
+      // so only they get the status card.
+      final (localModels, enrolled, paused) = await (
+        LocalRuntime.instance.manager(),
+        _canUseExperience ? _experienceSession.enrolled() : Future.value(false),
+        _experienceSession.paused(),
+      ).wait;
+      final trial = enrolled;
+      var trialPaused = trial && paused;
+      // Read after the push and filled in when here: each goes through the
+      // saved keys, one whole keychain read at a time, and together they
+      // held the tap for over a second on a phone.
+      Map<String, dynamic>? support;
+      var voiceNotes = ('', '', '');
+      String? localInUse;
+      (String, String)? inUse;
+      var keys = 0;
+      // False until the first reload is here: the trial card and the
+      // on-device summary say nothing rather than something wrong.
+      var loaded = false;
+      // Only the latest reload is kept, so an earlier one finishing late does
+      // not put back what was just changed.
+      var reloads = 0;
+      // Set once the page is built; redraws it.
+      void Function()? redraw;
+      Future<void> reload() async {
+        final generation = ++reloads;
+        // Read once, for the conversation row and the key count alike.
+        final saved = LocalModelSettingsBackend(settings).savedProviders();
+        final (next, notes, local, now, count) = await (
+          settings.readSupportDraft(),
+          _voiceNotes(localModels),
+          localChatModelInUse(settings),
+          _conversationInUse(saved: saved),
+          keyCount(saved),
+        ).wait;
+        if (generation != reloads) return;
+        loaded = true;
+        support = next;
+        voiceNotes = notes;
+        localInUse = local;
+        inUse = now;
+        keys = count;
+        redraw?.call();
+      }
+
       final chatModel = localModels?.catalog.find(
         localModels.target.defaultLlmId,
       );
@@ -221,25 +281,6 @@ extension _ModelRoutes on _WorkbenchShellState {
           localModels != null &&
           chatModel != null &&
           localModels.runsHere(chatModel);
-      var voiceNotes = await _voiceNotes(localModels);
-      var localInUse = await localChatModelInUse(settings);
-      // Read before the push, so the status card is there on the first
-      // frame. Only someone with a redeemed code has two models to choose
-      // between, so only they get the card.
-      final trial = _canUseExperience && await _experienceSession.enrolled();
-      var trialPaused = trial && await _experienceSession.paused();
-      var inUse = await _conversationInUse();
-      Future<int> keyCount() async {
-        try {
-          return (await LocalModelSettingsBackend(
-            settings,
-          ).savedProviders()).length;
-        } catch (_) {
-          return 0;
-        }
-      }
-
-      var keys = await keyCount();
       var reverting = false;
       // One entry when the phone runs at least one model; otherwise the
       // single row that says why not stays inline.
@@ -269,7 +310,6 @@ extension _ModelRoutes on _WorkbenchShellState {
         if (event is LocalModelStateEvent) voiceSaved();
       });
       // The conversation going busy or idle redraws the rows at once.
-      void Function()? redraw;
       void coreChanged() => redraw?.call();
       final core = agentCore?..addListener(coreChanged);
       // Pausing, resuming or an Undo from the notice redraws the card.
@@ -289,6 +329,20 @@ extension _ModelRoutes on _WorkbenchShellState {
         stopWatching();
         return;
       }
+      var open = true;
+      void unreadable() {
+        if (!mounted || !open) return;
+        NovaFloatingNotice.show(
+          context,
+          title: _t(
+            '无法读取服务设置，请重试。',
+            'Could not read service settings. Try again.',
+          ),
+          tone: NovaNoticeTone.error,
+        );
+      }
+
+      unawaited(reload().catchError((Object _) => unreadable()));
       await Navigator.of(context)
           .push<void>(
             novaRoute(
@@ -334,7 +388,7 @@ extension _ModelRoutes on _WorkbenchShellState {
                     body: ListView(
                       padding: const EdgeInsets.fromLTRB(4, 20, 4, 28),
                       children: [
-                        if (trial)
+                        if (trial && loaded)
                           TrialStatusCard(
                             key: const ValueKey('modelServices.status'),
                             language: language,
@@ -467,21 +521,8 @@ extension _ModelRoutes on _WorkbenchShellState {
                                 case 'dictation':
                                   await _dictationSettings();
                               }
-                              final next = await settings.readSupportDraft();
-                              final notes = await _voiceNotes(localModels);
-                              final local = await localChatModelInUse(settings);
-                              final now = await _conversationInUse();
-                              final count = await keyCount();
+                              await reload();
                               if (mounted) unawaited(_readConversationLabel());
-                              if (context.mounted) {
-                                update(() {
-                                  support = next;
-                                  voiceNotes = notes;
-                                  localInUse = local;
-                                  inUse = now;
-                                  keys = count;
-                                });
-                              }
                             } catch (_) {
                               if (context.mounted) {
                                 NovaFloatingNotice.show(
@@ -526,11 +567,13 @@ extension _ModelRoutes on _WorkbenchShellState {
                                   leading: NovaIconTile(LucideIcons.cpu),
                                   title: _t('本地对话模型', 'On-device chat models'),
                                   subtitle: Text(
-                                    localChatModelsSummary(
-                                      localModels,
-                                      localInUse,
-                                      language,
-                                    ),
+                                    loaded
+                                        ? localChatModelsSummary(
+                                            localModels,
+                                            localInUse,
+                                            language,
+                                          )
+                                        : '',
                                   ),
                                   trailing: Icon(
                                     LucideIcons.chevronRight,
@@ -583,7 +626,10 @@ extension _ModelRoutes on _WorkbenchShellState {
               ),
             ),
           )
-          .whenComplete(stopWatching);
+          .whenComplete(() {
+            open = false;
+            stopWatching();
+          });
     } catch (_) {
       if (mounted) {
         NovaFloatingNotice.show(
