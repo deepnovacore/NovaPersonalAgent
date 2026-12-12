@@ -101,6 +101,7 @@ import {emptyOrchestration} from '../orchestration/contracts.js';
 import {ORCHESTRATION_READ_METHODS} from '../orchestration/methods.js';
 import {executeScheduleCommand,scheduleView,scheduleRunView} from './schedule-api.js';
 import {ScheduleService,SCHEDULED_WITHHELD_TEXT,type ScheduleRun} from './scheduled-tasks.js';
+import {scheduledRefsAdmitted} from './run-policy.js';
 import {noticeTag,type SpaceSchedules} from './space-schedules.js';
 import type {TaskStepInput} from './space-tasks.js';
 import {NOTICE_ID,type Notice} from '../ledger-v2/push-notice.js';
@@ -611,7 +612,7 @@ export class PersonalAgentHost {
         for(const prior of this.schedules.terminalRuns().filter(item=>item.schedule_id===run.schedule_id&&item.run_id!==run.run_id&&item.terminal_summary?.outcome==='completed').slice(-8)){
             const summary=prior.terminal_summary!,refs=summary.evidence_refs
             if(!await this.#scheduledProductDependencies(prior.run_id,refs,grant.consumer))continue
-            if(refs.some(ref=>{const section=/^app:(todos|goals|tasks|profile|projects|messages):/.exec(ref)?.[1];return section?!run.definition.context[section==='profile'||section==='projects'?'memory':section as 'todos'|'goals'|'tasks'|'messages']:!run.definition.context.memory&&!run.definition.context.knowledge}))continue
+            if(!await scheduledRefsAdmitted(refs,run.definition.context,async ref=>this.#retrieval?(await this.#retrieval.evidence(ref,{...(grant.consumer?{consumer:grant.consumer}:{}),signal:this.#abort.signal}).catch(()=>null))?.evidence?.source_kind??null:null))continue
             if(!prior.task_id||!await this.appContext.validateRefs(refs,grant.consumer,prior.task_id))continue
             summaries.push({run_id:prior.run_id,observed_at:prior.slot?.scheduled_at??prior.claimed_at,trust:'untrusted_external',text:summary.text.slice(0,2000),evidence_refs:refs})
         }

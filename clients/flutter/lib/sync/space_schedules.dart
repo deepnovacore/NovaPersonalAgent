@@ -33,11 +33,36 @@ String _canon(Object? v) => switch (v) {
 };
 String _hash(Object? v) => sha256b64u(utf8.encode(_canon(v)));
 
+/// A shared definition as it reads now: one saved before `messages` existed
+/// does not read messages.
+Map<String, dynamic> _current(Map<String, dynamic> def) => {
+  ...def,
+  'context': {'messages': false, ...(def['context'] as Map)},
+};
+
+/// Whether a recorded hash (the last agreed, or the one waited for) is
+/// [def]'s, also as it was hashed before `messages` existed: an upgrade alone
+/// is not an edit to send out, nor news to adopt (as on the desktop).
+bool _recorded(String? h, Map<String, dynamic>? def) {
+  if (def == null) return h == 'gone';
+  if (h == _hash(def)) return true;
+  final context = def['context'] as Map;
+  if (context['messages'] != false) return false;
+  return h ==
+      _hash({
+        ...def,
+        'context': {...context}..remove('messages'),
+      });
+}
+
 /// The hash of a schedule's shared definition, as the desktop computes it:
 /// "立即执行" on another device sends it, so that device runs only the
 /// version this phone shows.
 String sharedDefinitionHash(Map<String, dynamic> item) =>
     _hash(sharedDefinition(item));
+
+/// The hash of a shared definition as given, as the log's are compared.
+String definitionHash(Map<String, dynamic> def) => _hash(def);
 
 /// A notice tag, as the desktop's: one per schedule, so its notices replace
 /// each other.
@@ -87,8 +112,10 @@ bool validSharedDefinition(Object? def) {
       context is Map &&
       context.keys.every(contextKeys.contains) &&
       // `messages` came after the other scopes: absent reads as false.
-      contextKeys.every((k) =>
-          context[k] is bool || (k == 'messages' && !context.containsKey(k))) &&
+      contextKeys.every(
+        (k) =>
+            context[k] is bool || (k == 'messages' && !context.containsKey(k)),
+      ) &&
       def['executor'] is String &&
       RegExp(r'^(auto|[A-Za-z0-9_-]{1,256})$').hasMatch(def['executor']) &&
       const {'read_only', 'auto'}.contains(def['permission']) &&
@@ -128,11 +155,13 @@ Map<String, dynamic> sharedDefinition(Map<String, dynamic> item) {
   final permission = item['permission'] == 'auto' ? 'auto' : 'read_only';
   return {
     'v': 1,
-    'title': _clip((item['title'] as String).trim(), _titleMax),
-    'goal': _clip((item['goal'] as String).trim(), _goalMax),
+    // Clipped, then trimmed: the desktop trims what it reads, and the hash
+    // must be the same on both sides.
+    'title': _clip((item['title'] as String).trim(), _titleMax).trim(),
+    'goal': _clip((item['goal'] as String).trim(), _goalMax).trim(),
     'acceptance': kept is List && kept.join('\n') == acceptance
         ? List<String>.from(kept)
-        : [_clip(acceptance.trim(), _acceptanceMax)],
+        : [_clip(acceptance.trim(), _acceptanceMax).trim()],
     'rule': item['rule'],
     'context': _context(keptContext, life: life, web: web, messages: messages),
     'executor': space['executor'] is String ? space['executor'] : 'auto',
@@ -366,7 +395,9 @@ class PhoneSpaceSchedules implements ScheduleSpaceGate {
           removed.add(id);
           remote[id] = null;
         } else if (validSharedDefinition(e.value['def'])) {
-          remote[id] = Map<String, dynamic>.from(e.value['def'] as Map);
+          remote[id] = _current(
+            Map<String, dynamic>.from(e.value['def'] as Map),
+          );
         } else {
           unreadable.add(id);
         }
@@ -411,12 +442,13 @@ class PhoneSpaceSchedules implements ScheduleSpaceGate {
             continue;
           }
           if (_waiting.containsKey(id)) {
-            if (_waiting[id] == hr) continue;
+            if (_recorded(_waiting[id], theirs)) continue;
             _waiting.remove(id);
             changed = true;
           }
           // Ours changed since the last sync (or the Space never saw it).
-          if (def != null && (last == null ? theirs == null : hl != last)) {
+          if (def != null &&
+              (last == null ? theirs == null : !_recorded(last, def))) {
             if (work.write({
               'type': 'schedule.define',
               'schedule': id,

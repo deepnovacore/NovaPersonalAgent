@@ -27,6 +27,17 @@ type State=z.infer<typeof stateSchema>
 const empty=():State=>({items:[],runs:[],receipts:{},adoptions:{}})
 export const SCHEDULED_WITHHELD_TEXT='相关资料已变化，本次结果未发送。请重新运行以读取最新资料。'
 export const scheduleHash=(value:unknown)=>createHash('sha256').update(canonicalJson(value)).digest('hex')
+/**
+ * A definition saved before `messages` existed, in the shape it was hashed then: what it reads as now minus
+ * `messages:false`. Null when it reads messages (no older shape could have).
+ */
+export function beforeMessagesScope<T extends {context:ScheduleContext}>(value:T):(Omit<T,'context'>&{context:Omit<ScheduleContext,'messages'>})|null{
+ if(value.context.messages)return null
+ const {messages:_messages,...context}=value.context
+ return {...value,context}
+}
+/** Whether `expected` is the hash of this definition, as it reads now or as it was saved before `messages`. */
+export const definitionHashMatches=(value:ScheduleInput,expected:string)=>{const older=beforeMessagesScope(value);return scheduleHash(value)===expected||older!==null&&scheduleHash(older)===expected}
 // Key order and weekday order are not calendar changes.
 const calendar=(rule:ScheduleInput['rule'])=>scheduleHash(rule.kind==='weekly'?{...rule,weekdays:[...rule.weekdays].sort((a,b)=>a-b)}:rule)
 const definition=(item:Schedule):ScheduleInput=>({title:item.title,goal:item.goal,acceptance:item.acceptance,rule:item.rule,context:item.context})

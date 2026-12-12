@@ -12,7 +12,7 @@ import type {PersonalAgentHost} from './host.js'
 import type {ScheduledRunGrant} from './scheduled-run-authority.js'
 import type {ScheduledResponseScope} from './scheduled-response-scope.js'
 import type {MessageDigester} from './message-digest.js'
-import {scheduledDelegateAdmitted} from './run-policy.js'
+import {evidenceScope,scheduledDelegateAdmitted} from './run-policy.js'
 import {ensureScheduleWorkspace,isScheduledLocalTool,runScheduledLocalTool} from './scheduled-local-tools.js'
 const recallSchema=z.object({query:z.string().trim().min(1).max(512),scope:z.enum(['recent','any']),source:z.literal('personal').optional(),source_filter:sourceFilterSchema.optional()}).strict()
 const evidenceSchema=z.object({evidence_id:z.string().min(1).max(512)}).strict()
@@ -50,12 +50,15 @@ export class ScheduledToolRuntime{
     if(call.name==='memory__recall'){
      if(!context.memory&&!context.knowledge)throw Error('context_not_authorized')
      const args=recallSchema.parse(call.arguments),found=await retrieval.recall(args.query,{scope:args.scope,consumer:grant.consumer,limit:8,excludePreferredName:true,...(args.source_filter?{sourceFilter:args.source_filter}:{})})
-     result={...found,entries:context.memory?found.entries:[],snippets:context.knowledge?found.snippets:[]}
+     // Raw text is admitted by its source: chats and mail under messages, files and the rest under knowledge.
+     result={...found,entries:context.memory?found.entries:[],snippets:found.snippets.filter(snippet=>context[evidenceScope(snippet.source_kind)])}
      refs=[...new Set([...result.entries.flatMap(entry=>entry.evidence_refs),...result.snippets.map(snippet=>snippet.evidence_id)])]
     }else{
-     if(!context.knowledge)throw Error('context_not_authorized')
+     if(!context.knowledge&&!context.messages)throw Error('context_not_authorized')
      const args=evidenceSchema.parse(call.arguments)
-     result=await retrieval.evidence(args.evidence_id,{consumer:grant.consumer});refs=result.evidence?[result.evidence.evidence_id]:[]
+     result=await retrieval.evidence(args.evidence_id,{consumer:grant.consumer})
+     if(result.evidence&&!context[evidenceScope(result.evidence.source_kind)])throw Error('context_not_authorized')
+     refs=result.evidence?[result.evidence.evidence_id]:[]
     }
     host.scheduledAuthority.assert(grant,grant.fence)
     if(!await host.appContext.validateRefs(refs,grant.consumer,grant.task_id))throw Error('context_authorization_changed')

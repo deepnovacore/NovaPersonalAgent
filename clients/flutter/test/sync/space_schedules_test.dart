@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -469,5 +470,58 @@ void main() {
       f.now = DateTime.utc(2026, 12, 5, 8, 31).millisecondsSinceEpoch;
       expect(await f.space.gate(next, foreground: true), 'skip');
     });
+  });
+
+  test('an upgrade alone is not an edit: a definition synced before the '
+      'messages scope does not undo a pause from another device', () async {
+    await withFixture((f) async {
+      final legacy = desktopDef()
+        ..['context'] = ({...desktopDef()['context'] as Map}
+          ..remove('messages'));
+      await f.remote('mac', {
+        'type': 'schedule.define',
+        'schedule': 's1',
+        'def': legacy,
+      });
+      await f.space.sync();
+      expect(await f.work.changes(), isEmpty);
+      // What an older phone recorded: the hash of the shape without messages.
+      final file = File('${f.dir.path}/schedule-sync.json');
+      final saved = jsonDecode(await file.readAsString()) as Map;
+      (saved['synced'] as Map)['s1'] = definitionHash(legacy);
+      await file.writeAsString(jsonEncode(saved));
+      final upgraded = PhoneSpaceSchedules(
+        repository: f.repository,
+        directory: f.dir,
+        work: () => f.work,
+        device: () => 'iphone',
+        members: () => f.members,
+        presence: () => f.presence,
+        notifyPhones: (notice, tag) async {},
+      );
+      // The computer pauses it; the upgraded phone adopts the pause rather
+      // than sending its unedited copy back.
+      await f.remote('mac', {
+        'type': 'schedule.define',
+        'schedule': 's1',
+        'def': {...legacy, 'enabled': false},
+      });
+      await upgraded.sync();
+      expect(await f.work.changes(), isEmpty);
+      expect(f.repository.items.single['enabled'], isFalse);
+    });
+  });
+
+  test('a long title is clipped, then trimmed, as the desktop reads it', () {
+    final title = '${'a' * 199} bcd';
+    final def = sharedDefinition({
+      'title': title,
+      'goal': 'g',
+      'acceptance': 'ok',
+      'rule': {'kind': 'daily', 'timezone': 'UTC', 'time': '08:00'},
+      'context': {'life': false, 'web': false},
+      'enabled': true,
+    });
+    expect(def['title'], 'a' * 199);
   });
 }

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import type {CompiledTools} from '../src/core/tool-schema.js'
-import {runPolicy,restrictedToolView} from '../src/personal-agent/run-policy.js'
+import {runPolicy,restrictedToolView,scheduledRefsAdmitted} from '../src/personal-agent/run-policy.js'
 
 const base={mode:'text' as const,chatMode:false,scheduleMode:false,workbenchVoice:false,execution:false}
 test('each run kind carries its own tools, instructions and usage feature',()=>{
@@ -37,4 +37,20 @@ test('restricted tool views show only what the run kind may call',()=>{
  assert.deepEqual(view('scheduled',{...none,search:true},new Set(['mcp__search'])),['app__context','search__search'])
  assert.deepEqual(view('workbench_voice',none,new Set(['mcp__quotes'])),[])
  assert.deepEqual(view('workbench_voice'),[])
+})
+
+test('an earlier report is reused only when this run may read every source it cites',async()=>{
+ const kinds:Record<string,string>={im:'im',mail:'mail',file:'file',talk:'conversation'}
+ const lookup=(ref:string)=>Promise.resolve(kinds[ref]??null)
+ const base={todos:true,goals:false,tasks:false,memory:false,knowledge:false,messages:false,search:false}
+ assert.equal(await scheduledRefsAdmitted(['app:todos:v1'],base,lookup),true)
+ assert.equal(await scheduledRefsAdmitted(['app:goals:v1'],base,lookup),false)
+ // A report that quoted a file is not reused once knowledge is off, memory or not.
+ assert.equal(await scheduledRefsAdmitted(['file'],{...base,memory:true},lookup),false)
+ assert.equal(await scheduledRefsAdmitted(['file'],{...base,knowledge:true},lookup),true)
+ assert.equal(await scheduledRefsAdmitted(['im'],{...base,knowledge:true,memory:true},lookup),false)
+ assert.equal(await scheduledRefsAdmitted(['im','mail'],{...base,messages:true},lookup),true)
+ assert.equal(await scheduledRefsAdmitted(['talk'],{...base,memory:true},lookup),true)
+ assert.equal(await scheduledRefsAdmitted(['talk'],{...base,messages:true},lookup),false)
+ assert.equal(await scheduledRefsAdmitted(['gone'],{...base,memory:true,knowledge:true,messages:true},lookup),false)
 })

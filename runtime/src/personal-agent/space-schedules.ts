@@ -7,7 +7,7 @@ import {CATCHUP_MS, planSlot} from '../ledger-v2/schedule-plan.js'
 import {writeFileAtomic} from '../ledger-v2/space-ledger.js'
 import {definitionKey, scheduleKey, type WorkModel} from '../ledger-v2/work-log.js'
 import {canonicalJson} from '../text/canonical-json.js'
-import {scheduleInputSchema, type Schedule, type ScheduleCreateAuthority, type ScheduleRun, type ScheduleService} from './scheduled-tasks.js'
+import {beforeMessagesScope, scheduleInputSchema, type Schedule, type ScheduleCreateAuthority, type ScheduleRun, type ScheduleService} from './scheduled-tasks.js'
 
 // 15 §3 (P6) on the desktop: scheduled tasks shared through the Space's `work` log.
 // - Definitions (16 §2 `schedule.define` / `schedule.remove`, 15 §3.6) mirror both ways between the log and the local
@@ -52,6 +52,15 @@ export interface SpaceSchedulesOptions {
 interface SyncFile {synced: Record<string, string>, waiting: Record<string, string>, extras: Record<string, {executor: string, permission: 'read_only' | 'auto'}>}
 const FILE = 'schedule-sync.json'
 const hash = (value: unknown): string => createHash('sha256').update(canonicalJson(value)).digest('base64url')
+/**
+ * Whether a recorded hash (the last agreed or the one being waited for) is this definition's, also as it was hashed
+ * before `messages` existed: an upgrade alone is not an edit to send out, nor news to adopt.
+ */
+const recorded = (h: string | undefined, def: SharedDefinition | null): boolean => {
+  if (def === null) return h === 'gone'
+  const older = beforeMessagesScope(def)
+  return h === hash(def) || (older !== null && h === hash(older))
+}
 /** A notice tag: opaque, one per schedule, so one task's notices replace each other. */
 export const noticeTag = (schedule: string): string => createHash('sha256').update(`schedule\0${schedule}`).digest('base64url').slice(0, 22)
 /** An approval's notice tag: opaque too, so the gateway sees neither the kind nor the id. */
@@ -123,13 +132,13 @@ export class SpaceSchedules {
           continue
         }
         if (id in this.#file.waiting) {
-          if (this.#file.waiting[id] === hr) continue
+          if (recorded(this.#file.waiting[id], theirs)) continue
           // The log moved on: ours landed and another device's came after it, or theirs came first; hub order decides.
           delete this.#file.waiting[id]
           changed = true
         }
         // Ours changed since the last sync (or the Space has never seen it): ours goes out.
-        if (def && (last === undefined ? theirs === null : hl !== last)) {
+        if (def && (last === undefined ? theirs === null : !recorded(last, def))) {
           if (work.write({type: 'schedule.define', schedule: id, def})) {this.#file.synced[id] = hl;this.#file.waiting[id] = hr;changed = true}
           continue
         }
@@ -164,8 +173,7 @@ export class SpaceSchedules {
     // other devices, and finished() reports its result under the same slot.
     if (run.trigger === 'manual' && !run.slot) {
       // Paused or removed in the Space since it was asked: not run.
-      const shared = WORK_ID.test(run.schedule_id) ? work?.item(definitionKey(run.schedule_id)) : undefined
-      if (shared?.state === 'removed' || (shared?.def as {enabled?: unknown} | undefined)?.enabled === false) return 'skip'
+      if (this.stopped(run.schedule_id)) return 'skip'
       const slot = run.claimed_at
       if (work && logs.device && WORK_ID.test(run.schedule_id) && !this.#claimed.has(run.run_id) && !work.item(scheduleKey(run.schedule_id, slot))) {
         if (work.write({type: 'schedule.claim', schedule: run.schedule_id, slot})) this.#claimed.add(run.run_id)
@@ -215,7 +223,22 @@ export class SpaceSchedules {
     const def = sharedDefinitionSchema.safeParse(shared.def)
     if (!def.success || !def.data.enabled) return null
     const current = hash(def.data)
-    return this.#file.synced[id] === current ? current : null
+    // What would run here: the local definition, which an edit not sent out yet may have moved past the log's.
+    let local: Schedule
+    try { local = this.options.schedules.get(id) } catch { return null }
+    if (local.archived || hash(this.definition(local)) !== current) return null
+    return recorded(this.#file.synced[id], def.data) ? current : null
+  }
+
+  /** Whether the Space has a definition for `id`, removed or not: a phone may know one this desktop has not taken up. */
+  known(id: string): boolean {
+    return WORK_ID.test(id) && this.options.logs()?.work?.item(definitionKey(id)) !== undefined
+  }
+
+  /** Whether the Space paused or removed `id` (the local store may not have caught up): no run starts for it. */
+  stopped(id: string): boolean {
+    const shared = WORK_ID.test(id) ? this.options.logs()?.work?.item(definitionKey(id)) : undefined
+    return shared?.state === 'removed' || (shared?.def as {enabled?: unknown} | undefined)?.enabled === false
   }
 
   runsHere(id: string): boolean {
@@ -240,7 +263,8 @@ export class SpaceSchedules {
     if (this.#reported.has(key)) return
     // A manual run whose claim never went out (a restart before the Space's logs were read) claims now, recent ones
     // only: a claim already queued from gate() is not repeated, and the result follows it in order.
-    const manual = run.trigger === 'manual' && !run.slot && !item && this.#now() - Date.parse(slot) <= MANUAL_REPORT_MS
+    // A manual run skipped before its claim went out (paused or removed in the Space) was never the Space's to hear of.
+    const manual = run.trigger === 'manual' && !run.slot && !item && summary.outcome !== 'skipped' && this.#now() - Date.parse(slot) <= MANUAL_REPORT_MS
     if (manual) {
       if (!this.#claimed.has(run.run_id) && !work.write({type: 'schedule.claim', schedule: run.schedule_id, slot})) return
       this.#claimed.add(run.run_id)

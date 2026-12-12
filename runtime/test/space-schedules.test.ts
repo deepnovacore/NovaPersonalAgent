@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
-import {mkdtemp, realpath, rm, writeFile} from 'node:fs/promises'
+import {mkdtemp, readFile, realpath, rm, writeFile} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {OWNER_FILE} from '../src/ledger-v2/background-owner.js'
 import {WorkModel, definitionKey, scheduleKey} from '../src/ledger-v2/work-log.js'
 import {ScheduleService, type ScheduleCreateAuthority, type ScheduleInput} from '../src/personal-agent/scheduled-tasks.js'
 import {SpaceSchedules, type SharedDefinition} from '../src/personal-agent/space-schedules.js'
-import {serveScheduleRunNow} from '../src/personal-agent/schedule-api.js'
+import {executeScheduleCommand, serveScheduleRunNow} from '../src/personal-agent/schedule-api.js'
 import {DeviceCallError} from '../src/ledger-v2/device-calls.js'
 import type {PersonalAgentHost} from '../src/personal-agent/host.js'
 import {createHash} from 'node:crypto'
@@ -22,7 +22,7 @@ const authority: ScheduleCreateAuthority = {user_scope: 'local', source: 'ui', o
 const defHash = (def: unknown): string => createHash('sha256').update(canonicalJson(def)).digest('base64url')
 const SLOT = Date.parse('2026-12-04T08:00:00.000Z'), MIN = 60_000
 
-async function fixture(run: (f: {space: SpaceSchedules, schedules: ScheduleService, work: WorkModel,
+async function fixture(run: (f: {directory: string, space: SpaceSchedules, schedules: ScheduleService, work: WorkModel,
   setNow: (ms: number) => void, presence: (owner: string | null, seen: Record<string, number>) => Promise<void>, members: Set<string>,
   readBack: () => Promise<void>, remote: (from: string, op: Record<string, unknown>) => Promise<void>}) => Promise<void>): Promise<void> {
   const dir = await mkdtemp(join(await realpath(tmpdir()), 'nova-space-schedules-'))
@@ -37,7 +37,7 @@ async function fixture(run: (f: {space: SpaceSchedules, schedules: ScheduleServi
     await work.apply(ops.map(op => ({op, from: 'mac', own: true})))
   }
   try {
-    await run({space, schedules, work, members, readBack, setNow: ms => { now = ms },
+    await run({directory: dir, space, schedules, work, members, readBack, setNow: ms => { now = ms },
       presence: (owner, seen) => writeFile(join(dir, OWNER_FILE), JSON.stringify({all: owner === 'mac', at: now, owner, seen})),
       remote: (from, op) => work.apply([{op, from, own: false}])})
   } finally {
@@ -261,7 +261,8 @@ test('schedule.run_now from a phone: checks its params, knows the schedule, star
   assert.equal(ticks, 1)
   assert.deepEqual(await serveScheduleRunNow(host, {schedule: created.id, def_hash}), {status: 'running'})
   await f.schedules.delete('d1', created.id, f.schedules.get(created.id).revision)
-  assert.equal(await code({schedule: created.id, def_hash}), 'unknown_schedule')
+  // Deleted here, still in the Space until the removal goes out: the phone refreshes.
+  assert.equal(await code({schedule: created.id, def_hash}), 'schedule_version_changed')
   // Pinned to the iPhone in the Space since the phone last looked: not run here.
   const other = await f.schedules.create('c2', input, authority)
   await f.space.sync()
@@ -305,4 +306,59 @@ test('schedule.run_now runs only the version the phone saw: changed, not taken u
   await f.readBack()
   const current = f.work.item(definitionKey(again.id))!.def
   assert.equal((await serveScheduleRunNow(host, {schedule: again.id, def_hash: defHash(current)})).status, 'started')
+}))
+
+test('schedule.run_now: a local edit not sent out yet, or a definition not taken up yet, is not the version the phone saw', () => fixture(async f => {
+  const host = {schedules: f.schedules, spaceSchedules: f.space, scheduledTaskTick: () => Promise.resolve()} as unknown as PersonalAgentHost
+  const code = async (params: unknown): Promise<string> => {
+    try { await serveScheduleRunNow(host, params); return 'ok' } catch (error) { assert.ok(error instanceof DeviceCallError); return error.code }
+  }
+  const created = await f.schedules.create('c1', input, authority)
+  await f.space.sync()
+  await f.readBack()
+  const seen = defHash(f.work.item(definitionKey(created.id))!.def)
+  // Edited here (now reading messages), not synced out: the phone's A would run B.
+  const reading = {...input.context, messages: true}
+  await f.schedules.update('u1', created.id, 1, {...input, goal: '只读飞书消息', context: reading}, {...authority, allowed_context: reading})
+  assert.equal(await code({schedule: created.id, def_hash: seen}), 'schedule_version_changed')
+  // A schedule made on the phone that this desktop has not adopted yet: the phone refreshes rather than gives up.
+  const def: SharedDefinition = {v: 1, ...input, title: '每日英语', executor: 'mac', permission: 'read_only', enabled: true}
+  await f.remote('iphone', {type: 'schedule.define', schedule: 'phone-1', def})
+  assert.equal(await code({schedule: 'phone-1', def_hash: defHash(def)}), 'schedule_version_changed')
+  assert.equal(await code({schedule: 'never-1', def_hash: defHash(def)}), 'unknown_schedule')
+}))
+
+test('立即执行 here of a task paused in the Space is refused, and a manual run skipped before its claim tells the Space nothing', () => fixture(async f => {
+  const created = await f.schedules.create('c1', input, authority)
+  await f.space.sync()
+  await f.readBack()
+  const run = await f.schedules.runNow('r1', created.id, created.revision)
+  const def = f.work.item(definitionKey(created.id))!.def as SharedDefinition
+  await f.remote('iphone', {type: 'schedule.define', schedule: created.id, def: {...def, enabled: false}})
+  const host = {schedules: f.schedules, spaceSchedules: f.space, scheduledTaskTick: () => Promise.resolve(), snapshot: () => ({settings: {}})} as unknown as PersonalAgentHost
+  await assert.rejects(executeScheduleCommand(host, 'schedules.run_now', {id: created.id, expected_revision: created.revision}, 'r2', {user_scope: 'local', source: 'ui', origin_ref: 'ui:r2', source_refs: []}), /schedule_not_active/u)
+  assert.equal(f.space.gate(run), 'skip')
+  const skipped = await f.schedules.markFinished(run.run_id, {outcome: 'skipped', text: '已暂停', evidence_refs: [], published: false})
+  f.space.finished(skipped)
+  assert.deepEqual(await f.work.changes(), [])
+}))
+
+test('an upgrade alone is not an edit: a definition synced before the messages scope does not undo a pause from another device', () => fixture(async f => {
+  const created = await f.schedules.create('c1', input, authority)
+  await f.space.sync()
+  await f.readBack()
+  // What an older desktop recorded and wrote: the same definition without messages.
+  const {messages: _m, ...older} = input.context
+  const legacy = {v: 1, ...input, context: older, executor: 'auto', permission: 'read_only', enabled: true}
+  await f.remote('mac', {type: 'schedule.define', schedule: created.id, def: legacy})
+  const file = join(f.directory, 'schedule-sync.json'), saved = JSON.parse(await readFile(file, 'utf8')) as {synced: Record<string, string>}
+  saved.synced[created.id] = defHash(legacy)
+  await writeFile(file, JSON.stringify(saved))
+  const upgraded = new SpaceSchedules({directory: f.directory, schedules: f.schedules, authority: (_id, context) => ({...authority, allowed_context: context}),
+    logs: () => ({work: f.work, device: 'mac', members: f.members, deviceName: d => d})})
+  // The phone pauses it; the upgraded desktop adopts the pause rather than sending its unedited copy back.
+  await f.remote('iphone', {type: 'schedule.define', schedule: created.id, def: {...legacy, enabled: false}})
+  await upgraded.sync()
+  assert.deepEqual(await f.work.changes(), [])
+  assert.equal(f.schedules.get(created.id).enabled, false)
 }))

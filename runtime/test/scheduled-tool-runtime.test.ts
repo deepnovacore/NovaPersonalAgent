@@ -122,12 +122,43 @@ test('a run with messages but not files (knowledge) gets no file snippets from m
   const grant=host.scheduledRunGrant(run.run_id,new AbortController().signal,'chat'),scope=new ScheduledResponseScope(host.scheduledAuthority,grant)
   scope.bind(1,'response',['root'],[],new Set(['root']))
   const retrieval=new UnifiedRetrieval({memory:()=>undefined})
-  retrieval.recall=()=>Promise.resolve({state:'found',scope:'any',entries:[],snippets:[{evidence_id:'knowledge:file-1',text:'文件原文',context_kind:'knowledge_reference',trust:'untrusted_external'}],degraded:false} as unknown as Awaited<ReturnType<UnifiedRetrieval['recall']>>)
+  retrieval.recall=()=>Promise.resolve({state:'found',scope:'any',entries:[],snippets:[{evidence_id:'knowledge:file-1',source_kind:'file',text:'文件原文',context_kind:'knowledge_reference',trust:'untrusted_external'}],degraded:false} as unknown as Awaited<ReturnType<UnifiedRetrieval['recall']>>)
+  retrieval.evidence=()=>Promise.resolve({state:'ok',evidence:{evidence_id:'knowledge:file-1',source_kind:'file',locator:'/a.md',text:'文件原文',observed_at:'2026-12-01T00:00:00.000Z',trust:'untrusted_external'}})
   const tools=new ScheduledToolRuntime({host,grant,scope,tools:compileToolSchema([],{includeSchedules:true,includeAppContext:true,includeMemoryRecall:true}),retrieval,session:()=>({sessionEpoch:1,activeProviderResponseId:'response',providerTurnPhase:()=>'active',providerTurnWasFenced:()=>false}),readonlyOperation:()=>false,dispatch:()=>Promise.reject(Error('unexpected'))})
   const result=await tools.accept({kind:'tool_call_ready',session_epoch:1,call_id:'c',item_id:'i',response_id:'response',name:'memory__recall',arguments:{query:'周报',scope:'any'}})
   assert.equal(result.accepted,true,JSON.stringify(result.host_item))
   assert.equal(JSON.stringify(result.host_item).includes('文件原文'),false)
   const evidence=await tools.accept({kind:'tool_call_ready',session_epoch:1,call_id:'c2',item_id:'i2',response_id:'response',name:'memory__evidence',arguments:{evidence_id:'knowledge:file-1'}})
   assert.equal(evidence.accepted,false)
+ }finally{await host.close();await rm(dir,{recursive:true,force:true})}
+})
+
+test('memory__recall and memory__evidence admit raw text by its source: chats and mail under messages, files under knowledge',async()=>{
+  const ledger:{canReadConversationEvidence:()=>Promise<boolean>;readEvidence?:(id:string)=>Promise<unknown>}={canReadConversationEvidence:()=>Promise.resolve(true)},memory=(()=>ledger) as unknown as ConstructorParameters<typeof PersonalAgentHost>[0]['memory']
+ const dir=await mkdtemp(join(await realpath(tmpdir()),'nova-scheduled-by-source-')),host=new PersonalAgentHost({path:join(dir,'p.json'),userScope:'test',memory,pool:new SuggestionPool(),evidence:()=>null})
+ try{await host.open()
+  const rows:Record<string,{evidence_id:string;source_kind:string;locator:string;text:string;observed_at:string;trust:'untrusted_external'}>={
+   'im-1':{evidence_id:'im-1',source_kind:'im',locator:'feishu:chat',text:'飞书消息原文',observed_at:'2026-12-01T00:00:00.000Z',trust:'untrusted_external'},
+   'file-1':{evidence_id:'file-1',source_kind:'file',locator:'/a.md',text:'文件原文',observed_at:'2026-12-01T00:00:00.000Z',trust:'untrusted_external'}}
+  ledger.readEvidence=id=>Promise.resolve(rows[id]??null)
+  let calls=0
+  const accept=async(context:{knowledge:boolean;messages:boolean},name:string,args:Record<string,JsonValue>)=>{
+   const input={...schedulePresets('Asia/Shanghai')[0]!.input};input.context={...input.context,memory:false,...context}
+   const s=await host.schedules.create('s'+(++calls),input,{user_scope:'test',source:'ui',origin_ref:'ui:s',source_refs:[],allowed_context:input.context}),run=await host.schedules.runNow('r'+s.id,s.id,1),task=await host.tasks.delegate('t'+s.id,run.input)
+   await host.schedules.bindTask(run.run_id,task.id)
+   const grant=host.scheduledRunGrant(run.run_id,new AbortController().signal,'chat'),scope=new ScheduledResponseScope(host.scheduledAuthority,grant)
+   scope.bind(1,'response',['root'],[],new Set(['root']))
+   const retrieval=new UnifiedRetrieval({memory:()=>undefined})
+   retrieval.recall=()=>Promise.resolve({state:'ok',scope:'any',entries:[],snippets:Object.values(rows).map(row=>({...row})),degraded:false} as unknown as Awaited<ReturnType<UnifiedRetrieval['recall']>>)
+   retrieval.evidence=id=>Promise.resolve(rows[id]?{state:'ok',evidence:{...rows[id]}}:{state:'gone',evidence:null})
+   const tools=new ScheduledToolRuntime({host,grant,scope,tools:compileToolSchema([],{includeSchedules:true,includeAppContext:true,includeMemoryRecall:true}),retrieval,session:()=>({sessionEpoch:1,activeProviderResponseId:'response',providerTurnPhase:()=>'active',providerTurnWasFenced:()=>false}),readonlyOperation:()=>false,dispatch:()=>Promise.reject(Error('unexpected'))})
+   return tools.accept({kind:'tool_call_ready',session_epoch:1,call_id:'c'+calls,item_id:'i'+calls,response_id:'response',name,arguments:args})
+  }
+  const files=await accept({knowledge:true,messages:false},'memory__recall',{query:'周报',scope:'any',source_filter:{kind:'im'}})
+  assert.equal(files.accepted,true);assert.match(JSON.stringify(files.host_item),/文件原文/u);assert.doesNotMatch(JSON.stringify(files.host_item),/飞书消息原文/u)
+  assert.equal((await accept({knowledge:true,messages:false},'memory__evidence',{evidence_id:'im-1'})).accepted,false)
+  assert.equal((await accept({knowledge:true,messages:false},'memory__evidence',{evidence_id:'file-1'})).accepted,true)
+  const both=await accept({knowledge:true,messages:true},'memory__recall',{query:'周报',scope:'any'})
+  assert.match(JSON.stringify(both.host_item),/飞书消息原文/u)
  }finally{await host.close();await rm(dir,{recursive:true,force:true})}
 })
