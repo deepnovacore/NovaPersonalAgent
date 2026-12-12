@@ -328,7 +328,7 @@ class _ScheduleDetailPageState extends State<ScheduleDetailPage> {
 
   /// Another device accepted "立即执行": the keys "每次结果" had then, until
   /// a new run of that device shows there or two minutes pass.
-  ({String device, Set<String> before})? _asked;
+  ({String device, Set<String>? before})? _asked;
   Timer? _askedTimer;
 
   @override
@@ -408,7 +408,7 @@ class _ScheduleDetailPageState extends State<ScheduleDetailPage> {
       return;
     }
     final space = widget.space();
-    setState(() => _asked = (device: device, before: {}));
+    setState(() => _asked = (device: device, before: null));
     try {
       await widget.runElsewhere!(device, widget.id);
       if (!mounted) return;
@@ -439,6 +439,19 @@ class _ScheduleDetailPageState extends State<ScheduleDetailPage> {
                 '${space.name(device, widget.language)} 现在不在线，上线后再点一次',
                 '${space.name(device, widget.language)} is offline; try again once it is back',
               )
+            // The Space moved it to another device since this page read it.
+            : e is DeviceCallError && e.code == 'not_executor'
+            ? t(
+                '${space.name(device, widget.language)} 已不负责这个任务，稍后再试',
+                '${space.name(device, widget.language)} no longer runs this task; try again shortly',
+              )
+            // Pinned to another phone: phones do not take "立即执行".
+            : e is DeviceCallError && e.code == 'unknown_method'
+            ? t(
+                '${space.name(device, widget.language)} 不能接受立即执行，请改在这台手机上做',
+                '${space.name(device, widget.language)} can’t run it on request; '
+                    'pick this phone under “Runs on”',
+              )
             : _failure(e);
       });
     }
@@ -451,12 +464,14 @@ class _ScheduleDetailPageState extends State<ScheduleDetailPage> {
     List<ScheduleEntry> recent,
   ) {
     // The run asked of another device has reached "每次结果".
-    final asked = _asked;
+    // Not while the call is out: nothing to compare with yet.
+    final asked = _asked, before = asked?.before;
     if (asked != null &&
+        before != null &&
         recent.any(
           (e) =>
               e.device == asked.device &&
-              !asked.before.contains(e.at.toIso8601String()),
+              !before.contains(e.at.toIso8601String()),
         )) {
       _asked = null;
       _askedTimer?.cancel();
@@ -472,10 +487,11 @@ class _ScheduleDetailPageState extends State<ScheduleDetailPage> {
           child: TextButton(
             key: const ValueKey('schedule.runNow'),
             style: TextButton.styleFrom(
+              // Grey while running (board ③), not the page's white cell.
               backgroundColor: running
-                  ? Nova.sheetCell
+                  ? Nova.tertiary.withValues(alpha: 0.1)
                   : Nova.accent.withValues(alpha: 0.12),
-              disabledBackgroundColor: Nova.sheetCell,
+              disabledBackgroundColor: Nova.tertiary.withValues(alpha: 0.1),
               foregroundColor: color,
               disabledForegroundColor: color,
               shape: RoundedRectangleBorder(

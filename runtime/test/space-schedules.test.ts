@@ -218,10 +218,29 @@ test('立即执行 here: the claim goes out once under the moment it was asked, 
   assert.deepEqual(f.work.item(key)!.result, {outcome: 'completed', text: '跑完了'})
 }))
 
+test('立即执行 that never claimed (a restart before the logs were read) still reports, recent ones only', () => fixture(async f => {
+  const created = await f.schedules.create('c1', input, authority)
+  const old = await f.schedules.runNow('r0', created.id, created.revision)
+  await f.schedules.markFinished(old.run_id, {outcome: 'completed', text: '很久以前', evidence_refs: [], published: true})
+  f.setNow(Date.parse(old.claimed_at) + 25 * 3_600_000)
+  f.space.finished(f.schedules.getRun(old.run_id))
+  assert.deepEqual(await f.work.changes(), [])
+  const run = await f.schedules.runNow('r1', created.id, created.revision)
+  const done = await f.schedules.markFinished(run.run_id, {outcome: 'completed', text: '跑完了', evidence_refs: [], published: true})
+  f.space.finished(done)
+  f.space.finished(done)
+  await f.readBack()
+  const key = scheduleKey(created.id, run.claimed_at)
+  assert.equal(f.work.item(key)!.state, 'finished')
+  assert.equal(f.work.item(key)!.claimer, 'mac')
+  assert.deepEqual(f.work.item(key)!.result, {outcome: 'completed', text: '跑完了'})
+  assert.deepEqual(await f.work.changes(), [])
+}))
+
 test('schedule.run_now from a phone: checks its params, knows the schedule, starts one run, a second is running', () => fixture(async f => {
   const created = await f.schedules.create('c1', input, authority)
   let ticks = 0
-  const host = {schedules: f.schedules, scheduledTaskTick: () => { ticks++; return Promise.resolve() }} as unknown as PersonalAgentHost
+  const host = {schedules: f.schedules, spaceSchedules: f.space, scheduledTaskTick: () => { ticks++; return Promise.resolve() }} as unknown as PersonalAgentHost
   const code = async (params: unknown): Promise<string> => {
     try { await serveScheduleRunNow(host, params); return 'ok' } catch (error) { assert.ok(error instanceof DeviceCallError); return error.code }
   }
@@ -235,4 +254,12 @@ test('schedule.run_now from a phone: checks its params, knows the schedule, star
   assert.deepEqual(await serveScheduleRunNow(host, {schedule: created.id}), {status: 'running'})
   await f.schedules.delete('d1', created.id, f.schedules.get(created.id).revision)
   assert.equal(await code({schedule: created.id}), 'unknown_schedule')
+  // Pinned to the iPhone in the Space since the phone last looked: not run here.
+  const other = await f.schedules.create('c2', input, authority)
+  await f.space.sync()
+  await f.readBack()
+  const def = f.work.item(definitionKey(other.id))!.def as SharedDefinition
+  await f.remote('iphone', {type: 'schedule.define', schedule: other.id, def: {...def, executor: 'iphone'}})
+  await f.space.sync()
+  assert.equal(await code({schedule: other.id}), 'not_executor')
 }))

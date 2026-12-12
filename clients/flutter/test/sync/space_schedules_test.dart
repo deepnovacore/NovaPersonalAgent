@@ -150,7 +150,7 @@ void main() {
           'permission',
         ])
           k: edited[k],
-        'context': {'life': false, 'web': true},
+        'context': {'life': false, 'web': true, 'knowledge': true},
       });
       await f.space.sync();
       final web = await f.work.changes();
@@ -252,6 +252,23 @@ void main() {
         );
         expect((item['context'] as Map)['knowledge'], true);
         expect((sharedDefinition(item)['context'] as Map)['knowledge'], true);
+        // Turned off in the form: off in the Space too, even with the last
+        // shared version still on.
+        final off = {
+          ...item,
+          'context': {...item['context'] as Map}..remove('knowledge'),
+          'space': {
+            'context': {
+              'todos': false,
+              'goals': false,
+              'tasks': false,
+              'memory': false,
+              'knowledge': true,
+              'search': false,
+            },
+          },
+        };
+        expect((sharedDefinition(off)['context'] as Map)['knowledge'], false);
       });
     },
   );

@@ -263,6 +263,75 @@ void main() {
     expect(button(tester).onPressed, isNull);
   });
 
+  testWidgets('while the computer is being asked, its earlier results do '
+      'not bring the button back', (tester) async {
+    final (runner, id) = await open(tester, executor: 'mac');
+    final work = WorkModel('phone');
+    const slot = '2026-12-02T09:00:00.000Z';
+    await work.apply([
+      (
+        op: {'type': 'schedule.claim', 'schedule': id, 'slot': slot},
+        from: 'mac',
+        own: false,
+      ),
+      (
+        op: {
+          'type': 'schedule.result',
+          'schedule': id,
+          'slot': slot,
+          'status': 'done',
+          'result': {'text': 'Yesterday'},
+        },
+        from: 'mac',
+        own: false,
+      ),
+    ]);
+    final answer = Completer<void>();
+    Widget shown() => page(
+      runner,
+      id,
+      space: ScheduleSpaceView(
+        self: 'phone',
+        members: const {'phone', 'mac'},
+        names: const {'mac': 'MacBook'},
+        work: work,
+      ),
+      runElsewhere: (_, _) => answer.future,
+    );
+    await tester.pumpWidget(shown());
+    await settle(tester);
+    await tester.tap(find.byKey(const ValueKey('schedule.runNow')));
+    await settle(tester);
+    // Rebuilt while the call is out.
+    await tester.pumpWidget(shown());
+    await settle(tester);
+    expect(button(tester).onPressed, isNull);
+    answer.complete();
+    await settle(tester);
+    expect(button(tester).onPressed, isNull);
+    await drain(tester);
+    await tester.pump(const Duration(minutes: 2));
+  });
+
+  testWidgets('pinned to another phone: says it cannot be asked', (
+    tester,
+  ) async {
+    final (runner, id) = await open(tester, executor: 'mac');
+    await tester.pumpWidget(
+      page(
+        runner,
+        id,
+        space: computer,
+        runElsewhere: (_, _) async =>
+            throw const DeviceCallError('unknown_method'),
+      ),
+    );
+    await settle(tester);
+    await tester.tap(find.byKey(const ValueKey('schedule.runNow')));
+    await settle(tester);
+    expect(find.text('MacBook 不能接受立即执行，请改在这台手机上做'), findsOneWidget);
+  });
+
   testWidgets('paused on schedule, it can still run now', (tester) async {
     final (runner, id) = await open(tester, enabled: false);
     await tester.pumpWidget(page(runner, id));

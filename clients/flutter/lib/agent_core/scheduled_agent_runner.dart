@@ -458,10 +458,25 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
   /// outcome lands in the run like any other.
   Future<String> runNow(String scheduleId) async {
     if (_disposed) throw StateError('schedule_disposed');
-    await (_wakeInFlight ?? Future<void>.value());
-    final run = await repository.claimManual(scheduleId);
-    await _execute(run);
-    return run['run_id'] as String;
+    // One run at a time: a wake or another manual run finishes first, and
+    // this one holds the slot until it ends (a wake meanwhile waits on it).
+    while (_wakeInFlight != null) {
+      await _wakeInFlight;
+    }
+    if (_disposed) throw StateError('schedule_disposed');
+    final done = Completer<void>();
+    _wakeInFlight = done.future;
+    try {
+      final run = await repository.claimManual(scheduleId);
+      await _execute(run);
+      return run['run_id'] as String;
+    } finally {
+      _wakeInFlight = null;
+      // A wake asked for meanwhile (a system wake included) got this run
+      // instead: the queue is checked now, and whoever waited on this run
+      // waits for that check too.
+      done.complete(_disposed ? null : wake());
+    }
   }
 
   /// When [scheduleId] last completed on this phone, by its slot.

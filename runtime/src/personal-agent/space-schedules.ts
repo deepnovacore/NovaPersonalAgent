@@ -58,6 +58,8 @@ export const noticeTag = (schedule: string): string => createHash('sha256').upda
 export const approvalNoticeTag = (approval: string): string => createHash('sha256').update(`approval\0${approval}`).digest('base64url').slice(0, 22)
 
 /** The slot a run is reported under: its own, or for "立即执行" the moment it was asked. */
+/** How long after it was asked a manual run's result still goes to the log without a claim seen there. */
+const MANUAL_REPORT_MS = 24 * 3_600_000
 const slotOf = (run: ScheduleRun): string | null => run.slot?.scheduled_at ?? (run.trigger === 'manual' ? run.claimed_at : null)
 
 export class SpaceSchedules {
@@ -196,6 +198,15 @@ export class SpaceSchedules {
     return 'wait'
   }
 
+  /**
+   * Whether another device may ask this desktop to run [id] now (`schedule.run_now`): not when the Space pins it to
+   * another member (a phone that has not heard of the change yet).
+   */
+  runsHere(id: string): boolean {
+    const logs = this.options.logs(), executor = this.#file.extras[id]?.executor ?? 'auto'
+    return executor === 'auto' || !logs?.device || executor === logs.device || !logs.members?.has(executor)
+  }
+
   /** Who ran a slot this desktop skipped, for the run's note. */
   winner(run: ScheduleRun): string | null {
     const logs = this.options.logs(), work = logs?.work
@@ -210,7 +221,14 @@ export class SpaceSchedules {
     const slot = slotOf(run)
     if (slot === null || !logs || !work || !summary || !logs.device || !WORK_ID.test(run.schedule_id)) return
     const key = scheduleKey(run.schedule_id, slot), item = work.item(key)
-    if (this.#reported.has(key) || item?.state !== 'running' || item.claimer !== logs.device) return
+    if (this.#reported.has(key)) return
+    // A manual run whose claim never went out (a restart before the Space's logs were read) claims now, recent ones
+    // only: a claim already queued from gate() is not repeated, and the result follows it in order.
+    const manual = run.trigger === 'manual' && !run.slot && !item && this.#now() - Date.parse(slot) <= MANUAL_REPORT_MS
+    if (manual) {
+      if (!this.#claimed.has(run.run_id) && !work.write({type: 'schedule.claim', schedule: run.schedule_id, slot})) return
+      this.#claimed.add(run.run_id)
+    } else if (item?.state !== 'running' || item.claimer !== logs.device) return
     this.#reported.add(key)
     const done = summary.outcome === 'completed'
     work.write({type: 'schedule.result', schedule: run.schedule_id, slot, status: done ? 'done' : 'failed', result: {outcome: summary.outcome, text: summary.text.slice(0, 2000)}})

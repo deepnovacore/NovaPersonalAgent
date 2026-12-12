@@ -51,6 +51,8 @@ export async function serveScheduleRunNow(host:PersonalAgentHost,params:unknown)
  if(!q.success)throw new DeviceCallError('invalid_params')
  let revision:number
  try{revision=host.schedules.get(q.data.schedule).revision}catch{throw new DeviceCallError('unknown_schedule')}
+ // Pinned to another member since the phone last looked: the Space's choice stands.
+ if(host.spaceSchedules&&!host.spaceSchedules.runsHere(q.data.schedule))throw new DeviceCallError('not_executor')
  try{
   const run=await host.schedules.runNow(randomUUID(),q.data.schedule,revision)
   void host.scheduledTaskTick().catch(()=>{/* pending run remains recoverable */})
