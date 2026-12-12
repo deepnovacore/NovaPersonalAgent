@@ -442,7 +442,12 @@ class PhoneSpaceSchedules implements ScheduleSpaceGate {
             continue;
           }
           if (_waiting.containsKey(id)) {
-            if (_recorded(_waiting[id], theirs)) continue;
+            // Ours is on its way only while the hub has not handed it back:
+            // the same hash after that is another device's later edit.
+            if (_recorded(_waiting[id], theirs) &&
+                work.editPending(definitionKey(id))) {
+              continue;
+            }
             _waiting.remove(id);
             changed = true;
           }

@@ -139,7 +139,9 @@ export class SpaceSchedules {
           continue
         }
         if (id in this.#file.waiting) {
-          if (recorded(this.#file.waiting[id], theirs)) continue
+          // Ours is on its way only while the hub has not handed it back: the same hash after it did is another
+          // device's later edit (a narrowing back to where it started, say), which is news.
+          if (recorded(this.#file.waiting[id], theirs) && work.editPending(definitionKey(id))) continue
           // The log moved on: ours landed and another device's came after it, or theirs came first; hub order decides.
           delete this.#file.waiting[id]
           changed = true

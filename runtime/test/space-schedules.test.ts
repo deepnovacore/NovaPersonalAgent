@@ -362,3 +362,19 @@ test('an upgrade alone is not an edit: a definition synced before the messages s
   assert.deepEqual(await f.work.changes(), [])
   assert.equal(f.schedules.get(created.id).enabled, false)
 }))
+
+test('an edit of ours the hub took, then narrowed back by another device to where it started, is news rather than ours on its way', () => fixture(async f => {
+  const created = await f.schedules.create('c1', input, authority)
+  await f.space.sync()
+  await f.readBack()
+  const wider = {...input.context, messages: true}
+  await f.schedules.update('u1', created.id, 1, {...input, context: wider}, {...authority, allowed_context: wider})
+  await f.space.sync()
+  // The hub takes ours, then the phone's narrowing back; this desktop reads both in one round.
+  const ours = await f.work.changes()
+  const before = f.work.item(definitionKey(created.id))!.def as SharedDefinition
+  await f.work.apply([...ours.map(op => ({op, from: 'mac', own: true})), {op: {type: 'schedule.define', schedule: created.id, def: before}, from: 'iphone', own: false}])
+  await f.space.sync()
+  assert.equal(f.schedules.get(created.id).context.messages, false)
+  assert.deepEqual(await f.work.changes(), [])
+}))

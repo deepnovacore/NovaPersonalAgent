@@ -747,6 +747,8 @@ export class PersonalAgentHost {
         const run=this.schedules.getRun(runId);if(!run.task_id)throw Error('run_task_unbound');
         return this.scheduledAuthority.issue(run,this.tasks.get(run.task_id),lifetime,consumer);
     }
+    /** Whether a run would read something its task no longer grants (narrowed here or on another device, or removed). */
+    #scopeRevoked(run:ScheduleRun):boolean{return contextRevoked(run.definition.context,this.schedules.list().find(item=>item.id===run.schedule_id&&!item.archived)?.context??null)}
     async #reconcileScheduledRuns():Promise<void>{
         for(const run of this.schedules.activeRuns())try{
             let task=this.tasks.findByRun(run.run_id)
@@ -757,7 +759,7 @@ export class PersonalAgentHost {
                 if(gate==='skip'||gate==='missed'){const who=gate==='skip'?this.spaceSchedules.winner(run):null;await this.schedules.markFinished(run.run_id,{outcome:gate==='skip'?'skipped':'missed',text:gate==='skip'?(who?`这次已在${who}上运行。`:'这次由另一台设备运行。'):'到点时没有设备运行，这次已错过。',evidence_refs:[],published:true});continue}
             }
             // Queued under a scope the task no longer grants (narrowed here or on another device, or removed): not started.
-            if(!task&&contextRevoked(run.definition.context,this.schedules.list().find(item=>item.id===run.schedule_id&&!item.archived)?.context??null)){await this.schedules.markFinished(run.run_id,{outcome:'skipped',text:SCHEDULED_SCOPE_NARROWED_TEXT,evidence_refs:[],published:true});continue}
+            if(!task&&this.#scopeRevoked(run)){await this.schedules.markFinished(run.run_id,{outcome:'skipped',text:SCHEDULED_SCOPE_NARROWED_TEXT,evidence_refs:[],published:true});continue}
             task??=await this.tasks.delegate('scheduled:'+run.run_id,{...run.input,execution_route:'nova'})
             if(run.task_id!==task.id)await this.schedules.bindTask(run.run_id,task.id)
         }catch(error){
@@ -819,6 +821,12 @@ export class PersonalAgentHost {
                     await this.schedules.markFinished(run.run_id,{outcome:'missed',text:'Runtime capacity was unavailable within the catchup window',evidence_refs:[],published:false});continue
                 }
                 if(prepared>=2)continue
+                // Bound while it waited for capacity: the task may have been narrowed since (contextRevoked, as before binding).
+                if(this.#scopeRevoked(run)){
+                    const task=this.tasks.get(run.task_id)
+                    await this.tasks.cancel('schedule-narrowed:'+run.run_id,{task_id:task.id,goal_revision:task.goal_revision,control_revision:task.control_revision},{kind:'nova'})
+                    await this.schedules.markFinished(run.run_id,{outcome:'skipped',text:SCHEDULED_SCOPE_NARROWED_TEXT,evidence_refs:[],published:true});continue
+                }
                 try{await this.prepareScheduledRun(run.run_id);prepared++;void this.wakeTask(run.task_id)}catch(error){this.#recoveryBlocked.add(run.task_id);await this.tasks.recoveryWait(run.task_id,error instanceof Error&&error.message.startsWith('task_')?error.message:'task_runtime_unavailable')}
             }
             await this.#syncScheduleConversations()

@@ -55,3 +55,15 @@ test('a run queued before another device narrowed what the task reads is not sta
  assert.equal(run.stage,'terminal')
  assert.equal(run.terminal_summary?.outcome,'skipped')
 }))
+
+test('a run bound to its task while it waited for capacity is not prepared under a scope since narrowed',()=>fixture(async({host,write,id})=>{
+ const queued=await host.schedules.runNow('waiting',id,host.schedules.get(id).revision)
+ const task=await host.tasks.delegate('scheduled:'+queued.run_id,{...queued.input,execution_route:'nova'})
+ await host.schedules.bindTask(queued.run_id,task.id)
+ await write(false)
+ await host.scheduledTaskTick()
+ const run=host.schedules.getRun(queued.run_id)
+ assert.equal(run.stage,'terminal')
+ assert.equal(run.terminal_summary?.outcome,'skipped')
+ assert.equal(host.tasks.get(task.id).phase,'cancelled')
+}))

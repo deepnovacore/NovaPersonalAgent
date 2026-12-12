@@ -524,4 +524,49 @@ void main() {
     });
     expect(def['title'], 'a' * 199);
   });
+
+  test('an edit of ours the hub took, then changed back by another device '
+      'to where it started, is news rather than ours on its way', () async {
+    await withFixture((f) async {
+      await f.remote('mac', {
+        'type': 'schedule.define',
+        'schedule': 's1',
+        'def': desktopDef(),
+      });
+      await f.space.sync();
+      final item = f.repository.items.single;
+      // This phone stops reading messages; the hub takes it, then the
+      // computer turns them back on, and this phone reads both in one round.
+      await f.repository.update('s1', item['revision'] as int, {
+        for (final k in [
+          'title',
+          'goal',
+          'acceptance',
+          'rule',
+          'provider',
+          'permission',
+        ])
+          k: item[k],
+        'context': {'life': false, 'web': false},
+      });
+      await f.space.sync();
+      final ours = await f.work.changes();
+      expect(ours.single['def']['context']['messages'], false);
+      await f.work.apply([
+        for (final op in ours) (op: op, from: 'iphone', own: true),
+        (
+          op: {
+            'type': 'schedule.define',
+            'schedule': 's1',
+            'def': desktopDef(),
+          },
+          from: 'mac',
+          own: false,
+        ),
+      ]);
+      await f.space.sync();
+      expect((f.repository.items.single['context'] as Map)['messages'], isTrue);
+      expect(await f.work.changes(), isEmpty);
+    });
+  });
 }
