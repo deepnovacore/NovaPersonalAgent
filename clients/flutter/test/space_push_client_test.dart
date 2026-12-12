@@ -510,4 +510,34 @@ void main() {
       again.stop();
     },
   );
+
+  test(
+    'a hub that sends no grant still lets the key follow the epoch',
+    () async {
+      final p = push();
+      await p.start();
+      p.stop();
+      final before = published.last;
+      epoch = 2;
+      hubDisabled = true;
+      final again = push();
+      await again.start();
+      expect(published.last, isNot(before));
+      expect(platform.keys['h0'], published.last);
+      again.stop();
+    },
+  );
+
+  test('a stopped instance never registers a new handle', () async {
+    final p = push();
+    await p.start();
+    gateway.live.clear();
+    gateway.calls.clear();
+    final again = push();
+    final run = again.start();
+    again.stop();
+    await run;
+    expect(gateway.calls.where((c) => c.startsWith('POST')), isEmpty);
+    p.stop();
+  });
 }

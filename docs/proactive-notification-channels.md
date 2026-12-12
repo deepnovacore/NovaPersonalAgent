@@ -53,9 +53,9 @@ Deterministic tests cover route migration, legacy compatibility, durable dedupe,
 
 ## Producer ownership
 
-| Source | Notification owner | External-mode behavior |
+| Source | Notification owner | Mirror (Feishu) copy |
 | --- | --- | --- |
-| Daily briefs and proactive Feed suggestions | PersonalAgentHost durable intent | IM delivery; no new proactive chat or speech |
+| Daily briefs and proactive Feed suggestions | PersonalAgentHost durable intent | IM copy; NearSide chat and speech unchanged |
 | Verified durable task results | TaskLoop → Feed intent | Full verified prose, with explicit size-limit notice |
 | Unbound executor results and deadlines | ProviderProjection | Structured result text, excluding internal work instructions |
 | Progress and monitor alerts | ProviderProjection | Current lifecycle/evidence checked before each part |

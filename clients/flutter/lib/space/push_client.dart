@@ -284,7 +284,15 @@ class SpacePush {
       // The gateway registers only members its trusted hub vouches for; a
       // removed device gets no grant and its lease runs out.
       final grant = await getGrant();
-      if (grant == null) return;
+      if (grant == null) {
+        // The hub sends no wakeups (or no longer vouches for this device):
+        // nothing to register, but the key still follows the epoch.
+        if (keyHandle != null) await keyReady(keyHandle);
+        return;
+      }
+      // A stopped instance never registers: its POST would evict the handle
+      // of the instance that replaced it.
+      if (_stopped) return;
       final body = {...wanted, 'grant': grant};
       final base = Uri.parse(gatewayUrl);
       if (saved != null) {
@@ -302,6 +310,7 @@ class SpacePush {
         }
       }
       if (saved == null) {
+        if (_stopped) return;
         final created = await request(
           'POST',
           underBase(base, 'v1/registrations'),
@@ -312,14 +321,15 @@ class SpacePush {
           'credential': created['credential'] as String,
         };
       }
-      _renewDue = false;
       saved = {...saved, ...wanted, 'gateway': gatewayUrl, 'renewedAt': at};
       final handle = saved['handle'] as String;
-      keyHandle = handle;
       // The record before the hub: a replacement handle is never lost to a
       // failed hand-over, which the next foreground return repeats.
       if (_stopped) return;
       await store.write(_key(localSpace), jsonEncode(saved));
+      // Renewed only once the record holds it; a failed write renews again.
+      _renewDue = false;
+      keyHandle = handle;
       if (before != null && before != handle) {
         await platform.removeSpace(before).catchError((Object _) {});
       }
@@ -355,6 +365,8 @@ class SpacePush {
         saved['key'] is! String ||
         (saved['epoch'] as int? ?? 0) < current;
     final key = fresh ? newNoticeKey() : saved['key'] as String;
+    // Stopped (or forgotten) while reading: never bring a deleted key back.
+    if (_stopped) return;
     if (fresh || saved['handle'] != handle) {
       await platform.configureSpace(handle: handle, key: key);
       await store.write(
