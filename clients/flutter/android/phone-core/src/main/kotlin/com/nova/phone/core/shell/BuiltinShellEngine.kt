@@ -1,5 +1,5 @@
 // Derived from Mika (https://github.com/wangzan101/Mika, Apache-2.0, commit 5f630d9),
-// Copyright 2026 wangzan101. Modified by Nova: package names and scoped native phone integration.
+// Copyright 2026 wangzan101. Modified by NearSide: package names and scoped native phone integration.
 package com.nova.phone.core.shell
 
 import com.nova.phone.core.adb.AdbConnectionException
@@ -70,7 +70,7 @@ object BuiltinShellFailures {
 
 /**
  * 内置助手的状态与看门狗。[helper] 有值就是助手的 Binder 在手(Running);
- * 没有时:配过对就先等 [graceMs](还活着的助手会在 Nova 进程起来后自己交接),再经 adbd 起一个,失败按 [backoff] 重试。
+ * 没有时:配过对就先等 [graceMs](还活着的助手会在 NearSide 进程起来后自己交接),再经 adbd 起一个,失败按 [backoff] 重试。
  */
 class BuiltinShellEngine(
     private val platform: BuiltinShellPlatform,

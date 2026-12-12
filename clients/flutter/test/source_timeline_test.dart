@@ -325,7 +325,7 @@ void main() {
         expect(find.text('Nothing here yet'), findsOneWidget);
         expect(
           find.text(
-            'Chat with Nova or add events, and your recent updates will show up here.',
+            'Chat with NearSide or add events, and your recent updates will show up here.',
           ),
           findsOneWidget,
         );
@@ -420,7 +420,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('这里还空空如也'), findsOneWidget);
-    expect(find.text('连上日历，Nova 会把你最近在忙的事整理到这里。'), findsOneWidget);
+    expect(find.text('连上日历，NearSide 会把你最近在忙的事整理到这里。'), findsOneWidget);
     await tester.tap(find.text('去连接'));
     expect(opened, 1);
     await tester.pumpWidget(const SizedBox());

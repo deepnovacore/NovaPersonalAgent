@@ -27,18 +27,18 @@
 
 | 服务商 | 默认模型 | 对话视觉 | 凭据 |
 |---|---|---|---|
-| DeepSeek | `deepseek-flash` | 当前 Nova 适配器不开放 | `DEEPSEEK_API_KEY` |
+| DeepSeek | `deepseek-flash` | 当前 NearSide 适配器不开放 | `DEEPSEEK_API_KEY` |
 | Qwen / 百炼 | `qwen-plus` | 默认模型不支持；可换用下列 Qwen 视觉模型 | `DASHSCOPE_API_KEY` |
 | 火山方舟 Ark | `doubao-seed-2-0-pro-260215` | 支持 | `ARK_API_KEY` |
-| OpenAI | `gpt-6-luna` | 当前 Nova 适配器不开放 | `OPENAI_API_KEY` |
-| Gemini | `gemini-3.5-flash-lite` | 当前 Nova 适配器不开放 | `GEMINI_API_KEY` |
-| 自托管（OpenAI 兼容端点） | 无默认值；需设置 `CASCADE_LLM_MODEL` | 当前 Nova 适配器不开放 | 可选 `SELF_HOSTED_LLM_API_KEY` |
+| OpenAI | `gpt-6-luna` | 当前 NearSide 适配器不开放 | `OPENAI_API_KEY` |
+| Gemini | `gemini-3.5-flash-lite` | 当前 NearSide 适配器不开放 | `GEMINI_API_KEY` |
+| 自托管（OpenAI 兼容端点） | 无默认值；需设置 `CASCADE_LLM_MODEL` | 当前 NearSide 适配器不开放 | 可选 `SELF_HOSTED_LLM_API_KEY` |
 
-可覆盖模型名称，但填写一个自定义名称不会自动获得图像能力。模型本身能否看图，与 Nova 是否已为它接通图像输入，是两件事。工具调用也需所选模型兼容当前适配器的结构化工具协议。
+可覆盖模型名称，但填写一个自定义名称不会自动获得图像能力。模型本身能否看图，与 NearSide 是否已为它接通图像输入，是两件事。工具调用也需所选模型兼容当前适配器的结构化工具协议。
 
 ## 视觉模型
 
-| 服务商 | Nova 当前识别的模型 |
+| 服务商 | NearSide 当前识别的模型 |
 |---|---|
 | Qwen / 百炼 | `qwen3-vl-plus`、`qwen3-vl-flash`、`qwen-vl-max`、`qwen-vl-plus` |
 | 火山方舟 Ark | `doubao-seed-2-0-pro-260215` |

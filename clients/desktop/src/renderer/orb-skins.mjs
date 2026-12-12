@@ -1,7 +1,7 @@
 // Data-only skin contract shared by Main and the sandboxed renderer.
 export const MAX_SKIN_BYTES = 8192
 export const MAX_IMPORTED_SKINS = 16
-export const DEFAULT_SKIN = Object.freeze({id: 'nova', name: 'Nova', renderer: 'nova'})
+export const DEFAULT_SKIN = Object.freeze({id: 'nova', name: 'NearSide', renderer: 'nova'})
 const fields = ['version', 'id', 'name', 'renderer', 'color', 'accent', 'particleCount', 'rotationSpeed']
 const record = value => value !== null && typeof value === 'object' && !Array.isArray(value)
 

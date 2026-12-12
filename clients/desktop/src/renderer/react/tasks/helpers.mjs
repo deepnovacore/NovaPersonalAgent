@@ -4,11 +4,11 @@ export const TASK_PHASE_LABEL={queued:'已排队',running:'进行中',verifying:
 export const WAITING_LABEL={task_check_unavailable:'暂时无法验证任务结果，请稍后重试',correction_limit:'自动修正次数已用完，请决定是否继续',task_effect_unknown:'操作结果待确认，请核对后继续',uncertain_recovery:'恢复结果待确认，请核对已有操作',task_delivery_uncertain:'上次交付状态待确认',delivery_interrupted:'交付已中断，请决定是否继续',task_executor_unavailable:'执行器暂不可用',task_runtime_unavailable:'任务执行服务暂不可用',task_runtime_recovery_unavailable:'任务执行服务尚未恢复',task_session_recovery_unavailable:'执行器会话尚未恢复',task_work_recovery_unavailable:'执行状态尚未恢复',task_recovery_blocked:'任务恢复待处理',task_execution_rejected:'本次执行未获接收，请核对任务状态',task_execution_unconfirmed:'执行是否开始仍待确认',task_initial_pending:'正在确认任务启动',executor_admission_pending:'正在等待执行器接收',execution_route_required:'请选择任务的执行方式',user_reconciled:'已核对执行结果，可以继续任务'}
 export const taskWaitingLabel=reason=>reason?t(Object.hasOwn(WAITING_LABEL,reason)?WAITING_LABEL[reason]:'任务需要你处理'):''
 export function taskNotificationText(message){
- const match=message.id?.startsWith('notification:')&&/^需要你处理\n([a-z_]+)\n请在 Nova 中查看并处理。$/.exec(message.text??'')
+ const match=message.id?.startsWith('notification:')&&/^需要你处理\n([a-z_]+)\n请在 (?:Nova|NearSide) 中查看并处理。$/.exec(message.text??'')
  return match?taskWaitingLabel(match[1]):message.text
 }
 /** Who acts next on a delegated task, in one short phrase for cards. */
-export const taskNextStep=task=>task.phase==='waiting'?t('需要你：{0}',taskWaitingLabel(task.waiting_reason)||t('任务需要你处理')):task.controller?.kind==='user'?t('你在控制'):['completed','cancelled'].includes(task.phase)?t('无需操作'):t('Nova 在推进')
+export const taskNextStep=task=>task.phase==='waiting'?t('需要你：{0}',taskWaitingLabel(task.waiting_reason)||t('任务需要你处理')):task.controller?.kind==='user'?t('你在控制'):['completed','cancelled'].includes(task.phase)?t('无需操作'):t('NearSide 在推进')
 // Built-in source maintenance keeps its recovery ledger without becoming a user task.
 export const isSourceProcessingTask=task=>task.trigger?.schedule_id?.startsWith('builtin-source-')===true
 const DURABLE_ACTIVE=['queued','running','verifying','waiting'],WORK_ACTIVE=['started','working'],BUILD_WAITING=['awaiting_approval','paused','outcome_unknown']
@@ -19,7 +19,7 @@ export const activeTaskCount=(durable,work)=>{
 }
 export const taskDraftKey = (clientId, taskId, sessionId) => `nova:task-draft:${JSON.stringify([clientId, taskId, sessionId])}`
 const TASK_ERROR = {
-  stale_task: '任务已在别处更新，已刷新，请重试', not_controller: '该任务正由另一客户端控制', task_terminal: '任务已结束', task_effect_unknown: '上一步执行结果待核对', task_input_reconciliation_required: '有尚未处理的回复，请稍后重试', task_recovery_in_progress: '任务正在恢复，请稍后重试', task_control_unavailable: '此客户端不能接管任务', nothing_to_reconcile: '没有需要核对的执行', todo_not_in_conflict: 'Todo 已处理', todo_not_found: 'Todo 已删除或取消', todo_changed: 'Todo 刚被修改，请重新核对后再标记', execution_in_flight: '执行仍在进行，请等待结果后再核对', session_not_found: '该会话已不可用', task_input_unavailable: '执行器暂不接受输入', task_execution_unavailable: '执行器暂不可用', request_conflict: '请求冲突，请刷新后重试', task_retired: '该任务已归档', session_active: '该会话正被另一个未完成的任务使用', unavailable: 'Nova 暂不可用，请稍后重试'
+  stale_task: '任务已在别处更新，已刷新，请重试', not_controller: '该任务正由另一客户端控制', task_terminal: '任务已结束', task_effect_unknown: '上一步执行结果待核对', task_input_reconciliation_required: '有尚未处理的回复，请稍后重试', task_recovery_in_progress: '任务正在恢复，请稍后重试', task_control_unavailable: '此客户端不能接管任务', nothing_to_reconcile: '没有需要核对的执行', todo_not_in_conflict: 'Todo 已处理', todo_not_found: 'Todo 已删除或取消', todo_changed: 'Todo 刚被修改，请重新核对后再标记', execution_in_flight: '执行仍在进行，请等待结果后再核对', session_not_found: '该会话已不可用', task_input_unavailable: '执行器暂不接受输入', task_execution_unavailable: '执行器暂不可用', request_conflict: '请求冲突，请刷新后重试', task_retired: '该任务已归档', session_active: '该会话正被另一个未完成的任务使用', unavailable: 'NearSide 暂不可用，请稍后重试'
 };
 /** Host failures arrive as codes; show a readable sentence and never the raw code. */
 export const taskErrorText = reason => Object.hasOwn(TASK_ERROR, reason) ? message(TASK_ERROR[reason]) : /^[a-z0-9_]+$/.test(reason ?? '') ? message('操作未完成，请刷新后重试') : message(reason);
@@ -35,7 +35,7 @@ export const sessionLabel = (ids, id, detail) => {
   const label = name ? t('{0} 会话 {1}', name, index + 1) : t('会话 {0}', index + 1)
   return detail?.primary_session_id === id && ids.length > 1 ? t('{0}（默认）', label) : label
 }
-const EVIDENCE_KIND = { 'task-work': '执行结果', 'task-delivery': 'Nova 交付', 'task-attested': '你已核对', 'task-input': '你的回复' }
+const EVIDENCE_KIND = { 'task-work': '执行结果', 'task-delivery': 'NearSide 交付', 'task-attested': '你已核对', 'task-input': '你的回复' }
 export const evidenceLabel = ref => {
   const kind = String(ref).split(':')[0]
   return t(Object.hasOwn(EVIDENCE_KIND, kind) ? EVIDENCE_KIND[kind] : '依据')
@@ -57,7 +57,7 @@ export function publicEventSummary(event) {
         return t('等待处理：{0}', taskWaitingLabel(value.reason))
     }
     const label = {
-      takeover: '已接管任务', return: '已交还 Nova', continue: '已继续任务', cancel: '任务已停止', reconcile: '已核对执行结果', input_before_handback: '交还前已发送的消息已送达执行器', goal_revised: '任务目标已更新', controller_changed: '任务控制已更新'
+      takeover: '已接管任务', return: '已交还 NearSide', continue: '已继续任务', cancel: '任务已停止', reconcile: '已核对执行结果', input_before_handback: '交还前已发送的消息已送达执行器', goal_revised: '任务目标已更新', controller_changed: '任务控制已更新'
     }[value.operation]
     return label ? t(label) : null
   }

@@ -216,7 +216,7 @@ final class NativeModelTransfer: NSObject, URLSessionDataDelegate, URLSessionTas
       if streaming && UIApplication.shared.applicationState == .active {
         value.request = request; value.file = file; value.taskDescription = description
         // Strong capture: the handler must always end this background task.
-        value.backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "Nova model stream") { [weak self] in
+        value.backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "NearSide model stream") { [weak self] in
           if let self { self.relay(value) } else { UIApplication.shared.endBackgroundTask(value.backgroundTask) }
         }
         // Without an assertion there is no relay point, so start on the background session.

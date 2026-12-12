@@ -15,18 +15,18 @@ To share one Space between the phone and other devices (another phone or a compu
 | Tasks and scheduled tasks | Run on the phone; in a multi-device Space you can pick the device for a task, and one device handles background work (see [Multiple devices](multi-device.md#who-does-background-work)) |
 | Reminders | "Remind me…" becomes a to-do with a reminder time that rings on every device, even with the app closed; see [Reminders](reminders.md) |
 | Days and widgets | The **Days** tab lays out the timeline and to-dos by day; iOS and Android both have home-screen widgets; see [Days and widgets](days-and-widgets.md) |
-| Proactive messages | Nova picks a time slot to tell you what is worth knowing; needs a computer handling background work in a multi-device Space; see [Proactive messages](proactive-messages.md) |
+| Proactive messages | NearSide picks a time slot to tell you what is worth knowing; needs a computer handling background work in a multi-device Space; see [Proactive messages](proactive-messages.md) |
 | Timeline, Profile, News, To-dos, Ideas, Goals | From local data; synced between devices in a multi-device Space |
 | Connectors | Connectors page on the phone; on iOS also Apple Maps, Apple Music and Alarms, usable once connected |
 | Skills | Add custom skills in **Settings › Skills**; rarely used tools load on demand as skills |
-| Local web server | iOS: Nova can start a web server in the phone's Linux and open it in the built-in browser, for up to 30 minutes |
+| Local web server | iOS: NearSide can start a web server in the phone's Linux and open it in the built-in browser, for up to 30 minutes |
 | Phone control on a virtual screen | Android only |
-| Memory | Kept in the Space; ask Nova to remember or forget short facts, or add and edit them on the memory page |
+| Memory | Kept in the Space; ask NearSide to remember or forget short facts, or add and edit them on the memory page |
 
 ## Talk, type, and manage tasks
 
 - **Text and dictation:** Type in the composer or hold the microphone button, release to transcribe, edit the draft and send. A message that did not go out stays in the chat, where you can resend or copy it.
-- **Local memory:** You can explicitly ask Nova to remember or forget short facts; this data is excluded from OS cloud backups. In a multi-device Space, memory syncs between devices encrypted.
+- **Local memory:** You can explicitly ask NearSide to remember or forget short facts; this data is excluded from OS cloud backups. In a multi-device Space, memory syncs between devices encrypted.
 
 ## Limits
 

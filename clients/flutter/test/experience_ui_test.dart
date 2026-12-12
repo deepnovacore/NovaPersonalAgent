@@ -155,7 +155,7 @@ void main() {
         expect(picked, 1);
         key.currentState!.prefill('');
         await tester.pumpAndSettle();
-        // Calling Nova lives in the header, not the composer.
+        // Calling NearSide lives in the header, not the composer.
         expect(find.byTooltip('实时语音'), findsNothing);
         await tester.pumpWidget(const SizedBox.shrink());
         host.dispose();

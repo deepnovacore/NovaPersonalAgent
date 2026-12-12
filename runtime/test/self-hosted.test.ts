@@ -77,7 +77,7 @@ test('ASR waits out a busy server for longer than one second, then gives up',asy
   }finally{for(const socket of server.clients)socket.terminate();await new Promise<void>(resolve=>server.close(()=>resolve()))}
 })
 
-test('TTS keeps Nova chunk boundaries, dedicated auth, redirects disabled, aligned bounded PCM',async()=>{
+test('TTS keeps NearSide chunk boundaries, dedicated auth, redirects disabled, aligned bounded PCM',async()=>{
   const texts:string[]=[]
   const client=new SelfHostedTtsClient({endpoint:'http://127.0.0.1:19103/tts',apiKey:'dedicated',fetch:(_url,init)=>{
     const text=(init!.body as FormData).get('text');assert.equal(typeof text,'string');texts.push(text as string)

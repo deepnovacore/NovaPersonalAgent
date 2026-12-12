@@ -83,7 +83,7 @@ TaskNotice? taskOutcomeNotice({
 }
 
 /// Tells the user when a task turn of [host] ends: a system notification while
-/// Nova is in the background, otherwise [onForeground] decides what to show.
+/// NearSide is in the background, otherwise [onForeground] decides what to show.
 class TaskOutcomeNotifier {
   TaskOutcomeNotifier(
     this.host, {
@@ -111,7 +111,7 @@ class TaskOutcomeNotifier {
   static void _postSystem(TaskNotice notice) =>
       ScheduleWake.notify(notice.id, notice.title, notice.body);
 
-  /// For an approval that waits while Nova is in the background.
+  /// For an approval that waits while NearSide is in the background.
   static TaskNotice approvalNotice(
     String conversationId,
     String tool,

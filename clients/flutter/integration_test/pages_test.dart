@@ -52,7 +52,7 @@ void main() {
     await binding.takeScreenshot('phone-devices');
     await tester.pageBack();
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Nova').last);
+    await tester.tap(find.text('NearSide').last);
     await tester.pumpAndSettle();
     final id = store.conversations.single['id'] as String;
     await store.append(id, {'role': 'user', 'content': 'A synthetic question'});

@@ -522,6 +522,9 @@ export class SpaceLogs {
       // 17 §5: sealed, since it holds the values themselves.
       credentials: this.options.credentials ? open('credentials', 'credentials-sync.json', state => new CredentialsModel(this.options.credentials!.binding, state), this.options.credentials.key) : null,
     }
+    // Text that passed retention while this desktop was off leaves the file now, not at the next op (PRIVACY.md).
+    const sources = this.#logs.sources
+    if ((sources.model as SourcesLogModel).unsaved()) void sources.persist().catch(() => { /* still unsaved: the next round writes it */ })
     const credentials = this.#logs.credentials
     // 17 §3.1: baselines kept over a failed round's rollback are saved once that round has ended.
     if (credentials) (credentials.model as CredentialsModel).onLanded = () => { if (this.#logs?.credentials === credentials) void credentials.persist() }

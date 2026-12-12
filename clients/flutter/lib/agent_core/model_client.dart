@@ -1049,7 +1049,7 @@ Map<String, dynamic> modelRequestBody(
               {
                 'type': 'namespace',
                 'name': 'nova',
-                'description': 'Tools executed locally under Nova authority.',
+                'description': 'Tools executed locally under NearSide authority.',
                 'tools': [
                   for (final t in tools)
                     {

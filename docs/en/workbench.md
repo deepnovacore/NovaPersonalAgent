@@ -1,34 +1,34 @@
 # Workbench
 
-Workbench is Nova's main window. It opens a wide, persistent Nova conversation on the left, beside a workspace whose tabs run along the top: Timeline, Ideas, Goals, Feeds, Tasks and Profile.
+Workbench is NearSide's main window. It opens a wide, persistent NearSide conversation on the left, beside a workspace whose tabs run along the top: Timeline, Ideas, Goals, Feeds, Tasks and Profile.
 
 ## Layout
 
 | Workspace tab | Holds |
 |---|---|
-| Nova | Persistent main conversation with proactive reminders and task receipts |
+| NearSide | Persistent main conversation with proactive reminders and task receipts |
 | Timeline | Briefing cards, followed by your own Todo entries grouped by due date (overdue, today, soon, later, waiting, unscheduled, completed); you can mark them done, change their status or due date, and open a discussion from each |
 | Ideas | Loose thoughts you may later turn into a Todo or a Goal |
 | Goals | Outcomes you're tracking, with success criteria and progress from their linked Todos |
 | Feeds | An interest-ranked reading list |
 | Tasks | Work you've delegated to an executor — see [Tasks](tasks.md) |
-| Profile | A short description of you that Nova can draw on |
+| Profile | A short description of you that NearSide can draw on |
 
-The Nova conversation stays beside whichever tab is open, and the Collapse button shrinks the window to the orb. A status line reports whether Nova is connected and how many background tasks are active; while disconnected, anything you were drafting is kept for when it reconnects.
+The NearSide conversation stays beside whichever tab is open, and the Collapse button shrinks the window to the orb. A status line reports whether NearSide is connected and how many background tasks are active; while disconnected, anything you were drafting is kept for when it reconnects.
 
-## Switching how Nova appears
+## Switching how NearSide appears
 
-Nova can show up three ways: as the Workbench (this window), as a voice orb (a small floating conversation partner), or hidden. Switch between them from the tray icon menu ("Workbench" / "Voice orb" / "Hide"), or from the mode control at the top of any Workbench page. A separate setting picks which of these to open at launch — Orb, Workbench, or whichever you used last — and only takes effect on the next start; running `npm run start:workbench` from source opens the Workbench for that one launch regardless of the saved choice.
+NearSide can show up three ways: as the Workbench (this window), as a voice orb (a small floating conversation partner), or hidden. Switch between them from the tray icon menu ("Workbench" / "Voice orb" / "Hide"), or from the mode control at the top of any Workbench page. A separate setting picks which of these to open at launch — Orb, Workbench, or whichever you used last — and only takes effect on the next start; running `npm run start:workbench` from source opens the Workbench for that one launch regardless of the saved choice.
 
 ## Chat, Plan and Build
 
 Workbench conversations have Chat, Plan and Build modes. New regular conversations start in Chat. These modes do not change the existing permission boundary between the Workbench and the voice orb.
 
-- **Chat** is the default conversation mode. Nova can answer questions, retrieve memory/search/knowledge, write or correct the user's own memory on explicit request, and show an expandable tool card. It cannot dispatch work, create or cancel tasks, create scheduled tasks, or read/change local files or run shell commands; use the mode selector to switch to Plan or Build for those. Mode changes are never performed by a model tool.
-- **Plan** clarifies the goal, scope, constraints and acceptance criteria, asking about ambiguities when needed. It has no local file or shell tools and does not create or dispatch a task before the user chooses. After Nova publishes a plan, you can edit it and choose local Build in the current project or Build through an executor.
-- **Build** carries out the confirmed plan through text. On macOS and Windows, Nova can use native file read, write and exact-edit tools, plus shell execution. Platforms without local Build support do not show that entry. The selected project directory is the default working directory, and tools access local resources with the current user's operating-system permissions.
+- **Chat** is the default conversation mode. NearSide can answer questions, retrieve memory/search/knowledge, write or correct the user's own memory on explicit request, and show an expandable tool card. It cannot dispatch work, create or cancel tasks, create scheduled tasks, or read/change local files or run shell commands; use the mode selector to switch to Plan or Build for those. Mode changes are never performed by a model tool.
+- **Plan** clarifies the goal, scope, constraints and acceptance criteria, asking about ambiguities when needed. It has no local file or shell tools and does not create or dispatch a task before the user chooses. After NearSide publishes a plan, you can edit it and choose local Build in the current project or Build through an executor.
+- **Build** carries out the confirmed plan through text. On macOS and Windows, NearSide can use native file read, write and exact-edit tools, plus shell execution. Platforms without local Build support do not show that entry. The selected project directory is the default working directory, and tools access local resources with the current user's operating-system permissions.
 
-Local Build does not create a task or Todo and does not continue in the background. File reads return at most 2,000 lines or 64 KiB; text writes and exact edits handle at most 1 MiB. Shell commands default to a 60-second timeout (configurable from 1 to 3,600 seconds), and combined stdout/stderr is capped at 64 KiB. When the command leader exits, the host cleans up lingering descendants and preserves its real exit code. Build accepts follow-up messages while running and processes them in order. Each model response may contain up to 64 calls, and each start or Resume may execute up to 128 calls before pausing. Long replies can be expanded to load their full text. Build remains interactive until Nova calls `finish_build`, which permanently locks that conversation. If you switch to the voice orb, hide the Workbench or leave the Build conversation while it is running, the Workbench asks whether to stop first. After stopping, you must explicitly Resume to continue. A restart also does not restore tool-execution authorization automatically.
+Local Build does not create a task or Todo and does not continue in the background. File reads return at most 2,000 lines or 64 KiB; text writes and exact edits handle at most 1 MiB. Shell commands default to a 60-second timeout (configurable from 1 to 3,600 seconds), and combined stdout/stderr is capped at 64 KiB. When the command leader exits, the host cleans up lingering descendants and preserves its real exit code. Build accepts follow-up messages while running and processes them in order. Each model response may contain up to 64 calls, and each start or Resume may execute up to 128 calls before pausing. Long replies can be expanded to load their full text. Build remains interactive until NearSide calls `finish_build`, which permanently locks that conversation. If you switch to the voice orb, hide the Workbench or leave the Build conversation while it is running, the Workbench asks whether to stop first. After stopping, you must explicitly Resume to continue. A restart also does not restore tool-execution authorization automatically.
 
 Local file reads run directly. File writes, edits and shell commands ask for approval each time by default. Change this in Settings → Programming → Local Build tools; the setting affects only local Workbench Build and is separate from executor approval. Plan / Build voice has no tools; return to text for execution.
 
@@ -48,13 +48,13 @@ At the start of a new text turn, shared authorized retrieval may inject a few re
 
 ## Ideas and Goals
 
-These are yours to edit directly, but Nova also proposes changes. When something you say looks like an Idea, Goal or Profile addition, Nova shows it as a candidate quoting the line it based the suggestion on; you can edit the wording before accepting, or skip it. Profile suggestions are appended to your existing text rather than replacing it. Nova does not generate Todos: there is no Todos tab, and nothing is recorded as a Todo on its own.
+These are yours to edit directly, but NearSide also proposes changes. When something you say looks like an Idea, Goal or Profile addition, NearSide shows it as a candidate quoting the line it based the suggestion on; you can edit the wording before accepting, or skip it. Profile suggestions are appended to your existing text rather than replacing it. NearSide does not generate Todos: there is no Todos tab, and nothing is recorded as a Todo on its own.
 
 Suggestion cards, drawn from the sources you've connected, offer to adopt something as an Idea or a Goal, continue talking about it in chat, or dismiss it.
 
 Goal task progress counts the Todos linked to it and excludes any that were cancelled; whether a Goal is actually done is always your call, never inferred automatically.
 
-Nova can propose long-term goals from recent conversations, creating them only when you accept. Choose daily check-ins, progress-based follow-ups or no reminders. Use a check-in’s reply action before answering to update the goal’s derived progress summary; pausing a goal stops its check-ins. Proactive messages default to five per day, adjustable in Settings → General → Proactivity; news pushes have their own allowance of two a day and do not count toward it.
+NearSide can propose long-term goals from recent conversations, creating them only when you accept. Choose daily check-ins, progress-based follow-ups or no reminders. Use a check-in’s reply action before answering to update the goal’s derived progress summary; pausing a goal stops its check-ins. Proactive messages default to five per day, adjustable in Settings → General → Proactivity; news pushes have their own allowance of two a day and do not count toward it.
 
 Direct @mentions of you in the Feishu chats you selected feed the Timeline briefing once you have given both Feishu consents; they are not recorded as Todos. See [Sources and connectors](sources-and-connectors.md#feishu).
 
@@ -64,7 +64,7 @@ Optional morning and evening briefs summarize your Todos, calendar events and di
 
 ## How reminders arrive
 
-New content from Feishu, mail, the calendar and local files does not interrupt you one item at a time. Nova first gathers what arrives over a stretch of time, either until 3 minutes pass with nothing new or until 15 minutes after the first item, and then judges the whole batch for anything worth a reminder. A batch yields at most 3 reminders, and one matter is raised only once.
+New content from Feishu, mail, the calendar and local files does not interrupt you one item at a time. NearSide first gathers what arrives over a stretch of time, either until 3 minutes pass with nothing new or until 15 minutes after the first item, and then judges the whole batch for anything worth a reminder. A batch yields at most 3 reminders, and one matter is raised only once.
 
 News is judged article by article. Only an article that closely matches an interest you confirmed and was published within the last day is pushed; when the ranking provider also reports whether the content has substance, articles it judges thin or promotional are dropped. At most 2 a day, counted separately from the daily proactive message limit.
 
@@ -78,22 +78,22 @@ Opening a conversation from a card supplies its references to ordinary chat. Con
 
 ## Feeds
 
-Articles ranked to your interests, split into "For you" and "Saved". Nova-mined, unconfirmed interests may rank this page (sending those interests and public article excerpts to the ranking provider), but never become personal facts or authorize push notifications. Fresh, source-diverse articles fill weak matches; without scores the page falls back to a timeline. A compact Interests row lets you add or remove words without opening settings. Each article shows why it was recommended. From an article you can read the original, save it, or convert it into a Todo, Idea or Goal — none of that authorizes Nova to act on it, it only records it. You can also tell Nova to show more or less of a given interest.
+Articles ranked to your interests, split into "For you" and "Saved". NearSide-mined, unconfirmed interests may rank this page (sending those interests and public article excerpts to the ranking provider), but never become personal facts or authorize push notifications. Fresh, source-diverse articles fill weak matches; without scores the page falls back to a timeline. A compact Interests row lets you add or remove words without opening settings. Each article shows why it was recommended. From an article you can read the original, save it, or convert it into a Todo, Idea or Goal — none of that authorizes NearSide to act on it, it only records it. You can also tell NearSide to show more or less of a given interest.
 
 ## Profile
 
-A short free-text description of you, edited directly or filled in gradually as Nova proposes additions from conversation. The page shows what you confirmed plus the current draft; when no current draft is available it asks for an update rather than showing an earlier result.
+A short free-text description of you, edited directly or filled in gradually as NearSide proposes additions from conversation. The page shows what you confirmed plus the current draft; when no current draft is available it asks for an update rather than showing an earlier result.
 
 [Tasks](tasks.md) · [Sources and connectors](sources-and-connectors.md) · [Personal memory](personal-memory.md) · [Features](features.md)
 
-## Nova main conversation and Timeline
+## NearSide main conversation and Timeline
 
-Workbench opens Nova by default. The main conversation persists and displays proactive reminders and task receipts. Task details, dedicated conversations and voice ownership stay independent. Open the Timeline from the first tab.
+Workbench opens NearSide by default. The main conversation persists and displays proactive reminders and task receipts. Task details, dedicated conversations and voice ownership stay independent. Open the Timeline from the first tab.
 
 Below the briefing cards, a "My to-dos" list groups your existing Todo entries by their due dates and separates undated waiting items; each entry can be marked done, moved to another status or given a due date. Blue labels indicate time, rose labels indicate importance explicitly marked by you, purple indicates waiting, green indicates progress and amber indicates conditions such as past due. Each color has a text label. Set importance with the star on a Timeline card; it updates the original item. Calendar coverage has not been confirmed, so this view does not represent your complete schedule.
 
 Todo `due` is a nullable date (`YYYY-MM-DD`); creation and update timestamps are not deadlines. Feishu @mentions are input to the briefing, not Todos. This view organizes dates and does not calculate conflicts between time slots.
 
-Select an item title to reference it in Nova and discuss it there; every card uses the same discussion action. Draft plan and follow-up actions request a concrete deliverable using that item. References are removable and their versions are checked at send time; drafts and existing execution approvals are preserved. Discuss an article on its own or select a Todo or Goal to explore applications. Interest matching does not automatically create personal-item relationships.
+Select an item title to reference it in NearSide and discuss it there; every card uses the same discussion action. Draft plan and follow-up actions request a concrete deliverable using that item. References are removable and their versions are checked at send time; drafts and existing execution approvals are preserved. Discuss an article on its own or select a Todo or Goal to explore applications. Interest matching does not automatically create personal-item relationships.
 
 Local shell commands inherit only essential system and development variables (such as PATH, temporary directories, locale, DEVELOPER_DIR, SDKROOT, and VIRTUAL_ENV). Host API keys, proxy settings, and script injection variables are not inherited automatically. Windows PowerShell searches the built-in system module directory instead of inheriting external module paths. Commands that depend on them need separate project configuration; this does not prevent commands from reading files accessible to the current user. File reads return a byte cursor to continue a page split within a line. Writing through a dangling symbolic link fails without replacing the link.

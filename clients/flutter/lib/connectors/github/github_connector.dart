@@ -6,7 +6,7 @@ import '../../context/secure_persistence.dart';
 import '../../personal/local_life.dart';
 import '../account_connector.dart';
 
-/// The public id of the "Nova Personal Agent" GitHub OAuth App. Device flow
+/// The public id of the "NearSide" GitHub OAuth App. Device flow
 /// needs no client secret, so nothing private ships in the app.
 const githubClientId = String.fromEnvironment(
   'NOVA_GITHUB_CLIENT_ID',

@@ -91,7 +91,7 @@ Future<void Function()> bindTaskAvatar(
       if (disposed || current != revision) return;
       await companion.setAvatar(filePath: path);
     } else {
-      // Nova's still frame, or the chosen preset's portrait (whose first
+      // NearSide's still frame, or the chosen preset's portrait (whose first
       // WebP frame the native side reads).
       final asset = store.defaultAsset == petAvatarAnimatedAsset
           ? petAvatarAsset

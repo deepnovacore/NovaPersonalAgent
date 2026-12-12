@@ -698,7 +698,7 @@ class ProfileRepository {
     }, suppressedNames);
   }
 
-  /// Profile text the user asked Nova to forget, as `section|normalized name`
+  /// Profile text the user asked NearSide to forget, as `section|normalized name`
   /// (the about text for `about`). Hidden on read and never appended again.
   Set<String> get suppressedNames => {
     for (final row in _ownSuppressed)

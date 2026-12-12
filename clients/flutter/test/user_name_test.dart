@@ -30,7 +30,7 @@ void main() {
       '你叫我干嘛',
       '我是学生',
       '我是小雨', // only right after the name question
-      '你的名字是诺诺吗',
+      '你的名字是 NearSide 吗',
       "don't call me Bob",
       'Please call me when you arrive',
       'call me tomorrow morning',
@@ -54,7 +54,7 @@ void main() {
   });
 
   test('only a question about the name counts as asking', () {
-    expect(askedForUserName('嗨，我是诺诺。怎么称呼你？'), isTrue);
+    expect(askedForUserName('嗨，我是 NearSide。怎么称呼你？'), isTrue);
     expect(askedForUserName("What's your name?"), isTrue);
     expect(askedForUserName('I already know your name.'), isFalse);
     expect(askedForUserName('你的名字真好听'), isFalse);

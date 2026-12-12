@@ -25,7 +25,7 @@ List<Map<String, dynamic>> _matching(
   ];
 }
 
-/// What the user said to Nova on this phone. Replies, tool results and
+/// What the user said to NearSide on this phone. Replies, tool results and
 /// delegated contexts are left out, as in the diary.
 class ConversationEvidenceSource implements EvidenceSource {
   ConversationEvidenceSource(this.store);
@@ -79,7 +79,7 @@ class ConversationEvidenceSource implements EvidenceSource {
       _matching(_all(), ids);
 }
 
-/// What the user asked Nova to remember. Standing facts: every memory that
+/// What the user asked NearSide to remember. Standing facts: every memory that
 /// is not forgotten is read, whatever its age.
 class MemoryEvidenceSource implements EvidenceSource {
   MemoryEvidenceSource(this.store, {this.limit = 200});
@@ -187,7 +187,9 @@ class CalendarEvidenceSource implements StrictEvidenceSource {
         return _noAccess.contains(result['error']) ? const [] : null;
       }
       if (result['items'] is! List) return null;
-      return (result['items'] as List).whereType<Map>().toList();
+      final rows = (result['items'] as List).whereType<Map>().toList();
+      if (result['truncated'] == true) partialRead[rows] = (_) => true;
+      return rows;
     } catch (_) {
       return null;
     }
@@ -296,17 +298,40 @@ class CalendarEvidenceSource implements StrictEvidenceSource {
       'skip_holidays': true,
     });
     final reminders = await _rows('reminders', {'limit': 200});
-    if (strict && (events == null || reminders == null)) return null;
+    // A strict read that one kind did not answer still counts for the other:
+    // only the silent kind's records are not taken for deleted.
+    if (strict && events == null && reminders == null) return null;
     final seen = <String>{};
     final previous = _signature;
+    final eventIds = '$localEvidencePrefix$id:event:';
+    final reminderIds = '$localEvidencePrefix$id:reminder:';
     _latest = _within(
       [
         for (final row in events ?? const <Map>[]) ?_event(row),
         for (final row in reminders ?? const <Map>[]) ?_reminder(row),
+        // A kind that did not answer keeps what its last read found.
+        for (final row in _latest)
+          if ((events == null &&
+                  (row['evidence_id'] as String).startsWith(eventIds)) ||
+              (reminders == null &&
+                  (row['evidence_id'] as String).startsWith(reminderIds)))
+            row,
       ].where((row) => seen.add(row['evidence_id'] as String)),
       from,
       to,
     );
+    // More events or reminders than one read takes, or a kind that did not
+    // answer: the rows may lack some of that kind only; the other kind's
+    // read is whole.
+    final eventsCut = events == null || partialRead[events] != null;
+    final remindersCut = reminders == null || partialRead[reminders] != null;
+    if (eventsCut || remindersCut) {
+      partialRead[_latest] = (evidenceId) =>
+          (eventsCut && evidenceId.startsWith(eventIds)) ||
+          (remindersCut && evidenceId.startsWith(reminderIds));
+    }
+    // A kind that did not answer is no change.
+    if (events == null || reminders == null) return _latest;
     _signature = [
       for (final row in _latest) '${row['evidence_id']}\n${row['text']}',
     ].join('\n\n');
@@ -323,7 +348,7 @@ class CalendarEvidenceSource implements StrictEvidenceSource {
       _matching(_latest, ids);
 }
 
-/// The diary Nova wrote on this phone: one record per day. It is Nova's own
+/// The diary NearSide wrote on this phone: one record per day. It is NearSide's own
 /// text about the user, so it is background and never the user's own words.
 class DiaryEvidenceSource implements EvidenceSource {
   DiaryEvidenceSource(this.entries);
@@ -360,7 +385,7 @@ class DiaryEvidenceSource implements EvidenceSource {
       _matching(_all(), ids);
 }
 
-/// The todos, goals and ideas kept in Nova. Open ones are standing: they are
+/// The todos, goals and ideas kept in NearSide. Open ones are standing: they are
 /// read whatever their age.
 class ItemsEvidenceSource implements EvidenceSource {
   ItemsEvidenceSource(

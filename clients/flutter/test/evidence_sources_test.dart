@@ -500,7 +500,11 @@ void main() {
     );
 
     fail = true;
-    expect((await hub.readLocalBySource())['calendar'], isNull);
+    // Events did not answer: the reminders still count, the events read as
+    // possibly missed, so nothing of them is deleted.
+    final partial = (await hub.readLocalBySource())['calendar'];
+    expect(partial, isNotNull);
+    expect(partialRead[partial!], isNotNull);
     expect(await model.changes(), isEmpty);
     // The profile still reads what the calendar could read (reminders).
     expect(

@@ -6,7 +6,7 @@ provide convenient boundary frames for documentation and manual inspection.
 
 ## Node desktop
 
-Point the desktop client at the fixture with a deterministic file source, then ask Nova by voice
+Point the desktop client at the fixture with a deterministic file source, then ask NearSide by voice
 to guard the condition:
 
 ```bash
@@ -14,7 +14,7 @@ DESKTOP_VIDEO_FILE=/absolute/path/to/assets/demos/cat-sofa-guard/cat-sofa-guard.
   npm run start:client
 ```
 
-Ask Nova (in Chinese, the default persona language) to watch for "猫跳上沙发" ("the cat jumps
+Ask NearSide (in Chinese, the default persona language) to watch for "猫跳上沙发" ("the cat jumps
 onto the sofa"). This exercises the real Guard flow through Chromium's camera pipeline; file
 playback and the local-camera default share that pipeline.
 

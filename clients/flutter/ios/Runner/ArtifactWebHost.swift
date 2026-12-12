@@ -18,7 +18,7 @@ final class DocumentPreview: NSObject, QLPreviewControllerDataSource, QLPreviewC
   }
 }
 
-/// Generated pages have no native bridge, credentials or access to Nova data.
+/// Generated pages have no native bridge, credentials or access to NearSide data.
 @MainActor final class ArtifactWebHost {
   private let channel: FlutterMethodChannel
   private var probe: ArtifactPage?

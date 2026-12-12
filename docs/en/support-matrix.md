@@ -27,18 +27,18 @@ Integrated mode can also use OpenAI (`INTEGRATED_PROVIDER=openai`, default `gpt-
 
 | Provider | Default model | Conversation vision | Credential |
 |---|---|---|---|
-| DeepSeek | `deepseek-flash` | Not exposed by the current Nova adapter | `DEEPSEEK_API_KEY` |
+| DeepSeek | `deepseek-flash` | Not exposed by the current NearSide adapter | `DEEPSEEK_API_KEY` |
 | Qwen / DashScope | `qwen-plus` | Not on the default model; select a listed Qwen vision model | `DASHSCOPE_API_KEY` |
 | Volcengine Ark | `doubao-seed-2-0-pro-260215` | Supported | `ARK_API_KEY` |
-| OpenAI | `gpt-6-luna` | Not exposed by the current Nova adapter | `OPENAI_API_KEY` |
-| Gemini | `gemini-3.5-flash-lite` | Not exposed by the current Nova adapter | `GEMINI_API_KEY` |
-| Self-hosted (OpenAI-compatible endpoint) | None; set `CASCADE_LLM_MODEL` | Not exposed by the current Nova adapter | Optional `SELF_HOSTED_LLM_API_KEY` |
+| OpenAI | `gpt-6-luna` | Not exposed by the current NearSide adapter | `OPENAI_API_KEY` |
+| Gemini | `gemini-3.5-flash-lite` | Not exposed by the current NearSide adapter | `GEMINI_API_KEY` |
+| Self-hosted (OpenAI-compatible endpoint) | None; set `CASCADE_LLM_MODEL` | Not exposed by the current NearSide adapter | Optional `SELF_HOSTED_LLM_API_KEY` |
 
-A model-name override does not grant image capability. A model supporting images is separate from Nova having a verified image-input adapter for it. Tool use also requires compatibility with the adapter's structured tool protocol.
+A model-name override does not grant image capability. A model supporting images is separate from NearSide having a verified image-input adapter for it. Tool use also requires compatibility with the adapter's structured tool protocol.
 
 ## Vision models
 
-| Provider | Models recognized by Nova |
+| Provider | Models recognized by NearSide |
 |---|---|
 | Qwen / DashScope | `qwen3-vl-plus`, `qwen3-vl-flash`, `qwen-vl-max`, `qwen-vl-plus` |
 | Volcengine Ark | `doubao-seed-2-0-pro-260215` |

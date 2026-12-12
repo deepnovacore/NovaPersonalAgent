@@ -12,7 +12,7 @@ import {compileToolSchema} from '../src/core/tool-schema.js'
 /** A verifier reply that maps every acceptance criterion to the given evidence. */
 const completeWith=(prompt:string,refs:string[])=>({kind:'complete',evidence_refs:refs,criteria:((JSON.parse(prompt) as {task:{acceptance:string[]}}).task.acceptance).map((_,index)=>({index,evidence_refs:refs}))})
 
-test('Nova-only task tools are advertised independently of executor agents',()=>{
+test('NearSide-only task tools are advertised independently of executor agents',()=>{
  const tools=compileToolSchema([], {includeTasks:true})
  assert.equal(tools.bindings.get('task')?.kind,'host')
 })
@@ -64,7 +64,7 @@ test('deferred task planning survives foreground clear but takeover fences every
 })
 
 import {dispatchTurn,realtimeServiceHarness,offerCodexCommand,finishExecutorApprovalQuestion,beginExecutorApprovalCarrier} from './support/realtime-service-harness.js'
-test('production task tool declares Nova-only work from final user input and validates selected sources',async()=>{
+test('production task tool declares NearSide-only work from final user input and validates selected sources',async()=>{
  const dir=await mkdtemp(join(await realpath(tmpdir()),'task-model-'))
  const tasks=new TaskService(join(dir,'tasks.json'));await tasks.open()
  const {service}=realtimeServiceHarness('pipeline',{taskHost:{tasks,conversation_id:'chat:main',conversation_generation:4}})
@@ -194,7 +194,7 @@ test('real scoped task executor survives conversation clear, targeted input and 
   const originalHome=hostCodexHomeValue(value.factory.bindings[0].codexHome!).path
   assert.ok(intakePort)
   const legacy={origin_ref:task.origin_ref} as IntakeSession
-  assert.equal((await intakePort.steer(legacy,'alpha','Nova addition'))?.accepted,true)
+  assert.equal((await intakePort.steer(legacy,'alpha','NearSide addition'))?.accepted,true)
   await host.tasks.controlClient('take',fence,'client','takeover')
   assert.throws(()=>intakePort!.steer(legacy,'alpha','must not overwrite user'),/not_controller/)
   const resolveSession=value.adapter.taskPort.resolveSession
@@ -303,12 +303,12 @@ test('host grant admits aged original origin while forged grants fail closed',as
  }finally{await tasks.close();await rm(dir,{recursive:true,force:true})}
 })
 
-test('Nova-only cancellation is durable and mode exit invalidates pending host input without waiting for transport',async()=>{
+test('NearSide-only cancellation is durable and mode exit invalidates pending host input without waiting for transport',async()=>{
  const dir=await mkdtemp(join(await realpath(tmpdir()),'task-host-control-'))
  const host=new PersonalAgentHost({path:join(dir,'personal.json'),userScope:'test',memory:()=>undefined,pool:new SuggestionPool(),evidence:()=>null})
  try{
   await host.open()
-  const task=await host.tasks.delegate('declare',{conversation_id:'chat:main',goal:'Nova deliverable',acceptance:[],origin_ref:'conversation:1'})
+  const task=await host.tasks.delegate('declare',{conversation_id:'chat:main',goal:'NearSide deliverable',acceptance:[],origin_ref:'conversation:1'})
   const fence={task_id:task.id,control_revision:0,goal_revision:0}
   await host.tasks.controlClient('take',fence,'client','takeover')
   const cancelled=await host.command({type:'personal.command',request_id:'cancel',method:'tasks.cancel',params:{...fence,control_revision:1}},{client_id:'client'}) as {ok:boolean}
@@ -448,7 +448,7 @@ test('failed activity persistence diagnoses an incomplete replay while later act
  }finally{finish();stop.abort();await serving;await host.close();await rm(dir,{recursive:true,force:true})}
 })
 
-test('real Nova declaration and confirmed content drive correction and verified completion without Codex',async()=>{
+test('real NearSide declaration and confirmed content drive correction and verified completion without Codex',async()=>{
  const dir=await mkdtemp(join(await realpath(tmpdir()),'task-content-')),host=new PersonalAgentHost({path:join(dir,'personal.json'),userScope:'test',memory:()=>undefined,pool:new SuggestionPool(),evidence:()=>null})
  const fullPlan='Step one BEGIN: '+ 'inspect the original behavior carefully. '.repeat(8)+'Step two MIDDLE: '+ 'make the smallest checked correction. '.repeat(8)+'Step three END: validate the result.';const captions:Record<string,unknown>[]=[]
  let responses=0,checks=0,continuationGuidance=''
@@ -486,13 +486,13 @@ test('host coding delegate starts through actual controller without a session, v
  }finally{releaseForeground();releaseCodex(COMPLETE);await host.close();await value.adapter.close();await rm(value.root,{recursive:true,force:true})}
 })
 
-test('explicit model task stop cancels Nova-only and bound work and prevents restart',async()=>{
+test('explicit model task stop cancels NearSide-only and bound work and prevents restart',async()=>{
  const dir=await mkdtemp(join(await realpath(tmpdir()),'task-stop-')),host=new PersonalAgentHost({path:join(dir,'host.json'),userScope:'test',memory:()=>undefined,pool:new SuggestionPool(),evidence:()=>null});try{await host.open();for(const bound of [false,true]){const task=await host.tasks.delegate('task:'+bound,{conversation_id:'chat:main',goal:'stop me',acceptance:[],origin_ref:'conversation:1'});if(bound){await host.tasks.bindWork({task_id:task.id,goal_revision:0,control_revision:0},'work');host.attachTaskRuntime('chat:main',0,{input:async()=> 'accepted',dispatch:async()=>assert.fail('restart'),cancel:work=>assert.equal(work,'work')})}
  const {service}=realtimeServiceHarness('pipeline',{taskHost:{tasks:host.tasks,conversation_id:'chat:main',cancel:(request,fence)=>host.cancelTask(request,fence,{kind:'nova'})}});await service.connect();const result=await dispatchTurn(service,'task',{operation:'cancel',task_id:task.id,source_refs:[],origin_ref:'conversation:1'},'cancel:'+bound);assert.equal(result.accepted,true);assert.equal(host.tasks.get(task.id).phase,'cancelled');await host.wakeTask(task.id);await service.close()}
  }finally{await host.close();await rm(dir,{recursive:true,force:true})}
 })
 
-test('explicit continue cannot silently choose Nova for a host task with no route',async()=>{
+test('explicit continue cannot silently choose NearSide for a host task with no route',async()=>{
  const dir=await mkdtemp(join(await realpath(tmpdir()),'task-route-')),host=new PersonalAgentHost({path:join(dir,'host.json'),userScope:'test',memory:()=>undefined,pool:new SuggestionPool(),evidence:()=>null});let dispatches=0
  try{await host.open();host.attachTaskRuntime('chat:main',0,{routes:()=>['nova'],input:async()=> 'accepted',cancel:()=>{},dispatch:async()=>{dispatches++}})
  const result=await host.command({type:'personal.command',request_id:'unrouted',method:'tasks.delegate',params:{conversation_id:'chat:main',goal:'Do work',acceptance:[],origin_ref:'conversation:1'}},{client_id:'client'}) as {data:{id:string}}
@@ -558,7 +558,7 @@ test('model declare and dispatch in one foreground turn admit exactly one coding
 
 
 import type {RealtimeProviderEvent} from '../src/realtime/protocol.js'
-test('interrupted native Nova playback is not delivered evidence',async()=>{
+test('interrupted native NearSide playback is not delivered evidence',async()=>{
  const dir=await mkdtemp(join(await realpath(tmpdir()),'task-voice-delivery-')),host=new PersonalAgentHost({path:join(dir,'host.json'),userScope:'test',memory:()=>undefined,pool:new SuggestionPool(),evidence:()=>null});let failure:unknown;let responses=0,checks=0,captured:Awaited<ReturnType<ReturnType<typeof conversationRuntimeFactory>>>|undefined
  try{await host.open();const factory=hostActionRuntimeFactory({host,memory:()=>undefined,settings:settingsSchema.parse({executors:[],camera_module_enabled:false,cascade_llm_provider:'qwen',dashscope_api_key:'test'}),searchTransport:{search:async()=>{throw Error('unused')}},gateway:{complete:async()=>{checks++;throw Error('interrupted output must not be verified')},async *stream(){throw Error('unused')}},createVoiceProvider:options=>{
  const provider=buildCascadedTextProvider(options,{...cascadedProviderRegistries,llm:{...cascadedProviderRegistries.llm,qwen:()=>({open:()=>({async *stream(){const n=++responses,r='voice:'+n;yield {kind:'response_started',response_id:r};if(n===1)yield {kind:'tool_call',item_id:'declare',call_id:'declare',name:'task',arguments:{operation:'declare',goal:'Say three steps',acceptance:['three spoken steps'],source_refs:[],origin_ref:'conversation:1'}};else yield {kind:'text_delta',text:'Step one. Step two. Step three.'};yield {kind:'response_completed',response_id:r}},restoreHistory:async()=>{},abandonPendingResponse:async()=>{},close:async()=>{}})})}}),events=provider.events.bind(provider)
@@ -607,7 +607,7 @@ test('tool-bearing failed and cancelled terminals promptly release the foregroun
  }finally{await native?.close();await host.close();await rm(dir,{recursive:true,force:true})}}
 })
 
-test('known unsent Nova queue rejection releases its exact delivery across takeover and goal revision',async()=>{
+test('known unsent NearSide queue rejection releases its exact delivery across takeover and goal revision',async()=>{
  for(const boundary of ['queued','injecting'] as const)for(const mutation of ['takeover','goal'] as const){const dir=await mkdtemp(join(await realpath(tmpdir()),'task-unsent-')),host=new PersonalAgentHost({path:join(dir,'host.json'),userScope:'test',memory:()=>undefined,pool:new SuggestionPool(),evidence:()=>null});let native:Awaited<ReturnType<ReturnType<typeof conversationRuntimeFactory>>>|undefined,release!:()=>void,entered=false,block=boundary==='injecting';const gate=new Promise<void>(resolve=>{release=resolve})
  try{await host.open();const factory=hostActionRuntimeFactory({host,memory:()=>undefined,settings:settingsSchema.parse({executors:[],camera_module_enabled:false,cascade_llm_provider:'qwen',dashscope_api_key:'test'}),searchTransport:{search:async()=>{throw Error('unused')}},gateway:{complete:async request=>{const data=JSON.parse(request.prompt) as {evidence:{ref:string}[]};return {text:JSON.stringify({kind:'complete',evidence_refs:data.evidence.map(item=>item.ref)})}},async *stream(){throw Error('unused')}},createTextProvider:options=>{const provider=buildCascadedTextProvider(options,{...cascadedProviderRegistries,llm:{...cascadedProviderRegistries.llm,qwen:()=>({open:()=>({async *stream(){yield {kind:'response_started',response_id:'reply'};yield {kind:'text_delta',text:'Ready'};yield {kind:'response_completed',response_id:'reply'}},restoreHistory:async()=>{},abandonPendingResponse:async()=>{},close:async()=>{}})})}}),inject=provider.injectHostItem.bind(provider);provider.injectHostItem=async(item,options)=>{if(block&&item.host_item_id.startsWith('task-response:')){entered=true;await gate;block=false}return inject(item,options)};return provider}})
  native=await factory(createConversation('chat','Test',null,'chat:main'),()=>{});await native.runTurn('Prepare',new AbortController().signal);const service=native.bridgeService as RealtimeService,task=await host.tasks.delegate('task',{conversation_id:'chat:main',goal:'Deliver a plan',acceptance:[],origin_ref:'conversation:1',execution_route:'nova'}),fence={task_id:task.id,control_revision:0,goal_revision:0}
@@ -620,7 +620,7 @@ test('known unsent Nova queue rejection releases its exact delivery across takeo
 })
 
 
-test('possibly sent Nova response is never replayed by a later queue flush or task wake',async()=>{
+test('possibly sent NearSide response is never replayed by a later queue flush or task wake',async()=>{
  const dir=await mkdtemp(join(await realpath(tmpdir()),'task-send-unknown-')),host=new PersonalAgentHost({path:join(dir,'host.json'),userScope:'test',memory:()=>undefined,pool:new SuggestionPool(),evidence:()=>null});let native:Awaited<ReturnType<ReturnType<typeof conversationRuntimeFactory>>>|undefined,requests=0
  try{await host.open();const factory=hostActionRuntimeFactory({host,memory:()=>undefined,settings:settingsSchema.parse({executors:[],camera_module_enabled:false,cascade_llm_provider:'qwen',dashscope_api_key:'test'}),searchTransport:{search:async()=>{throw Error('unused')}},gateway:{complete:async()=>{throw Error('must not verify unknown delivery')},async *stream(){throw Error('unused')}},createTextProvider:options=>{const provider=buildCascadedTextProvider(options,{...cascadedProviderRegistries,llm:{...cascadedProviderRegistries.llm,qwen:()=>({open:()=>({async *stream(){yield {kind:'response_started',response_id:'reply'};yield {kind:'text_delta',text:'Ready'};yield {kind:'response_completed',response_id:'reply'}},restoreHistory:async()=>{},abandonPendingResponse:async()=>{},close:async()=>{}})})}}),create=provider.createResponse.bind(provider);provider.createResponse=async(...args)=>{const [intent]=args;if(intent.kind==='task_continuation'){requests++;throw Error('request sent; acknowledgement lost')}return create(...args)};return provider}})
  native=await factory(createConversation('chat','Test',null,'chat:main'),()=>{});await native.runTurn('Prepare',new AbortController().signal);const task=await host.tasks.delegate('task',{conversation_id:'chat:main',goal:'Deliver a plan',acceptance:[],origin_ref:'conversation:1',execution_route:'nova'});await host.wakeTask(task.id);const delivery=host.tasks.get(task.id).pending_delivery;assert.ok(delivery);assert.equal(host.tasks.pendingEffect(task.id)?.status,'unknown');assert.equal(host.tasks.get(task.id).phase,'waiting');assert.equal(requests,1)
@@ -628,7 +628,7 @@ test('possibly sent Nova response is never replayed by a later queue flush or ta
  }finally{await native?.close();await host.close();await rm(dir,{recursive:true,force:true})}
 })
 
-test('known unsent Nova injection retries the same queue identity',async()=>{
+test('known unsent NearSide injection retries the same queue identity',async()=>{
  const dir=await mkdtemp(join(await realpath(tmpdir()),'task-send-unknown-')),host=new PersonalAgentHost({path:join(dir,'host.json'),userScope:'test',memory:()=>undefined,pool:new SuggestionPool(),evidence:()=>null});let native:Awaited<ReturnType<ReturnType<typeof conversationRuntimeFactory>>>|undefined,requests=0;const injected:string[]=[]
  try{await host.open();const factory=hostActionRuntimeFactory({host,memory:()=>undefined,settings:settingsSchema.parse({executors:[],camera_module_enabled:false,cascade_llm_provider:'qwen',dashscope_api_key:'test'}),searchTransport:{search:async()=>{throw Error('unused')}},gateway:{complete:async()=>{throw Error('must not verify unknown delivery')},async *stream(){throw Error('unused')}},createTextProvider:options=>{const provider=buildCascadedTextProvider(options,{...cascadedProviderRegistries,llm:{...cascadedProviderRegistries.llm,qwen:()=>({open:()=>({async *stream(){yield {kind:'response_started',response_id:'reply'};yield {kind:'text_delta',text:'Ready'};yield {kind:'response_completed',response_id:'reply'}},restoreHistory:async()=>{},abandonPendingResponse:async()=>{},close:async()=>{}})})}}),inject=provider.injectHostItem.bind(provider),create=provider.createResponse.bind(provider);provider.injectHostItem=async(...args)=>{if(args[0].host_item_id.startsWith('task-response:')){injected.push(args[0].host_item_id);if(injected.length===1)throw Error('not sent')}return inject(...args)};provider.createResponse=async(...args)=>{if(args[0].kind==='task_continuation')requests++;return create(...args)};return provider}})
  native=await factory(createConversation('chat','Test',null,'chat:main'),()=>{});await native.runTurn('Prepare',new AbortController().signal);const task=await host.tasks.delegate('task',{conversation_id:'chat:main',goal:'Deliver a plan',acceptance:[],origin_ref:'conversation:1',execution_route:'nova'});await host.wakeTask(task.id);const service=native.bridgeService as RealtimeService;await service.flushHostItems();await until(()=>requests===1&&host.tasks.get(task.id).pending_delivery===undefined);assert.equal(injected.length,2);assert.equal(injected[0],injected[1]);assert.equal(requests,1)

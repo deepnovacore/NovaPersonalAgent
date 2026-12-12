@@ -1,5 +1,5 @@
 // Derived from Mika (https://github.com/wangzan101/Mika, Apache-2.0, commit 5f630d9),
-// Copyright 2026 wangzan101. Modified by Nova: package names and scoped native phone integration.
+// Copyright 2026 wangzan101. Modified by NearSide: package names and scoped native phone integration.
 package com.nova.nova_mobile.phone.setup
 
 import android.app.NotificationManager
@@ -48,14 +48,14 @@ class PairingNoticeTest {
         closed as PairingNotice.EnterCode
         assertNull(closed.port)
         assertTrue(closed.error!!.endsWith("enter the new code."))
-        // 配对之后的失败请用户回 Nova
+        // 配对之后的失败请用户回 NearSide
         assertEquals(
             PairingNotice.Problem("Helper could not start"),
             PairingNotice.of(BuiltinShellStatus.Failed(BuiltinShellFailure.HelperStartFailed), PairingDiscovery.Found(5)),
         )
     }
 
-    /** 配对失效:引导页让用户重新配对,找到配对窗口后和没配对时一样给输入框;还没找到时照旧请用户回 Nova。 */
+    /** 配对失效:引导页让用户重新配对,找到配对窗口后和没配对时一样给输入框;还没找到时照旧请用户回 NearSide。 */
     @Test
     fun revokedPairingGetsTheInputOnceThePairingWindowIsFound() {
         val revoked = BuiltinShellStatus.Failed(BuiltinShellFailure.AuthorizationRevoked)

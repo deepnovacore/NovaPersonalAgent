@@ -480,7 +480,7 @@ test('cascaded happy path preserves VAD, ASR, LLM, TTS, and normalized event ord
   )
   const asrSession = new FakeAsrSession(
     {text: '你', final: false},
-    {text: '你好 Nova', final: true},
+    {text: '你好 NearSide', final: true},
   )
   const llm = new FakeLlm([
     {kind: 'response_started', response_id: 'response-1'},
@@ -524,7 +524,7 @@ test('cascaded happy path preserves VAD, ASR, LLM, TTS, and normalized event ord
   assert.deepEqual(Reflect.get(events.find(event => event.kind === 'response_started')!, 'origin'),
     {kind: 'user_item', item_id: 'item-1'})
   assert.deepEqual(asrSession.appended, [onset])
-  assert.deepEqual(llm.calls[0]?.inputs, [{kind: 'user_text', text: '你好 Nova', image}])
+  assert.deepEqual(llm.calls[0]?.inputs, [{kind: 'user_text', text: '你好 NearSide', image}])
   assert.equal(captures, 1)
   assert.deepEqual(ttsSession.texts, ['你好，', '很高兴见到你。'])
   assert.equal(ttsSession.closed, true)
@@ -542,7 +542,7 @@ test('typed input uses the normal user turn and LLM path without invoking ASR', 
   )
   const asrSession = new FakeAsrSession(
     {text: '你', final: false},
-    {text: '你好 Nova', final: true},
+    {text: '你好 NearSide', final: true},
   )
   const llm = new FakeLlm([
     {kind: 'response_started', response_id: 'response-1'},
@@ -564,7 +564,7 @@ test('typed input uses the normal user turn and LLM path without invoking ASR', 
   const connected = await adapter.connect({tools: [], signal: new AbortController().signal})
   const collecting = collectThroughTerminal(adapter)
 
-  await adapter.submitText('你好 Nova', new AbortController().signal)
+  await adapter.submitText('你好 NearSide', new AbortController().signal)
   const events = await settleWithin('Volcengine happy path', collecting)
 
   assert.deepEqual(connected, {epoch: 1, provider_session_id: 'session-1'})
@@ -580,7 +580,7 @@ test('typed input uses the normal user turn and LLM path without invoking ASR', 
     'response_terminal',
   ])
   assert.deepEqual(asrSession.appended, [])
-  assert.deepEqual(llm.calls[0]?.inputs, [{kind: 'user_text', text: '你好 Nova', image}])
+  assert.deepEqual(llm.calls[0]?.inputs, [{kind: 'user_text', text: '你好 NearSide', image}])
   assert.equal(captures, 1)
   assert.deepEqual(ttsSession.texts, ['你好，', '很高兴见到你。'])
   assert.equal(ttsSession.closed, true)
@@ -2194,7 +2194,7 @@ test('pending recovery and tool items are ordered once and consumed targets stay
   await waitFor('pending user response', () => watching.events.some(event => event.kind === 'response_terminal'))
   assert.deepEqual(llm.calls[0]?.inputs, [
     {kind: 'tool_result', call_id: 'call-1', output: {ok: true}},
-    {kind: 'host_context', content: 'Nova Personal Agent 恢复摘要：恢复事实'},
+    {kind: 'host_context', content: 'NearSide 恢复摘要：恢复事实'},
     {kind: 'user_text', text: '继续'},
   ])
   await adapter.createResponse({kind: 'host_fact', item: recovery, task_summary: null, origin_spoken: false}, new AbortController().signal)

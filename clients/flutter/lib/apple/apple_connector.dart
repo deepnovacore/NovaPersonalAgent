@@ -8,7 +8,7 @@ import '../agent/local_agent.dart';
 import '../permissions/system_permissions.dart';
 import '../space/space_storage.dart';
 
-/// The three Apple system apps Nova can use on iOS.
+/// The three Apple system apps NearSide can use on iOS.
 enum AppleConnectorKind {
   /// Apple Maps: search, geocoding, routes and handing a place to Maps.
   /// MapKit needs no permission.
@@ -17,7 +17,7 @@ enum AppleConnectorKind {
   /// Apple Music: the user's library, catalog search and the system player.
   music(SystemPermission.music, 'appleMusic'),
 
-  /// One-time alarms Nova schedules itself (AlarmKit, iOS 26).
+  /// One-time alarms NearSide schedules itself (AlarmKit, iOS 26).
   alarms(SystemPermission.alarms, 'appleAlarms');
 
   const AppleConnectorKind(this.permission, this.command);

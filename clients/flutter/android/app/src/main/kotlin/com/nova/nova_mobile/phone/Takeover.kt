@@ -1,6 +1,6 @@
 // Derived from Mika (https://github.com/wangzan101/Mika, Apache-2.0, commit 5f630d9),
-// Copyright 2026 wangzan101. Modified by Nova: rewritten single-task, blocking state machine after the idea of
-// takeover/Takeover.kt; no queue, web tabs, sound or input watching; states and timeout from the Nova contract.
+// Copyright 2026 wangzan101. Modified by NearSide: rewritten single-task, blocking state machine after the idea of
+// takeover/Takeover.kt; no queue, web tabs, sound or input watching; states and timeout from the NearSide contract.
 package com.nova.nova_mobile.phone
 
 import android.os.Looper

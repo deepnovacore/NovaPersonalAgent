@@ -120,7 +120,7 @@ object PhoneLookup {
 
 /** Net for lookups: a carrier call the run did not expect. The real one sits next to CallLine; JVM tests fake it. */
 fun interface CallGuard {
-    /** Disconnects a live outgoing call Nova did not place; true when one was found. */
+    /** Disconnects a live outgoing call NearSide did not place; true when one was found. */
     fun blockUnexpected(): Boolean
 
     companion object {

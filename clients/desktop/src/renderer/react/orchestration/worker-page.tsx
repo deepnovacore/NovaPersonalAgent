@@ -47,13 +47,13 @@ export function WorkerPage({workerId,onBack,backLabel='返回智能体'}:{worker
  const busyReason=busy?'正在处理上一项操作':''
  const inputReason=inactive||(worker.state==='queued'?'智能体正在启动':'')
  const sendReason=inputReason||busyReason||(!text.trim()?'先输入一条消息':'')
- const handbackReason=inputReason||busyReason||(!mine?'当前由 Nova 控制':'')
+ const handbackReason=inputReason||busyReason||(!mine?'当前由 NearSide 控制':'')
 
  return <section className="orch-page orch-worker-page" aria-label={worker.title}>
   <BackBar onBack={onBack} label={backLabel}/>
   <header className="orch-worker-head"><h2>{worker.title}</h2>
     <div className="orch-worker-meta"><StatusDot state={worker.state}/>{worker.workspace_id?<><span className="orch-tag" data-tone="muted">{worker.workspace_name}</span><span className="orch-tag" data-tone="muted">{worker.backend}</span><BackendInfo backend={worker.backend}/></>:<span className="orch-tag" data-tone="muted">{t('通用智能体')}</span>}<span className="orch-time">{duration(worker.started_at,over?worker.updated_at:Date.now())}</span>
-    <span className="orch-controller" data-who={worker.controller}>{mine?<User size={13} aria-hidden="true"/>:<Bot size={13} aria-hidden="true"/>}{t('控制者')}：{mine?t('你'):'Nova'}</span></div></header>
+    <span className="orch-controller" data-who={worker.controller}>{mine?<User size={13} aria-hidden="true"/>:<Bot size={13} aria-hidden="true"/>}{t('控制者')}：{mine?t('你'):'NearSide'}</span></div></header>
   {error&&<ErrorBox message={error}/>}
   {permissionError&&<ErrorBox message={shown(permissionError)}/>}
   {worker.state==='unknown'&&<div className="orch-banner"><p>{t(worker.workspace_id?'请先人工检查工作区改动与执行结果。释放前会再次核验执行进程已不存在；不会重跑。':'通用智能体的执行已中断，可以结束本次执行。')}</p><Button disabled={!connected||busy} onClick={()=>void act('orch.worker.resolve',{outcome:'release'})}>{t(worker.workspace_id?'我已核对，释放':'结束本次执行')}</Button></div>}
@@ -71,7 +71,7 @@ export function WorkerPage({workerId,onBack,backLabel='返回智能体'}:{worker
    </div>
    <div className="orch-compose-actions">
     <DisabledHint reason={inactive||busyReason}><Button size="1" variant="ghost" color="gray" disabled={Boolean(inactive||busyReason)} onClick={()=>void act('orch.worker.cancel')}><Square size={12} aria-hidden="true"/>{t('停止执行')}</Button></DisabledHint>
-    <DisabledHint reason={handbackReason}><Button size="1" variant="ghost" color="gray" disabled={Boolean(handbackReason)} onClick={()=>void act('orch.worker.handback')}><RotateCcw size={12} aria-hidden="true"/>{t('交还 Nova')}</Button></DisabledHint>
+    <DisabledHint reason={handbackReason}><Button size="1" variant="ghost" color="gray" disabled={Boolean(handbackReason)} onClick={()=>void act('orch.worker.handback')}><RotateCcw size={12} aria-hidden="true"/>{t('交还 NearSide')}</Button></DisabledHint>
     {pending&&<span className="orch-sub">{t('有待处理的许可请求。')}</span>}
    </div>
   </div>

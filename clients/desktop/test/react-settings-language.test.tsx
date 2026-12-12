@@ -28,12 +28,13 @@ test('the real settings window switches language in place: its save status, titl
   fireEvent.change(v.container.querySelector('#startup-view')!,{target:{value:'orb'}})
   await act(async()=>setLanguage('en'))
   assert.equal(v.container.querySelector('#status')?.textContent,'Saved, restart pending')
-  assert.equal(document.title,'Settings · NearSide')
+  // The window title settles on the open category once the page has followed the theme.
+  await waitFor(()=>assert.equal(document.title,'General'))
   assert.ok(v.getByRole('button',{name:'General'}))
   assert.equal((v.container.querySelector('#startup-view') as HTMLSelectElement).value,'orb')
   await act(async()=>setLanguage('zh-CN'))
   assert.equal(v.container.querySelector('#status')?.textContent,'已保存，待重启')
-  assert.equal(document.title,'设置 · NearSide')
+  await waitFor(()=>assert.equal(document.title,'通用'))
   assert.equal((v.container.querySelector('#startup-view') as HTMLSelectElement).value,'orb')
  } finally { v.unmount(); setLanguage('zh-CN') }
 })

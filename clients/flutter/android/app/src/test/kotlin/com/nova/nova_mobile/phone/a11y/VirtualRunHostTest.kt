@@ -167,7 +167,7 @@ class VirtualRunHostTest {
         assertEquals("com.example.login.sdk", h.observe().getString("package"))
         assertNull(t.state)
         assertEquals("dispatched", h.execute(JSONObject("""{"type":"back"}""")))
-        // Nova itself is never operated, whatever task it shows in.
+        // NearSide itself is never operated, whatever task it shows in.
         device.foreground = "com.nova.app"
         val waiting = CompletableFuture.supplyAsync { runCatching { h.observe() } }
         while (t.state != TakeoverState.REQUESTED) Thread.sleep(5)

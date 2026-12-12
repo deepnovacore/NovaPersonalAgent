@@ -208,7 +208,7 @@ export async function connectComputerDevice(backend: Awaited<ReturnType<typeof s
   const target = async (): Promise<ComputerTarget> => {
     options.signal.throwIfAborted()
     if (config.macWindow) return {displayId: config.displayId, ...await backend.windowTarget()}
-    // With several displays Nova sees and drives only the primary one (or the configured display).
+    // With several displays NearSide sees and drives only the primary one (or the configured display).
     const displays = await backend.listDisplays()
     // Worker taps use global coordinates without a display offset, so a configured secondary display is only safe alone.
     const display = config.displayId === 'primary' ? displays.find(item => item.primary) ?? displays[0] : displays.length === 1 ? displays.find(item => item.id === config.displayId) : undefined

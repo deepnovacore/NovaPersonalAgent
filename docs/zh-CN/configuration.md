@@ -6,24 +6,24 @@
 
 Windows 桌面端会在 PATH、自定义 npm 前缀和 `%APPDATA%\npm` 中查找 Codex，支持 nvm-windows 管理的 npm 安装。也可以在设置中手动填写 npm 安装的 `codex.cmd` 完整路径，即使它不在 PATH 中。自动检测优先使用安装包内的原生程序；需要使用 npm 启动器时，会校验官方包，再将 `codex.js` 作为独立参数传给 `node.exe`，Node 需位于启动器同目录或 PATH 中。检测和启动均不通过 shell 执行 `.cmd`。直接启动 runtime 时，`CODEX_BIN` 仍需指向原生程序；脚本解析由桌面宿主负责。
 
-Codex 认证继续支持已有登录和 Nova 中配置的 API Key。共享本机 Codex 配置的会话在登录检查失败后，还会检查 `~/.codex/config.toml` 中选中的 `model_providers.<model_provider>`：要求 `base_url` 非空，并且配置了 `experimental_bearer_token`，或同一 Codex 配置目录下的 `auth.json` 中有非空的 `OPENAI_API_KEY`。因此，即使 `codex login status` 显示 `Not logged in`，这类 provider 也可使用。凭据保留在现有文件中，不会复制到任务记录、日志或命令参数。
+Codex 认证继续支持已有登录和 NearSide 中配置的 API Key。共享本机 Codex 配置的会话在登录检查失败后，还会检查 `~/.codex/config.toml` 中选中的 `model_providers.<model_provider>`：要求 `base_url` 非空，并且配置了 `experimental_bearer_token`，或同一 Codex 配置目录下的 `auth.json` 中有非空的 `OPENAI_API_KEY`。因此，即使 `codex login status` 显示 `Not logged in`，这类 provider 也可使用。凭据保留在现有文件中，不会复制到任务记录、日志或命令参数。
 
 这条 provider 配置通路沿用普通 CLI 对旧配置字段的兼容解析；执行前仍会校验生效后的权限、禁用功能和 MCP 配置。已有登录和显式 API Key 通路继续使用严格配置解析。
 
 ## 本地数据位置
 
-新安装的 Nova 把本地数据（个人状态、记忆与知识库数据库、对话、Codex 目录和托管工作区）存放在 `~/.nova-personal-agent`。旧版本使用 `~/.nova-audio-agent`；该目录存在时 Nova 原样继续使用，启动时不移动任何数据，也无需任何操作。数据仍在旧目录期间，设置页会显示一行提示。如果 `~/.nova-audio-agent` 是你创建的链接（例如指向另一块磁盘），会原地使用，不会移动。显式设置的路径（如 `MEMORY_PATH`、`KNOWLEDGE_PATH`、`BLACKBOARD_PATH`、`CODEX_MANAGED_ROOT` 或设置页中的路径）按原样使用。
+新安装的 NearSide 把本地数据（个人状态、记忆与知识库数据库、对话、Codex 目录和托管工作区）存放在 `~/.nova-personal-agent`。旧版本使用 `~/.nova-audio-agent`；该目录存在时 NearSide 原样继续使用，启动时不移动任何数据，也无需任何操作。数据仍在旧目录期间，设置页会显示一行提示。如果 `~/.nova-audio-agent` 是你创建的链接（例如指向另一块磁盘），会原地使用，不会移动。显式设置的路径（如 `MEMORY_PATH`、`KNOWLEDGE_PATH`、`BLACKBOARD_PATH`、`CODEX_MANAGED_ROOT` 或设置页中的路径）按原样使用。
 
 ### 把数据迁移到新目录（可选）
 
-先退出 Nova（桌面端、运行时或服务端以及其他 `npa` 会话），再运行：
+先退出 NearSide（桌面端、运行时或服务端以及其他 `npa` 会话），再运行：
 
 ```
 npa migrate-data --dry-run   # 显示将移动的内容、大小和冲突，不做任何修改
 npa migrate-data             # 执行迁移
 ```
 
-只要有 Nova 进程、桌面窗口或数据锁存在，命令就会拒绝执行。它在同一卷内逐项重命名，把 `~/.nova-audio-agent` 的内容移入 `~/.nova-personal-agent`，不复制、不覆盖。数据库只与其 `-wal`、`-shm`、`-journal` 和 `.memory` 配套文件一起移动。新目录中已有内容不同的同名项，或同一数据库在两个目录中都存在时，命令会在移动任何内容之前停止；把其中一份移开后再运行即可。全部移动完成后，`~/.nova-audio-agent` 变成指向新目录的链接，旧版本和已保存的路径继续可用；指向旧目录的桌面端设置和使用现有数据的 Space 配置会被更新；最后写入 `.data-root-migrated.json` 表示完成。命令中断时会留下 `~/.nova-personal-agent/.data-root-migration.journal.json`，在你再次运行 `npa migrate-data`（继续或回滚）之前 Nova 拒绝启动。如果回滚会覆盖文件，日志文件会保留，命令会打印具体的处理步骤。命令运行期间持有 `~/.nova-personal-agent.migration.lock`，该文件存在时 Nova 拒绝启动。锁不会被自动接管：如果崩溃的运行遗留了它，先确认没有 `npa migrate-data` 在运行，再删除该文件。`~/.nova-personal-agent` 必须是真实目录，命令拒绝迁移到符号链接。如果数据已迁移但 `~/.nova-audio-agent` 链接缺失或指向别处，Nova 继续使用新目录，把指向旧目录的已保存路径映射到新目录，并显示提示；运行 `npa migrate-data` 即可重建链接。
+只要有 NearSide 进程、桌面窗口或数据锁存在，命令就会拒绝执行。它在同一卷内逐项重命名，把 `~/.nova-audio-agent` 的内容移入 `~/.nova-personal-agent`，不复制、不覆盖。数据库只与其 `-wal`、`-shm`、`-journal` 和 `.memory` 配套文件一起移动。新目录中已有内容不同的同名项，或同一数据库在两个目录中都存在时，命令会在移动任何内容之前停止；把其中一份移开后再运行即可。全部移动完成后，`~/.nova-audio-agent` 变成指向新目录的链接，旧版本和已保存的路径继续可用；指向旧目录的桌面端设置和使用现有数据的 Space 配置会被更新；最后写入 `.data-root-migrated.json` 表示完成。命令中断时会留下 `~/.nova-personal-agent/.data-root-migration.journal.json`，在你再次运行 `npa migrate-data`（继续或回滚）之前 NearSide 拒绝启动。如果回滚会覆盖文件，日志文件会保留，命令会打印具体的处理步骤。命令运行期间持有 `~/.nova-personal-agent.migration.lock`，该文件存在时 NearSide 拒绝启动。锁不会被自动接管：如果崩溃的运行遗留了它，先确认没有 `npa migrate-data` 在运行，再删除该文件。`~/.nova-personal-agent` 必须是真实目录，命令拒绝迁移到符号链接。如果数据已迁移但 `~/.nova-audio-agent` 链接缺失或指向别处，NearSide 继续使用新目录，把指向旧目录的已保存路径映射到新目录，并显示提示；运行 `npa migrate-data` 即可重建链接。
 
 已有的桌面配置目录 `Nova Audio Agent Ambient Orb`（源码启动，或打包版只有该目录保存了设置时，为 `@nova-audio-agent/ambient-orb`）继续原地使用，已保存的设置和加密密钥保持可读：macOS 钥匙串条目、Linux Secret Service 条目和 Windows `Local State` 中的密钥都沿用原来的存储名。新安装使用 `Nova Personal Agent` 配置目录（源码启动为 `@nova-personal-agent/desktop`）。`npa migrate-data` 不迁移桌面配置目录。
 

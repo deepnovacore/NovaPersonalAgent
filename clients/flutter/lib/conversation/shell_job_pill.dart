@@ -10,11 +10,11 @@ import '../ui/theme.dart';
 /// How long "stopped · restart" stays after the user stops a job.
 const shellJobUndoWindow = Duration(seconds: 4);
 
-/// The strip above the composer while Nova keeps a command running: a dot,
-/// what runs and an ×. Tapping opens a server in Nova's browser, or shows a
+/// The strip above the composer while NearSide keeps a command running: a dot,
+/// what runs and an ×. Tapping opens a server in NearSide's browser, or shows a
 /// command in full; × stops it at once and offers a restart for a few
 /// seconds. Nothing shows without a job, and a job that ends on its own
-/// (30 minutes, a Space change, Nova stopping it) just leaves.
+/// (30 minutes, a Space change, NearSide stopping it) just leaves.
 class ShellJobPill extends StatefulWidget {
   const ShellJobPill({
     super.key,
@@ -26,7 +26,7 @@ class ShellJobPill extends StatefulWidget {
   final ShellJobs jobs;
   final String language;
 
-  /// Opens a server's URL in Nova's browser.
+  /// Opens a server's URL in NearSide's browser.
   final ValueChanged<String>? onOpen;
 
   @override

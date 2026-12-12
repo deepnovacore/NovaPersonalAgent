@@ -197,7 +197,7 @@ test('malformed response adaptation notice is a protocol failure', async () => {
   await store.close()
 })
 
-test('VoiceMem adapter maps internal retrieval and tombstones to the Nova contract', async () => {
+test('VoiceMem adapter maps internal retrieval and tombstones to the NearSide contract', async () => {
   const {client: store, worker} = client()
   const opening = store.open()
   worker.respond(requestId(worker, 0), opened())

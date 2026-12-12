@@ -14,7 +14,7 @@ macOS 需要屏幕录制和辅助功能权限；Windows 需要打包的进程守
 
 ## 选择窗口与观察
 
-macOS 下，调用 `computer_screenshot` 时传入 `application`，值为正在运行的应用的准确名称或 bundle ID。Nova 解析该应用自己的焦点窗口并绑定会话，不激活应用。找不到应用或名称有歧义会拒绝。需要后台启动时，先执行已获授权的 `/usr/bin/open -g -a` 命令。
+macOS 下，调用 `computer_screenshot` 时传入 `application`，值为正在运行的应用的准确名称或 bundle ID。NearSide 解析该应用自己的焦点窗口并绑定会话，不激活应用。找不到应用或名称有歧义会拒绝。需要后台启动时，先执行已获授权的 `/usr/bin/open -g -a` 命令。
 
 新会话不传 `application` 时观察全屏；Build 不继承 `COMPUTER_MAC_WINDOW_PID` / `COMPUTER_MAC_WINDOW_ID`。已绑定窗口的会话后续观察仍保持该目标，换目标需要新会话。语音派发执行器可以显式绑定配置中的 PID/window ID。
 
@@ -38,7 +38,7 @@ macOS 对成功解析的前台、后台窗口都尝试读取 AX。Windows 明确
 - `append` 在光标处输入；存在选区时，像正常打字一样替换选区。
 - `replace` 覆盖整个焦点编辑框。后台不支持覆盖时会拒绝，不会悄悄改为追加。原生后台输入每次最多 200 个 UTF-16 单元，全屏输入最多 4000。
 
-动作回执记录 `executionMode`：`background` 表示定向后台输入；`activated` 表示前台/全局输入，包括窗口本来就在前台的情况。后者**不证明 Nova 激活过窗口，也不是激活另一个窗口的授权**。后台操作不支持时，没有自动抢焦点的降级路径。
+动作回执记录 `executionMode`：`background` 表示定向后台输入；`activated` 表示前台/全局输入，包括窗口本来就在前台的情况。后者**不证明 NearSide 激活过窗口，也不是激活另一个窗口的授权**。后台操作不支持时，没有自动抢焦点的降级路径。
 
 ## 审批、资源所有权与验证
 

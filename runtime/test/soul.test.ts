@@ -180,7 +180,7 @@ test('without a memory resource the persona still saves, applies as one change, 
   const applied=await command('a','persona.apply',{assistant_name:'阿简',style:'温和幽默',preset:'nova',expected_version:1})
   assert.equal(applied.ok,true);assert.deepEqual([applied.data.assistant_name,applied.data.role,applied.data.preset,applied.data.version],['阿简','温和幽默','nova',2])
   assert.deepEqual(host.modelPersona(),{assistant_name:'阿简',user_name:'',style:'温和幽默',strength:'light'})
-  assert.equal((await command('a2','persona.apply',{assistant_name:'Nova',style:'',preset:null,expected_version:1})).error,'stale')
+  assert.equal((await command('a2','persona.apply',{assistant_name:'NearSide',style:'',preset:null,expected_version:1})).error,'stale')
   // Editing the text by hand leaves the template.
   assert.equal((await command('s2','soul.set',{role:'改过的',expected_version:2})).data.preset,undefined)
   const png=Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d4944415478da63f8ffff3f0005fe02fea7d6a4cb0000000049454e44ae426082','hex')
@@ -203,7 +203,7 @@ test('a rename advances the persona, a replayed apply finds its result, and a st
   await host.open({deferBackground:true})
   // A rename before any persona exists still advances the version an apply is checked against.
   assert.equal((await command('n0','identity.configure',{assistant_name:'小满'})).ok,true)
-  assert.equal((await command('a0','persona.apply',{assistant_name:'Nova',style:'',preset:null,expected_version:0})).error,'stale')
+  assert.equal((await command('a0','persona.apply',{assistant_name:'NearSide',style:'',preset:null,expected_version:0})).error,'stale')
   assert.equal((await command('s','soul.set',{role:'x'})).data.version,2)
   // An older template apply must not undo a rename made since it read the persona.
   assert.equal((await command('n','identity.configure',{assistant_name:'阿简'})).ok,true)
@@ -240,7 +240,7 @@ test('persona strength and scopes default for an older persona, change alone, su
   assert.equal((await command('c2','persona.configure',{scopes:['chat','chat']})).error,'invalid_params')
   const light=await command('c3','persona.configure',{strength:'light',expected_version:set.data.version})
   assert.deepEqual([light.data.strength,light.data.role,light.data.version],['light','温和幽默',2])
-  assert.deepEqual(host.modelPersona(),{assistant_name:'Nova',user_name:'',style:'温和幽默',strength:'light'})
+  assert.deepEqual(host.modelPersona(),{assistant_name:'NearSide',user_name:'',style:'温和幽默',strength:'light'})
   assert.equal((await command('c4','persona.configure',{strength:'off',expected_version:1})).error,'stale')
   // A later style edit or template keeps the strength and scopes the user chose.
   await command('s2','soul.set',{role:'说话简短'})

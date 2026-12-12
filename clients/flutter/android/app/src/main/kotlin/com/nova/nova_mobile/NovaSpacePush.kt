@@ -140,7 +140,7 @@ class NovaSpacePush(activity: Activity, messenger: BinaryMessenger) : EventChann
                 "approval" -> Pair(if (chinese) "需要你确认" else "Needs your confirmation", open)
                 "reminder" -> Pair(if (chinese) "到点了" else "It's time", open)
                 "result" -> Pair(if (chinese) "有新结果" else "New result", open)
-                "message" -> Pair(if (chinese) "Nova 有新消息" else "New message from Nova", open)
+                "message" -> Pair(if (chinese) "NearSide 有新消息" else "New message from NearSide", open)
                 else -> Pair("NearSide", open)
             }
         }

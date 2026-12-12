@@ -160,7 +160,7 @@ void main() {
       await tester.tap(
         find.descendant(
           of: find.byType(BottomAppBarTabs),
-          matching: find.text('Nova'),
+          matching: find.text('NearSide'),
         ),
       );
       await tester.pumpAndSettle();
@@ -187,7 +187,7 @@ void main() {
     expect(task, isNot(ConversationStore.mainId));
     final key = find.byKey(const ValueKey('task.call'));
     expect(key, findsOneWidget);
-    expect(find.byTooltip('Call Nova about this task'), findsOneWidget);
+    expect(find.byTooltip('Call NearSide about this task'), findsOneWidget);
     await tester.tap(key);
     await tester.pumpAndSettle();
     final panel = tester.widget<PhoneVoicePanel>(find.byType(PhoneVoicePanel));
@@ -582,7 +582,7 @@ void main() {
     expect(find.byKey(const ValueKey('voice-compact-bar')), findsOneWidget);
     expect(find.byType(NovaHomeHeader), findsNothing);
     call.connecting = false;
-    await tester.tap(find.textContaining('Nova ·'));
+    await tester.tap(find.textContaining('NearSide ·'));
     await tester.pumpAndSettle();
     // Synthetic presentation state only. The permission-denied call has already
     // stopped; no provider connection or native recording is performed here.
@@ -602,7 +602,7 @@ void main() {
       tester.widget<TextField>(find.byType(TextField)).controller!.text,
       'Keep this unsent draft',
     );
-    await tester.tap(find.textContaining('Nova ·'));
+    await tester.tap(find.textContaining('NearSide ·'));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('voice-fullscreen')), findsOneWidget);
     expect(find.byKey(const ValueKey('voice-compact-bar')), findsNothing);

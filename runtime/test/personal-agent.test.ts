@@ -586,7 +586,7 @@ test('active authorized project documents can ground a profile draft without bec
 test('adopting a goal suggestion creates one goal even across retries and a failed dismiss',async()=>{
  const f=await fixture()
  try{
-  const card={id:'goal-card',candidate_id:'goal-card',tab:'goals' as const,title:'让 Nova 成为每天在用的助手',body:'一周里大部分事情都交给它。',why:null,next:'先把待办页跑顺',refs:[]}
+  const card={id:'goal-card',candidate_id:'goal-card',tab:'goals' as const,title:'让 NearSide 成为每天在用的助手',body:'一周里大部分事情都交给它。',why:null,next:'先把待办页跑顺',refs:[]}
   const context=f.host.workbenchContext as unknown as {snapshot:()=>unknown;dismiss:(id:string)=>Promise<void>};const real=context.snapshot.bind(context)
   let failures=1;const dismissed:string[]=[]
   context.snapshot=()=>({...(real() as object),cards:[card,{...card,id:'idea-card',tab:'ideas'}]})
@@ -596,7 +596,7 @@ test('adopting a goal suggestion creates one goal even across retries and a fail
   assert.equal((await adopt('second')).ok,true);assert.equal((await adopt('third')).ok,true)
   const goals=f.host.life.snapshot().goals
   assert.equal(goals.length,1);assert.equal(goals[0]!.title,card.title);assert.equal(goals[0]!.note,'先从：先把待办页跑顺');assert.equal(goals[0]!.success_criteria,card.body)
-  card.title='让 Nova 真正成为每天在用的助手'
+  card.title='让 NearSide 真正成为每天在用的助手'
   assert.equal((await adopt('reworded')).ok,true,'a regenerated card with the same id is already adopted')
   assert.equal(f.host.life.snapshot().goals.length,1)
   assert.deepEqual(dismissed,['goal-card','goal-card','goal-card'])

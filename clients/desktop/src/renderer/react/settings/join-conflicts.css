@@ -1,4 +1,4 @@
-/* Board join-conflicts (desktop): one row per difference, two cards to pick from, a third for keeping both. Nova tokens only.
+/* Board join-conflicts (desktop): one row per difference, two cards to pick from, a third for keeping both. NearSide tokens only.
    The doubled id outranks the settings window's blanket button fill (theme.css): these buttons are choice cards. */
 #join-dialog#join-dialog { display: grid; gap: 12px; padding: 22px 26px 18px; }
 #join-dialog#join-dialog .join-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }

@@ -1,7 +1,7 @@
 /*
  * Shared controls (loaded before every page stylesheet).
  *
- * One place for the geometry of the native form controls Nova shows inside
+ * One place for the geometry of the native form controls NearSide shows inside
  * pages: a 36px, 10px-radius select with its own CSP-safe chevron. Page
  * stylesheets keep their layout and colour tokens; this file only supplies the
  * tokens' defaults and the control chrome, so selects look the same in

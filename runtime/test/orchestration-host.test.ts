@@ -41,7 +41,7 @@ test('tasks.cancel stops its orchestration worker and denies pending permissions
   const host=new PersonalAgentHost({path:join(directory,'personal.json'),userScope:'test',memory:()=>undefined,pool:new SuggestionPool(),evidence:()=>null})
   t.after(async()=>{await host.close();await rm(directory,{recursive:true,force:true})})
   await host.open({deferBackground:true});gitWorkspace(directory)
-  execFileSync('git',['-C',directory,'-c','user.name=Nova Test','-c','user.email=fixture@example.com','commit','--allow-empty','-qm','fixture'])
+  execFileSync('git',['-C',directory,'-c','user.name=NearSide Test','-c','user.email=fixture@example.com','commit','--allow-empty','-qm','fixture'])
   await host.command({type:'personal.command',request_id:'bind',method:'orch.workspace.bind',params:{directory,repo_url:'acme/test',backend:'opencode'}},{client_id:'desktop:local'})
   const managers:WorkerManager[]=[]
   let launch!:WorkerLaunch,closed=false,allowed:boolean|undefined,requested!:()=>void

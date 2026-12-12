@@ -507,7 +507,7 @@ export function buildAssembly(options: AssemblyOptions): Assembly {
       generateContext: observeOperation('context',writer.generateContext),
       replyToFeishuCard: async (prompt,signal)=>(await supportGateway.complete({
         model:routedSettings.support_model,
-        system:'You are a Nova assistant handling a Feishu card. Use only the provided evidence and user messages. Never claim to have used tools or contacted anyone.',
+        system:'You are a NearSide assistant handling a Feishu card. Use only the provided evidence and user messages. Never claim to have used tools or contacted anyone.',
         prompt,signal,timeoutSeconds:90,reasoning:'disabled',maxTokens:800,
       })).text,
       generateWorkbench: observeOperation('context',createWorkbenchGenerator(supportGateway,routedSettings.support_model)),

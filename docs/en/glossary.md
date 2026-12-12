@@ -14,7 +14,7 @@
 | ContextView | A bounded snapshot compiled for a model call |
 | Floor | Speaking-path arbitration with three verdicts: `allow`, `preempt`, `defer` |
 | Priority | Urgency bound to the triggering event, never chosen by the model: user 100, guard 90, active executors 50, ambient observations 40 |
-| Preempt | Floor verdict that interrupts Nova playback when allowed; it never interrupts user speech, and real audio cancellation exists only on the realtime path |
+| Preempt | Floor verdict that interrupts NearSide playback when allowed; it never interrupts user speech, and real audio cancellation exists only on the realtime path |
 | Defer | Floor verdict that sends the utterance to the suggestion pool instead of dropping it |
 | Executor | A manifest-declared capability behind the port contract |
 | AgentController | A host registry entry describing a model-facing controller and its owned hidden channels; separate from executor manifests |
@@ -39,13 +39,13 @@
 | Pipeline mode | The top-level realtime shape: `integrated` (one realtime model) or `cascaded` (endpointing → ASR → LLM → TTS) |
 | Endpointing | The cascaded stage deciding when an utterance has ended (semantic turn detector or bounded silence) |
 | Knowledge MCP | Built-in `mcp__nova_knowledge__recall` evidence tool; optional Codex loopback additionally resolves digest-pinned chunks via `get_chunk`, never mutates the corpus |
-| MyContext adapter | An optional loopback-only, read-only evidence provider behind Nova's strict capability handshake; no adapter ships in this repository |
-| Workbench | The desktop main window: the Nova conversation beside a workspace of personal-object pages |
+| MyContext adapter | An optional loopback-only, read-only evidence provider behind NearSide's strict capability handshake; no adapter ships in this repository |
+| Workbench | The desktop main window: the NearSide conversation beside a workspace of personal-object pages |
 | Workspace tabs | The tab strip along the top of the Workbench workspace, selecting Timeline, Ideas, Goals, Feeds, Task and Profile |
 | Task | A durable, host-tracked unit of delegated work with a goal and acceptance criteria; distinct from an ad hoc executor delegate |
-| Handback / takeover | Transferring a Task's controller between Nova and the user; takeover lets the user message the executor directly and pauses Nova's automatic corrections, handback returns control to Nova |
-| Acceptance criterion | One statement a Task's goal must satisfy before Nova marks it complete; evidence is recorded per criterion |
-| Candidate | An unconfirmed Idea, Goal or Profile fact Nova notices in conversation; recorded once the user confirms it |
+| Handback / takeover | Transferring a Task's controller between NearSide and the user; takeover lets the user message the executor directly and pauses NearSide's automatic corrections, handback returns control to NearSide |
+| Acceptance criterion | One statement a Task's goal must satisfy before NearSide marks it complete; evidence is recorded per criterion |
+| Candidate | An unconfirmed Idea, Goal or Profile fact NearSide notices in conversation; recorded once the user confirms it |
 | Source | An authorized document, account or feed that personal memory and suggestions may draw on |
 | Connector | An integration (for example Google, macOS Calendar, Apple Mail or Feishu) that exposes a Source through a read scope the user grants |
 

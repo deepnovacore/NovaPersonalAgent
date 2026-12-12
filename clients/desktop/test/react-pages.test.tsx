@@ -78,13 +78,13 @@ test('saved empty lists beside suggestions explain that suggestions stay separat
  const p=await mount('ideas',{life:{...life,ideas:[]},workbench_context:{cards:[{id:'s1',tab:'ideas',title:'Suggestion',body:'Grounded suggestion'}]}});assert.equal(p.host.textContent?.includes('还没有保存想法'),false);assert.ok(p.host.textContent?.includes('不会自动加入'));await p.close()
 })
 test('soul conflicts retain the role draft and show the specific stale message',async()=>{
- const p=await mount('assistant#编辑人设',{life,soul:{available:true,role:'Helpful',version:5,assistant_name:'Nova'}},async()=>{throw Object.assign(Error('stale'),{refusal_code:'stale'})});const card=p.host.querySelector('.soul-card')!;await act(async()=>{(card.querySelector('.persona-row-button[aria-expanded]') as HTMLButtonElement).click()});await p.input('性格','Direct and helpful');await act(async()=>{([...card.querySelectorAll('button')].find(b=>b.textContent==='保存') as HTMLButtonElement).click()});assert.deepEqual(p.calls[0],['soul.set',{role:'Direct and helpful',expected_version:5}]);assert.equal((p.host.querySelector('[aria-label="性格"]') as HTMLTextAreaElement).value,'Direct and helpful');assert.ok(p.host.querySelector('[role="alert"]')?.textContent?.includes('草稿还在'));await p.close()
+ const p=await mount('assistant#编辑人设',{life,soul:{available:true,role:'Helpful',version:5,assistant_name:'NearSide'}},async()=>{throw Object.assign(Error('stale'),{refusal_code:'stale'})});const card=p.host.querySelector('.soul-card')!;await act(async()=>{(card.querySelector('.persona-row-button[aria-expanded]') as HTMLButtonElement).click()});await p.input('性格','Direct and helpful');await act(async()=>{([...card.querySelectorAll('button')].find(b=>b.textContent==='保存') as HTMLButtonElement).click()});assert.deepEqual(p.calls[0],['soul.set',{role:'Direct and helpful',expected_version:5}]);assert.equal((p.host.querySelector('[aria-label="性格"]') as HTMLTextAreaElement).value,'Direct and helpful');assert.ok(p.host.querySelector('[role="alert"]')?.textContent?.includes('草稿还在'));await p.close()
 })
 test('reading articles records read state only after successful opening',async()=>{
  const article={id:'a1',title:'Article',content_hash:'hash1',source_id:'s',summary:'Summary',url:'https://example.com/news'};const p=await mount('feeds',{life,news:{enabled:true,items:[article],saved:[],interests:[],sources:[]}});await p.click('阅读原文');assert.deepEqual(p.calls[0],['news.action',{action:'read',id:'a1',value:true}]);await p.click('收藏',p.host.querySelector('.news-card')!);assert.deepEqual(p.calls[1],['news.action',{action:'save',id:'a1',value:true}]);await p.close()
 })
 test('goal reminder cadence and deletion use the current record version',async()=>{
- const p=await mount('goals',{life:{...life,goals:[{id:'g1',title:'Learn',status:'active',version:3,progress:{total:0,done:0}}]}});const select=p.host.querySelector('[aria-label="Learn的提醒节奏"]') as HTMLSelectElement;await act(async()=>{select.value='daily';select.dispatchEvent(new dom.window.Event('change',{bubbles:true}))});assert.deepEqual(p.calls[0],['life.mutate',{op:'update',kind:'goal',id:'g1',expected_version:3,cadence:'daily'}]);const previous=globalThis.confirm;globalThis.confirm=()=>{throw Error('no blocking confirm')};try{await p.click('删除');assert.equal(p.calls.length,1,'deleting waits out the undo window');assert.match(document.body.textContent!,/已删除「Learn」/);assert.equal(p.host.querySelector('[aria-label="Learn的提醒节奏"]'),null)}finally{globalThis.confirm=previous;await p.close()}await new Promise(resolve=>setTimeout(resolve,0));assert.deepEqual(p.calls[1],['life.mutate',{op:'delete',kind:'goal',id:'g1',expected_version:3}])
+ const p=await mount('goals',{life:{...life,goals:[{id:'g1',title:'Learn',status:'active',version:3,progress:{total:0,done:0}}]}});const select=p.host.querySelector('[aria-label="Learn 的提醒节奏"]') as HTMLSelectElement;await act(async()=>{select.value='daily';select.dispatchEvent(new dom.window.Event('change',{bubbles:true}))});assert.deepEqual(p.calls[0],['life.mutate',{op:'update',kind:'goal',id:'g1',expected_version:3,cadence:'daily'}]);const previous=globalThis.confirm;globalThis.confirm=()=>{throw Error('no blocking confirm')};try{await p.click('删除');assert.equal(p.calls.length,1,'deleting waits out the undo window');assert.match(document.body.textContent!,/已删除「Learn」/);assert.equal(p.host.querySelector('[aria-label="Learn的提醒节奏"]'),null)}finally{globalThis.confirm=previous;await p.close()}await new Promise(resolve=>setTimeout(resolve,0));assert.deepEqual(p.calls[1],['life.mutate',{op:'delete',kind:'goal',id:'g1',expected_version:3}])
 })
 test('the diary is visible outside the collapsed memory section and explains why it is empty',async()=>{
  const p=await mount('profile#日记',{life,capabilities:{memory:{diaries:true}},memory:{diaries:[],diary_status:{day:'2026-10-27',state:'fact_mismatch'}}})
@@ -145,19 +145,19 @@ test('manual daily suggestions refresh forces another run for unchanged inputs o
 })
 
 test('personal profile contains neither assistant personality nor news preferences',async()=>{
- const p=await mount('profile',{life,soul:{available:true,role:'Helpful',assistant_name:'Nova'},news:{enabled:true,interests:[{text:'科学'}]}});
+ const p=await mount('profile',{life,soul:{available:true,role:'Helpful',assistant_name:'NearSide'},news:{enabled:true,interests:[{text:'科学'}]}});
  assert.equal(p.host.querySelector('.soul-card'),null);assert.equal(p.host.querySelector('[aria-label="资讯兴趣"]'),null);assert.ok(p.host.querySelector('.profile-main'));await p.close()
 })
 
 test('both names save through the runtime, keep a failed draft and let the user name be cleared',async()=>{
- let fail=true;const p=await mount('assistant#编辑人设',{life,settings:{user_name:'小林'},soul:{available:true,role:'Helpful',assistant_name:'Nova'}},async()=>{if(fail)throw Error('write_failed')})
+ let fail=true;const p=await mount('assistant#编辑人设',{life,settings:{user_name:'小林'},soul:{available:true,role:'Helpful',assistant_name:'NearSide'}},async()=>{if(fail)throw Error('write_failed')})
  await p.click('改名字');await p.input('助手名字','小星');await p.click('保存名字');assert.equal((p.host.querySelector('[aria-label="助手名字"]') as HTMLInputElement).value,'小星')
  assert.equal(p.host.querySelector('[role="alert"].soul-error')?.textContent,'保存失败：write_failed');await p.input('助手名字','小星 ');assert.equal(p.host.querySelector('[role="alert"].soul-error'),null,'editing clears the error')
  fail=false;await p.click('保存名字');assert.equal(p.host.querySelector('[aria-label="助手名字"]'),null)
  assert.deepEqual(p.calls,[['identity.configure',{assistant_name:'小星'}],['identity.configure',{assistant_name:'小星'}]],'one name never carries the other')
  await p.close()
  // What to call the user lives on 关于你, as on the phone.
- const q=await mount('assistant',{life,settings:{user_name:'小林'},soul:{available:true,role:'Helpful',assistant_name:'Nova'}});await q.click('改称呼');await q.input('你的称呼','');await q.click('保存称呼');assert.deepEqual(q.calls.at(-1),['identity.configure',{user_name:''}]);await q.close()
+ const q=await mount('assistant',{life,settings:{user_name:'小林'},soul:{available:true,role:'Helpful',assistant_name:'NearSide'}});await q.click('改称呼');await q.input('你的称呼','');await q.click('保存称呼');assert.deepEqual(q.calls.at(-1),['identity.configure',{user_name:''}]);await q.close()
 })
 
 test('assistant page shows runtime names over the desktop copy, and stays read-only outside the ordinary Space',async()=>{
@@ -185,13 +185,13 @@ test('timeline no longer hosts suggestions awaiting confirmation',async()=>{
  }finally{await p.close()}
 })
 
-test('ideas tab shows Nova suggestions as plain ideas with only ignore',async()=>{
+test('ideas tab shows NearSide suggestions as plain ideas with only ignore',async()=>{
  const suggestions=[{id:'s1',kind:'idea',title:'整理灵感',body:'把零散的想法收在一起',project_id:null,todo_id:null,due:null,refs:[]},{id:'s2',kind:'goal',title:'每周读一本书',body:'长期坚持的方向',project_id:null,todo_id:null,due:null,refs:[]}]
  const p=await mount('ideas',{life,derived_understanding:{projects:[],suggestions,sources:[]}})
  try{
   const section=p.host.querySelector('.nova-suggestions')!
-  assert.ok(section,'Nova suggestion section')
-  assert.equal(section.querySelector('h2')?.textContent,'Nova 的建议')
+  assert.ok(section,'NearSide suggestion section')
+  assert.equal(section.querySelector('h2')?.textContent,'NearSide 的建议')
   const cards=[...section.querySelectorAll('.nova-suggestion')]
   assert.equal(cards.length,2)
   assert.equal(cards[0].getAttribute('data-suggestion-kind'),'idea')
@@ -209,7 +209,7 @@ test('ideas tab shows Nova suggestions as plain ideas with only ignore',async()=
  }finally{await p.close()}
 })
 
-test('Nova suggestions dismiss through understanding command then hide',async()=>{
+test('NearSide suggestions dismiss through understanding command then hide',async()=>{
  const suggestions=[{id:'s1',kind:'idea',title:'Idea A',body:'Body A',project_id:null,todo_id:null,due:null,refs:[]},{id:'s2',kind:'goal',title:'Goal B',body:'Body B',project_id:null,todo_id:null,due:null,refs:[]}]
  const p=await mount('ideas',{life,derived_understanding:{projects:[],suggestions,sources:[]}})
  try{
@@ -293,13 +293,13 @@ test('generated ideas stay reachable from the history block and can be kept or h
  }finally{await p.close()}
 })
 test('the assistant page offers the four templates with portraits and sets how much personality shows',async()=>{
- const p=await mount('assistant#编辑人设',{life,soul:{available:true,role:'',version:3,assistant_name:'Nova',strength:'light',scopes:['chat']}},async(method:string)=>method==='persona.avatar.get'?{avatar:null}:{version:4})
+ const p=await mount('assistant#编辑人设',{life,soul:{available:true,role:'',version:3,assistant_name:'NearSide',strength:'light',scopes:['chat']}},async(method:string)=>method==='persona.avatar.get'?{avatar:null}:{version:4})
  try{
   const templates=[...p.host.querySelectorAll('.persona-char:not(.persona-char-own)')]
-  assert.deepEqual(templates.map(node=>node.textContent),['诺诺','芽芽','棉棉','啾啾'])
+  assert.deepEqual(templates.map(node=>node.textContent),['NearSide','芽芽','棉棉','啾啾'])
   assert.ok(templates.every(node=>node.querySelector('img')),'each template shows its portrait')
   assert.equal(templates[0]!.getAttribute('aria-pressed'),'true')
-  assert.equal(p.host.querySelector('.persona-row-value')?.textContent,'诺诺','the default name reads 诺诺 in Chinese')
+  assert.equal(p.host.querySelector('.persona-row-value')?.textContent,'NearSide','the default name reads NearSide in Chinese')
   assert.equal(p.host.querySelector('.persona-bubble')?.textContent,'明天上午 10 点提醒你交报销，记下了。','the preview speaks at the chosen strength')
   assert.equal(p.host.querySelector('.persona-strength [aria-pressed="true"]')?.textContent,'一点点')
   await p.click('满满');assert.deepEqual(p.calls.at(-1),['persona.configure',{strength:'standard',expected_version:3}])

@@ -30,7 +30,7 @@ void main() {
     await store.addManual('住在杭州');
     await store.addManual('喜欢晨跑', kind: 'preference');
     await pump(tester);
-    expect(find.text('Nova 记得的 2 件事，聊天时会参考。'), findsOneWidget);
+    expect(find.text('NearSide 记得的 2 件事，聊天时会参考。'), findsOneWidget);
     expect(
       tester.getTopLeft(find.text('喜欢晨跑')).dy,
       lessThan(tester.getTopLeft(find.text('住在杭州')).dy),
@@ -164,7 +164,7 @@ void main() {
     final pref = await store.addManual('喜欢晨跑', kind: 'preference');
     expect(
       memoryMarkdown([fact, pref], language: 'zh'),
-      '# Nova 的记忆\n\n## 偏好\n\n- 喜欢晨跑\n\n## 事实\n\n- 住在杭州\n',
+      '# NearSide 的记忆\n\n## 偏好\n\n- 喜欢晨跑\n\n## 事实\n\n- 住在杭州\n',
     );
   });
 }

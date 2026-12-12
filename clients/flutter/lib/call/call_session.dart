@@ -28,7 +28,7 @@ class CallSession extends ChangeNotifier {
     this.connectTimeout = const Duration(seconds: 20),
   });
 
-  /// An incoming call the owner let Nova take. There is no number or goal:
+  /// An incoming call the owner let NearSide take. There is no number or goal:
   /// [begin] answers the offer and the agent takes a message.
   CallSession.answering({
     required this.platform,
@@ -244,7 +244,7 @@ class CallSession extends ChangeNotifier {
       if (line == null || stage == CallStage.ended) return;
       _captionSent = DateTime.now();
       final zh = task.language == 'zh';
-      final who = line.agent ? named('Nova: ') : (zh ? '对方: ' : 'Caller: ');
+      final who = line.agent ? named('NearSide: ') : (zh ? '对方: ' : 'Caller: ');
       unawaited(
         _quietly(() => platform.caption(id, '$who${line.text.trim()}')),
       );

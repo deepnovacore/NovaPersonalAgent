@@ -1,5 +1,5 @@
 // Derived from Mika (https://github.com/wangzan101/Mika, Apache-2.0, commit 5f630d9),
-// Copyright 2026 wangzan101. Modified by Nova: subset of cap/phone/a11y/ScreenReader.kt (numbering, locators,
+// Copyright 2026 wangzan101. Modified by NearSide: subset of cap/phone/a11y/ScreenReader.kt (numbering, locators,
 // change hash) and ScreenPort.normalize emitting the contract UiElement; no UiTreeNode/wheel/aggregate trees; element and name caps.
 package com.nova.nova_mobile.phone.a11y
 

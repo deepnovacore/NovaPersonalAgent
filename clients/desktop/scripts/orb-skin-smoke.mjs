@@ -60,7 +60,7 @@ window.skinReady = true
       if (path === '/') {
         res.setHeader('Content-Type', 'text/html')
         res.end(
-          `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'none'"><link rel="stylesheet" href="/settings.css"><header><h1>Nova · 皮肤设置</h1></header><main>${section}</main><footer><span id="save-status" role="status"></span><button id="save">保存</button></footer><script type="module" src="/smoke.mjs"></script>`
+          `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'none'"><link rel="stylesheet" href="/settings.css"><header><h1>NearSide · 皮肤设置</h1></header><main>${section}</main><footer><span id="save-status" role="status"></span><button id="save">保存</button></footer><script type="module" src="/smoke.mjs"></script>`
         )
       } else if (path === '/smoke.mjs') {
         res.setHeader('Content-Type', 'text/javascript')

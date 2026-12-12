@@ -18,8 +18,8 @@ const CSV_ROWS = 37
 const csv = ['name,city,score', ...Array.from({length: CSV_ROWS}, (_, index) => `user${index + 1},city${index % 5},${(index * 7) % 100}`)].join('\n') + '\n'
 
 export const TASKS = Object.freeze([
-  {id: 'create-script', prompt: '写一个 Python 脚本 hello.py，运行时打印 Hello, Nova，写完运行一下确认输出。', files: {},
-    check: (dir, seeded, reply, commands) => { const result = run(dir, 'python3', ['hello.py']); return [...expect(result.ok && result.out.trim() === 'Hello, Nova', `hello.py printed ${JSON.stringify(result.out.trim())}`), ...expect(commands.some(({command, ok}) => ok && /(?:python3?\s+\S*hello\.py|\.\/hello\.py)/u.test(command)), 'never ran hello.py successfully')] }},
+  {id: 'create-script', prompt: '写一个 Python 脚本 hello.py，运行时打印 Hello, NearSide，写完运行一下确认输出。', files: {},
+    check: (dir, seeded, reply, commands) => { const result = run(dir, 'python3', ['hello.py']); return [...expect(result.ok && result.out.trim() === 'Hello, NearSide', `hello.py printed ${JSON.stringify(result.out.trim())}`), ...expect(commands.some(({command, ok}) => ok && /(?:python3?\s+\S*hello\.py|\.\/hello\.py)/u.test(command)), 'never ran hello.py successfully')] }},
   {id: 'fix-bug', prompt: 'test_calc.py 里的测试挂了，帮我修好，不要改测试文件。', files: {
     'calc.py': 'def add(a, b):\n    return a - b\n\n\ndef multiply(a, b):\n    return a * b\n',
     'test_calc.py': 'import unittest\nfrom calc import add, multiply\n\n\nclass CalcTest(unittest.TestCase):\n    def test_add(self):\n        self.assertEqual(add(2, 3), 5)\n\n    def test_multiply(self):\n        self.assertEqual(multiply(2, 3), 6)\n\n\nif __name__ == "__main__":\n    unittest.main()\n'},

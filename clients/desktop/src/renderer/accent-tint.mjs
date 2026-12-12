@@ -4,7 +4,7 @@
 // another through the `storage` event or, in the window that wrote it, a CustomEvent.
 //
 // Until someone picks a colour in Settings › appearance the accent follows the persona template: choosing 芽芽 turns the
-// accent green, choosing Nova turns it back to Nova blue. Picking a colour by hand stops that; `followPersonaAccent`
+// accent green, choosing NearSide turns it back to NearSide blue. Picking a colour by hand stops that; `followPersonaAccent`
 // starts it again.
 export const ACCENT_STORAGE_KEY='nova.accent'
 export const ACCENT_CHANGE_EVENT='nova-accent-tint'
@@ -12,7 +12,7 @@ export const DEFAULT_TINT='nova'
 
 /** Light and dark values per tint: accent, pressed, wash (selected rows, the user's bubble) and ink (accent text on wash). */
 export const NOVA_TINTS=Object.freeze([
- {id:'nova',name:{'zh-CN':'Nova 蓝','en':'Nova blue'},light:{accent:'#2f62de',pressed:'#2251c6',wash:'#e4edfe',ink:'#1f4fc4'},dark:{accent:'#6b9cff',pressed:'#8fb3ff',wash:'rgba(107,156,255,.16)',ink:'#a9c4ff'}},
+ {id:'nova',name:{'zh-CN':'NearSide 蓝','en':'NearSide blue'},light:{accent:'#2f62de',pressed:'#2251c6',wash:'#e4edfe',ink:'#1f4fc4'},dark:{accent:'#6b9cff',pressed:'#8fb3ff',wash:'rgba(107,156,255,.16)',ink:'#a9c4ff'}},
  {id:'sprig',name:{'zh-CN':'芽芽绿','en':'Sprig green'},light:{accent:'#4f7a55',pressed:'#42684a',wash:'#e9f0ea',ink:'#3d6043'},dark:{accent:'#8fbf96',pressed:'#aed3b3',wash:'rgba(143,191,150,.16)',ink:'#b8dcbd'}},
  {id:'mallow',name:{'zh-CN':'棉棉紫','en':'Mallow violet'},light:{accent:'#6e679e',pressed:'#5d578a',wash:'#ecebf4',ink:'#575080'},dark:{accent:'#a9a3d9',pressed:'#c2bde6',wash:'rgba(169,163,217,.16)',ink:'#cbc7ee'}},
  {id:'pip',name:{'zh-CN':'啾啾赭','en':'Pip ochre'},light:{accent:'#96612f',pressed:'#82532a',wash:'#f4ede6',ink:'#7a4f27'},dark:{accent:'#d6a370',pressed:'#e3bc93',wash:'rgba(214,163,112,.16)',ink:'#ecc9a3'}},
@@ -26,7 +26,7 @@ const PRESET_TINTS=Object.freeze({nova:'nova',sprig:'sprig',mallow:'mallow',pip:
 export const tintName=(id,language)=>{const tint=NOVA_TINTS.find(item=>item.id===id);return tint?tint.name[language]??tint.name['zh-CN']:id}
 export const tintForPreset=presetId=>PRESET_TINTS[presetId]??null
 
-/** `{tint, follow}`: an unknown or damaged value reads as Nova blue following the persona. */
+/** `{tint, follow}`: an unknown or damaged value reads as NearSide blue following the persona. */
 export function normalizeAccent(raw){
  const source=raw&&typeof raw==='object'&&!Array.isArray(raw)?raw:{}
  return {tint:IDS.has(source.tint)?source.tint:DEFAULT_TINT,follow:source.follow!==false}
@@ -56,7 +56,7 @@ export function personaPresetChosen(presetId,options){
  return write({tint,follow:true},options)
 }
 
-/** Paints `id` on the document root; Nova blue is the stylesheet's own default, so it clears the attribute. */
+/** Paints `id` on the document root; NearSide blue is the stylesheet's own default, so it clears the attribute. */
 export function applyAccentTint(id,document=globalThis.document){
  const root=document?.documentElement
  if(!root)return

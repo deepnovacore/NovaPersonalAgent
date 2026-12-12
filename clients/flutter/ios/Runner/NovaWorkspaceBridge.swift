@@ -70,7 +70,7 @@ final class NovaWorkspaceBridge {
           }
         } catch { DispatchQueue.main.async {
           let restart = error.localizedDescription == "space_runtime_restart_required"
-          reply(FlutterError(code:restart ? "space_runtime_restart_required" : "runtime_initialization_failed",message:restart ? self.tr("切换空间后请完全退出并重新打开 App 以使用本地终端", "Fully quit and reopen Nova after switching Spaces to use the local terminal.") : error.localizedDescription,details:nil))
+          reply(FlutterError(code:restart ? "space_runtime_restart_required" : "runtime_initialization_failed",message:restart ? self.tr("切换空间后请完全退出并重新打开 App 以使用本地终端", "Fully quit and reopen NearSide after switching Spaces to use the local terminal.") : error.localizedDescription,details:nil))
         } }
       }
     case "execute":

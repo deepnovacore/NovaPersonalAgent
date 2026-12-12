@@ -47,7 +47,7 @@ void main() {
       MaterialApp(
         home: AssistantHomePage(
           avatar: const ColoredBox(key: ValueKey('pet'), color: Colors.blue),
-          assistantName: '诺诺',
+          assistantName: 'NearSide',
           language: language,
           memory: store,
           onEditPersona: onEdit,
@@ -69,7 +69,7 @@ void main() {
   testWidgets('name, count, portrait hero and memory groups', (tester) async {
     await open();
     await pump(tester);
-    expect(find.text('诺诺'), findsOneWidget);
+    expect(find.text('NearSide'), findsOneWidget);
     expect(find.bySemanticsLabel('记得 2 件关于你的事'), findsOneWidget);
     final hero = tester.widget<Hero>(find.byType(Hero));
     expect(hero.tag, assistantAvatarHeroTag);
@@ -352,7 +352,7 @@ void main() {
       MaterialApp(
         home: AssistantHomePage(
           avatar: const SizedBox(),
-          assistantName: '诺诺',
+          assistantName: 'NearSide',
           language: 'zh',
           memory: store,
           diaryCount: () => count,

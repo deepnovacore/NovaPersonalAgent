@@ -119,7 +119,7 @@ void main() {
         note: '快递放门口',
         language: 'zh',
       );
-      expect(zh, contains('我是诺诺，一个 AI 小助手'));
+      expect(zh, contains('我是 NearSide，一个 AI 小助手'));
       expect(zh, contains('快递放门口'));
       expect(zh, contains('小明'));
       expect(zh, contains('Never agree to, buy, accept, confirm'));
@@ -145,7 +145,7 @@ void main() {
       );
       expect(text, contains('您好，小明在开会'));
       expect(text, contains('AI assistant'));
-      expect(text, isNot(contains('我是 Nova，一个 AI 小助手')));
+      expect(text, isNot(contains('我是 NearSide，一个 AI 小助手')));
     });
 
     test('answer tools are only end_call', () {
@@ -176,7 +176,7 @@ void main() {
       await settle();
       expect(platform.captions, hasLength(1));
       await Future<void>.delayed(const Duration(milliseconds: 120));
-      expect(platform.captions, ['对方: 你好', 'Nova: 请讲，我在听']);
+      expect(platform.captions, ['对方: 你好', 'NearSide: 请讲，我在听']);
       await s.hangup();
       platform.push('ended', {'reason': 'local_hangup'});
       await done;
@@ -325,7 +325,7 @@ void main() {
       await settle();
       platform.push('audio_ready');
       await settle();
-      provider.push(_ours('您好，我是 Nova'));
+      provider.push(_ours('您好，我是 NearSide'));
       provider.push(_their('我是快递，放哪？'));
       await settle();
       provider.push(
@@ -344,7 +344,7 @@ void main() {
       await settle(12);
       expect(delivered, hasLength(1));
       final text = delivered.single;
-      expect(text, startsWith('📞 Nova 替你接了一通电话 · 14:29 · 约 42 秒'));
+      expect(text, startsWith('📞 NearSide 替你接了一通电话 · 14:29 · 约 42 秒'));
       expect(text, contains('快递员说放门口'));
       // What was said stays in the encrypted log, not in the chat.
       expect(text, isNot(contains('我是快递，放哪？')));
@@ -359,7 +359,7 @@ void main() {
       expect(record.incoming, isTrue);
       expect(record.connectedSeconds, 42);
       expect(record.result, startsWith('快递员说放门口'));
-      expect(record.transcript, [(true, '您好，我是 Nova'), (false, '我是快递，放哪？')]);
+      expect(record.transcript, [(true, '您好，我是 NearSide'), (false, '我是快递，放哪？')]);
       calls.dispose();
     });
 
@@ -377,7 +377,7 @@ void main() {
       final text = delivered.single;
       expect(
         text,
-        startsWith('📞 Nova took a call for you · 14:30 · about 3 s'),
+        startsWith('📞 NearSide took a call for you · 14:30 · about 3 s'),
       );
       expect(text, isNot(contains('hello')));
       expect(text, contains('AI calls › Log'));

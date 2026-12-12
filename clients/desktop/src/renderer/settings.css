@@ -3,7 +3,7 @@
 :root {
   color-scheme: light;
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
-  /* Palette comes from the shared Nova tokens in react/theme.css (light and dark). */
+  /* Palette comes from the shared NearSide tokens in react/theme.css (light and dark). */
   --plate: var(--nova-surface);
   --surface: var(--nova-canvas);
   --surface-raised: var(--nova-inset);

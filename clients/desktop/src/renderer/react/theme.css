@@ -1,7 +1,7 @@
 /* Shared design tokens; existing window geometry remains in the original layout sheets. */
-/* ── Nova brand tokens ──────────────────────────────────────────────────────
+/* ── NearSide brand tokens ──────────────────────────────────────────────────────
    One palette for every window (main, settings, setup, welcome), taken from the
-   brand token set (Nova blue, iris for voice, amber star, slate neutrals). Pages
+   brand token set (NearSide blue, iris for voice, amber star, slate neutrals). Pages
    map their local names (--accent, --surface…) onto these; nothing else should
    introduce an accent colour. Text pairs keep at least 4.5:1 in both themes. */
 :root{
@@ -49,7 +49,7 @@
  --nova-process:rgba(230,233,238,.07);
 }}
 @media(prefers-contrast:more){:root{--nova-rim:var(--nova-line-strong);--nova-highlight:none}}
-/* Accent families (mobile NovaTint): accent-tint.mjs sets data-nova-tint on the root; Nova blue is the default above.
+/* Accent families (mobile NovaTint): accent-tint.mjs sets data-nova-tint on the root; NearSide blue is the default above.
    Semantic colours (ok, amber, danger), voice and the star never follow the accent. */
 :root[data-nova-tint="sprig"]{--nova-accent:#4f7a55;--nova-accent-hover:#42684a;--nova-accent-press:color-mix(in srgb,#42684a 85%,#000);--nova-accent-wash:#e9f0ea;--nova-accent-ink:#3d6043;}
 :root[data-nova-tint="mallow"]{--nova-accent:#6e679e;--nova-accent-hover:#5d578a;--nova-accent-press:color-mix(in srgb,#5d578a 85%,#000);--nova-accent-wash:#ecebf4;--nova-accent-ink:#575080;}
@@ -65,7 +65,7 @@
  :root[data-nova-tint="rose"]{--nova-accent:#dc97ae;--nova-accent-hover:#e8b4c6;--nova-accent-press:color-mix(in srgb,#dc97ae 85%,#000);--nova-accent-wash:rgba(220,151,174,.16);--nova-accent-ink:#f0c3d2;}
  :root[data-nova-tint="slate"]{--nova-accent:#aab3be;--nova-accent-hover:#c3cad3;--nova-accent-press:color-mix(in srgb,#aab3be 85%,#000);--nova-accent-wash:rgba(170,179,190,.16);--nova-accent-ink:#ccd3dc;}
 }
-/* Radix accent = Nova blue. Radix defines --blue-* on .light/.dark; the theme
+/* Radix accent = NearSide blue. Radix defines --blue-* on .light/.dark; the theme
    root and its portals carry `radix-themes light|dark`, so this wins everywhere. */
 .radix-themes.light{
  --blue-1:#fbfcff;--blue-2:#f3f7ff;--blue-3:#e4edfe;--blue-4:#d6e3ff;--blue-5:#c7daff;--blue-6:#b3cbfe;--blue-7:#9ebdfd;--blue-8:#6293fe;--blue-9:#2f62de;--blue-10:#2251c6;--blue-11:#2251c6;--blue-12:#0f2f80;
@@ -372,7 +372,7 @@ body.computer-bar-page>#root,body.computer-bar-page .nova-theme{width:100%}
 }
 
 /* ── First-run setup window ────────────────────────────────────────────────
-   A quiet, cool split screen built around the real Nova orb. Radix handles the
+   A quiet, cool split screen built around the real NearSide orb. Radix handles the
    interactive chrome; this block owns the onboarding composition, the orb
    halo, and the light/dark palette shared by the rail and the decision column. */
 body.nova-window-setup{
@@ -709,9 +709,9 @@ body.nova-window-settings footer {
 .workbench .rt-Button { min-height: 30px; border-radius: 8px; font-weight: 550; }
 .workbench .rt-Button.page-add { background: var(--accent); color: var(--accent-ink, #fff); border-color: transparent; }
 
-/* ── Conversation: messages and composer (Nova kit) ─────────────────────────
+/* ── Conversation: messages and composer (NearSide kit) ─────────────────────────
    Same language as the phone: the window stands on the cool-to-warm ground;
-   your messages are wash-blue bubbles (tail bottom-right), Nova's replies are
+   your messages are wash-blue bubbles (tail bottom-right), NearSide's replies are
    resting white cards (tail bottom-left) with the avatar and name only at the
    start of a run; tool steps are process chips above the card. The composer
    is a tray: a recessed base holding a raised writing page and a tool row.
@@ -746,7 +746,7 @@ body.nova-window-settings footer {
 .workbench .message-status[data-tone="working"] .nova-star{width:14px;height:14px;color:var(--star);animation:nova-star-turn 1.6s ease-in-out infinite}
 @keyframes nova-star-turn{0%{transform:scale(.55) rotate(0);opacity:.55}50%{transform:scale(1) rotate(90deg);opacity:1}100%{transform:scale(.55) rotate(180deg);opacity:.55}}
 
-/* Nova's reply: name line, process chips, then the reply card. */
+/* NearSide's reply: name line, process chips, then the reply card. */
 .workbench .message.assistant:not(.message-feed){align-self:center}
 .workbench .message.assistant:not(.message-feed)>.message-body{padding:0;border:0;border-radius:0;background:transparent;max-width:100%;gap:6px}
 .workbench .message.assistant .message-role{display:flex;align-items:baseline;gap:8px;margin:4px 0 0;font:600 12.5px/1.4 var(--font);letter-spacing:0;color:var(--ink-dim)}
@@ -805,7 +805,7 @@ body.nova-window-settings footer {
 @media(prefers-reduced-motion:reduce){.workbench .message-status[data-tone="working"] .nova-star{animation:none;opacity:1}}
 @media(forced-colors:active){.workbench .message.user>.message-body{border:1px solid CanvasText}.workbench .message.assistant:not(.message-feed)>.message-body>.md{border:1px solid CanvasText}.workbench .composer{border:1px solid CanvasText}.workbench .composer:focus-within{border:1px solid Highlight;outline:1px solid Highlight}}
 
-/* ── Workspace and tasks (Nova kit) ─────────────────────────────────────────
+/* ── Workspace and tasks (NearSide kit) ─────────────────────────────────────────
    Tabs, task rows, sub-tabs and task detail use the same levels as the chat:
    rows rest or lift by state (one signal each), done things settle into a
    well, and the selected tab is a resting chip rather than a blue block. */
@@ -839,7 +839,7 @@ body.nova-window-settings footer {
 .conversation-task-cards .task-card:hover{background:var(--nova-surface);color:var(--ink)}
 @media(forced-colors:active){.workbench .workspace-tab[aria-selected="true"]{outline:1px solid Highlight}.task-detail .task-section{border:1px solid CanvasText}}
 
-/* ── Title bar on the Nova kit ──────────────────────────────────────────────
+/* ── Title bar on the NearSide kit ──────────────────────────────────────────────
    The bar is part of the ground: no rule under it. Status is a quiet dot and a
    sentence (body face, not mono). The presentation switch is a soft key, and
    settings and collapse are frameless icon keys whose names live in the
@@ -859,7 +859,7 @@ body.nova-window-settings footer {
 .workbench .page-head :is(select,button):focus-visible{outline:2px solid color-mix(in srgb,var(--nova-accent) 70%,transparent);outline-offset:1px}
 @media(forced-colors:active){.workbench .page-head>select,.workbench .page-head .workspace-utility{border:1px solid ButtonText}}
 
-/* ── Settings window on the Nova kit ────────────────────────────────────────
+/* ── Settings window on the NearSide kit ────────────────────────────────────────
    Same material as the workbench: the window stands on the cool-to-warm
    ground, each card is a resting surface (no grey outline), groups inside a
    card sink into wells, fields are wells that rise to the page on focus, every
@@ -927,10 +927,10 @@ html:has(body.nova-window-settings),body.nova-window-settings{background:var(--n
  .nova-window-settings .settings-nav .nav-item[aria-current="true"]{outline:2px solid Highlight}
 }
 
-/* ── First-run setup on the Nova kit ────────────────────────────────────────
-   The setup palette maps onto Nova tokens: the decision column stands on the
+/* ── First-run setup on the NearSide kit ────────────────────────────────────────
+   The setup palette maps onto NearSide tokens: the decision column stands on the
    ground, choices are resting surfaces that lift with an accent ring when
-   chosen, keys are wells, and the rail uses Nova's own dark blue instead of a
+   chosen, keys are wells, and the rail uses NearSide's own dark blue instead of a
    separate violet. */
 body.nova-window-setup{
  --setup-bg:var(--nova-page);--setup-panel:transparent;--setup-card:var(--nova-surface);--setup-soft:var(--nova-inset);

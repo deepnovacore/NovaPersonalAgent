@@ -83,7 +83,7 @@ function GoalCheckinBody({feed,items,busy,locked,c,run,focusReference}:any){
     <p className="feed-checkin-text">{line.text}</p>
     {text(line.recalled)&&<p className="feed-recalled">{t('上次：{0}',text(line.recalled))}</p>}
     {dismissed?null:deleted?<p className="feed-hint">{t('这个目标已删除。')}</p>:<div className="feed-actions">
-     <FeedButton variant="soft" busy={busy===`reply:${line.goal_id}`} disabled={locked(`reply:${line.goal_id}`)||!focusReference} title={t('在主对话输入框引用这个目标；发送后 Nova 据此更新进展')} onClick={()=>reply(line,goal)}>{t('回复进展')}</FeedButton>
+     <FeedButton variant="soft" busy={busy===`reply:${line.goal_id}`} disabled={locked(`reply:${line.goal_id}`)||!focusReference} title={t('在主对话输入框引用这个目标；发送后 NearSide 据此更新进展')} onClick={()=>reply(line,goal)}>{t('回复进展')}</FeedButton>
      {goal?.cadence==='off'?<small className="feed-hint">{t('已不再提醒')}</small>:<FeedButton busy={busy===`mute:${line.goal_id}`} disabled={locked(`mute:${line.goal_id}`)} title={t('这个目标以后不再主动问候；可在目标卡片里改回提醒节奏')} onClick={()=>run(`mute:${line.goal_id}`,()=>c.command('feed.action',{id:feed.id,action:'goal_checkin_mute',goal_id:line.goal_id}))}>{t('不再提醒')}</FeedButton>}
     </div>}
    </div>

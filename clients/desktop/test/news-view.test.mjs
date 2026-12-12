@@ -66,7 +66,7 @@ test('life forms start collapsed behind an add button and reopen for edits',asyn
  h.local['goal:form']={id:'g',title:'A',note:'',version:1};delete h.local['goal:formOpen']
  h.buttons.length=0;h.panel.children=[];renderLife(h.panel,{...h,kind:'goal',state:{todos:[],ideas:[],goals:[]}});assert.equal(form().hidden,false,'an edit draft opens the form without the flag');assert.ok(h.buttons.find(b=>b.textContent==='保存修改'))
  const none=harness(t);renderLife(none.panel,{...none,kind:'goal',state:{todos:[{id:'t',kind:'todo',title:'Stale todo',note:'',version:1,status:'open'}],ideas:[],goals:[goal()]}})
- assert.ok(!flatten(none.panel).some(n=>n.textContent==='请 Nova 协助'||n.textContent==='Stale todo'),'todo rows never render in a life list')
+ assert.ok(!flatten(none.panel).some(n=>n.textContent==='请 NearSide 协助'||n.textContent==='Stale todo'),'todo rows never render in a life list')
 })
 
 test("the legacy profile view is a read-only preview without an editor",async t=>{
@@ -114,7 +114,7 @@ test('generated work is readable and its sources stay hidden until asked for',t=
 test('a background profile refresh keeps the draft and shows a nonblocking hint without a skeleton',t=>{
  const h=harness(t),flatten=node=>[node,...node.children.flatMap(flatten)]
  const draft={about:{text:'Builds audio software',refs:[{entry_id:'s',version:'v'}]},work:[],interests:[]},base={...h,state:{profile:{version:0,about:''}},news:{enabled:false,explore:true,profile_version:0,interests:[]}}
- renderProfile(h.panel,{...base,warmup:{status:'working',draft,sources:[{id:'s',version:'v',label:'Nova/README.md'}]}})
+ renderProfile(h.panel,{...base,warmup:{status:'working',draft,sources:[{id:'s',version:'v',label:'NearSide/README.md'}]}})
  let nodes=flatten(h.panel)
  assert.ok(nodes.some(n=>n.textContent==='Builds audio software'))
  assert.ok(nodes.some(n=>n.className==='warmup-status'));assert.ok(!nodes.some(n=>n.className==='warmup-skeleton'));assert.ok(nodes.some(n=>n.textContent?.includes('不影响对话')))

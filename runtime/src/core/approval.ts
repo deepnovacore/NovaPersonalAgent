@@ -187,7 +187,7 @@ export class HostApprovalController {
     return await decision
   }
 
-  /** Accept exactly one structured decision for the current Nova-generated public ID. */
+  /** Accept exactly one structured decision for the current NearSide-generated public ID. */
   acceptDecision(input: {
     readonly approvalId: string
     readonly decision: ApprovalDecision

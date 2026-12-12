@@ -272,7 +272,7 @@ class PhoneBridge private constructor(context: Context) : ShellProvider, PhoneEv
             instance ?: PhoneBridge(context.applicationContext).also { instance = it }
         }
         fun register(activity: Activity, engine: FlutterEngine) = of(activity).attach(activity, engine)
-        /** An activity of Nova is resumed (false before the bridge exists). */
+        /** An activity of NearSide is resumed (false before the bridge exists). */
         val foreground: Boolean get() = instance?.activities?.resumed?.value == true
         internal val SAFE_ERRORS = setOf("unsupported", "invalid_code", "invalid_port", "invalid_preview", "invalid_task", "invalid_settings",
             "invalid_acknowledged", "run_active", "task_not_running", "no_takeover", "takeover_on_main_thread",

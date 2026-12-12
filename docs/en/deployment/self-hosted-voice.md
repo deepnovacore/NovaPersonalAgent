@@ -1,6 +1,6 @@
 # Self-hosted voice and portable presets
 
-Nova keeps microphone capture, endpointing, conversation state, tool authorization, playback and interruption on the client host. ASR, LLM and TTS run behind replaceable network endpoints. Model packages and GPU processes live in `serving/`; they are not dependencies of the Nova runtime. `serving/` is a reference stack for source checkouts: the desktop installers and the npm packages do not include it, and you can equally point Nova at any compatible endpoints you already run.
+NearSide keeps microphone capture, endpointing, conversation state, tool authorization, playback and interruption on the client host. ASR, LLM and TTS run behind replaceable network endpoints. Model packages and GPU processes live in `serving/`; they are not dependencies of the NearSide runtime. `serving/` is a reference stack for source checkouts: the desktop installers and the npm packages do not include it, and you can equally point NearSide at any compatible endpoints you already run.
 
 ## Start the reference implementation
 
@@ -29,7 +29,7 @@ ssh -N -o ExitOnForwardFailure=yes -L 18101:127.0.0.1:18101 -L 18102:127.0.0.1:1
 
 Substitute your SSH host alias and profile ports.
 
-**The reference services do not check tokens or browser origins.** Anything that can reach a port can use your GPU and occupy the single ASR/TTS slot: other users on a shared GPU machine and, on your Mac while the forward is open, any local process or web page. Close the forward when idle, or put an authenticated TLS reverse proxy in front. The optional token fields in Nova are sent as Bearer tokens to such a proxy; the reference services ignore them.
+**The reference services do not check tokens or browser origins.** Anything that can reach a port can use your GPU and occupy the single ASR/TTS slot: other users on a shared GPU machine and, on your Mac while the forward is open, any local process or web page. Close the forward when idle, or put an authenticated TLS reverse proxy in front. The optional token fields in NearSide are sent as Bearer tokens to such a proxy; the reference services ignore them.
 
 ## Import and export
 
@@ -57,7 +57,7 @@ For headless use select `PIPELINE_MODE=cascaded`, set each `CASCADE_*_PROVIDER=s
 
 - ASR: WebSocket, mono 16 kHz little-endian PCM16 binary input; server ready event `{type:"ready",sampleRate:16000,format:"s16le"}`. Send text `finish` after the utterance. Transcripts are complete replacement hypotheses `{text,final,replace:true}`; exactly one final ends the utterance. Closing cancels it.
 - LLM: OpenAI-compatible streaming `/chat/completions`, including structured tool calls and results. Model selection remains configuration.
-- TTS: HTTP POST multipart `text` and `instruction`; streaming mono 24 kHz little-endian PCM16 with `Content-Type: audio/pcm`, `X-Sample-Rate: 24000`, `X-Sample-Format: s16le`. A disconnected request must release synthesis capacity. Nova supplies ordered speech segments and cancels active work on interruption.
+- TTS: HTTP POST multipart `text` and `instruction`; streaming mono 24 kHz little-endian PCM16 with `Content-Type: audio/pcm`, `X-Sample-Rate: 24000`, `X-Sample-Format: s16le`. A disconnected request must release synthesis capacity. NearSide supplies ordered speech segments and cancels active work on interruption.
 
 Run `python3 -m unittest discover -s serving` for model-free launcher checks (process lifecycle checks require Linux). For live adapter checks, build the runtime, forward the ports, then run:
 

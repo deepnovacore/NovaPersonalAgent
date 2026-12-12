@@ -115,7 +115,7 @@ export default function SetupApp({ api = (window as any).novaPersonalAgentDeskto
     } }
     return <div className="setup-shell">
         <aside className="setup-rail">
-            <div className="setup-brand">NOVA</div>
+            <div className="setup-brand">NEARSIDE</div>
             <SetupCompanion form={view?.companionForm} avatar={view?.defaultAvatar}/>
             <div className="setup-rail-copy">
                 <p className="setup-rail-eyebrow">{t('首次设置')}</p>

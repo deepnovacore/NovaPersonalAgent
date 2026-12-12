@@ -20,7 +20,7 @@ import {attentionTarget} from './attention-target.mjs'
 import {mountExecutorFloat} from './executor-float.mjs'
 const el=(tag,text,className)=>{const node=document.createElement(tag);if(text!==undefined)node.textContent=String(text);if(className)node.className=className;return node}
 const PAGE_TITLE=Object.fromEntries(WORKSPACE_PAGES.map(item=>[item.id,item.label===item.title?item.label:`${item.label} · ${item.title}`]))
-/** The workbench keeps Nova on the left and switches contextual pages on the right. */
+/** The workbench keeps NearSide on the left and switches contextual pages on the right. */
 export function mountPersonalView({send,start,stop,tasks,taskAction,results,api,applyPresentation,speakingLevel}) {
  const timelineExpanded=new Set(),lifeLocal={},newsLocal={},preferencesLocal={},scheduleLocal={}
  let taskTab='tasks',scheduleView=null
@@ -71,7 +71,7 @@ export function mountPersonalView({send,start,stop,tasks,taskAction,results,api,
  const durableTasks=()=>({tasks:c.snapshot?.tasks??[]})
  function closeTask({restoreFocus=true}={}){const hadInspector=Boolean(inspector);openSequence++;inspector?.dispose();inspector=null;const originId=inspectedId,focus=returnFocus;returnFocus=null;inspectedId=null;root.dataset.taskDetail='false';if(hadInspector)renderedScrollKey=null;renderPanel();if(!hadInspector||!restoreFocus)return;if(focus?.isConnected!==false)focus?.focus();else panel.querySelector?.(`[data-task-id="${originId}"] button`)?.focus()}
  async function openTask(id,approval=false){previewPlan=false;const sequence=++openSequence,originFocus=document.activeElement;if(c.presentationMode!=='workbench')await c.setPresentation('workbench');if(!taskHistories.has(id))taskHistories.set(id,{items:new Map(),cursor:0,incomplete:false,truncated:false});const history=taskHistories.get(id);const next=await c.command('tasks.get',{task_id:id,after:history.cursor});if(sequence!==openSequence)return;if(inspectedId!==id){inspector?.dispose();returnFocus=originFocus;if(renderedScrollKey!==null)pageScroll.set(renderedScrollKey,panel.scrollTop);renderedScrollKey=null;panel.replaceChildren();const holder=el('section');panel.append(holder);inspector=mountTaskDetail(holder,{command:(...args)=>c.command(...args),onClose:closeTask,history,after:viewedCursors.get(id)??0,onViewed:(taskId,cursor,phase)=>{if(c.presentationMode==='workbench'&&taskId&&Number.isSafeInteger(cursor)){viewedCursors.set(taskId,cursor);if(phase==='completed'&&!viewedResults.has(taskId)){viewedResults.add(taskId);saveViewed();update()}}}});inspectedId=id}selected='tasks';root.dataset.taskDetail='true';syncLayout();pageTitle.textContent=t('任务详情');inspector.setVisible(c.presentationMode==='workbench');inspector.update(next);if(c.presentationMode==='workbench'){if(next.phase==='completed')viewedResults.add(id);saveViewed();if(approval)inspector.focusApproval();else inspector.focus()}}
- const novaColumn=el('section',undefined,'nova-column');novaColumn.setAttribute('aria-label',t('Nova · 主对话'));root.append(novaColumn)
+ const novaColumn=el('section',undefined,'nova-column');novaColumn.setAttribute('aria-label',t('NearSide · 主对话'));root.append(novaColumn)
  const workspace=el('section',undefined,'workspace');workspace.setAttribute('aria-label',t('工作区'));root.append(workspace)
  const tabs=mountWorkspaceTabs(workspace,{onSelect:id=>{selected=id;previewPlan=false;closeTask({restoreFocus:false});if(id==='tasks'&&planPending)openPlan(false)}})
  const pageTitle=el('h2','','page-title');pageTitle.hidden=true;workspace.append(pageTitle)

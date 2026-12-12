@@ -14,7 +14,7 @@ test('committed rename reaches durable settings and the next identity context us
   const sync=createPreferredNameSync(options)
   await sync.commitMemory(async()=>{await writeFile(memoryPath,'新名字');return {state:'committed'}})
   assert.equal(await readFile(settingsPath,'utf8'),'新名字')
-  assert.match(identityContext({assistant_name:'Nova',user_name:name})!,/"user_name":"新名字"/u)
+  assert.match(identityContext({assistant_name:'NearSide',user_name:name})!,/"user_name":"新名字"/u)
   name='旧缓存';await createPreferredNameSync(options).synchronize();assert.equal(name,'新名字')
  }finally{await rm(directory,{recursive:true,force:true})}
 })

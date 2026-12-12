@@ -55,14 +55,14 @@ class VoicePetService : Service() {
         val zh = resources.configuration.locales[0].language == "zh"
         val manager = getSystemService(NotificationManager::class.java)
         if (Build.VERSION.SDK_INT >= 26) manager.createNotificationChannel(
-            NotificationChannel(CHANNEL, "Nova tasks", NotificationManager.IMPORTANCE_LOW))
+            NotificationChannel(CHANNEL, "NearSide tasks", NotificationManager.IMPORTANCE_LOW))
         val builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, CHANNEL) else Notification.Builder(this)
         val open = packageManager.getLaunchIntentForPackage(packageName)?.let {
             PendingIntent.getActivity(this, NOTIFICATION, it, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         }
         builder.setSmallIcon(R.drawable.nova_audio_ic_stat_star)
-            .setContentTitle(if (zh) "Nova 手机任务" else "Nova phone task")
-            .setContentText(if (zh) "点按打开 Nova" else "Tap to open Nova")
+            .setContentTitle(if (zh) "NearSide 手机任务" else "NearSide phone task")
+            .setContentText(if (zh) "点按打开 NearSide" else "Tap to open NearSide")
             .setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true)
             .setVisibility(Notification.VISIBILITY_PRIVATE)
         VoicePetHost.state.task?.let { task ->

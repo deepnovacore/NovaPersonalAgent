@@ -24,7 +24,7 @@ void main() {
             MyDeviceCard(
               status: status,
               language: 'zh',
-              assistantName: '诺诺',
+              assistantName: 'NearSide',
               now: now,
               onTap: () {},
               onConnect: () {},
@@ -39,7 +39,7 @@ void main() {
       );
       expect(find.text('阿哲的 MacBook Pro'), findsOneWidget);
       expect(find.text('在线'), findsOneWidget);
-      expect(find.text('诺诺可在此电脑上读写文件、运行浏览器。'), findsOneWidget);
+      expect(find.text('NearSide 可在此电脑上读写文件、运行浏览器。'), findsOneWidget);
 
       await pump(
         tester,

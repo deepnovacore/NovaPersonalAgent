@@ -276,14 +276,14 @@ const CONNECTOR_CARDS: ConnectorCard[] = [
     {
         id: 'feishu',
         title: '飞书',
-        summary: '同步飞书会话，并在飞书中接收 Nova 的提醒。',
+        summary: '同步飞书会话，并在飞书中接收 NearSide 的提醒。',
         Icon: MessagesSquare,
         panel: (api) => <ImPanel api={api}/>,
     },
     {
         id: 'files',
         title: '文件夹',
-        summary: '授权本机目录，让 Nova 在范围内读取与检索资料。',
+        summary: '授权本机目录，让 NearSide 在范围内读取与检索资料。',
         Icon: FolderOpen,
         panel: (api) => <FilesPanel api={api}/>,
     },

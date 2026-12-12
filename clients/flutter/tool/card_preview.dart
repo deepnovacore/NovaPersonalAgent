@@ -108,8 +108,8 @@ Widget _profilePage(Map profile, String language, DateTime now) {
         header: t('About me'),
         footer: t(
           about.isNotEmpty || work.isNotEmpty
-              ? 'Drafted by Nova from your recent work.'
-              : 'Nova will draft one after reading your sources.',
+              ? 'Drafted by NearSide from your recent work.'
+              : 'NearSide will draft one after reading your sources.',
         ),
         margin: const EdgeInsets.only(bottom: 10),
         children: [
@@ -117,7 +117,7 @@ Widget _profilePage(Map profile, String language, DateTime now) {
             width: double.infinity,
             padding: const EdgeInsets.fromLTRB(16, 13, 16, 13),
             child: Text(
-              about.isEmpty ? t('Tell Nova about yourself') : about,
+              about.isEmpty ? t('Tell NearSide about yourself') : about,
               style: TextStyle(
                 fontSize: 15,
                 height: 1.5,

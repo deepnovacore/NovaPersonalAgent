@@ -12,7 +12,7 @@ import 'package:nova_mobile/conversation/local_conversation_store.dart';
 
 void main() {
   final binding = IntegrationTestWidgetsFlutterBinding.ensureInitialized();
-  testWidgets('original-data Nova and task navigation', (tester) async {
+  testWidgets('original-data NearSide and task navigation', (tester) async {
     app.main();
     for (
       var i = 0;

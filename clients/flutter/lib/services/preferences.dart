@@ -76,7 +76,7 @@ final class Preferences {
       _saveString('accent_choice', wire);
 
   /// Whether the home tab bar names its keys under the glyphs. Long-pressing
-  /// Nova's key turns the names off and on; there is no setting for it.
+  /// NearSide's key turns the names off and on; there is no setting for it.
   bool get homeTabLabels => storage.getBool('home_tab_labels') ?? true;
   Future<void> saveHomeTabLabels(bool value) async {
     try {

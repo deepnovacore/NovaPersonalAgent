@@ -18,7 +18,7 @@ class MainSpillTest {
         assertEquals(Verdict.RECLAIM, decide(topNow = 42))
         // The page's own window coming up on the main display is the arrival itself, not the user.
         assertEquals(Verdict.RECLAIM, decide(42, signals = listOf(Signal(10_400, AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED, target))))
-        // Nova's own overlay (stop control, floating pet) does not make the arrival the user's.
+        // NearSide's own overlay (stop control, floating pet) does not make the arrival the user's.
         assertEquals(Verdict.RECLAIM, decide(42, signals = listOf(Signal(10_400, AccessibilityEvent.TYPE_VIEW_CLICKED, own))))
     }
 

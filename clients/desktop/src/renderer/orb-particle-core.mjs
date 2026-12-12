@@ -1,4 +1,4 @@
-// Trusted renderer for declarative particle-core skins. Audio levels come only from Nova.
+// Trusted renderer for declarative particle-core skins. Audio levels come only from NearSide.
 const SIZE = 116,
   CENTER = 58,
   TAU = Math.PI * 2

@@ -277,13 +277,13 @@ void main() {
               'id': 'card-idea',
               'tab': 'ideas',
               'title': 'Morning summary by voice',
-              'body': 'Nova reads the day plan when you open the app.',
+              'body': 'NearSide reads the day plan when you open the app.',
               'source_count': 1,
             },
             {
               'id': 'card-goal',
               'tab': 'goals',
-              'title': 'Use Nova every day',
+              'title': 'Use NearSide every day',
               'body': 'Make the assistant part of the daily routine.',
               'source_count': 3,
             },
@@ -307,8 +307,8 @@ void main() {
         },
       });
       await tester.pump(const Duration(milliseconds: 100));
-      for (final page in ['Nova', 'Feeds', 'Goals']) {
-        if (page != 'Nova') {
+      for (final page in ['NearSide', 'Feeds', 'Goals']) {
+        if (page != 'NearSide') {
           await openLibrary(tester, page);
           await tester.pumpAndSettle();
         }
@@ -326,8 +326,8 @@ void main() {
       tester.view.physicalSize = const Size(320, 740);
       tester.platformDispatcher.textScaleFactorTestValue = 1.3;
       addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
-      for (final page in ['Nova', 'Feeds', 'Goals']) {
-        if (page != 'Nova') await openLibrary(tester, page);
+      for (final page in ['NearSide', 'Feeds', 'Goals']) {
+        if (page != 'NearSide') await openLibrary(tester, page);
         expect(tester.takeException(), isNull);
         if (page == 'Feeds') {
           await tester.pageBack();

@@ -1,6 +1,6 @@
 # 自托管语音与预置配置
 
-Nova 在本机负责麦克风采集、端点检测、会话状态、工具授权、播放与打断。ASR、LLM、TTS 通过可替换的网络端点提供服务。模型依赖和 GPU 进程放在独立的 `serving/`，不进入 Nova 运行时依赖。`serving/` 是面向源码检出的参考实现：桌面安装包和 npm 包都不包含它；你也可以直接把 Nova 指向自己已有的兼容端点。
+NearSide 在本机负责麦克风采集、端点检测、会话状态、工具授权、播放与打断。ASR、LLM、TTS 通过可替换的网络端点提供服务。模型依赖和 GPU 进程放在独立的 `serving/`，不进入 NearSide 运行时依赖。`serving/` 是面向源码检出的参考实现：桌面安装包和 npm 包都不包含它；你也可以直接把 NearSide 指向自己已有的兼容端点。
 
 ## 启动参考实现
 
@@ -29,7 +29,7 @@ ssh -N -o ExitOnForwardFailure=yes -L 18101:127.0.0.1:18101 -L 18102:127.0.0.1:1
 
 替换为自己的 SSH 主机别名和配置端口。
 
-**参考服务不校验令牌，也不校验浏览器来源。** 任何能连到端口的对象都可以使用你的 GPU，并占满唯一的 ASR/TTS 槽位：共享 GPU 机器上的其他用户，以及转发开启期间 Mac 上的任何本地进程或网页。空闲时关闭转发，或在前面放置带认证的 TLS 反向代理。Nova 里可选的令牌字段会作为 Bearer 发给这类代理；参考服务会忽略它们。
+**参考服务不校验令牌，也不校验浏览器来源。** 任何能连到端口的对象都可以使用你的 GPU，并占满唯一的 ASR/TTS 槽位：共享 GPU 机器上的其他用户，以及转发开启期间 Mac 上的任何本地进程或网页。空闲时关闭转发，或在前面放置带认证的 TLS 反向代理。NearSide 里可选的令牌字段会作为 Bearer 发给这类代理；参考服务会忽略它们。
 
 ## 导入与导出
 
@@ -57,7 +57,7 @@ ssh -N -o ExitOnForwardFailure=yes -L 18101:127.0.0.1:18101 -L 18102:127.0.0.1:1
 
 - ASR：WebSocket 二进制输入为单声道 16 kHz 小端 PCM16；服务先发送 `{type:"ready",sampleRate:16000,format:"s16le"}`。一句音频结束后发送文本 `finish`。转录 `{text,final,replace:true}` 是完整替换假设，唯一 final 结束该句；关闭连接表示取消。
 - LLM：兼容 OpenAI 的流式 `/chat/completions`，包括结构化工具调用和结果回传，模型由配置选择。
-- TTS：HTTP POST multipart `text` 和 `instruction`，流式返回单声道 24 kHz 小端 PCM16，响应头为 `Content-Type: audio/pcm`、`X-Sample-Rate: 24000`、`X-Sample-Format: s16le`。断连必须释放合成资源；Nova 按顺序提供语音片段，打断时取消当前任务。
+- TTS：HTTP POST multipart `text` 和 `instruction`，流式返回单声道 24 kHz 小端 PCM16，响应头为 `Content-Type: audio/pcm`、`X-Sample-Rate: 24000`、`X-Sample-Format: s16le`。断连必须释放合成资源；NearSide 按顺序提供语音片段，打断时取消当前任务。
 
 运行 `python3 -m unittest discover -s serving` 可执行无需模型的启动器检查（进程生命周期检查需要 Linux）。构建 runtime、转发端口后，运行真实适配器检查：
 

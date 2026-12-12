@@ -4,9 +4,9 @@ import 'package:flutter/services.dart';
 
 import 'glass.dart';
 
-/// Nova brand palette, shared with the desktop `--nova-*` tokens.
+/// NearSide brand palette, shared with the desktop `--nova-*` tokens.
 ///
-/// Quiet slate surfaces carry the hierarchy; Nova blue is the one action
+/// Quiet slate surfaces carry the hierarchy; NearSide blue is the one action
 /// colour, iris marks voice and companionship, and amber is a single point of
 /// focus. Every value has a light and a dark variant: the getters read
 /// [dark], which [NovaBrightness] keeps in step with the platform.
@@ -40,7 +40,7 @@ abstract final class Nova {
   static Color get secondary => _p(0xff4f5863, 0xffa7b0bc);
   static Color get tertiary => _p(0xff656e79, 0xff8691a0);
 
-  /// The accent family in use; Nova blue unless another was picked in
+  /// The accent family in use; NearSide blue unless another was picked in
   /// Settings. Set by [NovaBrightness]; tests may set it directly.
   static NovaTint tint = NovaTint.nova;
 
@@ -74,7 +74,7 @@ abstract final class Nova {
   static Color get red => _p(0xffb42318, 0xffff7b72);
 }
 
-/// The accent families, chosen in Settings. Nova blue is the brand and the
+/// The accent families, chosen in Settings. NearSide blue is the brand and the
 /// default; the rest are quieter. Every value clears 4.5:1 where it is
 /// used: white on [accent], [accent] on page and cell, [ink] on [wash]; in
 /// dark, [darkAccent] on the page, [Nova.onAccent] on it, and [darkInk] on
@@ -164,12 +164,12 @@ enum NovaTint {
 /// clears 3:1 against its own 12% (light) / 18% (dark) well, see
 /// [NovaIconTile].
 abstract final class NovaHue {
-  /// Models, keys, connectors, skills and abilities. Nova blue, fixed: the
+  /// Models, keys, connectors, skills and abilities. NearSide blue, fixed: the
   /// accent the person picks must not move it onto another group's hue.
   static Color get models =>
       Nova._p(NovaTint.nova.accent, NovaTint.nova.darkAccent);
 
-  /// Conversation, the diary, calls and what Nova knows of you.
+  /// Conversation, the diary, calls and what NearSide knows of you.
   static Color get conversation => Nova.voice;
 
   /// Theme and windows.
@@ -329,7 +329,7 @@ BoxDecoration novaUserBubble(BuildContext context) => BoxDecoration(
       : null,
 );
 
-/// What Nova says: a plain card with no edge, a faint lift in light mode
+/// What NearSide says: a plain card with no edge, a faint lift in light mode
 /// and none in dark; high contrast adds a hairline.
 BoxDecoration novaReplyCard(BuildContext context) => BoxDecoration(
   // In dark the card is a step above [Nova.cell] and keeps a faint rim:

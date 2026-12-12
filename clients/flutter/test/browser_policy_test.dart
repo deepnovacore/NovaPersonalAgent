@@ -112,7 +112,7 @@ void main() {
     });
 
     test(
-      'opens Nova\'s own pages without asking: workspace and this device',
+      'opens NearSide\'s own pages without asking: workspace and this device',
       () {
         for (final url in [
           'nova-file:///workspace/index.html',

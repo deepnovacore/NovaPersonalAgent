@@ -368,7 +368,7 @@ void main() {
   });
 
   test(
-    'what leaves Nova, starts playing or sets an alarm is confirmed every time',
+    'what leaves NearSide, starts playing or sets an alarm is confirmed every time',
     () {
       final registry = _registry(
         maps: (tool, args) async => {},

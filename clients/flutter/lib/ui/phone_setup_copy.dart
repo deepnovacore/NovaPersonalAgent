@@ -1,6 +1,6 @@
 // Derived from Mika (https://github.com/wangzan101/Mika, Apache-2.0, commit 5f630d9),
-// Copyright 2026 wangzan101. Modified by Nova: copy of PhoneSetupCopy.kt and
-// the self-check advice strings, reworded for Nova and keyed by the
+// Copyright 2026 wangzan101. Modified by NearSide: copy of PhoneSetupCopy.kt and
+// the self-check advice strings, reworded for NearSide and keyed by the
 // nova/phone/v1 status and self-check codes.
 import '../agent/phone_channel.dart';
 import '../persona/persona.dart' show named;
@@ -17,8 +17,8 @@ class PhoneCopy {
   String get title => t('手机操作', 'Phone control');
   String get intro => named(
     t(
-      'Nova 可以在一块单独的虚拟屏上替你操作 App，你照常用手机。为此要借用安卓自带的「无线调试」：配对一次就行，之后会自动连接，不需要电脑。网页和文件类的事不受影响，不设置也能做。开发者选项里没提到的开关都不要动，有的会清除手机数据。',
-      'Nova can use apps for you on a separate virtual screen while you keep using your phone. For this it borrows Android’s built-in “Wireless debugging”: pair once and it connects automatically from then on, no computer needed. Web and file tasks work without this. Don’t change any other switch in Developer options: some can erase your phone.',
+      'NearSide 可以在一块单独的虚拟屏上替你操作 App，你照常用手机。为此要借用安卓自带的「无线调试」：配对一次就行，之后会自动连接，不需要电脑。网页和文件类的事不受影响，不设置也能做。开发者选项里没提到的开关都不要动，有的会清除手机数据。',
+      'NearSide can use apps for you on a separate virtual screen while you keep using your phone. For this it borrows Android’s built-in “Wireless debugging”: pair once and it connects automatically from then on, no computer needed. Web and file tasks work without this. Don’t change any other switch in Developer options: some can erase your phone.',
     ),
   );
   String get statusHeader => t('状态', 'Status');
@@ -63,16 +63,16 @@ class PhoneCopy {
       t('删除配对，停止手机操作', 'Delete the pairing and stop phone control');
   String get unpairBody => named(
     t(
-      'Nova 会删掉配对信息，停止在虚拟屏上操作 App。网页和文件类的事不受影响。以后要操作手机 App，需要重新配对一次。你也可以到系统的「无线调试 → 已配对的设备」里把 Nova 删掉。',
-      'Nova will delete the pairing and stop using apps on the virtual screen. Web and file tasks aren’t affected. To use apps again later you’ll need to pair once more. You can also remove Nova under “Wireless debugging → Paired devices” in system settings.',
+      'NearSide 会删掉配对信息，停止在虚拟屏上操作 App。网页和文件类的事不受影响。以后要操作手机 App，需要重新配对一次。你也可以到系统的「无线调试 → 已配对的设备」里把 {app} 删掉。',
+      'NearSide will delete the pairing and stop using apps on the virtual screen. Web and file tasks aren’t affected. To use apps again later you’ll need to pair once more. You can also remove {app} under “Wireless debugging → Paired devices” in system settings.',
     ),
   );
   String get cancel => t('取消', 'Cancel');
   String get unpairConfirm => t('解除配对', 'Unpair');
   String get usageNote => named(
     t(
-      '配对一次之后，Nova 的内置助手会常驻后台，断开 Wi-Fi 也能继续操作手机。手机重启后，连上 Wi-Fi 并打开「无线调试」，Nova 会自己重新连上，不用再输配对码。',
-      'After pairing once, Nova’s built-in helper stays in the background and keeps working even without Wi-Fi. After a restart, join Wi-Fi and turn on “Wireless debugging” and Nova reconnects by itself, no new code needed.',
+      '配对一次之后，NearSide 的内置助手会常驻后台，断开 Wi-Fi 也能继续操作手机。手机重启后，连上 Wi-Fi 并打开「无线调试」，NearSide 会自己重新连上，不用再输配对码。',
+      'After pairing once, NearSide’s built-in helper stays in the background and keeps working even without Wi-Fi. After a restart, join Wi-Fi and turn on “Wireless debugging” and NearSide reconnects by itself, no new code needed.',
     ),
   );
   String get actionFailed => t('操作没有成功，请重试。', 'That didn’t work. Try again.');
@@ -108,8 +108,8 @@ class PhoneCopy {
   String get versionExperimental => t('实验支持', 'Experimental');
   String get tooOldLine => named(
     t(
-      '系统低于安卓 12，不能用虚拟屏；Nova 会在当前屏幕上操作 App，和以前一样。',
-      'Below Android 12 there is no virtual screen; Nova uses apps on the current screen, as before.',
+      '系统低于安卓 12，不能用虚拟屏；NearSide 会在当前屏幕上操作 App，和以前一样。',
+      'Below Android 12 there is no virtual screen; NearSide uses apps on the current screen, as before.',
     ),
   );
   String get experimentalTitle =>
@@ -117,13 +117,13 @@ class PhoneCopy {
   String get experimentalBody => named(
     t(
       '在后台操作 App 时，你屏幕上的输入焦点可能短暂丢失，比如正在打字时被打断。建议用安卓 14 及以上。',
-      'While Nova works in the background, the keyboard focus on your screen can be taken for a moment, for example while you type. Android 14 or later works best.',
+      'While NearSide works in the background, the keyboard focus on your screen can be taken for a moment, for example while you type. Android 14 or later works best.',
     ),
   );
   String get experimentalWizardNote => named(
     t(
-      '还差一步：安卓 12、13 上要先确认下面的提醒，确认前 Nova 仍在当前屏幕上操作 App。',
-      'One more step: on Android 12 and 13 confirm the note below first. Until then Nova keeps using apps on your current screen.',
+      '还差一步：安卓 12、13 上要先确认下面的提醒，确认前 NearSide 仍在当前屏幕上操作 App。',
+      'One more step: on Android 12 and 13 confirm the note below first. Until then NearSide keeps using apps on your current screen.',
     ),
   );
   String get experimentalAck => t('我知道了，仍要使用', 'I understand, use it anyway');
@@ -175,8 +175,8 @@ class PhoneCopy {
       title: t('没有连上 Wi-Fi', 'Not connected to Wi-Fi'),
       body: named(
         t(
-          'Nova 要借 Wi-Fi 启动手机操作（不用能上网）。连上任意一个 Wi-Fi 后会自动恢复，不用再点。',
-          'Nova needs Wi-Fi to start phone control (no internet needed). It resumes by itself once you join any Wi-Fi.',
+          'NearSide 要借 Wi-Fi 启动手机操作（不用能上网）。连上任意一个 Wi-Fi 后会自动恢复，不用再点。',
+          'NearSide needs Wi-Fi to start phone control (no internet needed). It resumes by itself once you join any Wi-Fi.',
         ),
       ),
     ),
@@ -210,8 +210,8 @@ class PhoneCopy {
       title: t('配对用的密钥读不出来了', 'Pairing key can’t be read'),
       body: named(
         t(
-          'Nova 读不出配对时用的那把密钥了，需要重新配对一次。',
-          'Nova can no longer read the key it used for pairing. Pair again once.',
+          'NearSide 读不出配对时用的那把密钥了，需要重新配对一次。',
+          'NearSide can no longer read the key it used for pairing. Pair again once.',
         ),
       ),
     ),
@@ -242,7 +242,7 @@ class PhoneCopy {
   String get wizardIntroSkip => named(
     t(
       '也可以先跳过，只用上网、文件和聊天；第一次要操作 App 时会再提醒。',
-      'You can skip this for now and just use web, files and chat; Nova will remind you the first time it needs an app.',
+      'You can skip this for now and just use web, files and chat; NearSide will remind you the first time it needs an app.',
     ),
   );
   String get later => t('稍后再说', 'Not now');
@@ -266,16 +266,16 @@ class PhoneCopy {
   );
   String get autoRead => named(
     t(
-      '看到配对码后稍等几秒，Nova 会自己读出来并完成配对，不用离开那个页面。',
-      'When the code appears, wait a few seconds: Nova reads it and finishes pairing. No need to leave that page.',
+      '看到配对码后稍等几秒，NearSide 会自己读出来并完成配对，不用离开那个页面。',
+      'When the code appears, wait a few seconds: NearSide reads it and finishes pairing. No need to leave that page.',
     ),
   );
   List<String> get notifyGuide => [
     t('点「使用配对码配对设备」', 'Tap “Pair device with pairing code”'),
     named(
       t(
-        '屏幕顶部弹出 Nova 的通知；没看到就下拉通知栏',
-        'Nova’s notification pops up at the top of the screen; if not, swipe down to open the notification shade',
+        '屏幕顶部弹出 {app} 的通知；没看到就下拉通知栏',
+        '{app}’s notification pops up at the top of the screen; if not, swipe down to open the notification shade',
       ),
     ),
     t('点「填配对码」，输入 6 位数字', 'Tap “Enter code” and type the 6 digits'),
@@ -291,15 +291,18 @@ class PhoneCopy {
     'The number after the colon in “IP address & port” in the pairing window',
   );
   String get portHint => named(
-    t('Nova 没找到配对窗口时才需要填', 'Only needed if Nova can’t find the pairing window'),
+    t(
+      'NearSide 没找到配对窗口时才需要填',
+      'Only needed if NearSide can’t find the pairing window',
+    ),
   );
   String get submit => t('配对', 'Pair');
   String get codeInvalid => t('要填 6 位数字', 'Enter 6 digits');
   String get portInvalid => t('冒号后面的数字不对', 'That number isn’t right');
   String get needNotifications => named(
     t(
-      '配对码要在通知里填，先允许 Nova 发通知。',
-      'The pairing code goes into a notification, so allow Nova’s notifications first.',
+      '配对码要在通知里填，先允许 {app} 发通知。',
+      'The pairing code goes into a notification, so allow {app}’s notifications first.',
     ),
   );
   String get allowNotifications => t('允许通知', 'Allow notifications');
@@ -310,8 +313,8 @@ class PhoneCopy {
   String get openAppInfo => t('打开应用信息', 'Open App info');
   String get accessibilityOffNote => named(
     t(
-      '不打开也行：Nova 会改在当前屏幕上操作 App，和以前一样，只是不能在虚拟屏上后台操作。',
-      'You can leave it off: Nova then uses apps on your current screen as before, just not in the background on the virtual screen.',
+      '不打开也行：NearSide 会改在当前屏幕上操作 App，和以前一样，只是不能在虚拟屏上后台操作。',
+      'You can leave it off: NearSide then uses apps on your current screen as before, just not in the background on the virtual screen.',
     ),
   );
 
@@ -334,13 +337,16 @@ class PhoneCopy {
       title: t('打开 NearSide 的无障碍', 'Turn on NearSide’s accessibility'),
       body: named(
         t(
-          '在系统的「无障碍」设置里找到 NearSide 并打开。Nova 用它读取虚拟屏上的内容并点按。如果系统提示「应用遮挡了权限请求」，先关掉其他 App 的悬浮窗或气泡，再试一次。',
-          'Find NearSide in your system’s “Accessibility” settings and turn it on. Nova uses it to read and tap the virtual screen. If the system says “An app is obscuring a permission request”, close other apps’ floating windows or bubbles and try again.',
+          '在系统的「无障碍」设置里找到 {app} 并打开。NearSide 用它读取虚拟屏上的内容并点按。如果系统提示「应用遮挡了权限请求」，先关掉其他 App 的悬浮窗或气泡，再试一次。',
+          'Find {app} in your system’s “Accessibility” settings and turn it on. NearSide uses it to read and tap the virtual screen. If the system says “An app is obscuring a permission request”, close other apps’ floating windows or bubbles and try again.',
         ),
       ),
       action: t('去无障碍设置', 'Open Accessibility settings'),
       brief: named(
-        t('让 Nova 读取并点按虚拟屏', 'Lets Nova read and tap the virtual screen'),
+        t(
+          '让 NearSide 读取并点按虚拟屏',
+          'Lets NearSide read and tap the virtual screen',
+        ),
       ),
     ),
     PhoneSetupStep.notifications => (
@@ -348,7 +354,7 @@ class PhoneCopy {
       body: named(
         t(
           '配对码可以直接填在通知里，任务需要你时也会用通知提醒。',
-          'The pairing code can be typed into a notification, and Nova alerts you with one when a task needs you.',
+          'The pairing code can be typed into a notification, and NearSide alerts you with one when a task needs you.',
         ),
       ),
       action: t('允许通知', 'Allow notifications'),
@@ -376,8 +382,8 @@ class PhoneCopy {
       title: t('自动连接', 'Connect automatically'),
       body: named(
         t(
-          '配对好后，Nova 会自己连上并准备好，几秒钟就好。',
-          'Once paired, Nova connects and gets ready by itself in a few seconds.',
+          '配对好后，NearSide 会自己连上并准备好，几秒钟就好。',
+          'Once paired, NearSide connects and gets ready by itself in a few seconds.',
         ),
       ),
       action: null,
@@ -396,7 +402,7 @@ class PhoneCopy {
   String get selfCheckIntro => named(
     t(
       '大约 1 分钟。会临时建一块虚拟屏，在系统设置页上试一遍点按和打字，不会操作你的其他 App，不改设置，不联网。检查时请停留在这一页。',
-      'About a minute. Nova briefly creates a virtual screen and tries tapping and typing on a system settings page. It doesn’t touch your other apps, change settings or use the internet. Stay on this page while it runs.',
+      'About a minute. NearSide briefly creates a virtual screen and tries tapping and typing on a system settings page. It doesn’t touch your other apps, change settings or use the internet. Stay on this page while it runs.',
     ),
   );
   String get selfCheckCopy => t('复制自检详情', 'Copy self-check details');
@@ -486,14 +492,14 @@ class PhoneCopy {
       ),
       'shared_focus' => named(
         t(
-          '虚拟屏没有自己的焦点，Nova 在后台操作时你屏幕上的输入焦点可能短暂丢失，不影响使用。',
-          'The virtual screen has no focus of its own, so your keyboard focus may drop for a moment while Nova works. It doesn’t stop anything from working.',
+          '虚拟屏没有自己的焦点，NearSide 在后台操作时你屏幕上的输入焦点可能短暂丢失，不影响使用。',
+          'The virtual screen has no focus of its own, so your keyboard focus may drop for a moment while NearSide works. It doesn’t stop anything from working.',
         ),
       ),
       'unknown' => named(
         t(
-          '读不出虚拟屏会不会抢走你的输入焦点，只是提醒；Nova 在后台操作时你的输入可能短暂被打断。',
-          'Couldn’t tell whether the virtual screen can take your keyboard focus. Just a heads-up: your typing may drop for a moment while Nova works.',
+          '读不出虚拟屏会不会抢走你的输入焦点，只是提醒；NearSide 在后台操作时你的输入可能短暂被打断。',
+          'Couldn’t tell whether the virtual screen can take your keyboard focus. Just a heads-up: your typing may drop for a moment while NearSide works.',
         ),
       ),
       'not_on_display' => t(
@@ -514,8 +520,8 @@ class PhoneCopy {
       ),
       'gesture_uncertain' => named(
         t(
-          '系统没有确认点按是否生效，Nova 不会重复点未确认的操作：再查一次。',
-          'The system didn’t confirm the tap. Nova never repeats an unconfirmed tap: $_again.',
+          '系统没有确认点按是否生效，NearSide 不会重复点未确认的操作：再查一次。',
+          'The system didn’t confirm the tap. NearSide never repeats an unconfirmed tap: $_again.',
         ),
       ),
       'tap_refused' => t(
@@ -560,7 +566,7 @@ class PhoneCopy {
         ? (code ?? '')
         : 'redacted';
     return [
-      'Nova phone self-check',
+      'NearSide phone self-check',
       'android_api=${s.apiLevel} tier=${s.tier.name} helper=${s.helper.name} '
           'experimental=${s.experimental} experimental_ack=${s.experimentalAck} '
           'accessibility=${s.accessibility}',

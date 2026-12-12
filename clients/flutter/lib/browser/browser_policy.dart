@@ -212,7 +212,7 @@ class BrowserPolicy {
     return (uri.path.isEmpty ? uri.replace(path: '/') : uri).toString();
   }
 
-  /// Nova's own pages: a file in the agent workspace (`nova-file:///workspace/…`)
+  /// NearSide's own pages: a file in the agent workspace (`nova-file:///workspace/…`)
   /// or a server on this device. The agent built them, so it opens them
   /// without asking; the rest of the local network stays closed.
   static bool own(Uri uri) {

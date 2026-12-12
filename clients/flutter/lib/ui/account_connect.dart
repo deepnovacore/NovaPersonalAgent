@@ -159,10 +159,10 @@ class _GitHubCodeSheet extends StatelessWidget {
               Text(
                 t(
                   named(
-                    'GitHub 会授权读写你的仓库（含私有仓库）；Nova 只用来搜索、读文件、建 issue 和评论，每次写入都会先问你。',
+                    'GitHub 会授权读写你的仓库（含私有仓库）；NearSide 只用来搜索、读文件、建 issue 和评论，每次写入都会先问你。',
                   ),
                   named(
-                    'GitHub grants read and write access to your repositories, private ones included. Nova only uses it to search, read files, open issues and comment, and asks before every write.',
+                    'GitHub grants read and write access to your repositories, private ones included. NearSide only uses it to search, read files, open issues and comment, and asks before every write.',
                   ),
                 ),
                 key: const ValueKey('github.scope_note'),

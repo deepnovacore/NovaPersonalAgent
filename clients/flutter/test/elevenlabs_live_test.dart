@@ -61,8 +61,8 @@ void main() {
   final skip = key == null ? 'ELEVENLABS_API_KEY not configured' : false;
 
   for (final (name, text) in [
-    ('zh', '你好，我是 Nova，很高兴为你朗读这条回复。'),
-    ('en', 'Hello, I am Nova. Happy to read this reply aloud for you.'),
+    ('zh', '你好，我是 NearSide，很高兴为你朗读这条回复。'),
+    ('en', 'Hello, I am NearSide. Happy to read this reply aloud for you.'),
   ]) {
     test(
       'synthesizes $name speech as 24 kHz PCM',

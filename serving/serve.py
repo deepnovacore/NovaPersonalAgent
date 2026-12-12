@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Linux model workers only. No dependency on Nova or its application state."""
+"""Linux model workers only. No dependency on NearSide or its application state."""
 import argparse
 import json
 import hashlib

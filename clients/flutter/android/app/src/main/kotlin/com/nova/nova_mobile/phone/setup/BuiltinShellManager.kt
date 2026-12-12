@@ -1,5 +1,5 @@
 // Derived from Mika (https://github.com/wangzan101/Mika, Apache-2.0, commit 5f630d9),
-// Copyright 2026 wangzan101. Modified by Nova: package names and scoped native phone integration.
+// Copyright 2026 wangzan101. Modified by NearSide: package names and scoped native phone integration.
 package com.nova.nova_mobile.phone.setup
 
 import android.annotation.SuppressLint
@@ -151,7 +151,7 @@ class BuiltinShellManager(context: Context, private val hub: HelperHub) {
 
         override suspend fun launchHelper() {
             val tls = AndroidAdb.tls(AndroidAdb.identity(app))
-            // 助手每次交接前都核对 Nova 的签名
+            // 助手每次交接前都核对 NearSide 的签名
             val command = HelperHandoff.command(app.applicationInfo.sourceDir, app.packageName, app.applicationInfo.uid, ownCertPin(app))
             val connection = connect(tls)
             // 流开着 sh 就一直等;交接到了(或超时)再关,交接结果仍由引擎从 HelperHub 判断

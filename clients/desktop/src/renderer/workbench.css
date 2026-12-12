@@ -15,7 +15,7 @@
  */
 .workbench{
  color-scheme:light dark;
- /* Palette: shared Nova tokens (react/theme.css) with their own dark values. */
+ /* Palette: shared NearSide tokens (react/theme.css) with their own dark values. */
  --surface:var(--nova-canvas);--surface-raised:var(--nova-surface);--surface-inset:var(--nova-inset);
  --line:var(--nova-line);--line-strong:var(--nova-line-strong);
  --ink:var(--nova-ink);--ink-dim:var(--nova-ink-dim);--ink-faint:var(--nova-ink-faint);

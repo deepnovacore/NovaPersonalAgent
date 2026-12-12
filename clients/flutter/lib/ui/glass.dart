@@ -26,7 +26,7 @@ bool? debugNovaGlass;
 /// no check here: iOS frosts its own glass for it.
 bool get novaGlassAvailable => debugNovaGlass ?? _systemGlass;
 
-/// The one material of Nova's floating chrome: native Liquid Glass behind
+/// The one material of NearSide's floating chrome: native Liquid Glass behind
 /// [child] on iOS 26, [fallback] everywhere else. Only controls that float
 /// over scrolling content use it; content itself stays opaque.
 ///
@@ -234,7 +234,7 @@ class _NovaGlassSurfaceState extends State<NovaGlassSurface> {
 }
 
 /// A screen's primary action floating over its content on iOS 26: a 56 pt
-/// circle of Nova-blue glass that swells under the finger, the one tinted
+/// circle of NearSide-blue glass that swells under the finger, the one tinted
 /// glass on its screen. Faint while [onPressed] is null.
 class GlassFab extends StatelessWidget {
   const GlassFab({

@@ -2,8 +2,8 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 const module = await import('../src/renderer/task-banner.mjs').catch(() => ({}))
-const task = (id, phase = 'working', ts = 1) => ({work_id: id, executor: 'codex', project: id === 'a' ? 'Nova' : 'Other', title: `任务 ${id}`, phase, summary: '正在验证任务结果', ts})
-const frame = (tasks, revision = 1) => ({type: 'executor.tasks', revision, active_project: 'Nova', tasks})
+const task = (id, phase = 'working', ts = 1) => ({work_id: id, executor: 'codex', project: id === 'a' ? 'NearSide' : 'Other', title: `任务 ${id}`, phase, summary: '正在验证任务结果', ts})
+const frame = (tasks, revision = 1) => ({type: 'executor.tasks', revision, active_project: 'NearSide', tasks})
 function harness() {
   assert.equal(typeof module.createTaskBannerController, 'function', 'task banner controller must be implemented')
   let now = 0

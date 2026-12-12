@@ -31,14 +31,14 @@ typedef FeishuConnectorStatus = ({String label, NovaTone tone, bool connect});
 
 /// Where an OS-permission connector stands, as the user sees it.
 /// `restricted` is parental controls or device management: nothing the user
-/// can switch on, so it offers no action. `askLater` is a permission Nova
+/// can switch on, so it offers no action. `askLater` is a permission NearSide
 /// asks for itself the first time it has a use for it.
 enum ConnectorAccess {
   notRequested,
   connected,
   turnedOff,
 
-  /// Allowed, but less than Nova needs (Calendar: add events, no reading).
+  /// Allowed, but less than NearSide needs (Calendar: add events, no reading).
   /// Only Settings can raise it.
   limited,
   restricted,
@@ -74,7 +74,7 @@ class ConnectorItem {
   /// choice and what it does.
   final ({String label, VoidCallback run})? disconnect;
 
-  /// What it lets Nova do for the user, in one line (the 我的 tab's
+  /// What it lets NearSide do for the user, in one line (the 我的 tab's
   /// 可连接 rows, and connected rows with no [glance]).
   final String? purpose;
 
@@ -213,12 +213,12 @@ ConnectorItem accountConnectorItem(
   purpose: connectorPurpose(connector.id, language),
 );
 
-/// The phone's own services Nova can use. A permission this platform does
+/// The phone's own services NearSide can use. A permission this platform does
 /// not manage has no row, except Photos and Weather where this phone runs
 /// them ([photosSupported], [weather]): those rows are always there.
 ///
 /// Nothing here asks for a permission until its Connect is tapped, and
-/// notifications are asked for the first time Nova has something to tell.
+/// notifications are asked for the first time NearSide has something to tell.
 List<ConnectorItem> systemConnectorItems(
   PermissionCoordinator permissions, {
   required String language,
@@ -291,7 +291,7 @@ List<ConnectorItem> systemConnectorItems(
       PermissionStatus.granted when on => ConnectorAccess.connected,
       PermissionStatus.denied => ConnectorAccess.turnedOff,
       PermissionStatus.restricted => ConnectorAccess.restricted,
-      // Undecided, unknown yet, or allowed in iOS but off in Nova.
+      // Undecided, unknown yet, or allowed in iOS but off in NearSide.
       _ => ConnectorAccess.notRequested,
     };
     return ConnectorItem(
@@ -497,7 +497,7 @@ String _count(int value) => value.toString().replaceAllMapped(
   (_) => ',',
 );
 
-/// Everything Nova can reach beyond the chat: the phone's own services and
+/// Everything NearSide can reach beyond the chat: the phone's own services and
 /// outside ones. One page, opened from Settings and from the drawer. Each row
 /// is an icon, a name and one of three ends: a grey state, a blue Connect or
 /// an amber fix.

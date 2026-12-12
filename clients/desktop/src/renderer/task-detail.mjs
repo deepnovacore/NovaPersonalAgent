@@ -8,7 +8,7 @@ const el = (tag, text) => {
   return n
 }
 const TASK_ERROR = {
-  stale_task: '任务已在别处更新，已刷新，请重试', not_controller: '该任务正由另一客户端控制', task_terminal: '任务已结束', task_effect_unknown: '上一步执行结果待核对', task_input_reconciliation_required: '有尚未处理的回复，请稍后重试', task_recovery_in_progress: '任务正在恢复，请稍后重试', task_control_unavailable: '此客户端不能接管任务', nothing_to_reconcile: '没有需要核对的执行', todo_not_in_conflict: 'Todo 已处理', todo_not_found: 'Todo 已删除或取消', todo_changed: 'Todo 刚被修改，请重新核对后再标记', execution_in_flight: '执行仍在进行，请等待结果后再核对', session_not_found: '该会话已不可用', task_input_unavailable: '执行器暂不接受输入', task_execution_unavailable: '执行器暂不可用', request_conflict: '请求冲突，请刷新后重试', task_retired: '该任务已归档', session_active: '该会话正被另一个未完成的任务使用', unavailable: 'Nova 暂不可用，请稍后重试'
+  stale_task: '任务已在别处更新，已刷新，请重试', not_controller: '该任务正由另一客户端控制', task_terminal: '任务已结束', task_effect_unknown: '上一步执行结果待核对', task_input_reconciliation_required: '有尚未处理的回复，请稍后重试', task_recovery_in_progress: '任务正在恢复，请稍后重试', task_control_unavailable: '此客户端不能接管任务', nothing_to_reconcile: '没有需要核对的执行', todo_not_in_conflict: 'Todo 已处理', todo_not_found: 'Todo 已删除或取消', todo_changed: 'Todo 刚被修改，请重新核对后再标记', execution_in_flight: '执行仍在进行，请等待结果后再核对', session_not_found: '该会话已不可用', task_input_unavailable: '执行器暂不接受输入', task_execution_unavailable: '执行器暂不可用', request_conflict: '请求冲突，请刷新后重试', task_retired: '该任务已归档', session_active: '该会话正被另一个未完成的任务使用', unavailable: 'NearSide 暂不可用，请稍后重试'
 };
 /** Host failures arrive as codes; show a readable sentence and never the raw code. */
 export const taskErrorText = message => t(Object.hasOwn(TASK_ERROR, message) ? TASK_ERROR[message] : /^[a-z0-9_]+$/.test(message ?? '') ? '操作未完成，请刷新后重试' : message);
@@ -24,12 +24,12 @@ const sessionLabel = (ids, id, detail) => {
   const label = name ? t('{0} 会话 {1}', name, index + 1) : t('会话 {0}', index + 1)
   return detail?.primary_session_id === id && ids.length > 1 ? t('{0}（默认）', label) : label
 }
-const EVIDENCE_KIND = { 'task-work': '执行结果', 'task-delivery': 'Nova 交付', 'task-attested': '你已核对', 'task-input': '你的回复' }
+const EVIDENCE_KIND = { 'task-work': '执行结果', 'task-delivery': 'NearSide 交付', 'task-attested': '你已核对', 'task-input': '你的回复' }
 const evidenceLabel = ref => {
   const kind = String(ref).split(':')[0]
   return t(Object.hasOwn(EVIDENCE_KIND, kind) ? EVIDENCE_KIND[kind] : '依据')
 };
-/** A criterion with the evidence Nova cited for it once the task is verified. */
+/** A criterion with the evidence NearSide cited for it once the task is verified. */
 function criterionItem(text, refs) {
   const item = el('li', text)
   if (refs?.length) {
@@ -56,7 +56,7 @@ function publicEventSummary(event) {
         return t('等待处理：{0}', taskWaitingLabel(value.reason))
     }
     const label = {
-      takeover: '已接管任务', return: '已交还 Nova', continue: '已继续任务', cancel: '任务已停止', reconcile: '已核对执行结果', input_before_handback: '交还前已发送的消息已送达执行器', goal_revised: '任务目标已更新', controller_changed: '任务控制已更新'
+      takeover: '已接管任务', return: '已交还 NearSide', continue: '已继续任务', cancel: '任务已停止', reconcile: '已核对执行结果', input_before_handback: '交还前已发送的消息已送达执行器', goal_revised: '任务目标已更新', controller_changed: '任务控制已更新'
     }[value.operation]
     return label ? t(label) : null
   }
@@ -182,15 +182,15 @@ export function mountTaskDetail(root, { command, onClose, onViewed = () => { }, 
     }
   }
   const take = button('接管并回复', () => act('tasks.control', { ...fence(), action: 'takeover' }))
-  const takeHint = el('p', t('接管后由你直接给执行器发消息，Nova 暂停自动修正；交还后 Nova 继续推进。'))
+  const takeHint = el('p', t('接管后由你直接给执行器发消息，NearSide 暂停自动修正；交还后 NearSide 继续推进。'))
   takeHint.className = 'task-take-hint'
   controls.append(takeHint)
-  const handback = button('交还 Nova', () => act('tasks.control', { ...fence(), action: 'return' }))
+  const handback = button('交还 NearSide', () => act('tasks.control', { ...fence(), action: 'return' }))
   const stop = button('停止任务', () => act('tasks.cancel', fence()))
   const resume = button('继续任务', () => act('tasks.continue', fence()))
   const markDone = button('已核对：已执行', () => act('tasks.reconcile', { ...fence(), resolution: 'done' })), markNotRun = button('已核对：未执行', () => act('tasks.reconcile', { ...fence(), resolution: 'not_run' }))
   const closeTodo = button('标记 Todo 完成', () => act('tasks.complete_todo', { ...fence(), todo_version: detail.capabilities?.todo?.version }))
-  markDone.title = markNotRun.title = t('Nova 无法确认上一步是否已执行；请在项目中核对后选择')
+  markDone.title = markNotRun.title = t('NearSide 无法确认上一步是否已执行；请在项目中核对后选择')
   const more = button('加载更多活动', () => refresh().catch(e => { error.textContent = taskErrorText(e.refusal_code ?? e.message); }), activityMore)
   more.hidden = true
   const reconcile = button('刷新发送状态', () => refresh().catch(e => { error.textContent = taskErrorText(e.refusal_code ?? e.message); }))
@@ -245,14 +245,14 @@ export function mountTaskDetail(root, { command, onClose, onViewed = () => { }, 
     summary.replaceChildren(...(detail.acceptance ?? []).map((text, index) => criterionItem(text, detail.criteria_evidence?.find(item => item.index === index)?.evidence_refs)))
     summary.hidden = criteriaTitle.hidden = !(detail.acceptance ?? []).length
     status.setAttribute('aria-busy', String(busy))
-    const statusText = `${busy ? t('正在处理…') + ' · ' : ''}${t(TASK_PHASE_LABEL[detail.phase] ?? detail.phase)} · ${owned() ? t('由你控制') : detail.controller.kind === 'nova' ? t('Nova 控制') : t('由另一客户端控制')}${detail.waiting_reason ? ` · ${taskWaitingLabel(detail.waiting_reason)}` : ''}${detail.todo_sync === 'conflict' ? t(' · Todo 已变更，未自动完成') : ''}`
+    const statusText = `${busy ? t('正在处理…') + ' · ' : ''}${t(TASK_PHASE_LABEL[detail.phase] ?? detail.phase)} · ${owned() ? t('由你控制') : detail.controller.kind === 'nova' ? t('NearSide 控制') : t('由另一客户端控制')}${detail.waiting_reason ? ` · ${taskWaitingLabel(detail.waiting_reason)}` : ''}${detail.todo_sync === 'conflict' ? t(' · Todo 已变更，未自动完成') : ''}`
     if (status.textContent !== statusText)
       status.textContent = statusText
     const noSession = !(detail.session_ids ?? []).length
     select.hidden = noSession
     composer.hidden = noSession
     take.textContent = t(noSession ? '接管任务' : '接管并回复')
-    notice.textContent = noSession && detail.execution_route === 'nova' ? t('此任务由 Nova 直接交付，无执行器会话。') : caps.detail === 'summary-only' ? t('此执行器仅提供任务摘要。') : caps.input === false ? t('执行器输入暂不可用，请先确认恢复状态。') : ''
+    notice.textContent = noSession && detail.execution_route === 'nova' ? t('此任务由 NearSide 直接交付，无执行器会话。') : caps.detail === 'summary-only' ? t('此执行器仅提供任务摘要。') : caps.input === false ? t('执行器输入暂不可用，请先确认恢复状态。') : ''
     recipient.textContent = t('发送至执行器会话：{0}{1}', session ? sessionLabel(detail.session_ids, session, detail) : t('尚无会话'), draftState.text && draftState.control_revision !== detail.control_revision ? t(' · 上一控制期间的草稿（不会自动发送）') : '')
     draft.disabled = busy || !owned() || !detail.viewer?.client_id || !session || !caps.input || terminal || Boolean(draftState.pending)
     submit.disabled = draft.disabled || !draft.value?.trim()
@@ -261,7 +261,7 @@ export function mountTaskDetail(root, { command, onClose, onViewed = () => { }, 
     take.disabled = busy || !detail.viewer?.can_takeover
     handback.hidden = !owned()
     handback.disabled = busy;
-    // While Nova holds control, the user may still stop the task or decide how a waiting task moves on.
+    // While NearSide holds control, the user may still stop the task or decide how a waiting task moves on.
     const decide = owned() || detail.controller.kind === 'nova'
     stop.hidden = terminal
     stop.disabled = busy || !decide
@@ -335,7 +335,7 @@ export function mountTaskDetail(root, { command, onClose, onViewed = () => { }, 
         const row = el('article')
         const readable = publicEventSummary(event)
         row.append(el('small', `${t(({
-          nova: 'Nova', 'user-to-executor': '你 → 执行器', executor: '执行器', verification: '验证', control: '控制', status: '状态', tool: '工具', artifact: '产物'
+          nova: 'NearSide', 'user-to-executor': '你 → 执行器', executor: '执行器', verification: '验证', control: '控制', status: '状态', tool: '工具', artifact: '产物'
         })[event.sender ?? event.kind] ?? event.kind ?? '活动')}${event.session_id ? ` · ${sessionLabel(next.session_ids, event.session_id)}` : ''}`), el('p', readable ?? event.text))
         if (readable !== null || event.refs?.length) {
           const receipt = el('details')

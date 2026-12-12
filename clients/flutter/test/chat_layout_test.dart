@@ -109,7 +109,7 @@ void main() {
       await tester.tap(
         find.descendant(
           of: find.byType(BottomAppBarTabs),
-          matching: find.text('Nova'),
+          matching: find.text('NearSide'),
         ),
       );
       await tester.pumpAndSettle();
@@ -130,7 +130,7 @@ void main() {
       await tester.tap(
         find.descendant(
           of: find.byType(BottomAppBarTabs),
-          matching: find.text('Nova'),
+          matching: find.text('NearSide'),
         ),
       );
       await tester.pumpAndSettle();

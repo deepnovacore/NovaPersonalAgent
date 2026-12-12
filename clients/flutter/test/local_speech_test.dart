@@ -488,6 +488,7 @@ void main() {
     expect(kokoroSpeakable('明天 20℃，晴'), '明天 20度，晴');
     expect(kokoroSpeakable('It is 20℃ today'), 'It is 20 degrees today');
     expect(kokoroSpeakable('Around 20 ℃.'), 'Around 20 degrees.');
+    expect(kokoroSpeakable('Hi, I am NearSide.'), 'Hi, I am Near Side.');
     expect(
       kokoroSpeakable('Ask ChatGPT or OpenAI'),
       'Ask Chat G P T or Open A I',

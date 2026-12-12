@@ -493,6 +493,6 @@ internal fun interruptedSummary(reason:String,actionInFlight:Boolean=false):Stri
     reason=="accessibility_unavailable" || reason.startsWith("a11y_") -> "已暂停：系统的无障碍服务断开了。已经做过的步骤请先在 App 里核对，再决定要不要重新开始。"
     reason=="step_limit" -> "已暂停：这次执行的步骤用完了。请核对已完成的内容，再决定是否继续。"
     reason=="action_outcome_unknown" || reason=="launch_outcome_unknown" -> "已暂停：有一处操作无法确认是否生效，没有重试。"
-    reason.endsWith("helper_unavailable") -> "已暂停：Nova 的手机助手没在运行（更新 Nova 或换了 Wi‑Fi 后常见）。请在「开发者选项」里打开「无线调试」，Nova 会自动重连；还不行就到「设置 → 手机操作」重新配对。"
+    reason.endsWith("helper_unavailable") -> "已暂停：NearSide 的手机助手没在运行（更新 NearSide 或换了 Wi‑Fi 后常见）。请在「开发者选项」里打开「无线调试」，NearSide 会自动重连；还不行就到「设置 → 手机操作」重新配对。"
     else -> "已暂停：已经做过的步骤请先在 App 里核对，再决定要不要重新开始。"
 }) + if(actionInFlight) IN_FLIGHT_COPY else ""

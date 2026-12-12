@@ -144,7 +144,7 @@ export async function coordinateBackendRetry({coordinator, retry}) {
 function firstDialog(preview) {
   const target = preview.scope === 'current_managed'
     ? `“${preview.display_name}”`
-    : t("{0} 个 Nova workspaces", preview.count)
+    : t("{0} 个 NearSide workspaces", preview.count)
   return Object.freeze({
     type: 'question',
     title: t("确认清空 workspace"),

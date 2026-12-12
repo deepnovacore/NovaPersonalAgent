@@ -15,7 +15,7 @@ import 'theme.dart';
 import 'nova_notice.dart';
 import 'date_words.dart';
 
-/// iOS inset-grouped section in Nova colours.
+/// iOS inset-grouped section in NearSide colours.
 class NovaSection extends StatefulWidget {
   const NovaSection({
     super.key,
@@ -455,7 +455,7 @@ class _Ring extends CustomPainter {
 }
 
 /// Quiet empty state inside a grouped list. With a [title] it becomes a
-/// friendlier invitation: a bigger glyph, a line in Nova's voice, and up to
+/// friendlier invitation: a bigger glyph, a line in NearSide's voice, and up to
 /// two [actions] (the first filled, the rest as text buttons).
 class EmptyNote extends StatelessWidget {
   const EmptyNote(
@@ -1382,7 +1382,7 @@ Widget _leaving(Widget child, bool gone) => IgnorePointer(
   ),
 );
 
-/// The send key's own material: on iOS 26 a drop of Nova-blue glass under a
+/// The send key's own material: on iOS 26 a drop of NearSide-blue glass under a
 /// clear [IconButton]; elsewhere the button keeps its solid fill.
 class ComposerSendGlass extends StatelessWidget {
   const ComposerSendGlass({super.key, required this.child});

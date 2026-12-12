@@ -7,8 +7,8 @@ import '../agent_core/agent_workspace.dart';
 import '../agent_core/image_attachments.dart';
 import '../persona/persona.dart' show activeAssistantName;
 
-/// One thing handed to Nova from outside the app: the share sheet or the
-/// "Send to Nova" shortcut.
+/// One thing handed to NearSide from outside the app: the share sheet or the
+/// "Send to NearSide" shortcut.
 final class SharedItem {
   const SharedItem({
     required this.id,

@@ -233,7 +233,7 @@ test('relative registry paths resolve identically for main validation and a diff
 
 test('literal harmless HTTP headers remain editable without admitting credential headers', async t => {
   const root = await fixture(t), path = join(root, 'cap.json')
-  const doc = {...document, mcpServers: {local: {enabled: true, transport: 'streamable-http', url: 'http://127.0.0.1:9999/mcp', headers: {Accept: 'application/json', 'content-type': 'application/json', 'user-agent': 'Nova MCP'}, tools: {}}}}
+  const doc = {...document, mcpServers: {local: {enabled: true, transport: 'streamable-http', url: 'http://127.0.0.1:9999/mcp', headers: {Accept: 'application/json', 'content-type': 'application/json', 'user-agent': 'NearSide MCP'}, tools: {}}}}
   await writeFile(path, JSON.stringify(doc))
   assert.deepEqual(readCapabilityEditor({capabilitiesConfigPath: path}, {}).document, doc)
   await writeFile(path, JSON.stringify({...doc, mcpServers: {local: {...doc.mcpServers.local, headers: {authorization: 'Bearer inline-secret'}}}}))

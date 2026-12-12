@@ -156,7 +156,7 @@ class NovaSkeletonLines extends StatelessWidget {
   );
 }
 
-/// 「诺诺正在了解你」: a quiet status line for a profile that is still being
+/// 「NearSide 正在了解你」: a quiet status line for a profile that is still being
 /// written. The sparkle breathes (scale and glow, a calm loop) unless Reduce
 /// Motion is on or tests run; the words are what screen readers hear.
 class NovaGettingToKnow extends StatefulWidget {

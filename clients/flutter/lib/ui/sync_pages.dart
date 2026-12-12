@@ -392,7 +392,7 @@ class _AddDevicePageState extends State<AddDevicePage> {
           children: [
             Text(
               named(
-                t('用另一台设备上的 Nova 扫码', 'Scan with Nova on the other device'),
+                t('用另一台设备上的 NearSide 扫码', 'Scan with NearSide on the other device'),
                 assistantNameIn(activeAssistantName, widget.language),
               ),
               style: NovaText.body.copyWith(color: Nova.secondary),

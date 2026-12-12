@@ -27,10 +27,10 @@ export function proposalText(proposal){
  return proposal.session?t('工作区「{0}」· 延续会话「{1}」',proposal.workspace,proposal.session):t('工作区「{0}」· 新会话',proposal.workspace)
 }
 
-/** Nova's proposed execution place for this conversation, confirmed or changed inline. */
+/** NearSide's proposed execution place for this conversation, confirmed or changed inline. */
 export function mountExecutionCard(parent,{el,command,submitText,run}){
  const card=el('section',undefined,'execution-card');card.setAttribute('aria-label',t('执行位置'));card.hidden=true;parent.append(card)
- const title=el('strong',t('Nova 建议的执行位置')),line=el('p'),busy=el('p',undefined,'hint'),error=el('p',undefined,'hint')
+ const title=el('strong',t('NearSide 建议的执行位置')),line=el('p'),busy=el('p',undefined,'hint'),error=el('p',undefined,'hint')
  const workspaceSelect=el('select'),sessionSelect=el('select');workspaceSelect.setAttribute('aria-label',t('工作区'));sessionSelect.setAttribute('aria-label',t('会话'))
  const actions=el('div',undefined,'execution-card-actions')
  const go=el('button',t('按此执行'));go.type='button';const cancel=el('button',t('取消'));cancel.type='button';actions.append(go,cancel)

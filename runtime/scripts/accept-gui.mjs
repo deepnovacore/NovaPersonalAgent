@@ -1,4 +1,4 @@
-// Opt-in real Nova text frontend -> task host/controller -> guarded GUI -> Midscene.
+// Opt-in real NearSide text frontend -> task host/controller -> guarded GUI -> Midscene.
 // Usage: node accept-gui.mjs env-file browser|computer model-json target instruction output-json
 // model-json: {baseUrl,model,modelFamily,apiKey}; never store it in the repository.
 import {readFile,writeFile,mkdir} from 'node:fs/promises';
@@ -40,7 +40,7 @@ process.on('SIGINT',()=>{stopping=true;void executor.close();});
 const seen=new Set();const unsubscribe=approvals.observe(view=>{if(view.pending_approval&&!view.pending_approval_busy&&!seen.has(view.pending_approval_id)){
  seen.add(view.pending_approval_id);pending={id:view.pending_approval_id,summary:view.operation_summary,detail:view.local_detail};
  if(fixtureAuto){queueMicrotask(()=>{if(!pending||approvals.view.pending_approval_id!==pending.id)return;const scope=pending.detail?.scope??'',colon=scope.indexOf(':');let params={};try{params=JSON.parse(scope.slice(colon+1));}catch{}const action=scope.slice(0,colon),center=params.locate?.center;
- const allowed=(action==='Navigate'&&params.url===target)||(action==='Input'&&params.value==='Nova 实机验收')||(action==='Tap'&&Array.isArray(center)&&center.length===2&&center[0]>=0&&center[0]<1280&&center[1]>=0&&center[1]<800)||(action==='Scroll'&&params.scrollType==='singleAction'&&params.distance>0&&params.distance<=1280)||(action==='KeyboardPress'&&['Enter','Tab','Meta+A','Command+A','Control+A','Home','End'].includes(params.keyName));
+ const allowed=(action==='Navigate'&&params.url===target)||(action==='Input'&&params.value==='NearSide 实机验收')||(action==='Tap'&&Array.isArray(center)&&center.length===2&&center[0]>=0&&center[0]<1280&&center[1]>=0&&center[1]<800)||(action==='Scroll'&&params.scrollType==='singleAction'&&params.distance>0&&params.distance<=1280)||(action==='KeyboardPress'&&['Enter','Tab','Meta+A','Command+A','Control+A','Home','End'].includes(params.keyName));
  const decision=allowed?'accept':'decline';evidence.approvals.push({...pending,decision});console.log(JSON.stringify({fixture_approval:pending,decision}));approvals.acceptDecision({approvalId:pending.id,decision});pending=null;void checkpoint();});}
  else{approvals.hold();console.log(JSON.stringify({approval:pending}));}
 }});

@@ -9,8 +9,8 @@ import {validateMemoryOverview, type MemoryOverview} from '../src/personal-agent
 import type {MemoryEntry} from '../src/memory/entry.js'
 import type {PersonalMemoryResource} from '../src/memory/personal-memory.js'
 import {SuggestionPool} from '../src/core/suggestions.js'
-const entry: MemoryEntry = {id:'one',version:1,content:'Nova supports voice conversations.',kind:'fact',origin:'stated',topic:'Nova',status:'active',corrected_to:null,confidence_note:null,source_refs:[{type:'file',ref:'README.md',observed_at:'2026-09-11T00:00:00Z'}],observed_at:'2026-09-11T00:00:00Z',recorded_at:'2026-09-11T00:00:00Z'}
-const overview = (version=1): MemoryOverview => ({summary:'Nova supports voice conversations.',sections:[{title:'Nova',summary:'Voice conversations.',keywords:['voice'],refs:[{entry_id:'one',version}]}]})
+const entry: MemoryEntry = {id:'one',version:1,content:'NearSide supports voice conversations.',kind:'fact',origin:'stated',topic:'NearSide',status:'active',corrected_to:null,confidence_note:null,source_refs:[{type:'file',ref:'README.md',observed_at:'2026-09-11T00:00:00Z'}],observed_at:'2026-09-11T00:00:00Z',recorded_at:'2026-09-11T00:00:00Z'}
+const overview = (version=1): MemoryOverview => ({summary:'NearSide supports voice conversations.',sections:[{title:'NearSide',summary:'Voice conversations.',keywords:['voice'],refs:[{entry_id:'one',version}]}]})
 const tick = () => new Promise(resolve => setImmediate(resolve))
 test('overview requires bounded sections and exact active source versions', () => {
   assert.deepEqual(validateMemoryOverview(overview(),[entry]),overview())
@@ -49,8 +49,8 @@ test('empty memory and absent model stay available without model calls',async()=
 test('two-stage synthesis uses the existing model and preserves facts before grouping',async()=>{
   const {GatewayPersonalWriter}=await import('../src/model/personal-writer.js')
   const requests:CompleteRequest[]=[]
-  const facts={facts:[{entry_id:entry.id,version:entry.version,fact:'Nova supports voice conversations.'}]}
-  const grouping={summary:overview().summary,sections:[{title:'Nova',summary:'Nova supports voice conversations.',keywords:['voice'],refs:[{entry_id:'one',version:1}]}]}
+  const facts={facts:[{entry_id:entry.id,version:entry.version,fact:'NearSide supports voice conversations.'}]}
+  const grouping={summary:overview().summary,sections:[{title:'NearSide',summary:'NearSide supports voice conversations.',keywords:['voice'],refs:[{entry_id:'one',version:1}]}]}
   const outputs=[facts,grouping]
   const gateway={complete:(request:CompleteRequest)=>{requests.push(request);return Promise.resolve({text:JSON.stringify(outputs.shift())})}} as unknown as ModelGateway
   const writer=new GatewayPersonalWriter({gateway,model:'existing-model'})
@@ -90,7 +90,7 @@ test('source observation refreshes memory while discovery is disabled and eviden
 test('missing, duplicate or wrong-version extracted facts fail before grouping',async()=>{
  const {GatewayPersonalWriter}=await import('../src/model/personal-writer.js')
  const second={...entry,id:'two',topic:'EEG',content:'An EEG demonstration proposal.'}
- const one={entry_id:'one',version:1,fact:'Nova supports voice conversations.'}
+ const one={entry_id:'one',version:1,fact:'NearSide supports voice conversations.'}
  const two={entry_id:'two',version:1,fact:'EEG is a demonstration proposal.'}
  for(const facts of [[one],[one,one],[one,{...two,version:9}],[one,{...two,entry_id:'outside'}]]){
   let calls=0
@@ -103,7 +103,7 @@ test('missing, duplicate or wrong-version extracted facts fail before grouping',
 test('grouping with missing or wrong references falls back after exactly two calls',async()=>{
  const {GatewayPersonalWriter}=await import('../src/model/personal-writer.js')
  const second={...entry,id:'two',topic:'EEG',content:'An EEG demonstration proposal.'}
- const facts={facts:[{entry_id:'one',version:1,fact:'Nova supports voice conversations.'},{entry_id:'two',version:1,fact:'EEG is a demonstration proposal.'}]}
+ const facts={facts:[{entry_id:'one',version:1,fact:'NearSide supports voice conversations.'},{entry_id:'two',version:1,fact:'EEG is a demonstration proposal.'}]}
  for(const result of [overview(),overview(9)].map(value=>({...value,sections:value.sections.map(section=>({title:section.title,keywords:section.keywords,refs:section.refs}))}))){
   let calls=0
   const gateway={complete:()=>Promise.resolve({text:JSON.stringify(++calls===1?facts:result)})} as unknown as ModelGateway
@@ -115,7 +115,7 @@ test('grouping with missing or wrong references falls back after exactly two cal
 test('cancellation between extraction and grouping does not start another request',async()=>{
  const {GatewayPersonalWriter}=await import('../src/model/personal-writer.js')
  const controller=new AbortController();let calls=0
- const gateway={complete:()=>{calls++;controller.abort();return Promise.resolve({text:JSON.stringify({facts:[{entry_id:'one',version:1,fact:'Nova supports voice conversations.'}]})})}} as unknown as ModelGateway
+ const gateway={complete:()=>{calls++;controller.abort();return Promise.resolve({text:JSON.stringify({facts:[{entry_id:'one',version:1,fact:'NearSide supports voice conversations.'}]})})}} as unknown as ModelGateway
  const writer=new GatewayPersonalWriter({gateway,model:'existing-model'})
  assert.equal(await writer.summarizeMemory([entry],controller.signal),null);assert.equal(calls,1)
 })
@@ -123,7 +123,7 @@ test('grouping keeps a concise summary without stitching raw facts into the card
  const {GatewayPersonalWriter}=await import('../src/model/personal-writer.js')
  const second={...entry,id:'two',topic:'EEG',content:'An EEG demonstration proposal.'}
  for(const long of [false,true]){
-  const facts={facts:[{entry_id:'one',version:1,fact:long?'A'.repeat(300):'Nova supports voice conversations.'},{entry_id:'two',version:1,fact:long?'B'.repeat(300):'EEG is a demonstration proposal.'}]}
+  const facts={facts:[{entry_id:'one',version:1,fact:long?'A'.repeat(300):'NearSide supports voice conversations.'},{entry_id:'two',version:1,fact:long?'B'.repeat(300):'EEG is a demonstration proposal.'}]}
   const grouping={summary:'Two documented topics.',sections:[{title:'Topics',summary:'The records mention voice conversation and an EEG proposal.',keywords:[],refs:[{entry_id:'one',version:1},{entry_id:'two',version:1}]}]}
   const outputs=[facts,grouping]
   const gateway={complete:()=>Promise.resolve({text:JSON.stringify(outputs.shift())})} as unknown as ModelGateway

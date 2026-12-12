@@ -1,12 +1,12 @@
 # Reminders
 
-Tell Nova "remind me to send the report at 3 pm tomorrow" and it keeps a to-do with a reminder time. When the time comes, every device in the Space rings, even with the app closed.
+Tell NearSide "remind me to send the report at 3 pm tomorrow" and it keeps a to-do with a reminder time. When the time comes, every device in the Space rings, even with the app closed.
 
 ## Setting one
 
-- **In chat.** "Remind me…" becomes a Nova to-do with a reminder time. A reminder card appears under Nova's reply, with **Change**, **Undo** (while the to-do is brand new) or **Remove**.
+- **In chat.** "Remind me…" becomes a NearSide to-do with a reminder time. A reminder card appears under NearSide's reply, with **Change**, **Undo** (while the to-do is brand new) or **Remove**.
 - **On a to-do.** Open the to-do and pick a time on the **Reminder** row; choose **No reminder** to clear it.
-- Nova uses the system calendar only when you ask for it by name; otherwise the reminder is a Nova to-do.
+- NearSide uses the system calendar only when you ask for it by name; otherwise the reminder is a NearSide to-do.
 
 To-dos with a reminder show a bell and the time on [Days](days-and-widgets.md) and in the to-do list. Completing, cancelling, deleting or rescheduling a to-do withdraws its reminder on every device.
 
@@ -18,13 +18,13 @@ The app asks for notification permission when you set your first reminder, not a
 
 - Reminders use exact alarms and survive a restart or an app update.
 - The notification has **Done** and **Snooze 10 min**; after either you can **Undo**.
-- Reminders have their own notification channel, **Reminders**, which ignores Nova's quiet hours.
+- Reminders have their own notification channel, **Reminders**, which ignores NearSide's quiet hours.
 - If the system does not allow exact alarms, the reminder card says **May ring a few minutes late**.
 - Reminders missed while the phone was off are gathered into one notification after it starts.
 
 **iOS**
 
-- Reminders are local notifications and ignore Nova's quiet hours. Tap one to open the app.
+- Reminders are local notifications and ignore NearSide's quiet hours. Tap one to open the app.
 
 **Computer (desktop app)**
 

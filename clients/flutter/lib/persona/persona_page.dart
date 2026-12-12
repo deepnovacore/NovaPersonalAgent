@@ -796,7 +796,7 @@ class _PersonaPageState extends State<PersonaPage> {
 
   Future<void> _applyPreset(PersonaPreset preset) async {
     final name = presetName(preset, widget.language);
-    // Nova stays stored as the default, so it reads 诺诺 or Nova by language.
+    // NearSide stays stored as the default, so it reads NearSide or NearSide by language.
     final stored = preset.id == 'nova' ? defaultAssistantName : name;
     // A preset's portrait is the built-in one, never a copy: clearing the
     // Space's own portrait shows it, and it follows a later change of
@@ -808,7 +808,7 @@ class _PersonaPageState extends State<PersonaPage> {
         style: widget.language == 'zh' ? preset.styleZh : preset.styleEn,
         preset: preset.id,
       ),
-      done: t('已换成$name', 'Switched to $name'),
+      done: t(named('已换成 NearSide', name), 'Switched to $name'),
       defaultPortrait: true,
     );
   }

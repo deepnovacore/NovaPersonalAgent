@@ -7,7 +7,7 @@ export function notificationResultText(value: unknown, fallback: string): string
     const result = data.result && typeof data.result === 'object' ? data.result as Record<string, unknown> : undefined;
     const final = result?.final_message;
     if (final && typeof final === 'object' && typeof (final as Record<string, unknown>).text === 'string')
-        return String((final as Record<string, unknown>).text) + ((final as Record<string, unknown>).truncated === true ? '\n（来源结果已截断，请在 Nova 查看任务详情）' : '');
+        return String((final as Record<string, unknown>).text) + ((final as Record<string, unknown>).truncated === true ? '\n（来源结果已截断，请在 NearSide 查看任务详情）' : '');
     for (const key of ['text', 'observation', 'summary', 'message'])
         if (typeof data[key] === 'string' && data[key].trim())
             return data[key];
@@ -52,6 +52,6 @@ export function notificationTaskWaitingText(reason:string|null):string {
 /** Old task-status notices stay readable without rewriting delivery history. */
 export function notificationDisplayBody(notification:Pick<NotificationInput,'source'|'body'>):string {
     if(notification.source.type!=='task_waiting')return notification.body;
-    const match=/^([a-z][a-z0-9_]*)(?:\n请在 Nova 中查看并处理。)?$/u.exec(notification.body);
+    const match=/^([a-z][a-z0-9_]*)(?:\n请在 (?:Nova|NearSide) 中查看并处理。)?$/u.exec(notification.body);
     return match&&Object.hasOwn(TASK_WAITING_TEXT,match[1]!)?notificationTaskWaitingText(match[1]!):notification.body;
 }

@@ -313,7 +313,7 @@ let setupWindow = null
 let pendingSettingsCategory = null
 let wakeWord = null
 // The assistant's name as last read from the local profile; the wake phrases follow it.
-let wakeName = 'Nova'
+let wakeName = 'NearSide'
 let tray = null
 let presentationMode = 'workbench'
 function enterBackground(){
@@ -947,7 +947,7 @@ async function backgroundStatus() {
     const value = JSON.parse(readFileSync(nodePath.join(serviceHome(), 'background-state.json'), 'utf8'))?.last_run
     if (typeof value?.from === 'string' && typeof value?.to === 'string') lastRun = {from: value.from, to: value.to}
   } catch { /* never ran */ }
-  // 'waiting': nothing to hand over until Nova has started once (for example while no model is set up).
+  // 'waiting': nothing to hand over until NearSide has started once (for example while no model is set up).
   return {supported, enabled, state: !enabled ? 'off' : backgroundRegistration ?? (handoffInputs ? 'preparing' : 'waiting'), limitation, lastRun,
     dataRoot: localDataRoot, serviceHome: serviceHome()}
 }
@@ -1429,12 +1429,12 @@ function initializeComputerOverlay(launchId) {
 }
 
 function toggleVisor() {
-  try { visor?.toggle() } catch { dialog.showErrorBox('Nova Visor', t('无法保存主题设置，请检查本地文件权限。')) }
+  try { visor?.toggle() } catch { dialog.showErrorBox('NearSide Visor', t('无法保存主题设置，请检查本地文件权限。')) }
 }
 
 function showOrbMenu(launchId) {
   Menu.buildFromTemplate([
-    { label: t('Nova Visor · 展开 / 收起'), click: toggleVisor },
+    { label: t('NearSide Visor · 展开 / 收起'), click: toggleVisor },
     { label: t("显示模式"), submenu: [
       ...presentationItems(presentationMode, mode => requestPresentation(mode)),
     ] },
@@ -2163,7 +2163,7 @@ function prepareLocalData() {
   if (!gate.ok) {
     dialog.showErrorBox('NearSide cannot start',
       `Moving your local data from\n${gate.legacyRoot}\nto\n${gate.root}\nis running or did not finish. Nothing has been deleted. `
-      + `Keep Nova closed and let \`nearside migrate-data\` finish, or run it again in a terminal to finish or roll it back.`
+      + `Keep NearSide closed and let \`nearside migrate-data\` finish, or run it again in a terminal to finish or roll it back.`
       + `\n\n${gate.lock ? `Migration lock: ${gate.lock}` : `Migration journal: ${gate.journal}`}`)
     app.exit(1)
     return false
@@ -2198,7 +2198,7 @@ async function startSelectedCamera(camera, smokeChannel) {
       sendToSettings('nova:settings:changed', settingsView())
     },
   })
-  // The saved name is read before the detector first starts, so a renamed assistant never starts as Nova and restarts.
+  // The saved name is read before the detector first starts, so a renamed assistant never starts as NearSide and restarts.
   const savedProfile = await createWelcomeStore(app.getPath('userData') + '/welcome-profile.json').get().catch(() => null)
   if (savedProfile?.assistantName) wakeName = savedProfile.assistantName
   wakeWord.setName(wakeName)
@@ -2432,7 +2432,7 @@ async function startSelectedCamera(camera, smokeChannel) {
   })
   ipcMain.handle('nova:personal:directory', async event => {
     if (event.sender !== mainWindow.webContents && event.sender !== settingsWindow?.webContents) throw new Error('directory request rejected')
-    const result = await dialog.showOpenDialog(event.sender === settingsWindow?.webContents ? settingsWindow : mainWindow, {title:'选择允许 Nova 读取的目录', properties:['openDirectory']})
+    const result = await dialog.showOpenDialog(event.sender === settingsWindow?.webContents ? settingsWindow : mainWindow, {title:'选择允许 NearSide 读取的目录', properties:['openDirectory']})
     return result.canceled ? null : result.filePaths[0] ?? null
   })
   ipcMain.handle('nova:personal:build-directory',async event=>{
@@ -3075,7 +3075,7 @@ async function startSelectedCamera(camera, smokeChannel) {
   })
   // Renderers ask on start and on focus, so a window that missed a pushed change catches up.
   ipcMain.handle('nova:language:get', () => currentLanguage())
-  installWelcomeIpc({ipcMain,app,dialog,nativeImage,systemPreferences,shell,desktopCapturer,windows:()=>[mainWindow,settingsWindow],environment:()=>computerLaunchEnvironment,backendReady:()=>backendStatus.state==='connected',onProfile:profile=>{wakeName=profile?.assistantName||'Nova';wakeWord?.setName(wakeName);resumeHiddenStartup()}})
+  installWelcomeIpc({ipcMain,app,dialog,nativeImage,systemPreferences,shell,desktopCapturer,windows:()=>[mainWindow,settingsWindow],environment:()=>computerLaunchEnvironment,backendReady:()=>backendStatus.state==='connected',onProfile:profile=>{wakeName=profile?.assistantName||'NearSide';wakeWord?.setName(wakeName);resumeHiddenStartup()}})
   installExperienceIpc({ipcMain,app,windows:()=>[mainWindow,settingsWindow],codec:secretCodec,loadRuntime:loadDataSpaceRuntime,fetcher:(...args)=>net.fetch(...args),complete:async(messages,signal)=>{
     const configuration=await accessCredentials(()=>({settings:{...backendSettings(currentSettings),...(spaceModelsCache?.routes?{modelRoutes:spaceModelsCache.routes}:{})},secrets:decryptSecretsForSpawn(currentSettings,secretCodec),environment:process.env}))
     return completeConfiguredExperience({...configuration,loadRuntime:loadModelRuntime,
@@ -3466,7 +3466,7 @@ app.on('quit', () => sourceSmokeStage('quit'))
 
 let quitAfterSettings = null
 app.on('before-quit', event => {
-  // Asked before anything is torn down, so 继续编辑 leaves Nova exactly as it was.
+  // Asked before anything is torn down, so 继续编辑 leaves NearSide exactly as it was.
   if (!app.isQuitting && settingsGuard.blocks()) {
     event.preventDefault()
     const asked = settingsWindow

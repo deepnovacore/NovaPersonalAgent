@@ -32,10 +32,10 @@ test('timeline palette constants match the shared kind/tone palette fixture and 
  assert.deepEqual(TIMELINE_KIND_PALETTE,fixture.kind)
  assert.deepEqual(TIMELINE_TONE_PALETTE,fixture.tone)
  const css=await readFile(new URL('src/renderer/workbench.css',ROOT),'utf8'),theme=await readFile(new URL('src/renderer/react/theme.css',ROOT),'utf8')
- // The stylesheet names Nova tokens; the fixture holds what they resolve to in each scheme.
+ // The stylesheet names NearSide tokens; the fixture holds what they resolve to in each scheme.
  const tokens=(block:string)=>Object.fromEntries([...block.matchAll(/(--nova-[\w-]+):(#[0-9a-f]{6})/gu)].map(match=>[match[1],match[2]]))
  const palettes=[...theme.matchAll(/:root\{\s*(--nova-[^}]*)\}/gu)].map(match=>tokens(match[1]!)),schemes={light:palettes[0]!,dark:palettes[1]!}
- const used=(pattern:RegExp,what:string)=>{const match=pattern.exec(css);assert.ok(match,`${what} uses Nova tokens in workbench.css`);return match.slice(1) as string[]}
+ const used=(pattern:RegExp,what:string)=>{const match=pattern.exec(css);assert.ok(match,`${what} uses NearSide tokens in workbench.css`);return match.slice(1) as string[]}
  for(const [kind,entry] of Object.entries<any>(fixture.kind)){
   const selector=kind==='insight'?'\\.timeline-attention-card\\{':`\\.timeline-attention-card\\[data-kind="${kind}"\\]\\{`
   const [accent,wash]=used(new RegExp(`${selector}--brief-accent:var\\((--nova-[\\w-]+)\\);--brief-wash:var\\((--nova-[\\w-]+)\\)`,'u'),kind)

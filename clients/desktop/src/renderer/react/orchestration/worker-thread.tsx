@@ -7,7 +7,7 @@ import {Markdown} from '../chat/markdown'
 import type {WorkerThreadItem} from './types'
 import {ago} from './ui'
 
-const ROLE={agent:'智能体',user:'你',router:'Nova'} as const
+const ROLE={agent:'智能体',user:'你',router:'NearSide'} as const
 export type Decide=(requestId:string,allow:boolean)=>void
 type Tool=Extract<WorkerThreadItem,{kind:'tool'}>
 type ThreadBlock=Exclude<WorkerThreadItem,Tool>|{kind:'tools';items:Tool[]}
@@ -41,7 +41,7 @@ export function ThreadTimeline({items,decide,disabled}:{items:WorkerThreadItem[]
 
 const TOOL_STATE={running:'running',done:'ok',failed:'error'} as const
 function ThreadItem({item,decide,disabled,repeated}:{item:ThreadBlock;decide:Decide;disabled:boolean;repeated:boolean}){
- if(item.kind==='notice')return <div className="orch-msg" data-role="router"><span className="orch-msg-role">Nova<time>{ago(item.at)}</time></span><p>{t('记录损坏，已跳过')}</p></div>
+ if(item.kind==='notice')return <div className="orch-msg" data-role="router"><span className="orch-msg-role">NearSide<time>{ago(item.at)}</time></span><p>{t('记录损坏，已跳过')}</p></div>
  if(item.kind==='message')return <div className="orch-msg" data-role={item.role}><span className="orch-msg-role">{t(item.role==='agent'?'执行过程':ROLE[item.role])}<time>{ago(item.at)}</time></span>{item.role==='agent'?<Markdown text={item.text}/>:<p>{item.text}</p>}</div>
  if(item.kind==='tools'){
   const tools=item.items.map(tool=>{

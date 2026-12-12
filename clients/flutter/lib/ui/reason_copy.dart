@@ -102,8 +102,8 @@ const _prefixes = <String, (String, String)>{
 
 const _reasons = <String, (String, String)>{
   'model_login_wall_needs_user': (
-    '这一步需要你登录，登录好后 Nova 再继续',
-    'This step needs you to sign in; Nova continues after that',
+    '这一步需要你登录，登录好后 NearSide 再继续',
+    'This step needs you to sign in; NearSide continues after that',
   ),
   'model_observe_unchanged_screen': (
     '屏幕一直没有变化，任务先停下了',
@@ -170,8 +170,8 @@ const _reasons = <String, (String, String)>{
     'The system accessibility service disconnected',
   ),
   'helper_unavailable': (
-    '手机助手没在运行：请打开「无线调试」，NearSide 会自动重连',
-    'The phone helper isn’t running: turn on Wireless debugging and NearSide reconnects',
+    '手机助手没在运行：请打开「无线调试」，{app} 会自动重连',
+    'The phone helper isn’t running: turn on Wireless debugging and {app} reconnects',
   ),
   'step_limit': ('步骤用完了', 'The step budget was used up'),
   'no_progress': (
@@ -195,7 +195,7 @@ const _reasons = <String, (String, String)>{
   'prior_task_unverified': ('先核对上一步', 'Check the previous step first'),
   'cancelled_before_execution': ('未执行', 'Not executed'),
   'denied': ('你未允许，未执行', 'Not executed because you did not allow it'),
-  'rejected': ('Nova 未执行', 'Nova did not execute this'),
+  'rejected': ('NearSide 未执行', 'NearSide did not execute this'),
   'invalid_tool_arguments': (
     '任务参数不符合工具要求，这次调用没有执行',
     'The task arguments did not meet the tool requirements; nothing was executed',
@@ -212,8 +212,8 @@ const _reasons = <String, (String, String)>{
   'model_required': ('请先配置模型', 'Set up a model first'),
   'model_settings_required': ('请先配置模型', 'Set up a model first'),
   'schedule_schema': (
-    '定时任务记录暂时无法读取，请更新 Nova 后再试',
-    'Cannot read schedule records; update Nova and try again',
+    '定时任务记录暂时无法读取，请更新 {app} 后再试',
+    'Cannot read schedule records; update {app} and try again',
   ),
   'schedule_disposed': (
     '定时任务页面已关闭，请重新打开',
@@ -366,7 +366,7 @@ const _reasons = <String, (String, String)>{
     '已核对执行结果，可以继续任务',
     'The result has been checked; the task can continue',
   ),
-  'foreground_required': ('需要先回到 NearSide，再试一次', 'Open NearSide and try again'),
+  'foreground_required': ('需要先回到 {app}，再试一次', 'Open {app} and try again'),
   'permission_denied': ('没有获得允许', 'Not allowed'),
   'permission_request_failed': (
     '这次没能弹出权限请求，请再试一次',
@@ -408,8 +408,8 @@ const _reasons = <String, (String, String)>{
     'The on-device model is unavailable right now',
   ),
   'local_model_background': (
-    '本地模型只在 NearSide 打开时运行，回到 NearSide 后再试',
-    'The on-device model runs only while NearSide is open. Come back and try again',
+    '本地模型只在 {app} 打开时运行，回到 {app} 后再试',
+    'The on-device model runs only while {app} is open. Come back and try again',
   ),
   'local_model_unsupported': (
     '这台设备运行不了这个本地模型，请换一个模型',

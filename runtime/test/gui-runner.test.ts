@@ -93,11 +93,11 @@ test('GUI runner obtains a fresh read-only screen observation after model comple
   const png = await sharp({create: {width: 200, height: 300, channels: 3, background: 'white'}}).png().toBuffer()
   let calls = 0, captures = 0, readback = ''
   const server = createServer((req, res) => {req.resume(); res.setHeader('Content-Type', 'application/json');
-    res.end(JSON.stringify({choices: [{message: {role: 'assistant', content: ++calls === 1 ? '<complete success="true">done</complete>' : '<observation>Confirmation shows Nova</observation><data-json>{"StatementIsTruthy":true}</data-json>'}, finish_reason: 'stop'}]}))})
+    res.end(JSON.stringify({choices: [{message: {role: 'assistant', content: ++calls === 1 ? '<complete success="true">done</complete>' : '<observation>Confirmation shows NearSide</observation><data-json>{"StatementIsTruthy":true}</data-json>'}, finish_reason: 'stop'}]}))})
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
   t.after(() => {server.closeAllConnections(); server.close()})
   const address = server.address(); assert.ok(address && typeof address !== 'string')
-  const code = await runGui('confirm Nova', {interfaceType: 'computer', size: () => Promise.resolve({width: 200, height: 300}),
+  const code = await runGui('confirm NearSide', {interfaceType: 'computer', size: () => Promise.resolve({width: 200, height: 300}),
     screenshotBase64: () => {captures++; return Promise.resolve(`data:image/png;base64,${png.toString('base64')}`)}, actionSpace: () => []},
     {...config, modelFamily: 'qwen3-vl', budgetMs: 10_000, baseUrl: `http://127.0.0.1:${address.port}/v1`,
       signal: new AbortController().signal, context: '', planning: () => undefined, progress: () => undefined, steps: () => 0,

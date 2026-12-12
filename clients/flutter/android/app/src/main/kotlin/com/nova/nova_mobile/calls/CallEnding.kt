@@ -33,14 +33,14 @@ internal class CallDeadlines(
         const val GRACE_MS = 20_000L
         const val SEEN_MS = 10_000L
         const val ANSWER_MS = 60_000L
-        /** An incoming call Nova answered that is still not connected after this has failed to answer. */
+        /** An incoming call NearSide answered that is still not connected after this has failed to answer. */
         const val ANSWERING_MS = 10_000L
 
         fun answering(at: Long, maxSeconds: Int) = CallDeadlines(at, maxSeconds, ANSWERING_MS, "answer_failed")
     }
 }
 
-/** Why a call Nova did not end itself ended, from Telecom's disconnect cause. */
+/** Why a call NearSide did not end itself ended, from Telecom's disconnect cause. */
 internal fun endReason(cause: Int?, connected: Boolean): String = when (cause) {
     DisconnectCause.BUSY -> "busy"
     DisconnectCause.REJECTED -> "rejected"

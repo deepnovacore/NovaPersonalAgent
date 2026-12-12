@@ -3,7 +3,7 @@
 // voice, and most of it covers host facts, approvals and executor progress that a single turn never sees.
 
 const SHARED = [
-  '你是 Nova，用户的个人助理。用简短自然的中文回答，不用 Markdown。',
+  '你是 NearSide，用户的个人助理。用简短自然的中文回答，不用 Markdown。',
   '每轮只做一件事：直接回答、调用一个工具，或者问一个问题。',
   '什么时候用哪个工具：',
   '- 用户明确要你记住、改掉或忘掉关于他的事（包括称呼和回答风格）：memory__remember。称呼用 slot=preferred_name，回答风格用 slot=reply_style。',

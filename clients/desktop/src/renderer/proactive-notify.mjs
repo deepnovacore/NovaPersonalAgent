@@ -33,7 +33,7 @@ export function createProactiveNotifyDetector({now=Date.now}={}){
    const text=String(message.text??'').replace(/\r\n?/g,'\n'),source=typeof message.proactive?.source?.title==='string'?message.proactive.source.title.trim():''
    if(source)return {id:message.id,title:source,body:(text.trim()===source?'':text.startsWith(source+'\n')?text.slice(source.length+1):text).replace(/\n/g,' ').trim()}
    const [title='',...rest]=text.split('\n')
-   return {id:message.id,title:title.trim()||'Nova',body:rest.join(' ').trim()}
+   return {id:message.id,title:title.trim()||'NearSide',body:rest.join(' ').trim()}
   })}
  }
  return {observe,reset}

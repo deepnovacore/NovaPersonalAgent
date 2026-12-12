@@ -79,7 +79,7 @@ void main() {
   setUp(() => activeUserName = 'Sam');
   tearDown(() => activeUserName = '');
 
-  testWidgets('Nova opens an empty chat once and a tapped idea is sent', (
+  testWidgets('NearSide opens an empty chat once and a tapped idea is sent', (
     tester,
   ) async {
     final f = await _pump(tester);
@@ -244,7 +244,7 @@ void main() {
     NovaOpening open(
       String language, {
       String user = '',
-      String nova = 'Nova',
+      String nova = 'NearSide',
     }) => NovaOpening.compose(
       [(id: 'one', text: 'First idea')],
       language: language,
@@ -252,10 +252,10 @@ void main() {
       userName: user,
       assistantName: nova,
     );
-    expect(open('zh').intro, '嗨，我是诺诺，以后就在这儿陪你。怎么称呼你？');
+    expect(open('zh').intro, '嗨，我是 NearSide，以后就在这儿陪你。怎么称呼你？');
     expect(
       open('en').intro,
-      'Hi, I’m Nova. I’ll be here from now on. What should I call you?',
+      'Hi, I’m NearSide. I’ll be here from now on. What should I call you?',
     );
     expect(open('zh', nova: '芽芽').intro, '嗨，我是芽芽，以后就在这儿陪你。怎么称呼你？');
     expect(open('zh', user: '小雨').intro, '小雨，晚上好～');

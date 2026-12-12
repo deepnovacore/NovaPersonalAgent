@@ -179,7 +179,7 @@ export class SubstrateMemoryResource implements PersonalMemoryResource {
     const {plan,contexts,sources,soul,role}=prepared,day=plan.day
     this.#diaryAttempts.set(day,{count:(this.#diaryAttempts.get(day)?.count??0)+1,at:Date.now()})
     try{
-      const content=await generateDiary(plan,{gateway:this.options.gateway,model:this.options.model,signal:this.#abort.signal,voice:{assistantName:this.#diarySettings.assistantName??'Nova',userName:this.#diarySettings.userName??'',...(role?{role}:{})}})
+      const content=await generateDiary(plan,{gateway:this.options.gateway,model:this.options.model,signal:this.#abort.signal,voice:{assistantName:this.#diarySettings.assistantName??'NearSide',userName:this.#diarySettings.userName??'',...(role?{role}:{})}})
       if(!current())return
       const fresh=await this.#prepareDiary([day],timezone)
       if(!fresh||JSON.stringify([fresh.plan.basis,fresh.contexts,fresh.sources,fresh.soul,fresh.role])!==JSON.stringify([plan.basis,contexts,sources,soul,role])){this.#setDiaryStatus(day,'stale');return}

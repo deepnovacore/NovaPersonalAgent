@@ -38,7 +38,7 @@ test('an empty saved list beside suggestions says whose list it is instead of cl
   assert.match(text(bare.panel),/还没有(保存想法|设定目标)/u,'without suggestions the empty state stays')
  }
 })
-test('there is no Todo section: the old tab renders nothing and ideas cards hand a prepared request to Nova',t=>{
+test('there is no Todo section: the old tab renders nothing and ideas cards hand a prepared request to NearSide',t=>{
  const none=harness(t)
  renderSourceSuggestions(none.panel,{tab:'todos',context:{status:'ready',candidate_count:1,recap:{text:'最近主要在做语音 Agent 的工作台。',projects:[{name:'nova',line:'正在修工作台内容'}]},cards:[{id:'a',tab:'todos',title:'完成摘要层',body:'x',refs:[]}]},sources:[{state:'connected'}],button:none.button,command:none.command,continueChat:()=>{}})
  assert.deepEqual(none.panel.children,[],'no recap, no todo cards')
@@ -158,7 +158,7 @@ test('a goal suggestion becomes a goal only when the user sets it, and the page 
  renderSourceSuggestions(h.panel,{tab:'goals',context:{status:'ready',candidate_count:1,cards:[],empty_reasons:{goals:'model_abstained'}},sources:[{state:'connected'}],button:h.button,command,continueChat:()=>{}})
  assert.deepEqual(h.panel.children,[],'no empty suggestion block under the goal list')
  const context={status:'ready',candidate_count:2,cards:[
-  {id:'g',tab:'goals',title:'让 Nova 成为每天在用的助手',body:'一周里大部分事情都交给它。',why:null,next:'先把待办页跑顺',refs:[{entry_id:'source:x',label:'README.md'}]},
+  {id:'g',tab:'goals',title:'让 NearSide 成为每天在用的助手',body:'一周里大部分事情都交给它。',why:null,next:'先把待办页跑顺',refs:[{entry_id:'source:x',label:'README.md'}]},
   {id:'t',tab:'ideas',title:'Not a goal',body:'x',refs:[]},
  ]}
  renderSourceSuggestions(h.panel,{tab:'goals',context,sources:[{state:'connected'}],button:h.button,command,continueChat:()=>{}})
@@ -237,21 +237,21 @@ test('suggestion chrome and empty states are fully translated in English',t=>{
  }
 })
 
-test('goal card deletes only after confirmation and shows Nova-derived progress read-only',t=>{
+test('goal card deletes only after confirmation and shows NearSide-derived progress read-only',t=>{
  const goal={id:'g',kind:'goal',title:'跑完半马',note:'',status:'paused',version:3,success_criteria:'',progress:{done:0,total:0}}
  const asked=[],commands=[];let answer=false
  const h=harness(t);renderLife(h.panel,{...h,command:(...args)=>commands.push(args),confirm:message=>{asked.push(message);return answer},kind:'goal',state:{todos:[],ideas:[],goals:[goal]}})
  const remove=all(h.panel).find(n=>n.textContent==='删除')
  remove.action();assert.deepEqual(commands,[],'cancelled confirmation sends nothing');assert.match(asked[0],/跑完半马/u)
  answer=true;remove.action();assert.deepEqual(commands,[['life.mutate',{op:'delete',kind:'goal',id:'g',expected_version:3}]])
- assert.doesNotMatch(text(h.panel),/最近进展|由 Nova 整理/u,'no record, no progress block')
+ assert.doesNotMatch(text(h.panel),/最近进展|由 NearSide 整理/u,'no record, no progress block')
  const shown=harness(t);renderLife(shown.panel,{...shown,kind:'goal',state:{todos:[],ideas:[],goals:[{...goal,derived_progress:{summary:'本周跑了 3 次',next_step:'周六 15 公里',last_progress_at:null,stale:false}}]}})
- assert.match(text(shown.panel),/最近进展：本周跑了 3 次/u);assert.match(text(shown.panel),/下一步：周六 15 公里/u);assert.match(text(shown.panel),/由 Nova 根据你的回复整理，下次回复进展时更新/u)
+ assert.match(text(shown.panel),/最近进展：本周跑了 3 次/u);assert.match(text(shown.panel),/下一步：周六 15 公里/u);assert.match(text(shown.panel),/由 NearSide 根据你的回复整理，下次回复进展时更新/u)
  const stale=harness(t);renderLife(stale.panel,{...stale,kind:'goal',state:{todos:[],ideas:[],goals:[{...goal,derived_progress:{summary:'旧进展',next_step:'',last_progress_at:null,stale:true}}]}})
  assert.match(text(stale.panel),/基于你修改前的目标/u);assert.doesNotMatch(text(stale.panel),/下一步/u)
  setLanguage('en');t.after(()=>setLanguage('zh-CN'))
  const en=harness(t);renderLife(en.panel,{...en,kind:'goal',state:{todos:[],ideas:[],goals:[{...goal,derived_progress:{summary:'x',next_step:'y',last_progress_at:null,stale:false}}]}})
- assert.match(text(en.panel),/Recent progress: x/u);assert.match(text(en.panel),/Compiled by Nova/u);assert.ok(all(en.panel).some(n=>n.textContent==='Delete'))
+ assert.match(text(en.panel),/Recent progress: x/u);assert.match(text(en.panel),/Compiled by NearSide/u);assert.ok(all(en.panel).some(n=>n.textContent==='Delete'))
 })
 
 test('goal card cadence menu sends a life.mutate update',async t=>{

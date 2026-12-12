@@ -52,7 +52,7 @@ test('missing and truncated public history remains visibly incomplete after incr
  m.view.update(task({events:{items:[],next:4,incomplete:false,truncated:false}}));assert.ok(m.all().some(n=>n.textContent==='部分公开活动缺失，请核对执行器与任务结果。'));assert.ok(m.all().some(n=>n.textContent?.includes('较早活动已截断')))
 })
 
-test('Nova-only detail uses a normal goal paragraph, criteria list and no empty executor controls',()=>{
+test('NearSide-only detail uses a normal goal paragraph, criteria list and no empty executor controls',()=>{
  const m=mount(),goal='Long delegated goal '.repeat(30);m.view.update(task({goal,execution_route:'nova',session_ids:[],acceptance:['First criterion','Second criterion'],capabilities:{detail:'summary-only',input:false}}))
  assert.equal(m.all().find(n=>n.tagName==='H2').textContent,taskHeadline(goal));assert.ok(m.all().some(n=>n.tagName==='P'&&n.textContent===goal));assert.equal(m.all().filter(n=>n.tagName==='LI').length,2)
  assert.equal(m.find('执行器会话').hidden,true);assert.ok(m.find('回复执行器'));assert.ok(m.all().find(n=>n.children.includes(m.find('回复执行器'))).hidden);assert.ok(m.find('接管任务'))
@@ -64,7 +64,7 @@ test('verification status is readable while its exact public receipt and refs re
  const receipt=m.all().find(n=>n.tagName==='DETAILS'&&n.children.some(c=>c.tagName==='PRE'));assert.ok(receipt);assert.ok(receipt.children.some(n=>n.tagName==='PRE'&&n.textContent.includes(raw)&&n.textContent.includes('evidence:1')))
 })
 
-test('long task cards have a bounded scrolling area and cannot shrink the Nova composer',async()=>{
+test('long task cards have a bounded scrolling area and cannot shrink the NearSide composer',async()=>{
  const {readFile}=await import('node:fs/promises'),css=await readFile(new URL('../src/renderer/workbench.css',import.meta.url),'utf8')
  assert.match(css,/\.conversation-task-cards\s*\{[^}]*max-height:[^}]*overflow:\s*auto/);assert.match(css,/\.conversation-task-cards \.task-card\s*\{[^}]*white-space:\s*nowrap/);assert.match(css,/\.composer\s*\{[^}]*flex-shrink:\s*0/)
 })
@@ -103,7 +103,7 @@ test('real command-state-inspector feedback settles control actions and refreshe
   m.view.update(current)
   let settled=false;const takeover=m.find('接管并回复').listeners.click().then(()=>{settled=true})
   await waitFor(()=>settled,'takeover stays busy in command/state refresh feedback');await takeover
-  assert.equal(m.find('回复执行器').disabled,false);assert.equal(m.find('交还 Nova').disabled,false)
+  assert.equal(m.find('回复执行器').disabled,false);assert.equal(m.find('交还 NearSide').disabled,false)
   assert.ok(methods.filter(method=>method==='tasks.get').length<=2,'takeover refresh must settle after bounded reads')
   const beforeStates=frames.filter(frame=>frame.type==='personal.state').length
   await controller.command('tasks.list')
@@ -121,7 +121,7 @@ test('real command-state-inspector feedback settles control actions and refreshe
   m.view.dispose();controller.disconnect();socket.terminate();await realtime.server.close()
  }
 })
-test('while Nova holds control the user can stop, reconcile an unknown step and continue without taking over',async()=>{
+test('while NearSide holds control the user can stop, reconcile an unknown step and continue without taking over',async()=>{
  const m=mount(async(method,params)=>method==='tasks.get'?task({phase:'waiting',waiting_reason:'user_reconciled'}):task({phase:'waiting',waiting_reason:'user_reconciled',...params}))
  m.view.update(task({phase:'running'}));assert.equal(m.find('停止任务').disabled,false);assert.equal(m.find('已核对：已执行').hidden,true)
  m.view.update(task({phase:'waiting',waiting_reason:'task_effect_unknown',capabilities:{detail:'conversation',input:true,reconcile:true}}))
@@ -148,7 +148,7 @@ test('task detail shows readable errors and positional session names instead of 
 })
 test('verified criteria show which kind of evidence proved each one',()=>{
  const m=mount();m.view.update(task({phase:'completed',acceptance:['Bug fixed','Docs updated'],criteria_evidence:[{index:0,evidence_refs:['task-work:w1','task-work:w2']},{index:1,evidence_refs:['task-delivery:r']}]}))
- const items=m.all().filter(n=>n.tagName==='LI');assert.equal(items[0].children[0].textContent,' · 依据：执行结果');assert.equal(items[0].children[0].title,'task-work:w1\ntask-work:w2');assert.equal(items[1].children[0].textContent,' · 依据：Nova 交付')
+ const items=m.all().filter(n=>n.tagName==='LI');assert.equal(items[0].children[0].textContent,' · 依据：执行结果');assert.equal(items[0].children[0].title,'task-work:w1\ntask-work:w2');assert.equal(items[1].children[0].textContent,' · 依据：NearSide 交付')
 })
 test('a message delivered after handback and a user reconciliation read as plain activity',()=>{
  const m=mount();m.view.update(task({events:{items:[{seq:1,kind:'control',text:JSON.stringify({operation:'input_before_handback',control_revision:2})},{seq:2,kind:'control',text:JSON.stringify({operation:'reconcile',resolution:'done'})}],next:2}}))

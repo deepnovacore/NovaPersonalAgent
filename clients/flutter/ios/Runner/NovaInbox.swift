@@ -2,7 +2,7 @@ import Foundation
 import ImageIO
 import UniformTypeIdentifiers
 
-/// Things handed to Nova from outside the app (the share sheet, a shortcut)
+/// Things handed to NearSide from outside the app (the share sheet, a shortcut)
 /// wait in the App Group container until the app takes them. Compiled into
 /// the app and the share extension.
 enum NovaInbox {
@@ -19,29 +19,30 @@ enum NovaInbox {
   }
 
   /// What the user calls the assistant, set by the app, for copy shown outside it
-  /// (the share sheet, notifications). "Nova" until the app says otherwise.
+  /// (the share sheet, notifications). "NearSide" until the app says otherwise.
   static var assistantName: String {
     get {
       let name = group.flatMap { UserDefaults(suiteName: $0) }?.string(forKey: "assistant_name")?
         .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-      return name.isEmpty ? "Nova" : name
+      // Saved before the rename, the old default name still reads as NearSide.
+      return name.isEmpty || name.lowercased() == "nova" ? "NearSide" : name
     }
     set { group.flatMap { UserDefaults(suiteName: $0) }?.set(String(newValue.prefix(40)), forKey: "assistant_name") }
   }
 
-  /// [text] with the assistant's name (Nova) changed to [assistantName]. A CJK name
+  /// [text] with the assistant's name (NearSide) changed to [assistantName]. A CJK name
   /// drops the spaces that only set a Latin word apart from Chinese.
   static func named(_ text: String) -> String {
     let name = assistantName
-    guard name != "Nova" else { return text }
+    guard name != "NearSide" else { return text }
     var out = text
     if !name.unicodeScalars.allSatisfy({ $0.value < 0x2E80 }) {
       // A space between the name and Chinese on either side goes.
       let cjk = "[\\u2E80-\\uFFFF]"
-      out = out.replacingOccurrences(of: "(?<=\(cjk)) Nova(?![A-Za-z])", with: "Nova", options: .regularExpression)
-      out = out.replacingOccurrences(of: "Nova(?![A-Za-z]) (?=\(cjk))", with: "Nova", options: .regularExpression)
+      out = out.replacingOccurrences(of: "(?<=\(cjk)) NearSide(?![A-Za-z])", with: "NearSide", options: .regularExpression)
+      out = out.replacingOccurrences(of: "NearSide(?![A-Za-z]) (?=\(cjk))", with: "NearSide", options: .regularExpression)
     }
-    return out.replacingOccurrences(of: "Nova(?![A-Za-z])", with: NSRegularExpression.escapedTemplate(for: name), options: .regularExpression)
+    return out.replacingOccurrences(of: "NearSide(?![A-Za-z])", with: NSRegularExpression.escapedTemplate(for: name), options: .regularExpression)
   }
 
   /// The files an item keeps: at most [fileLimit], none empty or over [fileBytes].

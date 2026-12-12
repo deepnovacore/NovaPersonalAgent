@@ -181,7 +181,7 @@ try {
     const pane = await body()
     const tail = pane.replace(/\s+/g, ' ').slice(-260)
     const stableAnswer = answered && await answerMatches() > before
-    step(`Nova answers a typed question (expected exactly "${opt.expect}")`, !!stableAnswer, stableAnswer ? `assistant answer: ${opt.expect}` : `no exact answer within 120 s; tail: ${tail}`)
+    step(`NearSide answers a typed question (expected exactly "${opt.expect}")`, !!stableAnswer, stableAnswer ? `assistant answer: ${opt.expect}` : `no exact answer within 120 s; tail: ${tail}`)
     c.close()
   }
 

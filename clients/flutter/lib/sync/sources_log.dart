@@ -8,7 +8,7 @@ import '../protocol/request_id.dart';
 import 'op_log.dart';
 
 // space-source-sync §1.2–1.3: the `sources` log. This phone sends what the
-// user said to Nova, the calendar and reminders, and the photo days, so the
+// user said to NearSide, the calendar and reminders, and the photo days, so the
 // Space's owner computer can work them up; that computer reads it
 // (runtime/src/ledger-v2/sources-log.ts) and nothing here reads it back.
 // Memory, the diary and items already travel in the ledger.
@@ -56,13 +56,15 @@ bool _isText(Object? v, [int max = 512]) =>
     v is String && v.isNotEmpty && v.length <= max;
 bool _isTime(Object? v) => v is String && DateTime.tryParse(v) != null;
 
-class SourcesSyncModel implements LogModel, WritesNoSnapshot {
+class SourcesSyncModel implements LogModel, WritesNoSnapshot, WithdrawsOps {
   SourcesSyncModel({
     required this.read,
+    bool Function()? canSend,
     Json? state,
     DateTime Function()? now,
     String Function()? newId,
-  }) : now = now ?? DateTime.now,
+  }) : canSend = canSend ?? _always,
+       now = now ?? DateTime.now,
        newId = newId ?? requestId {
     final saved = state ?? const <String, dynamic>{};
     _grants = {
@@ -76,14 +78,23 @@ class SourcesSyncModel implements LogModel, WritesNoSnapshot {
   }
 
   final SourcesRead read;
+
+  /// Whether a computer is there to take new records (space-source-sync
+  /// §1.3): without one, the phone's raw sources stay on it. Deletes still
+  /// go, for what an earlier computer was sent.
+  final bool Function() canSend;
+  static bool _always() => true;
   final DateTime Function() now;
   final String Function() newId;
 
   /// Per source: `{id, revision}` of the grant sent.
   late Map<String, Json> _grants;
 
-  /// Per resource (the evidence id): `{source, version, at}`, `at` the
-  /// record's time in epoch milliseconds.
+  /// Per resource (the evidence id): `{source, version, at, op}`, `at` the
+  /// record's time in epoch milliseconds, `op` the id of the op that sent
+  /// it. While that op is not yet taken by the hub, `prev` keeps the entry
+  /// it replaced, so withdrawing it leaves the version the computer has to
+  /// delete later.
   late Map<String, Json> _sent;
 
   /// The last round stopped at [sourcesRoundOps] with records left over.
@@ -108,6 +119,9 @@ class SourcesSyncModel implements LogModel, WritesNoSnapshot {
     for (final MapEntry(key: source, value: rows) in read.entries) {
       // A source that did not answer says nothing about what was deleted.
       if (rows == null || !sourceKinds.containsKey(source)) continue;
+      // Nor does the part of one it read short: what it did read still
+      // goes, new or changed.
+      final missed = partialRead[rows];
       final here = <String>{};
       for (final row in rows) {
         final id = row['evidence_id'] as String;
@@ -120,7 +134,10 @@ class SourcesSyncModel implements LogModel, WritesNoSnapshot {
       }
       final grant = _grants[source];
       for (final MapEntry(key: id, value: sent) in _sent.entries) {
-        if (sent['source'] == source && !here.contains(id) && grant != null) {
+        if ((missed == null || !missed(id)) &&
+            sent['source'] == source &&
+            !here.contains(id) &&
+            grant != null) {
           deletes.add({
             'id': newId(),
             'type': 'source.delete_fact',
@@ -140,6 +157,7 @@ class SourcesSyncModel implements LogModel, WritesNoSnapshot {
       _sent.remove(op['resource_id']);
     }
     more = deletes.length > sourcesRoundOps;
+    if (!canSend()) return out;
     for (final (row, source) in facts) {
       final grant = _grants[source];
       if (out.length + (grant == null ? 2 : 1) > sourcesRoundOps) {
@@ -169,11 +187,18 @@ class SourcesSyncModel implements LogModel, WritesNoSnapshot {
     final created = row['created_at'] as int;
     final text = _capped(row['text'] as String);
     final version = sourceVersion(text);
-    _sent[id] = {'source': source, 'version': version, 'at': created};
+    final before = _sent[id], opId = newId();
+    _sent[id] = {
+      'source': source,
+      'version': version,
+      'at': created,
+      'op': opId,
+      'prev': ?before,
+    };
     final time = DateTime.fromMillisecondsSinceEpoch(created, isUtc: true);
     final future = time.isAfter(at);
     return {
-      'id': newId(),
+      'id': opId,
       'type': 'source.fact',
       'source_id': grant['id'],
       'grant_revision': grant['revision'],
@@ -189,6 +214,62 @@ class SourcesSyncModel implements LogModel, WritesNoSnapshot {
       'fetched_at': _iso(at),
       if (future) 'event_at': _iso(time),
     };
+  }
+
+  /// With no computer left, a fact or grant still queued stays on the phone;
+  /// deletes go on.
+  @override
+  bool withdraws(Json op) =>
+      !canSend() &&
+      (op['type'] == 'source.fact' || op['type'] == 'source.grant');
+
+  /// Taken for unsent again, so a later computer is sent them anew; a record
+  /// sent before keeps the version the hub took. Newest first, so each
+  /// withdrawn version gives way to the one before it.
+  @override
+  void withdrawn(List<Json> ops) {
+    for (final op in ops.reversed) {
+      if (op['type'] == 'source.grant') {
+        _grants.removeWhere((_, g) => g['id'] == op['source_id']);
+      } else if (op['type'] == 'source.fact') {
+        final id = op['resource_id'] as String;
+        final sent = _sent[id];
+        if (sent == null) continue;
+        if (!sent.containsKey('op')) {
+          // Written before entries named their op: whether an earlier
+          // version went out is unknown, so the record stays tracked (a
+          // later delete still goes; one too many does no harm) and is sent
+          // again whole to the next computer.
+          if (sent['version'] == op['source_version']) sent['version'] = null;
+          continue;
+        }
+        if (sent['op'] != op['id']) continue;
+        if (sent['prev'] case final Map prev) {
+          _sent[id] = Map<String, dynamic>.from(prev);
+        } else {
+          _sent.remove(id);
+        }
+      }
+    }
+  }
+
+  @override
+  void sent(List<Json> ops) {
+    for (final op in ops) {
+      if (op['type'] != 'source.fact') continue;
+      // That op's own entry, wherever it is in the chain of unsent ones: what
+      // it replaced is no longer needed.
+      for (
+        Map? entry = _sent[op['resource_id']];
+        entry != null;
+        entry = entry['prev'] as Map?
+      ) {
+        if (entry['op'] == op['id']) {
+          entry.remove('prev');
+          break;
+        }
+      }
+    }
   }
 
   /// Nothing here reads the log back: the computer works it up, and another

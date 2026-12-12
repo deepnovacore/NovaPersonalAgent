@@ -44,7 +44,7 @@ void main() {
     home = Directory(dir)..createSync(recursive: true);
     final oauth = McpOAuth(
       endpoint: notionMcpEndpoint,
-      clientName: 'Nova Personal Agent (live test)',
+      clientName: 'NearSide (live test)',
       openBrowser: (uri) async {
         File(
           '${home.path}/authorize-url.txt',
@@ -66,7 +66,7 @@ void main() {
   });
 
   test(
-    'the server still offers the four tools Nova maps, with the shapes it expects',
+    'the server still offers the four tools NearSide maps, with the shapes it expects',
     () async {
       final tokens = OAuthTokens.fromJson(
         (jsonDecode(File('${home.path}/tokens.json').readAsStringSync())
@@ -104,7 +104,7 @@ void main() {
     } else {
       final made = await notion.execute('notion.create_page', {
         'title': pageTitle,
-        'content': 'Nova Personal Agent 的 Notion 连接器验收页。可以删除。',
+        'content': 'NearSide 的 Notion 连接器验收页。可以删除。',
       });
       expect(made['status'], 'completed', reason: '$made');
       final link = RegExp(
@@ -122,7 +122,7 @@ void main() {
   test(
     'search reaches the workspace (indexing may lag for new pages)',
     () async {
-      final found = await notion.execute('notion.search', {'query': 'Nova'});
+      final found = await notion.execute('notion.search', {'query': 'NearSide'});
       expect(found['status'], 'completed', reason: '$found');
       // ignore: avoid_print
       print(

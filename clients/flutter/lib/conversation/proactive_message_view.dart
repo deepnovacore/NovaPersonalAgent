@@ -10,7 +10,7 @@ import '../ui/motion.dart' show NovaMotion, NovaPresence, novaRoute;
 import '../ui/theme.dart';
 import 'proactive_envelope.dart';
 
-// How a message Nova sent on its own (one with a valid `proactive`
+// How a message NearSide sent on its own (one with a valid `proactive`
 // envelope) is set apart in the chat: where it came from and a fold for
 // long ones.
 
@@ -20,7 +20,7 @@ const proactiveFoldLines = 16;
 String _t(String language, String zh, String en) => language == 'zh' ? zh : en;
 
 /// Where a message sent on its own came from, and, when [onOpen] is set, a
-/// chevron that opens it. Only a gated message (one Nova chose to send) says
+/// chevron that opens it. Only a gated message (one NearSide chose to send) says
 /// 「主动提醒」 with a spark, where it came from read out only; one the user
 /// set up (exempt: a schedule, a task they started) names its source, a
 /// schedule as 「定时任务：晨报」.

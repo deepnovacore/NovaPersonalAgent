@@ -40,13 +40,13 @@ function transport(url: string, overrides = {}) { return new McpSearchTransport(
 
 test('real local MCP tools/list and tools/call infer parameters, preserve canonical evidence and cleanup', async () => {
   const local = await localMcp(args => {
-    assert.deepEqual(args, {search_query: 'Nova', top_k: 3})
-    return {content: [], structuredContent: {data: {search_results: [{title: 'Nova', link: 'https://www.example.com/news#fragment', description: 'Nova evidence'}]}}}
+    assert.deepEqual(args, {search_query: 'NearSide', top_k: 3})
+    return {content: [], structuredContent: {data: {search_results: [{title: 'NearSide', link: 'https://www.example.com/news#fragment', description: 'NearSide evidence'}]}}}
   })
   try {
     const search = transport(local.url)
-    const ctx = {clock: new VirtualClock(), delegate: {delegate_id: 'search-test', executor: 'search', op: 'search', request: {query: 'Nova', k: 3}, origin_ref: 'user-test', deadline: 10, routing_class: 'user_awaited', dispatched_at: 0}, signal: new AbortController().signal, progress: () => undefined} as ExecutorDispatchContext
-    const result = await new SearchAdapter(search).dispatch('search', {query: 'Nova', k: 3}, ctx)
+    const ctx = {clock: new VirtualClock(), delegate: {delegate_id: 'search-test', executor: 'search', op: 'search', request: {query: 'NearSide', k: 3}, origin_ref: 'user-test', deadline: 10, routing_class: 'user_awaited', dispatched_at: 0}, signal: new AbortController().signal, progress: () => undefined} as ExecutorDispatchContext
+    const result = await new SearchAdapter(search).dispatch('search', {query: 'NearSide', k: 3}, ctx)
     assert.equal(result.outcome, 'ok')
     assert.equal(result.trust, 'untrusted_external')
     assert.equal(result.content.provider, 'mcp')
@@ -56,15 +56,15 @@ test('real local MCP tools/list and tools/call infer parameters, preserve canoni
     assert.match(results[0].evidence_ref, /^web\.search:\/\/evidence\//u)
     assert.deepEqual(local.stats(), {listed: 1, called: 1, deleted: 1})
     await search.close()
-    await assert.rejects(search.search('Nova', {maxResults: 1}), /transport_closed/u)
+    await assert.rejects(search.search('NearSide', {maxResults: 1}), /transport_closed/u)
   } finally { await local.close() }
 })
 
 test('MCP text JSON and text links normalize through the existing SearchAdapter shape', async () => {
-  for (const body of ['[Source](https://example.com/source) describes Nova.', JSON.stringify({results: [{name: 'Source', href: 'https://example.com/source', text: 'Nova description'}]})]) {
+  for (const body of ['[Source](https://example.com/source) describes NearSide.', JSON.stringify({results: [{name: 'Source', href: 'https://example.com/source', text: 'NearSide description'}]})]) {
     const local = await localMcp(() => ({content: [{type: 'text', text: body}]}))
     try {
-      const value = await transport(local.url).search('Nova', {maxResults: 1})
+      const value = await transport(local.url).search('NearSide', {maxResults: 1})
       assert.equal((value.results as {url: string}[])[0]?.url, 'https://example.com/source')
       assert.equal(local.stats().deleted, 1)
     } finally { await local.close() }
@@ -75,7 +75,7 @@ test('missing tools and tool errors fail redacted and release MCP sessions', asy
   for (const missing of [false, true]) {
     const local = await localMcp(() => ({isError: true, content: [{type: 'text', text: 'private-secret'}]}), missing ? 'other' : 'web_search')
     try {
-      await assert.rejects(transport(local.url).search('Nova', {maxResults: 1}), error => {
+      await assert.rejects(transport(local.url).search('NearSide', {maxResults: 1}), error => {
         assert.match(String(error), missing ? /search_tool_missing/u : /search_tool_failed/u)
         assert.equal(String(error).includes('private-secret'), false)
         return true
@@ -88,7 +88,7 @@ test('missing tools and tool errors fail redacted and release MCP sessions', asy
 
 test('MCP response bytes and total request time are bounded; shutdown aborts active work', async () => {
   const large = await localMcp(() => ({content: [{type: 'text', text: 'x'.repeat(4096)}]}))
-  try { await assert.rejects(transport(large.url, {maxResultBytes: 2048}).search('Nova', {maxResults: 1}), /response_too_large/u) }
+  try { await assert.rejects(transport(large.url, {maxResultBytes: 2048}).search('NearSide', {maxResults: 1}), /response_too_large/u) }
   finally { await large.close() }
   for (const shutdown of [false, true]) {
     let entered!: () => void
@@ -96,7 +96,7 @@ test('MCP response bytes and total request time are bounded; shutdown aborts act
     const local = await localMcp(() => { entered(); return new Promise<CallToolResult>(() => undefined) })
     const search = transport(local.url, {timeoutMs: shutdown ? 1000 : 80})
     try {
-      const pending = assert.rejects(search.search('Nova', {maxResults: 1}), /timeout/u)
+      const pending = assert.rejects(search.search('NearSide', {maxResults: 1}), /timeout/u)
       if (shutdown) {
         await Promise.race([callStarted, pending.then(() => { throw new Error('request ended before active-work shutdown') })])
         await search.close()
@@ -113,7 +113,7 @@ test('remote session termination has its own bound and never masks the primary s
   const local = await localMcp(() => ({isError: true, content: [{type: 'text', text: 'private-secret'}]}), 'web_search', true)
   try {
     const started = Date.now()
-    await assert.rejects(transport(local.url).search('Nova', {maxResults: 1}), /search_tool_failed/u)
+    await assert.rejects(transport(local.url).search('NearSide', {maxResults: 1}), /search_tool_failed/u)
     assert.ok(Date.now() - started < 1500)
     assert.equal(local.stats().deleted, 1)
   } finally { await local.close() }

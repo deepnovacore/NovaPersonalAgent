@@ -29,7 +29,7 @@ void main() {
     // Wait before testWidgets captures its leak-check baseline, not inside it.
     runApp(
       const MaterialApp(
-        home: Scaffold(body: Center(child: Text('Nova 合成验收：等待无障碍服务就绪'))),
+        home: Scaffold(body: Center(child: Text('NearSide 合成验收：等待无障碍服务就绪'))),
       ),
     );
     final deadline = DateTime.now().add(const Duration(minutes: 3));
@@ -66,7 +66,7 @@ void main() {
       expect(
         capabilities['accessibility'],
         true,
-        reason: 'Enable the isolated Nova service before starting this test.',
+        reason: 'Enable the isolated NearSide service before starting this test.',
       );
       debugPrint('LIVE: writing synthetic personal data');
       final file = File(
@@ -244,7 +244,7 @@ class _NativeFixtureState extends State<NativeFixture> {
   int count = 0;
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Nova live test · synthetic')),
+    appBar: AppBar(title: const Text('NearSide live test · synthetic')),
     body: Center(
       child: Column(
         mainAxisSize: MainAxisSize.min,

@@ -120,7 +120,7 @@ object CallRuns {
 }
 
 /**
- * One call driven by the agent, dialled by Nova or answered for the owner: far-end PCM out to Dart, agent PCM paced into the call,
+ * One call driven by the agent, dialled by NearSide or answered for the owner: far-end PCM out to Dart, agent PCM paced into the call,
  * optionally echoed to the owner. Every ending path converges on [finish].
  */
 @RequiresApi(Build.VERSION_CODES.TIRAMISU)

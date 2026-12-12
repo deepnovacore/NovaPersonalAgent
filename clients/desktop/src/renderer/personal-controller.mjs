@@ -151,7 +151,7 @@ export class PersonalController {
       const [,result]=await Promise.all([local,this.command('presentation.set',{mode,...(mode==='orb'?request.voice_binding:{})},{request_id:request.request_id})])
       if(result?.mode!==mode)throw new Error('显示模式未确认，请重试')
       this.presentationRequests.delete(request.request_id)
-      if(result.returned_task_ids?.length&&result.returned_task_ids.every(id=>Number.isSafeInteger(result.task_control_revisions?.[id])))this.taskNotice='已交还 Nova，未发送的草稿已保留'
+      if(result.returned_task_ids?.length&&result.returned_task_ids.every(id=>Number.isSafeInteger(result.task_control_revisions?.[id])))this.taskNotice='已交还 NearSide，未发送的草稿已保留'
       else if(mode!=='workbench')this.taskNotice=''
       if(sequence!==this.presentationSequence)return
       if(reconcileOnly)return

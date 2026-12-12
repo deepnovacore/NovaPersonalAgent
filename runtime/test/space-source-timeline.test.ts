@@ -12,7 +12,7 @@ function fixture(){
  for(const source of ['chat-1','calendar-1','photos-1'])apply('grant-'+source,{kind:'grant',source_id:source,revision:1,allow_upload:true,allow_processing:true})
  const fact=(source:string,id:string,kind:string,text:string,relation:string,minutes:number)=>{const [result]=apply('fact-'+id,{kind:'source_fact',source_id:source,grant_revision:1,resource_id:id,source_version:'v1',source_kind:kind,group:source,text,relation,occurred_at:at(minutes)});assert.equal(result!.error,undefined)}
  fact('chat-1','said','im','I am training for a half marathon','self',30)
- fact('chat-1','heard','im','Nova: good luck with the race','unknown',29)
+ fact('chat-1','heard','im','NearSide: good luck with the race','unknown',29)
  fact('calendar-1','event','calendar','Dentist, Friday 10:00','unknown',20)
  fact('photos-1','day','photo','Photos today: a park run, a coffee','unknown',10)
  return db

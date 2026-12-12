@@ -11,7 +11,7 @@ afterEach(() => cleanup())
 const ZERO_COUNTS = { pending: 0, sending: 0, accepted: 0, retry_wait: 0, blocked: 0, unknown: 0, cancelled: 0, expired: 0, superseded: 0 }
 function feishuState(extra: any = {}) {
   return {
-    available: true, configured: true, state: 'ready', account_id: 'account-fixture', account_name: 'Nova 用户',
+    available: true, configured: true, state: 'ready', account_id: 'account-fixture', account_name: 'NearSide 用户',
     app_id: 'cli_fixture', scope_configured: true, notification_ready: true, notification_enabled: true,
     bot_enabled: true, all_history: false, chats: [], history_complete: true, processing_consent_required: false,
     last_sync: '2026-10-28 09:00', ...extra,
@@ -73,8 +73,8 @@ test('delivery counts are localized chips and never leak raw status keys', async
 test('channel choice keeps the existing notification commands', async () => {
   const toNova = bridge(feishuState(), deliverySnapshot({ primary_binding_id: 'feishu', local: false }))
   const first = render(<ImPanel api={toNova.api}/>)
-  await waitFor(() => assert.ok(first.getByRole('button', { name: '改为在 Nova 接收' })))
-  fireEvent.click(first.getByRole('button', { name: '改为在 Nova 接收' }))
+  await waitFor(() => assert.ok(first.getByRole('button', { name: '改为在 NearSide 接收' })))
+  fireEvent.click(first.getByRole('button', { name: '改为在 NearSide 接收' }))
   await waitFor(() => assert.ok(toNova.calls.some(([method, params]) => method === 'notifications.configure' && params.binding_id === 'nova')))
 
   const toFeishu = bridge(feishuState({ notification_enabled: false, notification_ready: true }), deliverySnapshot({ primary_binding_id: 'nova', local: true }))

@@ -21,7 +21,7 @@ void main() {
         ),
       );
       expect(find.text('写入文件 · 已完成'), findsOneWidget);
-      expect(find.text('执行命令 · Nova 未执行'), findsOneWidget);
+      expect(find.text('执行命令 · NearSide 未执行'), findsOneWidget);
       expect(find.text('读取网页 · 已取消'), findsOneWidget);
       expect(find.text('使用工具 · 无法确认结果'), findsOneWidget);
       // The raw tool name never shows, folded or not.

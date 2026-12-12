@@ -363,7 +363,7 @@ void main() {
                   .firstWhere((d) => d.wireName == name)
                   .wire['function']['description']
               as String;
-      expect(described('reminders_save'), contains('never as a Nova todo'));
+      expect(described('reminders_save'), contains('never as a NearSide todo'));
       expect(
         described('reminders_save'),
         contains('permission_required_in_settings'),

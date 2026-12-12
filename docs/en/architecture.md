@@ -1,14 +1,14 @@
-# How Nova works
+# How NearSide works
 
-Nova connects conversation, authorized context and background execution. The Workbench keeps your timeline, ideas, goals and delegated tasks beside the conversation; the host tracks permissions and task state, and results return with evidence.
+NearSide connects conversation, authorized context and background execution. The Workbench keeps your timeline, ideas, goals and delegated tasks beside the conversation; the host tracks permissions and task state, and results return with evidence.
 
-[![Nova personal agent architecture: interaction, context, coordination, execution and expression](../../assets/architecture/nova-personal-agent.en.webp)](../../assets/architecture/nova-personal-agent.en.webp)
+[![NearSide personal agent architecture: interaction, context, coordination, execution and expression](../../assets/architecture/nova-personal-agent.en.webp)](../../assets/architecture/nova-personal-agent.en.webp)
 
 ## System & Monorepo Overview
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../../assets/architecture/system-overview.en.dark.svg">
-  <img src="../../assets/architecture/system-overview.en.light.svg" alt="Nova Personal Agent System & Monorepo Architecture" width="100%">
+  <img src="../../assets/architecture/system-overview.en.light.svg" alt="NearSide System & Monorepo Architecture" width="100%">
 </picture>
 
 ## Workbench and context
@@ -31,7 +31,7 @@ flowchart LR
   R --> E
 ```
 
-The conversation model interprets your request. Nova manages execution-place confirmation, permissions and task state. The Task loop checks executor evidence against acceptance criteria and decides whether to complete, correct or wait; an executor finishing alone does not mean the Task is complete. You can take over to message the executor directly and return control to Nova. See [Tasks](tasks.md).
+The conversation model interprets your request. NearSide manages execution-place confirmation, permissions and task state. The Task loop checks executor evidence against acceptance criteria and decides whether to complete, correct or wait; an executor finishing alone does not mean the Task is complete. You can take over to message the executor directly and return control to NearSide. See [Tasks](tasks.md).
 
 Creating or switching projects requires confirmation. Permission requests belong to a specific operation; a previous approval does not automatically authorize unrelated work. Recognition failure is not treated as approval, rejection or cancellation.
 
@@ -45,7 +45,7 @@ Requests to change a running task are kept separate from new tasks. Cancelling w
 
 The default **integrated** mode uses Qwen to process speech directly. **Cascaded** mode connects speech recognition, a language model and speech synthesis as separate stages.
 
-You can interrupt spoken output. Nova tracks each response so late audio and results are not mistaken for a newer reply. Recovering speech delivery does not mean executing the task again. Progress narration reports what happened; it cannot grant permission for another action.
+You can interrupt spoken output. NearSide tracks each response so late audio and results are not mistaken for a newer reply. Recovering speech delivery does not mean executing the task again. Progress narration reports what happened; it cannot grant permission for another action.
 
 ## Three kinds of state and memory
 
@@ -65,7 +65,7 @@ Execution feedback updates runtime state. Proactive selects optional information
 
 Conversation vision is optional and requires a supported cascaded model. It captures an image for the submitted turn. Independent monitoring observes a selected camera for the condition you requested and releases it when monitoring ends.
 
-Camera monitoring and direct tool calls have their own lifecycles; they do not all pass through the Task loop. MCP connects configured external services. Only selected tools are exposed. Nova does not silently add services or discard tools to fit a model's limits.
+Camera monitoring and direct tool calls have their own lifecycles; they do not all pass through the Task loop. MCP connects configured external services. Only selected tools are exposed. NearSide does not silently add services or discard tools to fit a model's limits.
 
 ## Desktop and phone
 

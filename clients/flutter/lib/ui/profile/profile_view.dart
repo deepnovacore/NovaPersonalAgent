@@ -149,7 +149,7 @@ class ProfileView {
   /// What the photos show; null where this phone does not tag them.
   final ProfilePhotos? photos;
 
-  /// The introduction; what the user wrote wins over what Nova drafted.
+  /// The introduction; what the user wrote wins over what NearSide drafted.
   final ProfileItem? about;
 
   /// The three newest keywords that are not already an interest.
@@ -192,7 +192,7 @@ class ProfileView {
   /// Remembered entries, newest first.
   final List<ProfileItem> memory;
 
-  /// Nothing to show yet, but Nova is reading: sections fill in place.
+  /// Nothing to show yet, but NearSide is reading: sections fill in place.
   final bool organizing;
 
   /// A round is writing right now, whatever is already shown: sections it

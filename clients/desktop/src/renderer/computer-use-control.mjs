@@ -8,8 +8,8 @@ export async function readComputerPermissions(api){
 const ITEMS={
  platform:{text:'当前系统不支持 Computer Use，仅支持 macOS 和 Windows。'},
  configuration:{text:'电脑操作的高级配置无效，请检查后重试。',action:'打开设置',run:api=>api.orbMenu?.openSettings?.('permissions')},
- screen_permission:{text:'Nova 需要“屏幕录制”权限才能看到屏幕。',action:'打开系统设置',run:api=>api.welcome?.permission?.('screen')},
- accessibility_permission:{text:'Nova 需要“辅助功能”权限才能点击和输入。',action:'打开系统设置',run:api=>api.welcome?.permission?.('accessibility')},
+ screen_permission:{text:'NearSide 需要“屏幕录制”权限才能看到屏幕。',action:'打开系统设置',run:api=>api.welcome?.permission?.('screen')},
+ accessibility_permission:{text:'NearSide 需要“辅助功能”权限才能点击和输入。',action:'打开系统设置',run:api=>api.welcome?.permission?.('accessibility')},
  vision_model:{text:'当前模型不支持图片，切换到视觉模型后即可使用电脑操作。'},
 }
 
@@ -60,7 +60,7 @@ export function mountComputerUseControl(actions,panelHost,{c,el,run,api,autoEnab
   const on=current?.enabled===true
   toggle.setAttribute('aria-checked',String(on));toggle.setAttribute('data-on',String(on))
   toggle.disabled=busy||!c.connected||c.presentationReady===false
-  toggle.title=on?t('关闭后 Nova 不能再操作这台电脑'):t('打开后 Nova 可以截图、点击和输入来验证界面；每一步仍按审批设置确认')
+  toggle.title=on?t('关闭后 NearSide 不能再操作这台电脑'):t('打开后 NearSide 可以截图、点击和输入来验证界面；每一步仍按审批设置确认')
   badge.textContent=on&&current.direct===false?t('需要视觉模型'):''
   badge.hidden=!badge.textContent
   if(resultFor&&resultFor!==c.selectedId){result=null;resultFor=''}

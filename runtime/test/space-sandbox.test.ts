@@ -117,7 +117,7 @@ test('a scheduled run works in its own folder: outside paths, dangerous commands
    assert.notEqual(read.exit_code,0);assert.doesNotMatch(read.stdout as string,/private plan/u)
    const listed=record(await runScheduledLocalTool('shell_execute',{command:`ls ${JSON.stringify(documents)}`},folder,signal()))
    assert.notEqual(listed.exit_code,0);assert.doesNotMatch(listed.stdout as string,/plan\.txt/u)
-   // A Nova data root in a scratch folder stays hidden although scratch is readable; the run's own folder is not.
+   // A NearSide data root in a scratch folder stays hidden although scratch is readable; the run's own folder is not.
    const data=await realpath(await mkdtemp(join(tmpdir(),'nova-schedule-data-'))),run=join(data,'schedules','a')
    try{
     await mkdir(run,{recursive:true});await writeFile(join(data,'personal.json'),'{"key":"secret"}');await writeFile(join(run,'mine.txt'),'mine')

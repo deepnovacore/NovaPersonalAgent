@@ -44,7 +44,7 @@ void main() {
       expect(find.textContaining('海底捞'), findsOneWidget);
       expect(find.textContaining('通话结束'), findsOneWidget);
       expect(find.text('00:44'), findsOneWidget);
-      // Nova's reply says the result; the card does not repeat it.
+      // NearSide's reply says the result; the card does not repeat it.
       expect(find.textContaining('今晚六点有位'), findsNothing);
       expect(find.byKey(const ValueKey('callCard.hangUp')), findsNothing);
     });
@@ -54,7 +54,7 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('callCard.transcript')));
       await tester.pumpAndSettle();
       expect(find.text('通话 00:44 · 通话结束'), findsOneWidget);
-      expect(find.text('Nova · 00:00'), findsOneWidget);
+      expect(find.text('NearSide · 00:00'), findsOneWidget);
       expect(find.text('对方 · 00:09'), findsOneWidget);
       expect(find.text('您好，请讲'), findsOneWidget);
     });

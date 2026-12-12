@@ -1,5 +1,5 @@
 // Derived from Mika (https://github.com/wangzan101/Mika, Apache-2.0, commit 5f630d9),
-// Copyright 2026 wangzan101. Modified by Nova: rewritten subset of cap/phone/a11y/AndroidScreen.kt (resolve, tapRef,
+// Copyright 2026 wangzan101. Modified by NearSide: rewritten subset of cap/phone/a11y/AndroidScreen.kt (resolve, tapRef,
 // typeText, scroll, back, openApp) on INovaShell and LocalGuiService, blocking, split into prepare/dispatch so ref
 // resolution happens before the action is journaled; no paste/IME/spill/multi-user/pacing logic.
 package com.nova.nova_mobile.phone.a11y
