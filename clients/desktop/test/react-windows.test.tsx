@@ -153,7 +153,7 @@ test('a fresh profile meets the assistant first: four characters, rename in plac
  const v=render(<WelcomeScreen api={api} startup={{stage:'configuration'}} onProfile={()=>{}} onVisible={()=>{}}/>)
  await waitFor(()=>assert.ok(v.container.querySelector('[data-welcome-meet]')))
  assert.deepEqual([...v.container.querySelectorAll('.welcome-meet-preset span')].map(n=>n.textContent),['NearSide','芽芽','棉棉','啾啾'])
- assert.ok(v.getByText('你好，我是NearSide'))
+ assert.ok(v.getByText('你好，我是 NearSide'))
  fireEvent.click(v.getByText('芽芽'));assert.ok(v.getByText('你好，我是芽芽'))
  fireEvent.click(v.getByText('你好，我是芽芽'));fireEvent.change(v.getByLabelText('编辑名字'),{target:{value:'小芽'}});fireEvent.blur(v.getByLabelText('编辑名字'))
  // Escape puts back the name from before this edit.

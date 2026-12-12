@@ -1,5 +1,6 @@
 // Full-screen avatar call. Reads everything from [AvatarCallState]; never
 // touches sockets or providers.
+import '../../persona/persona.dart' show activeAssistantName, assistantNameIn;
 import '../../ui/keyboard_dismiss.dart';
 import '../../ui/motion.dart';
 import 'dart:math' as math;
@@ -796,13 +797,19 @@ class _Bubble extends StatelessWidget {
               Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Text(
-                    nova ? 'NEARSIDE' : _t(context, '你', 'YOU'),
-                    style: TextStyle(
-                      fontSize: 10,
-                      letterSpacing: .8,
-                      fontWeight: FontWeight.w500,
-                      color: nova ? const Color(0xFFFFB35C) : _kDim,
+                  Flexible(
+                    child: Text(
+                      nova
+                          ? assistantNameIn(activeAssistantName, '')
+                          : _t(context, '你', 'YOU'),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 10,
+                        letterSpacing: .8,
+                        fontWeight: FontWeight.w500,
+                        color: nova ? const Color(0xFFFFB35C) : _kDim,
+                      ),
                     ),
                   ),
                   if (turn.interrupted) ...[
