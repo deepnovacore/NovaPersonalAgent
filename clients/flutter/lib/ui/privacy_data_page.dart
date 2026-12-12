@@ -102,9 +102,11 @@ class PrivacyDataPage extends StatelessWidget {
               header: _t('用量记录', 'Usage records'),
               surface: Nova.sheetCell,
               footer: _t(
-                '用自己的 Key 调用模型和语音服务的记录，只存在这台手机上，不上传，也不同步到电脑。',
-                'Calls made with your own keys. Kept only on this phone; never '
-                    'uploaded or synced to your computer.',
+                '用自己的 Key 调用模型和语音服务的记录。最近 3 个月的用量汇总（服务商、模型、调用次数，不含对话内容）会同步给 Space 中的设备；每次调用的明细只存在这台手机上。',
+                'Calls made with your own keys. Monthly totals for the last 3 '
+                    'months (provider, model, number of calls; no conversation '
+                    'content) are synced to the devices in your Space; the '
+                    'details of each call stay on this phone.',
               ),
               children: [
                 NovaTile(

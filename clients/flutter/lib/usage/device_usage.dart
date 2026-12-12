@@ -23,6 +23,17 @@ class DeviceUsage {
   static const maxMonths = 3, maxBytes = 8192;
   static const _maxVendors = 40, _maxModels = 20, _maxFeatures = 12;
 
+  /// Whether these totals speak for month [key] (`YYYY-MM`): the month they
+  /// were written in and the [maxMonths] - 1 before it. Outside that, a
+  /// missing month is unknown, not nothing spent.
+  bool covers(String key) {
+    final at = updatedAt.toLocal();
+    final newest = DateTime(at.year, at.month);
+    final oldest = DateTime(at.year, at.month - (maxMonths - 1));
+    return key.compareTo(DeviceUsageMonth.key(oldest)) >= 0 &&
+        key.compareTo(DeviceUsageMonth.key(newest)) <= 0;
+  }
+
   DeviceUsageMonth? month(String key) {
     for (final m in months) {
       if (m.month == key) return m;

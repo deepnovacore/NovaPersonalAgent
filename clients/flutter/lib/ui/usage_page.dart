@@ -582,7 +582,15 @@ class _UsagePageState extends State<UsagePage> {
     // Each device's month: this one from its records, members from what
     // they published.
     final devices =
-        <({String id, String name, DeviceUsageMonth? month, DateTime? synced})>[
+        <
+          ({
+            String id,
+            String name,
+            DeviceUsageMonth? month,
+            DateTime? synced,
+            bool covered,
+          })
+        >[
           if (scope == 'all')
             (
               id: 'self',
@@ -591,14 +599,17 @@ class _UsagePageState extends State<UsagePage> {
                   ? null
                   : DeviceUsageMonth.of(month, data.records),
               synced: null,
+              covered: true,
             ),
           for (final p in sharing)
             if (scope == 'all' || scope == p.device)
               (
                 id: p.device,
                 name: p.name,
-                month: p.usage!.month(key),
+                // Outside what it synced, a month counts for nothing.
+                month: p.usage!.covers(key) ? p.usage!.month(key) : null,
                 synced: p.usage!.updatedAt,
+                covered: p.usage!.covers(key),
               ),
         ];
     final total = _sum('total', [
@@ -607,9 +618,11 @@ class _UsagePageState extends State<UsagePage> {
     ]);
     final single = scope != 'all';
     final peer = single ? sharing.firstWhere((p) => p.device == scope) : null;
+    final notSynced = _t('该月未同步', 'Not synced for this month');
     final stale = [
       for (final d in devices)
-        if (d.synced != null && _synced(d.synced!).stale) d.name,
+        // A month it never synced is told apart, not as late spending.
+        if (d.covered && d.synced != null && _synced(d.synced!).stale) d.name,
     ];
     final i = _months.indexOf(month);
     Map<String, List<(String, DeviceUsageLine)>> grouped(
@@ -683,7 +696,9 @@ class _UsagePageState extends State<UsagePage> {
               ),
               const SizedBox(height: 2),
               Text(
-                _lineMoney(total),
+                single && !peer!.usage!.covers(key)
+                    ? notSynced
+                    : _lineMoney(total),
                 key: const ValueKey('usage.total'),
                 style: TextStyle(fontSize: 30, fontWeight: FontWeight.w700),
               ),
@@ -733,7 +748,9 @@ class _UsagePageState extends State<UsagePage> {
                         : _synced(d.synced!).text,
                   ),
                   trailing: Text(
-                    d.month == null
+                    !d.covered
+                        ? notSynced
+                        : d.month == null
                         ? usageMoney(0)
                         : _lineMoney(d.month!.total),
                     style: const TextStyle(

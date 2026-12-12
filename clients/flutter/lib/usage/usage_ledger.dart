@@ -55,6 +55,14 @@ class UsageLedger {
   /// Set when the files could not be read or written.
   bool failed = false;
 
+  /// Whether [open] found the folder: until then nothing is saved or read
+  /// back, so an empty ledger says nothing about usage.
+  bool get isOpen => _dir != null;
+
+  /// Bumped by every [clear] that moved the records aside, so the shared
+  /// totals may go back to nothing.
+  int clears = 0;
+
   Future<void> open(Directory support) async {
     try {
       final dir = Directory('${support.path}/usage');
@@ -123,15 +131,33 @@ class UsageLedger {
     }
     try {
       for (final entry in byMonth.entries) {
-        await File(
-          '${dir.path}/${entry.key}.jsonl',
-        ).writeAsString(entry.value.toString(), mode: FileMode.append);
+        final file = File('${dir.path}/${entry.key}.jsonl');
+        // A write cut short leaves a line without its newline; start on a
+        // line of its own so this batch is not glued to it.
+        final cut = await _endsMidLine(file);
+        await file.writeAsString(
+          '${cut ? '\n' : ''}${entry.value}',
+          mode: FileMode.append,
+        );
       }
       failed = false;
     } catch (_) {
       failed = true;
     }
     revision.value++;
+  }
+
+  static Future<bool> _endsMidLine(File file) async {
+    if (!await file.exists()) return false;
+    final raf = await file.open();
+    try {
+      final length = await raf.length();
+      if (length == 0) return false;
+      await raf.setPosition(length - 1);
+      return await raf.readByte() != 0x0a;
+    } finally {
+      await raf.close();
+    }
   }
 
   /// Saves what is pending now; for tests and before export.
@@ -185,6 +211,9 @@ class UsageLedger {
     try {
       final file = _dir == null ? null : File('${_dir!.path}/$key.jsonl');
       if (file != null && await file.exists()) {
+        // A last line without its newline that does not decode is a write
+        // cut short: not a call, and not a failed read. The next write
+        // starts on a line of its own (see [_flush]).
         for (final line in await file.readAsLines()) {
           if (line.isEmpty) continue;
           try {
@@ -222,6 +251,9 @@ class UsageLedger {
         await dir.rename(trash.path);
         await dir.create(recursive: true);
       }
+      // A cleared ledger reads cleanly again, so its empty totals can sync.
+      failed = false;
+      clears++;
       return true;
     } catch (_) {
       failed = true;

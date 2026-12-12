@@ -416,6 +416,67 @@ void main() {
       },
     );
 
+    test('a ledger not yet open publishes nothing', () async {
+      final sent = <DeviceUsage>[];
+      final publisher = UsagePublisher(
+        ledger: UsageLedger(),
+        now: () => DateTime(2026, 12, 13, 10),
+        publish: sent.add,
+        published: () => DeviceUsage.build({}, now: DateTime(2026, 12, 1)),
+      );
+      await publisher.check();
+      expect(sent, isEmpty);
+      publisher.stop();
+    });
+
+    test('shown totals go to nothing only after a clear', () async {
+      var now = DateTime(2026, 12, 13, 10);
+      final sent = <DeviceUsage>[];
+      // The Space still shows this month, but the ledger reads empty (a
+      // lost line, a fresh folder).
+      DeviceUsage? space = DeviceUsage.build({
+        DateTime(2026, 12): [_r(DateTime(2026, 12, 2))],
+      }, now: now.subtract(const Duration(hours: 13)));
+      final publisher = UsagePublisher(
+        ledger: ledger,
+        now: () => now,
+        publish: (u) => sent.add(space = u),
+        published: () => space,
+      );
+      await publisher.check();
+      expect(sent, isEmpty);
+
+      // A clear that cannot read back first: the clear still syncs.
+      ledger.failed = true;
+      expect(await ledger.clear(), isTrue);
+      expect(ledger.failed, isFalse);
+      await publisher.check();
+      expect(sent, hasLength(1));
+      expect(sent.single.months, isEmpty);
+
+      // Totals only out of the window go to nothing without a clear.
+      space = DeviceUsage.build({
+        DateTime(2026, 9): [_r(DateTime(2026, 9, 2))],
+      }, now: DateTime(2026, 9, 30));
+      now = now.add(const Duration(hours: 1));
+      await publisher.check();
+      expect(sent, hasLength(2));
+      publisher.stop();
+    });
+
+    test('a write cut short is not a call and spoils no other', () async {
+      ledger.record(_r(DateTime(2026, 12, 2)));
+      await ledger.settle();
+      final file = File('${dir.path}/usage/2026-12.jsonl');
+      await file.writeAsString('{"at":"2026-12-0', mode: FileMode.append);
+      final read = await ledger.monthRead(DateTime(2026, 12));
+      expect(read.failed, isFalse);
+      expect(read.records, hasLength(1));
+      ledger.record(_r(DateTime(2026, 12, 3)));
+      await ledger.settle();
+      expect(await ledger.month(DateTime(2026, 12)), hasLength(2));
+    });
+
     test('a broken ledger only skips the publish', () async {
       final publisher = UsagePublisher(
         ledger: ledger,
@@ -427,6 +488,14 @@ void main() {
       await publisher.check();
       publisher.stop();
     });
+  });
+
+  test('totals speak for their own month and the two before', () {
+    final usage = DeviceUsage.build({}, now: DateTime(2026, 12, 12, 10));
+    expect(usage.covers('2026-12'), isTrue);
+    expect(usage.covers('2026-10'), isTrue);
+    expect(usage.covers('2026-09'), isFalse);
+    expect(usage.covers('2027-01'), isFalse);
   });
 
   group('the page', () {
@@ -534,5 +603,38 @@ void main() {
         expect(find.textContaining('只读'), findsOneWidget);
       },
     );
+
+    testWidgets('a month a device never synced is not ¥0 and adds nothing', (
+      tester,
+    ) async {
+      final now = DateTime.now();
+      // Last synced two months back: this month is unknown for it.
+      final then = DateTime(now.year, now.month - 2, 15);
+      final share = UsageShare.detached()
+        ..adopt(
+          self: 'me',
+          names: {'me': 'iPhone', 'mac': 'MacBook'},
+          usage: {
+            'mac': peer(
+              then,
+              DeviceUsageMonth.key(DateTime(then.year, then.month)),
+            ),
+          },
+        );
+      await show(tester, share, now);
+      expect(
+        tester.widget<Text>(find.byKey(const ValueKey('usage.total'))).data,
+        usageMoney(0),
+      );
+      expect(find.byKey(const ValueKey('usage.stale')), findsNothing);
+      expect(find.text('该月未同步'), findsOneWidget);
+
+      await tester.tap(find.text('MacBook').first);
+      await tester.pump();
+      expect(
+        tester.widget<Text>(find.byKey(const ValueKey('usage.total'))).data,
+        '该月未同步',
+      );
+    });
   });
 }

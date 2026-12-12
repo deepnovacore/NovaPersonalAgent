@@ -82,7 +82,9 @@ class UsagePublisher {
     this.settle = const Duration(seconds: 5),
     this.refresh = const Duration(hours: 12),
   }) : _ledger = ledger ?? UsageLedger.instance,
-       _now = now ?? DateTime.now;
+       _now = now ?? DateTime.now {
+    _clears = _ledger.clears;
+  }
 
   /// Hands the totals to the settings log and asks for a round.
   final void Function(DeviceUsage usage) publish;
@@ -94,6 +96,9 @@ class UsagePublisher {
   final DateTime Function() _now;
 
   DateTime? _last;
+
+  /// The ledger's [UsageLedger.clears] at the last publish.
+  int _clears = 0;
   Timer? _timer;
   bool _running = false, _stopped = false;
 
@@ -121,7 +126,8 @@ class UsagePublisher {
   /// publish is [interval] ago; otherwise checks again when it is.
   @visibleForTesting
   Future<void> check() async {
-    if (_running || _stopped) return;
+    // Not open, the ledger reads as empty whatever was recorded.
+    if (_running || _stopped || !_ledger.isOpen) return;
     _running = true;
     try {
       final now = _now();
@@ -152,7 +158,15 @@ class UsagePublisher {
       }
       if (_ledger.failed) return;
       final usage = DeviceUsage.build(records, now: now);
-      if (usage.months.isEmpty && space == null) return;
+      if (usage.months.isEmpty) {
+        if (space == null) return;
+        // Totals the Space still shows going to nothing need a clear: a
+        // lost line or a stray read never wipes them.
+        final shown = space.months.any(
+          (m) => m.month.compareTo(DeviceUsageMonth.key(oldest)) >= 0,
+        );
+        if (shown && _ledger.clears == _clears) return;
+      }
       // Unchanged totals go out again twice a day, so this device never
       // looks a day behind while it is online.
       if (space != null && usage.content == space.content) {
@@ -164,6 +178,7 @@ class UsagePublisher {
       }
       publish(usage);
       _last = now;
+      _clears = _ledger.clears;
       _schedule(refresh);
     } catch (_) {
       // Metering is a bystander: try again on the next change.
