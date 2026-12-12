@@ -93,7 +93,8 @@ import 'virtual_screen_pip.dart';
 import '../agent_core/agent_workspace.dart';
 import '../agent_core/shell_jobs.dart';
 import '../agent_core/model_presets.dart' show ModelPreset;
-import '../settings/model_settings_backend.dart' show LocalModelSettingsBackend;
+import '../settings/model_settings_backend.dart'
+    show LocalModelSettingsBackend, SavedProvider;
 import '../agent_core/workspace_shell.dart';
 import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb;
 import 'conversation_home.dart';
