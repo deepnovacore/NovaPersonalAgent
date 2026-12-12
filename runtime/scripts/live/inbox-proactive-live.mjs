@@ -37,15 +37,15 @@ import {createConnection} from 'node:net'
 const exec = promisify(execFile)
 const here = dirname(fileURLToPath(import.meta.url)), runtime = resolve(here, '../..')
 // Strict parsing: an unknown flag, `--only=x` spelling or a missing value is caught here, before any external write.
-const {values: args} = parseArgs({options: {root: {type: 'string'}, repo: {type: 'string'}, 'chat-id': {type: 'string'}, only: {type: 'string'},
+const {values: args} = parseArgs({options: {root: {type: 'string'}, repo: {type: 'string'}, 'chat-id': {type: 'string'}, only: {type: 'string', multiple: true},
   fresh: {type: 'boolean'}, 'phone-confirmed': {type: 'boolean'}, 'retry-interrupted': {type: 'boolean'}, diagnose: {type: 'boolean'}, 'push-test': {type: 'boolean'}}})
 const option = name => args[name.slice(2)]
 const flag = name => args[name.slice(2)] === true
 const env = process.env
 const root = resolve(option('--root') ?? env.NEARSIDE_LIVE_INBOX_ROOT ?? join(homedir(), '.nearside-live/inbox-proactive'))
-const repo = option('--repo') ?? env.NEARSIDE_LIVE_INBOX_REPO, chatId = option('--chat-id') ?? env.NEARSIDE_LIVE_INBOX_CHAT_ID, only = option('--only')
-if (args.only !== undefined && !['github', 'feishu', 'proactive'].includes(args.only)) { console.error(`--only must be github, feishu or proactive, not ${JSON.stringify(args.only)}`); process.exit(2) }
-const phoneConfirmed = flag('--phone-confirmed') || env.NEARSIDE_LIVE_PHONE_CONFIRMED === '1'
+const repo = option('--repo') ?? env.NEARSIDE_LIVE_INBOX_REPO, chatId = option('--chat-id') ?? env.NEARSIDE_LIVE_INBOX_CHAT_ID, only = option('--only')?.[0]
+// Given twice, the later value would win silently: one flow, named once, or none.
+if (args.only !== undefined && (args.only.length !== 1 || !['github', 'feishu', 'proactive'].includes(args.only[0]))) { console.error(`--only takes one of github, feishu or proactive, once; got ${JSON.stringify(args.only)}`); process.exit(2) }const phoneConfirmed = flag('--phone-confirmed') || env.NEARSIDE_LIVE_PHONE_CONFIRMED === '1'
 if (!repo || !/^[\w.-]+\/[\w.-]+$/u.test(repo) || !chatId?.startsWith('oc_')) {
   console.error('usage: --root DIR --repo OWNER/NAME --chat-id oc_xxx [--fresh] [--phone-confirmed] [--only github|feishu|proactive]\n(or NEARSIDE_LIVE_INBOX_ROOT / _REPO / _CHAT_ID, NEARSIDE_LIVE_PHONE_CONFIRMED=1)'); process.exit(2)
 }
