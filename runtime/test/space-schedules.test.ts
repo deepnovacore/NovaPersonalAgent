@@ -5,6 +5,7 @@ import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {OWNER_FILE} from '../src/ledger-v2/background-owner.js'
 import {WorkModel, definitionKey, scheduleKey} from '../src/ledger-v2/work-log.js'
+import {OpLog, type OpLogOptions} from '../src/ledger-v2/op-log.js'
 import {ScheduleService, type ScheduleCreateAuthority, type ScheduleInput} from '../src/personal-agent/scheduled-tasks.js'
 import {SpaceSchedules, type SharedDefinition} from '../src/personal-agent/space-schedules.js'
 import {executeScheduleCommand, serveScheduleRunNow} from '../src/personal-agent/schedule-api.js'
@@ -377,4 +378,33 @@ test('an edit of ours the hub took, then narrowed back by another device to wher
   await f.space.sync()
   assert.equal(f.schedules.get(created.id).context.messages, false)
   assert.deepEqual(await f.work.changes(), [])
+}))
+
+test('upgraded with a narrowing of ours still in the engine (no edit count saved yet): it is on its way until read back, not the wider definition to adopt', () => fixture(async f => {
+  const wider = {...input.context, messages: true}
+  const created = await f.schedules.create('c1', {...input, context: wider}, {...authority, allowed_context: wider})
+  await f.space.sync()
+  await f.readBack()
+  await f.schedules.update('u1', created.id, 1, input, authority)
+  await f.space.sync()
+  // Taken by the engine (its pending), not read back; the saved work state predates the count.
+  const ours = await f.work.changes()
+  const {edits: _edits, ...legacy} = f.work.state as Record<string, unknown>
+  const pending = ours.map((op, i) => ({...op, n: i + 1, at: '2026-12-04T07:50:00.000Z'}))
+  const work = new WorkModel('mac', JSON.parse(JSON.stringify(legacy)))
+  OpLog.open({name: 'work', space: 'space', model: work, options: {identity: {}, save: () => {/* none */}} as unknown as OpLogOptions,
+    file: {v: 1, log: 'work', space: 'space', cursor: 0, t: 0, n: pending.length, applied: {}, outbox: [], pending, compact: false}})
+  const upgraded = new SpaceSchedules({directory: f.directory, schedules: f.schedules, authority: (_id, context) => ({...authority, allowed_context: context}),
+    logs: () => ({work, device: 'mac', members: f.members, deviceName: d => d})})
+  await upgraded.sync()
+  assert.equal(f.schedules.get(created.id).context.messages, false)
+  assert.deepEqual(await work.changes(), [])
+  // Read back: ours is the Space's now, and later news is adopted again.
+  await work.apply(ours.map(op => ({op, from: 'mac', own: true})))
+  await upgraded.sync()
+  assert.equal(work.editPending(definitionKey(created.id)), false)
+  const def = work.item(definitionKey(created.id))!.def as SharedDefinition
+  await work.apply([{op: {type: 'schedule.define', schedule: created.id, def: {...def, title: '新标题'}}, from: 'iphone', own: false}])
+  await upgraded.sync()
+  assert.equal(f.schedules.get(created.id).title, '新标题')
 }))

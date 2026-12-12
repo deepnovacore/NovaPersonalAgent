@@ -342,4 +342,73 @@ void main() {
       ClaimStanding.pending,
     );
   });
+
+  test('a state saved before edits were counted seeds the count from what '
+      'is still on its way, once; read back clears it', () async {
+    Json define(String schedule) => {
+      'type': 'schedule.define',
+      'schedule': schedule,
+      'def': {'v': 1},
+    };
+    Json open(WorkModel model, List<Json> pending) {
+      final file = <String, dynamic>{
+        'v': 1,
+        'log': 'work',
+        'space': 'space-1',
+        'cursor': 0,
+        't': 0,
+        'n': pending.length,
+        'applied': <String, dynamic>{},
+        'outbox': <dynamic>[
+          {
+            't': 1,
+            'entry': null,
+            'ops': [
+              {...define('b'), 'n': 1},
+            ],
+            'sent': true,
+          },
+        ],
+        'pending': [
+          for (final (i, op) in pending.indexed) {...op, 'n': i + 2},
+        ],
+        'compact': false,
+      };
+      OpLog.open(
+        name: 'work',
+        space: 'space-1',
+        model: model,
+        options: OpLogOptions(
+          identity: FakeIdentity('iphone', Keyring()),
+          save: (_) {},
+        ),
+        file: file,
+      );
+      return file;
+    }
+
+    // Saved before the count: queued (unsent), pending and outbox all count.
+    final legacy = WorkModel(
+      'iphone',
+      state: {
+        'items': <String, dynamic>{},
+        'finished': 0,
+        'unsent': [define('c')],
+        'claims': <String, dynamic>{},
+      },
+    );
+    open(legacy, [define('a')]);
+    for (final s in ['a', 'b', 'c']) {
+      expect(legacy.editPending(definitionKey(s)), isTrue, reason: s);
+    }
+    await legacy.apply([_op(define('a'), 'iphone', own: true)]);
+    expect(legacy.editPending(definitionKey('a')), isFalse);
+    // A state that already counts is not seeded again.
+    final counted = WorkModel(
+      'iphone',
+      state: {..._plain(legacy.state) as Json},
+    );
+    open(counted, [define('a')]);
+    expect(counted.editPending(definitionKey('a')), isFalse);
+  });
 }

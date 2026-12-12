@@ -135,7 +135,7 @@ const _edits = {'schedule.define', 'schedule.remove'};
 /// This device's standing on a key it claimed (16 §3).
 enum ClaimStanding { pending, won, lost }
 
-class WorkModel implements LogModel, SettlesOwnOps {
+class WorkModel implements LogModel, SettlesOwnOps, SeesOwnOpsInFlight {
   WorkModel(this.device, {Json? state, this.budget = 47616}) {
     final saved = state ?? const <String, dynamic>{};
     _items = {
@@ -155,6 +155,8 @@ class WorkModel implements LogModel, SettlesOwnOps {
       for (final e in ((saved['edits'] as Map?) ?? const {}).entries)
         e.key as String: e.value as int,
     };
+    _uncounted = state != null && !state.containsKey('edits');
+    if (_uncounted) _count(_unsent);
   }
 
   final String device;
@@ -235,6 +237,28 @@ class WorkModel implements LogModel, SettlesOwnOps {
       );
     }
     return (winner: null, standing: ClaimStanding.values.byName(mine));
+  }
+
+  /// Saved before edits were counted: the count is seeded once from what is
+  /// still on its way ([inFlight]).
+  late bool _uncounted;
+
+  /// An edit queued or sent before the upgrade is still on its way: counted,
+  /// so the old definition is not adopted meanwhile.
+  @override
+  void inFlight(List<Json> ops) {
+    if (!_uncounted) return;
+    _uncounted = false;
+    _count(ops);
+  }
+
+  void _count(List<Json> ops) {
+    for (final op in ops) {
+      final key = workKey(op);
+      if (key != null && _edits.contains(op['type'])) {
+        _ownEdits[key] = (_ownEdits[key] ?? 0) + 1;
+      }
+    }
   }
 
   /// Whether an edit of this definition from this device is still on its way

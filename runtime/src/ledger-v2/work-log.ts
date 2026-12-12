@@ -116,9 +116,28 @@ export class WorkModel implements LogModel {
   /** Set by the owner of the log: saves the engine file (so a queued op survives a restart) and asks for a round. */
   onWrite: (() => void) | null = null
 
+  /** Saved before `edits` was counted: the count is seeded once from what is still on its way (inFlight). */
+  #uncounted: boolean
+
   constructor(readonly device: string, state?: Obj | null, readonly budget = opBudget()) {
     const saved = state as Partial<WorkState> | null | undefined
     this.#state = {items: saved?.items ?? {}, finished: saved?.finished ?? 0, unsent: saved?.unsent ?? [], claims: saved?.claims ?? {}, edits: saved?.edits ?? {}}
+    this.#uncounted = !!saved && saved.edits === undefined
+    if (this.#uncounted) this.#count(this.#state.unsent)
+  }
+
+  /** An edit queued or sent before the upgrade is still on its way: counted, so the old definition is not adopted meanwhile. */
+  inFlight(ops: Obj[]): void {
+    if (!this.#uncounted) return
+    this.#uncounted = false
+    this.#count(ops)
+  }
+
+  #count(ops: Obj[]): void {
+    for (const op of ops) {
+      const key = workKey(op)
+      if (key !== null && EDITS.has(op.type as string)) this.#state.edits[key] = (this.#state.edits[key] ?? 0) + 1
+    }
   }
 
   get state(): Obj { return this.#state }

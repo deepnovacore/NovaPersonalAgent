@@ -53,6 +53,12 @@ abstract interface class SettlesOwnOps {
   void settled(List<Json> ops);
 }
 
+/// A model told, once when the engine opens, of own ops written and not read
+/// back yet (pending and outbox).
+abstract interface class SeesOwnOpsInFlight {
+  void inFlight(List<Json> ops);
+}
+
 class OpLogOptions {
   const OpLogOptions({
     required this.identity,
@@ -152,6 +158,15 @@ class OpLog {
         };
     if (f['log'] != name || f['space'] != space) {
       throw StateError('foreign_log_file');
+    }
+    if (model case final SeesOwnOpsInFlight m) {
+      m.inFlight([
+        for (final op in [
+          ...f['pending'] as List,
+          for (final r in f['outbox'] as List) ...((r as Map)['ops'] as List),
+        ])
+          Map<String, dynamic>.from(op as Map),
+      ]);
     }
     return OpLog._(name, space, model, options, f);
   }
