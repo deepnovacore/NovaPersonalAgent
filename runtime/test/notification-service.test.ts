@@ -133,3 +133,27 @@ test('a message queued for Feishu alone by an older version reaches NearSide onc
   }finally{await f.close()}
  }
 })
+test('an older version\'s superseded NearSide row is no copy: turning Feishu off still brings one',async()=>{
+ const f=await fixture();try{
+  await f.service.configure('im');await f.service.publish(message('legacy'))
+  // An older version: queued locally, then switched to Feishu before it was sent (the local row superseded).
+  const raw=JSON.parse(readFileSync(f.path,'utf8')) as {deliveries:{binding:{id:string};status:string}[]};for(const d of raw.deliveries)if(d.binding.id==='nova')d.status='superseded'
+  await f.service.close();writeFileSync(f.path,JSON.stringify(raw))
+  const next=f.make();await next.open()
+  try{await next.configure('nova');await next.dispatch();assert.equal(f.local.length,1);assert.equal(next.accepted('legacy'),true);await next.configure('nova');await next.dispatch();assert.equal(f.local.length,1)}finally{await next.close()}
+ }finally{await f.close()}
+})
+test('an older version\'s Feishu send that comes back unaccepted after Feishu was turned off reaches NearSide once',async()=>{
+ const f=await fixture();try{
+  await f.service.configure('im');await f.service.publish(message('legacy'))
+  const raw=JSON.parse(readFileSync(f.path,'utf8')) as {deliveries:{binding:{id:string}}[]};raw.deliveries=raw.deliveries.filter(d=>d.binding.id!=='nova')
+  await f.service.close();writeFileSync(f.path,JSON.stringify(raw))
+  const next=f.make();await next.open()
+  try{
+   let release!:()=>void,entered!:()=>void;const reached=new Promise<void>(r=>{entered=r});f.barrier(()=>{entered();return new Promise<void>(r=>{release=r})})
+   f.setOutcome({kind:'retryable',definitelyNotAccepted:true});const run=next.dispatch();await reached;await next.configure('nova');release();await run
+   f.barrier(()=>Promise.resolve());await next.dispatch()
+   assert.equal(f.sent.length,1);assert.equal(f.local.length,1);assert.equal(next.accepted('legacy'),true)
+  }finally{await next.close()}
+ }finally{await f.close()}
+})

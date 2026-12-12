@@ -89,12 +89,7 @@ export class NotificationService {
         d.updated_at = this.#now();
         if (d.invalidated)
             continue;
-        // A message queued before NearSide always got its own copy (Feishu was then the only route) has none yet: it
-        // gets exactly one, since this copy is provably unsent (pending or retrying, no part accepted).
-        const local = s.bindings.find(b => b.id === 'nova');
-        const key = this.#messageKey(d.notification);
-        if (local && !s.deliveries.some(x => x.binding.id === 'nova' && this.#messageKey(x.notification) === key))
-            this.#enqueue(s, d.notification, local);
+        this.#ensureLocal(s, d.notification);
         if (id !== 'nova')
             this.#enqueue(s, d.notification, binding);
     } }); }
@@ -102,6 +97,13 @@ export class NotificationService {
         return; await this.#mutate(s => { if (s.migrated)
         return; s.migrated = true; s.cutoff = this.#now() - 90 * 86400000; for (const n of delivered)
         s.dedupe[this.#messageKey(n)] = this.#now(); }); }
+    /**
+     * A message queued before NearSide always got its own copy (Feishu was then the only route) may have none, or only
+     * one an old route change superseded. When its mirror copy is provably unsent (pending or retrying, no part
+     * accepted) and leaves that route, it gets exactly one NearSide copy.
+     */
+    #ensureLocal(s: NotificationState, n: NotificationInput) { const local = s.bindings.find(b => b.id === 'nova'); const key = this.#messageKey(n); if (local && !s.deliveries.some(x => x.binding.id === 'nova' && x.status !== 'superseded' && x.status !== 'cancelled' && x.status !== 'expired' && this.#messageKey(x.notification) === key))
+        this.#enqueue(s, n, local); }
     /** A group is part of a message's identity: the same item released again by a later digest slot is a new message. */
     #messageKey(n: NotificationInput) { return digest([this.options.userScope, n.event_key, n.revision, n.occurrence, ...(n.group === undefined ? [] : [n.group])]); }
     #enqueue(s: NotificationState, n: NotificationInput, binding: ChannelBinding) { const id = digest([this.#messageKey(n), binding.id, binding.generation, s.route_revision]); if (s.deliveries.some(d => d.id === id))
@@ -282,6 +284,7 @@ export class NotificationService {
                         const original=s.bindings.find(b=>b.id===current.binding.id);
                         if(original?.identity!==current.binding.identity||original.generation!==current.binding.generation){current.status='blocked';current.error='binding_changed';return;}
                         current.status = 'superseded';
+                        this.#ensureLocal(s, current.notification);
                         const target = this.#mirror(s);
                         if (target)
                             this.#enqueue(s, current.notification, target);
