@@ -30,17 +30,21 @@ import {createRequire} from 'node:module'
 import {homedir} from 'node:os'
 import {dirname, join, relative, resolve, isAbsolute} from 'node:path'
 import {fileURLToPath} from 'node:url'
-import {promisify} from 'node:util'
+import {parseArgs, promisify} from 'node:util'
 import {randomUUID} from 'node:crypto'
 import {createConnection} from 'node:net'
 
 const exec = promisify(execFile)
 const here = dirname(fileURLToPath(import.meta.url)), runtime = resolve(here, '../..')
-const option = name => { const index = process.argv.indexOf(name); return index >= 0 ? process.argv[index + 1] : undefined }
-const flag = name => process.argv.includes(name)
+// Strict parsing: an unknown flag, `--only=x` spelling or a missing value is caught here, before any external write.
+const {values: args} = parseArgs({options: {root: {type: 'string'}, repo: {type: 'string'}, 'chat-id': {type: 'string'}, only: {type: 'string'},
+  fresh: {type: 'boolean'}, 'phone-confirmed': {type: 'boolean'}, 'retry-interrupted': {type: 'boolean'}, diagnose: {type: 'boolean'}, 'push-test': {type: 'boolean'}}})
+const option = name => args[name.slice(2)]
+const flag = name => args[name.slice(2)] === true
 const env = process.env
 const root = resolve(option('--root') ?? env.NEARSIDE_LIVE_INBOX_ROOT ?? join(homedir(), '.nearside-live/inbox-proactive'))
 const repo = option('--repo') ?? env.NEARSIDE_LIVE_INBOX_REPO, chatId = option('--chat-id') ?? env.NEARSIDE_LIVE_INBOX_CHAT_ID, only = option('--only')
+if (args.only !== undefined && !['github', 'feishu', 'proactive'].includes(args.only)) { console.error(`--only must be github, feishu or proactive, not ${JSON.stringify(args.only)}`); process.exit(2) }
 const phoneConfirmed = flag('--phone-confirmed') || env.NEARSIDE_LIVE_PHONE_CONFIRMED === '1'
 if (!repo || !/^[\w.-]+\/[\w.-]+$/u.test(repo) || !chatId?.startsWith('oc_')) {
   console.error('usage: --root DIR --repo OWNER/NAME --chat-id oc_xxx [--fresh] [--phone-confirmed] [--only github|feishu|proactive]\n(or NEARSIDE_LIVE_INBOX_ROOT / _REPO / _CHAT_ID, NEARSIDE_LIVE_PHONE_CONFIRMED=1)'); process.exit(2)
