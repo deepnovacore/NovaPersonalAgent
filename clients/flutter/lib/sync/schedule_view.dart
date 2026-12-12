@@ -102,6 +102,18 @@ class ScheduleSpaceView {
 
 /// "今天 8:00", "明天 7:30", "周五 17:00", "12月8日 周一 8:00", in this phone's
 /// local time.
+/// The device that runs [item], as the Tasks tab's device filter names it:
+/// `''` for this phone, else the device id. `auto` goes to the background
+/// owner, or this phone while none is known.
+String scheduleRunsOn(Map<String, dynamic> item, ScheduleSpaceView space) {
+  var device = (item['space'] as Map?)?['executor'] as String? ?? 'auto';
+  // A device that left the Space hands its schedules to automatic, as the
+  // scheduler does.
+  if (device != space.self && !space.members.contains(device)) device = 'auto';
+  if (device == 'auto') device = space.owner ?? space.self;
+  return device == space.self ? '' : device;
+}
+
 String scheduleWhen(DateTime at, DateTime now, String language) {
   final local = at.toLocal(), today = now.toLocal();
   final clock = '${local.hour}:${local.minute.toString().padLeft(2, '0')}';

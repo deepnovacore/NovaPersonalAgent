@@ -98,7 +98,7 @@ class AssistantText extends StatelessWidget {
       );
     }
 
-    Widget markdown(String data, {bool heading = false}) => MarkdownBody(
+    Widget markdownBody(String data, {bool heading = false}) => MarkdownBody(
       data: data,
       // Code stands out from the reply card around it.
       styleSheet: MarkdownStyleSheet(
@@ -168,6 +168,19 @@ class AssistantText extends StatelessWidget {
         }
       },
     );
+
+    // A table's sideways scroll bar insets itself by the screen's padding;
+    // inside a reply card that lifted it off the table's bottom edge onto a
+    // middle row, so the card's words see none.
+    Widget markdown(String data, {bool heading = false}) =>
+        MediaQuery.removePadding(
+          context: context,
+          removeLeft: true,
+          removeTop: true,
+          removeRight: true,
+          removeBottom: true,
+          child: markdownBody(data, heading: heading),
+        );
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,

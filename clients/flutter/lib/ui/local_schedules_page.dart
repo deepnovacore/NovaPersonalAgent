@@ -255,8 +255,13 @@ class LocalSchedulesPage extends StatefulWidget {
     this.permissions,
     this.runElsewhere,
     this.openRequest,
+    this.deviceFilter,
   });
   final ScheduledAgentRunner runner;
+
+  /// The Tasks tab's device filter: null for all, `''` for this device, else
+  /// a device id. A schedule counts for the device that runs it.
+  final String? Function()? deviceFilter;
 
   /// A schedule to open in its own page, set from outside (a tap on a
   /// result in the main conversation); the page clears it once opened.
@@ -525,6 +530,13 @@ class _LocalSchedulesPageState extends State<LocalSchedulesPage> {
       final approval = widget.runner.pendingApproval;
       // Starter cards, a plus each; one already set up is not offered again.
       final titles = {for (final item in items) item['title']};
+      final filter = widget.deviceFilter?.call();
+      final shown = filter == null
+          ? items
+          : [
+              for (final item in items)
+                if (scheduleRunsOn(item, space) == filter) item,
+            ];
       final presets = [
         for (final preset in schedulePresets(widget.language))
           if (!titles.contains(preset.name)) preset,
@@ -611,7 +623,12 @@ class _LocalSchedulesPageState extends State<LocalSchedulesPage> {
                   ),
                 ],
               ),
-            for (final item in items)
+            if (shown.isEmpty)
+              EmptyNote(
+                t('这台设备上没有定时任务。', 'No scheduled tasks on this device.'),
+                icon: LucideIcons.clock,
+              ),
+            for (final item in shown)
               GoalCard(
                 key: ValueKey('schedule.item:${item['id']}'),
                 icon: LucideIcons.clock,

@@ -294,6 +294,7 @@ class _ConversationHomeState extends State<ConversationHome> {
         runElsewhere: widget.scheduleRunElsewhere,
         openRequest: widget.scheduleOpenRequest,
         permissions: widget.permissions,
+        deviceFilter: widget.deviceFilter,
       ),
     );
   }
