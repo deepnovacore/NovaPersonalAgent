@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:crypto/crypto.dart';
 import 'package:nova_mobile/ledger/replay.dart' show Json, isWellFormed;
 import 'package:nova_mobile/ledger/sync.dart';
+import 'package:nova_mobile/sync/hub_client.dart' show HubFailure;
 
 // In-process hub implementing 11-sync-spec §1 and §13, with fault injection.
 // Mirrors runtime/test/support/sync-fake-hub.ts.
@@ -56,6 +57,13 @@ class FakeHub {
 
   /// Devices whose next append is stored but whose answer is lost.
   final dropAck = <String>{};
+
+  /// Devices whose snapshots the hub refuses, as the relay refuses a
+  /// `sources` snapshot from a device that is not a desktop.
+  final refuseSnapshot = <String>{};
+
+  /// Snapshot writes refused so far.
+  int refusedSnapshots = 0;
 
   int used() => entries.fold(0, (sum, item) => sum + item.bytes);
 
@@ -277,6 +285,10 @@ class _DeviceHub implements Hub {
   @override
   Future<String> putSnapshot(Json snapshot, int compactThrough) async {
     hub._guard(device);
+    if (hub.refuseSnapshot.contains(device)) {
+      hub.refusedSnapshots++;
+      throw const HubFailure('snapshot_not_allowed', 403);
+    }
     return hub._putSnapshot(snapshot, compactThrough);
   }
 

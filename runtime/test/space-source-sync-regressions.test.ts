@@ -564,3 +564,29 @@ test('a held source\'s grant goes out even when the log only deletes from it', a
   assert.equal(snapshot.senders.phone['chat-1'].grant?.id, 'g1')
   assert.deepEqual(snapshot.senders.phone['chat-1'].facts, {})
 })
+
+// ---- the hub takes a `sources` snapshot from a desktop only ----
+
+test('a device whose snapshot the hub refuses logs it once, skips compaction and keeps syncing', async () => {
+  const {hub, keys, now, phoneModel, phone} = space()
+  const host = new Host(), lines: string[] = []
+  hub.refuseSnapshot.add('dev-old')
+  const old = OpLog.open({name: 'sources', space: 'space-1', model: new SourcesLogModel(host, 'space-1', null), options: {identity: new FakeIdentity('dev-old', keys), save: () => {}, diagnostic: line => lines.push(line)}})
+  phoneModel.queue.push({id: 'g1', type: 'source.grant', source_id: 'chat-1', revision: 1}, fact('f1', 'a', now - 60000))
+  await phone.sync(hub.as('dev-phone'))
+  await old.sync(hub.as('dev-old'))
+  phoneModel.queue.push({id: 'd1', type: 'source.delete_fact', source_id: 'chat-1', resource_id: 'a'})
+  await phone.sync(hub.as('dev-phone'))
+  await old.sync(hub.as('dev-old'))
+  assert.equal(hub.refusedSnapshots, 1)
+  assert.equal(hub.snapshot, null)
+  assert.deepEqual(lines, ['[op-log] snapshot_not_allowed log=sources'])
+  // Later rounds take new inputs and try no snapshot again.
+  phoneModel.queue.push(fact('f2', 'b', now - 30000), {id: 'd2', type: 'source.delete_fact', source_id: 'chat-1', resource_id: 'b'})
+  await phone.sync(hub.as('dev-phone'))
+  await old.sync(hub.as('dev-old'))
+  await old.sync(hub.as('dev-old'))
+  assert.equal(hub.refusedSnapshots, 1)
+  assert.ok(host.items.some(item => item.opId === 'f2'))
+  assert.equal(old.cursor, hub.lastSeq)
+})

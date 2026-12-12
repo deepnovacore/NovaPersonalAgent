@@ -1,4 +1,5 @@
 import {createHash} from 'node:crypto'
+import {HubFailure} from '../../src/ledger-v2/hub-client.js'
 import {MissingKey, type AppendResult, type CounterStore, type Hub, type HubEntry, type HubPage, type HubSnapshot, type HubStatus, type SyncIdentity} from '../../src/ledger-v2/sync.js'
 
 // In-process hub implementing 11-sync-spec §1 and §13, with fault injection for tests.
@@ -34,6 +35,10 @@ export class FakeHub {
   offline = new Set<string>()
   /** Devices whose next append is stored but whose answer is lost. */
   dropAck = new Set<string>()
+  /** Devices whose snapshots the hub refuses, as the relay refuses a `sources` snapshot from a device that is not a desktop. */
+  refuseSnapshot = new Set<string>()
+  /** Snapshot writes refused so far. */
+  refusedSnapshots = 0
 
   constructor(readonly space: string, options: FakeHubOptions = {}) {
     this.quota = options.quota ?? 256 * 1024 * 1024
@@ -79,6 +84,10 @@ export class FakeHub {
       },
       putSnapshot: async (snapshot, compactThrough) => {
         guard()
+        if (this.refuseSnapshot.has(device)) {
+          this.refusedSnapshots += 1
+          throw new HubFailure('snapshot_not_allowed', 403)
+        }
         return this.putSnapshot(snapshot, compactThrough)
       },
       deleteSpace: async expect => {

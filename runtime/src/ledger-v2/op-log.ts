@@ -53,6 +53,8 @@ export interface OpLogOptions {
   pageSize?: number
   /** Highest plaintext `v` understood. */
   version?: number
+  /** Where one-line diagnostics go; console.error by default. */
+  diagnostic?: ((line: string) => void) | undefined
 }
 
 export interface OutboxRecord {t: number, entry: HubEntry, ops: Obj[], sent: boolean}
@@ -116,6 +118,8 @@ export class OpLog {
   persist(): Promise<void> { return this.#exclusive(async () => { if (!this.closed) this.#save() }) }
   /** Set when another log took over this file: saves already queued by persist() are dropped. */
   closed = false
+  /** The hub refused this device's snapshots of this log (snapshot_not_allowed): no more tries in this process. */
+  #snapshotRefused = false
 
   #exclusive<T>(run: () => Promise<T>): Promise<T> {
     const result = this.#tail.then(run)
@@ -312,7 +316,7 @@ export class OpLog {
   // ---- snapshots (14 §6) ----
 
   async #maybeSnapshot(hub: Hub): Promise<void> {
-    if (this.hasUnsent) return
+    if (this.hasUnsent || this.#snapshotRefused) return
     const compact = this.f.compact, owner = this.options.ownerNow?.() ?? this.options.owner === true
     if (!compact && !owner) return
     const status = await hub.status()
@@ -333,7 +337,15 @@ export class OpLog {
       parts.push(this.#identity.seal(epoch, snapshotAd(head, parts.length + 1), piece))
     }
     const unsigned = {...head, parts}
-    await hub.putSnapshot({...unsigned, sig: this.#identity.signSnapshot(unsigned)}, this.f.cursor)
+    try {
+      await hub.putSnapshot({...unsigned, sig: this.#identity.signSnapshot(unsigned)}, this.f.cursor)
+    } catch (error) {
+      if ((error as {code?: unknown} | null)?.code !== 'snapshot_not_allowed') throw error
+      // Not this device's to compact (the hub takes a `sources` snapshot from a desktop only): the round goes on, and
+      // the device that may compacts.
+      this.#snapshotRefused = true
+      ;(this.options.diagnostic ?? (line => { console.error(line) }))(`[op-log] snapshot_not_allowed log=${this.name}`)
+    }
     this.f.compact = false
     this.#save()
   }

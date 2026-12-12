@@ -235,3 +235,23 @@ test('reads page by limit and byte budget', () => {
     f.close();
   }
 });
+
+test('a sources snapshot is taken from a desktop only; its history stays when another device writes one', () => {
+  const f = setup();
+  try {
+    f.store.append(phone, 'sources', entry(1));
+    f.store.append(phone, 'sources', entry(2));
+    for (const kind of ['phone', null, 'tablet']) {
+      assert.throws(() => f.store.putSnapshot(phone, 'sources', snapshot(2, ['c25hcA=='], phone), 2, kind), /snapshot_not_allowed/);
+    }
+    assert.equal(f.store.read(phone, 'sources', {after: 0}).entries.length, 2, 'nothing was compacted');
+    assert.equal(f.store.getSnapshot(phone, 'sources'), null);
+    assert.equal(f.store.putSnapshot(desktop, 'sources', snapshot(2), 2, 'desktop'), 'ok');
+    assert.equal(f.store.read(desktop, 'sources', {after: 2}).entries.length, 0);
+    // Other logs keep their rule: any member writes their snapshots.
+    f.store.append(phone, 'ledger', entry(3));
+    assert.equal(f.store.putSnapshot(phone, 'ledger', snapshot(1, ['c25hcA=='], phone), 1, 'phone'), 'ok');
+  } finally {
+    f.close();
+  }
+});

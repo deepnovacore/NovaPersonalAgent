@@ -219,3 +219,18 @@ test('a rejected upgrade is answered and its socket destroyed; an upgrade still 
   } finally {await f.close().catch(() => {});}
 });
 
+
+test('over HTTP a sources snapshot from a device that is not a desktop is refused with 403 snapshot_not_allowed', async () => {
+  const f = await fixture();
+  try {
+    const put = async (kind: string | null) => {
+      const response = await fetch(`${f.url}/v1/logs/sources/snapshot`, {method: 'PUT', headers: {'content-type': 'application/json', authorization: `Bearer ${await f.token(f.a)}`, ...(kind ? {'x-nova-device-kind': kind} : {})},
+        body: JSON.stringify({snapshot: {v: 1}, compactThrough: 0})});
+      return {status: response.status, body: await response.json() as Record<string, unknown>};
+    };
+    assert.deepEqual(await put('phone'), {status: 403, body: {error: 'snapshot_not_allowed'}});
+    // A desktop gets past the rule (to the snapshot's own validation); a later request without the header keeps the kind it stated.
+    assert.notEqual((await put('desktop')).body.error, 'snapshot_not_allowed');
+    assert.notEqual((await put(null)).body.error, 'snapshot_not_allowed');
+  } finally {await f.close();}
+});

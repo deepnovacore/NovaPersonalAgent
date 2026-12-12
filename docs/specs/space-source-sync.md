@@ -46,6 +46,7 @@
 - 手机只发最近 30 天的内容；电脑上的证据保留到取得时间后 30 天，到期清掉原文。
 - 回执保留 31 天，每个发送设备最多 10000 条未过期回执。
 - 电脑写的快照只带 30 天内仍有效的 fact（连同 op id），新设备恢复快照时重新灌入，靠回执去重。
+- hub 只接受自报 `x-nova-device-kind: desktop` 的设备写 `sources` 快照（连同按 cursor 删历史），其他设备回 403 `snapshot_not_allowed`，挡住旧版手机写空快照。客户端收到后记一行日志、本进程内不再尝试压缩这条日志，同步照常。
 - 快照（`format: 2`）带 `complete`、写入时的保留截止 `cutoff` 和条目数 `entries`。离线期间 hub 把删除压缩掉的电脑从快照恢复时，先把快照全部灌入（分片），再做差集：本机有、完整快照里没有的来源发 `delete_source`，没有的 fact 只要比 `cutoff` 新就发 `delete_fact`（比它旧的只是过期）。效果与收到手机的删除一样，证据撤回、从 Timeline 撤下。
 - 快照不认识的格式、`complete` 不为真、缺字段或条目不对、条目数对不上时不做差集，一条也不删，记 `[sources] reconcile_skipped reason=unknown_format|partial|malformed|truncated`；本机原有的条目记在不发布的 `held` 里（自己的快照不带，防止已删原文回到 hub），等下一份完整快照再对。
 - 本机状态可能缺 fact 的电脑（从不完整快照恢复，或状态来自这个格式之前）在 31 天内写的快照标 `complete: false`。grant 不会过期，所以它之后的快照一直标 `sources_complete: false`（直到从一份来源齐全的快照恢复），收到的电脑不按缺来源发 `delete_source`。
