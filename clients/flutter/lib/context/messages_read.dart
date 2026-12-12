@@ -55,6 +55,7 @@ typedef ChatName = String? Function(String chatId);
 /// keeps follow the local part. A cursor made on the other device means
 /// collection moved mid-read: the caller reads again (`cursor_stale`).
 const _localPart = 'L:', _remotePart = 'R:';
+final _localCursor = RegExp(r'^L:(\d+)$');
 
 /// A cursor starting with this mark comes from a read whose first-page pull
 /// was not fresh: every later page stays incomplete.
@@ -106,7 +107,9 @@ Future<Map<String, dynamic>> readConnectedMessages({
     'phone' => 'phone',
     _ => null,
   };
-  final given = args['cursor'] is String ? args['cursor'] as String : null;
+  // A cursor this read did not make is never a fresh start.
+  if (args['cursor'] != null && args['cursor'] is! String) return _stale;
+  final given = args['cursor'] as String?;
   var partial = given?.startsWith(_partialMark) ?? false;
   final cursor = partial ? given!.substring(_partialMark.length) : given;
 
@@ -155,9 +158,7 @@ Future<Map<String, dynamic>> readConnectedMessages({
     final both = source == null && remote != null;
     final offset = cursor == null
         ? 0
-        : cursor.startsWith(_localPart)
-        ? int.tryParse(cursor.substring(_localPart.length))
-        : null;
+        : int.tryParse(_localCursor.firstMatch(cursor)?.group(1) ?? '');
     // The computer made this cursor before Feishu collection moved here; its
     // position means nothing in this store.
     if (offset == null || offset < 0) return _stale;

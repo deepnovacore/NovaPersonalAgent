@@ -306,6 +306,13 @@ void main() {
         '~${first['next_cursor']}',
         '12',
         'L:x',
+        'L:0x10',
+        'L:+1',
+        'L: 1',
+        'L:1 ',
+        'L:-1',
+        12,
+        ['L:1'],
       ]) {
         final next = await readConnectedMessages(
           args: {'source': 'feishu', 'cursor': cursor},
