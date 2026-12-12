@@ -35,6 +35,10 @@ export async function executeScheduleCommand(host:PersonalAgentHost,method:strin
  const q=z.object({id,expected_revision:revision}).strict().parse(params)
  // Paused or removed in the Space and not adopted here yet: refused now rather than skipped after it was accepted.
  if(method==='schedules.run_now'&&host.spaceSchedules?.stopped(q.id))throw Error('schedule_not_active')
+ // A shared task runs the Space's current version: news not taken up yet (another device narrowed what it reads, say)
+ // is adopted first, so the revision asked for is checked against it (stale_schedule). An edit made here and not sent
+ // out yet goes out, and stays what runs.
+ if(method==='schedules.run_now'&&host.spaceSchedules?.known(q.id))await host.spaceSchedules.sync()
  if(method==='schedules.run_now'){const run=await service.runNow(requestId,q.id,q.expected_revision);void host.scheduledTaskTick().catch(()=>{/* pending run remains recoverable */});return scheduleRunView(run)}
  const operation=method.slice('schedules.'.length)
  if(operation!=='pause'&&operation!=='resume'&&operation!=='delete')throw Error('unsupported')

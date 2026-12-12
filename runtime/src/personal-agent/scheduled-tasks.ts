@@ -36,6 +36,8 @@ export function beforeMessagesScope<T extends {context:ScheduleContext}>(value:T
  const {messages:_messages,...context}=value.context
  return {...value,context}
 }
+/** Whether a run frozen with `granted` would read something `current` no longer allows (null: the task is gone). */
+export const contextRevoked=(granted:ScheduleContext,current:ScheduleContext|null)=>(Object.keys(granted) as (keyof ScheduleContext)[]).some(key=>granted[key]&&!current?.[key])
 /** Whether `expected` is the hash of this definition, as it reads now or as it was saved before `messages`. */
 export const definitionHashMatches=(value:ScheduleInput,expected:string)=>{const older=beforeMessagesScope(value);return scheduleHash(value)===expected||older!==null&&scheduleHash(older)===expected}
 // Key order and weekday order are not calendar changes.

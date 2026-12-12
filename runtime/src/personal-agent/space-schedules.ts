@@ -96,8 +96,15 @@ export class SpaceSchedules {
     return {v: 1, title: item.title, goal: item.goal, acceptance: item.acceptance, rule: item.rule, context: item.context, executor: extra.executor, permission: extra.permission, enabled: item.enabled || item.spent === true}
   }
 
-  /** One mirroring pass; never throws (the next tick tries again). */
-  async sync(): Promise<void> {
+  #syncing: Promise<void> = Promise.resolve()
+  /** One mirroring pass, after any running one (a local "立即执行" asks for one too); never throws. */
+  sync(): Promise<void> {
+    const pass = this.#syncing.then(() => this.#sync())
+    this.#syncing = pass
+    return pass
+  }
+
+  async #sync(): Promise<void> {
     const logs = this.options.logs(), work = logs?.work
     if (!logs || !work) return
     try {
