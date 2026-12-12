@@ -26,11 +26,6 @@
       "installedModel": "ok",
       "download": "installed"
     },
-    "gemma-4-e2b": {
-      "installed": false,
-      "installedModel": "local_model_unsupported",
-      "download": "unsupported_model"
-    },
     "qwen3.5-4b": {
       "installed": false,
       "installedModel": "local_model_unsupported",

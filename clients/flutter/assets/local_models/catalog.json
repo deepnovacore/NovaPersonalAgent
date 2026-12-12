@@ -53,11 +53,11 @@
       "runtime": {"contextTokens": 16384},
       "files": [
         {
-          "role": "model", "name": "model.gguf", "bytes": 1280835840,
-          "sha256": "aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223",
+          "role": "model", "name": "model.gguf", "bytes": 2012012800,
+          "sha256": "1b04acba824817554f4ce23639bc8495ff70453b8fcb047900c731521021f2c1",
           "sources": [
-            "https://modelscope.cn/models/unsloth/Qwen3.5-2B-GGUF/resolve/master/Qwen3.5-2B-Q4_K_M.gguf",
-            "https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/resolve/f6d5376be1edb4d416d56da11e5397a961aca8ae/Qwen3.5-2B-Q4_K_M.gguf"
+            "https://modelscope.cn/models/unsloth/Qwen3.5-2B-GGUF/resolve/master/Qwen3.5-2B-Q8_0.gguf",
+            "https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/resolve/f6d5376be1edb4d416d56da11e5397a961aca8ae/Qwen3.5-2B-Q8_0.gguf"
           ]
         },
         {
@@ -185,39 +185,6 @@
       ]
     },
     {
-      "id": "gemma-4-e2b",
-      "stage": "llm",
-      "engine": "llama.cpp",
-      "name": "Gemma 4 E2B",
-      "tier": "2B",
-      "languages": ["en", "zh"],
-      "license": {"name": "Apache-2.0", "url": "https://huggingface.co/ggml-org/gemma-4-E2B-it-GGUF"},
-      "capabilities": {"vision": true, "tools": true, "taskExecution": "experimental", "mobileUse": "experimental"},
-      "requirements": {
-        "macos": {"minRamGB": 8, "recommendedRamGB": 16},
-        "ios": {"minRamGB": 8, "recommendedRamGB": 12}
-      },
-      "runtime": {"contextTokens": 16384},
-      "files": [
-        {
-          "role": "model", "name": "model.gguf", "bytes": 2841481184,
-          "sha256": "8e30dff3ac4c8434c49a7036fa15564bdbb6044e42bf04550bf1a096ad7e6a52",
-          "sources": [
-            "https://modelscope.cn/models/ggml-org/gemma-4-E2B-it-GGUF/resolve/master/gemma-4-E2B-it-Q4_0.gguf",
-            "https://huggingface.co/ggml-org/gemma-4-E2B-it-GGUF/resolve/2a8538c2e2d4687953a86c422c7c623cfd022880/gemma-4-E2B-it-Q4_0.gguf"
-          ]
-        },
-        {
-          "role": "mmproj", "name": "mmproj.gguf", "bytes": 557368096,
-          "sha256": "042cc2561806cd3b5cb5efb25cab76911e3100c43cc09d854904f921924b1429",
-          "sources": [
-            "https://modelscope.cn/models/ggml-org/gemma-4-E2B-it-GGUF/resolve/master/mmproj-gemma-4-E2B-it-Q8_0.gguf",
-            "https://huggingface.co/ggml-org/gemma-4-E2B-it-GGUF/resolve/2a8538c2e2d4687953a86c422c7c623cfd022880/mmproj-gemma-4-E2B-it-Q8_0.gguf"
-          ]
-        }
-      ]
-    },
-    {
       "id": "qwen3.5-4b",
       "stage": "llm",
       "engine": "llama.cpp",
@@ -233,11 +200,11 @@
       "runtime": {"contextTokens": 32768},
       "files": [
         {
-          "role": "model", "name": "model.gguf", "bytes": 2740937888,
-          "sha256": "00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4",
+          "role": "model", "name": "model.gguf", "bytes": 3525956768,
+          "sha256": "fdedd781c9ce676ab66b018ca247ff78e8a33c98098a822c1e2d5075e7718f66",
           "sources": [
-            "https://modelscope.cn/models/unsloth/Qwen3.5-4B-GGUF/resolve/master/Qwen3.5-4B-Q4_K_M.gguf",
-            "https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/e87f176479d0855a907a41277aca2f8ee7a09523/Qwen3.5-4B-Q4_K_M.gguf"
+            "https://modelscope.cn/models/unsloth/Qwen3.5-4B-GGUF/resolve/master/Qwen3.5-4B-Q6_K.gguf",
+            "https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/e87f176479d0855a907a41277aca2f8ee7a09523/Qwen3.5-4B-Q6_K.gguf"
           ]
         },
         {

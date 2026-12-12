@@ -42,7 +42,7 @@
       "iosFiles": [
         "model.gguf"
       ],
-      "iosDownloadBytes": 1280835840,
+      "iosDownloadBytes": 2012012800,
       "fit": {
         "3GB": "unsupported",
         "4GB": "unsupported",
@@ -110,30 +110,6 @@
       "contextTokens": 4096
     },
     {
-      "id": "gemma-4-e2b",
-      "stage": "llm",
-      "engine": "llama.cpp",
-      "kind": null,
-      "runsOnIos": false,
-      "ios": [
-        8,
-        12
-      ],
-      "iosFiles": [
-        "model.gguf"
-      ],
-      "iosDownloadBytes": 2841481184,
-      "fit": {
-        "3GB": "unsupported",
-        "4GB": "unsupported",
-        "6GB": "unsupported",
-        "8GB": "supported",
-        "12GB": "recommended",
-        "16GB": "recommended"
-      },
-      "contextTokens": 4096
-    },
-    {
       "id": "qwen3.5-4b",
       "stage": "llm",
       "engine": "llama.cpp",
@@ -146,7 +122,7 @@
       "iosFiles": [
         "model.gguf"
       ],
-      "iosDownloadBytes": 2740937888,
+      "iosDownloadBytes": 3525956768,
       "fit": {
         "3GB": "unsupported",
         "4GB": "unsupported",

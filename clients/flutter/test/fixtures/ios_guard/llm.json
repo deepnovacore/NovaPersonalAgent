@@ -10,7 +10,6 @@
       "directory": "ok",
       "contextTokens": 4096
     },
-    "gemma-4-e2b": "local_model_unsupported",
     "qwen3.5-4b": "local_model_unsupported"
   },
   "channel": [
