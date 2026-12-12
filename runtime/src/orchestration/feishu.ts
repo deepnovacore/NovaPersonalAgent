@@ -6,11 +6,12 @@ import type {OrchCard,OrchSnapshot,FeishuChatChoice} from './contracts.js'
 export interface FeishuEvent {chat_id:string;chat_type:'group'|'p2p';message_id:string;sender_id:string;sender_type?:string|undefined;content:string;create_time:string;thread_id?:string|undefined;root_id?:string|undefined;mentions?:{id:string}[]|undefined}
 const identifier=z.string().min(1).max(256)
 const eventSchema=z.object({chat_id:identifier,chat_type:z.enum(['group','p2p']),message_id:identifier,sender_id:identifier,sender_type:z.string().max(20).optional(),content:z.string().max(128*1024),create_time:z.string().regex(/^\d{1,16}$/u),thread_id:identifier.optional(),root_id:identifier.optional(),mentions:z.array(z.object({id:identifier})).max(100).optional()})
+const isBot=(event:FeishuEvent)=>event.sender_type==='bot'||event.sender_type==='app'
 export function feishuGate(event:FeishuEvent,selected:ReadonlySet<string>,self:string|null,participated:boolean):boolean {
   if(!selected.has(event.chat_id))return false
   const mentioned=!!self&&event.mentions?.some(mention=>mention.id===self)===true
-  // Bots and apps never create work; only people do.
-  if(event.sender_type==='bot'||event.sender_type==='app')return false
+  // A bot or app reaches the inbox only when it mentions you; never through a thread you joined.
+  if(isBot(event))return mentioned
   return event.chat_type==='p2p'||mentioned||participated
 }
 export type FeishuUserIdentity = { account:string; self:string; displayName?:string }
@@ -80,7 +81,7 @@ export class FeishuSource {
     if(detail?.senderName)card.source.sender_name=externalText(detail.senderName,120)
     if(merge){card.id=prior.id;card.created_at=prior.created_at;card.facts=[...prior.facts,externalText(content)].slice(-6)}
     const admitted=this.store.transaction(()=>{
-      if(!this.store.admit({provider:'feishu',account:digest(self??'bot'),event_id:event.message_id,payload:JSON.stringify({content:externalText(event.content,4000)}),occurred_at:new Date(time).toISOString()},card,undefined,allowAuto))return false
+      if(!this.store.admit({provider:'feishu',account:digest(self??'bot'),event_id:event.message_id,payload:JSON.stringify({content:externalText(event.content,4000)}),occurred_at:new Date(time).toISOString()},card,undefined,allowAuto&&!isBot(event)))return false
       this.store.setCursor(`feishu:thread:${key}`,card.id)
       const status=this.status(),occurred=new Date(time).toISOString()
       this.store.put('config','feishu',{...status,last_event_at:status.last_event_at&&status.last_event_at>occurred?status.last_event_at:occurred})

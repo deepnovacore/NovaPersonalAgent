@@ -18,9 +18,35 @@ test('Feishu gate requires selected conversation and direct relevance',()=>{
   assert.equal(feishuGate(event,selected,'self',true),true)
   assert.equal(feishuGate({...event,chat_type:'p2p'},selected,null,false),true)
   assert.equal(feishuGate({...event,sender_type:'bot'},selected,'self',true),false)
-  const bot={...event,sender_type:'app',mentions:[{id:'self'}]}
-  assert.equal(feishuGate(bot,selected,'self',false),false)
-  assert.equal(feishuGate(bot,selected,'self',true),false)
+  const bot={...event,sender_id:'cli_bot',sender_type:'app',mentions:[{id:'self'}]}
+  assert.equal(feishuGate(bot,selected,'self',false),true)
+  assert.equal(feishuGate(bot,new Set(),'self',false),false)
+  assert.equal(feishuGate({...bot,sender_type:'bot'},selected,'self',false),true)
+  assert.equal(feishuGate({...bot,mentions:[]},selected,'self',true),false)
+  assert.equal(feishuGate({...bot,mentions:[{id:'other'}]},selected,'self',false),false)
+  assert.equal(feishuGate({...bot,chat_type:'p2p',mentions:[]},selected,'self',true),false)
+  assert.equal(feishuGate(bot,selected,null,false),false)
+})
+
+test('a bot that mentions you lands in the inbox but never starts work on its own',async t=>{
+  const directory=await realpath(await mkdtemp(join(tmpdir(),'orch-feishu-bot-'))),store=new OrchestrationStore(join(directory,'orch.sqlite'))
+  const source=new FeishuSource(store,{identity:()=>Promise.resolve({account:'test-account',self:'self'}),page:()=>Promise.resolve({messages:[],next:null})})
+  t.after(async()=>{await source.close();store.close();await rm(directory,{recursive:true,force:true})})
+  store.bind({workspace_id:'w',name:'Test',repo:{owner:'a',name:'b',url:'https://github.com/a/b'},directory_label:'test',backend:'opencode',default_branch:null,busy_worker_id:null,canonical_path:'/workspace',identity:{dev:1,ino:2},feishu_chat_ids:['test-chat']})
+  source.configure(['test-chat'],[{chat_id:'test-chat',name:'Test',kind:'group',last_active:null,selected:false}],'test-account')
+  await source.sync(new AbortController().signal)
+  store.setPolicy({source:'feishu',mode:'auto',daily_budget:5,allowed_actions:['analyze']})
+  const now=Date.now()+5,base:FeishuEvent={chat_id:'test-chat',chat_type:'group',message_id:'om_bot',sender_id:'cli_bot',sender_type:'app',content:'@你 deploy failed',create_time:String(now),mentions:[{id:'self'}]}
+  assert.equal(source.ingest({...base,message_id:'om_bot_silent',mentions:[]},now),false)
+  assert.equal(source.ingest(base,now),true)
+  const bot=store.snapshot().cards.find(card=>card.source.source_ref==='feishu://message/om_bot')!
+  assert.equal(bot.source.workspace_id,'w')
+  assert.equal(bot.source.disposition,'suggest')
+  assert.equal(store.get('auto_run',bot.id),null)
+  // The same auto policy still runs a person's mention, so the bot card was held back by its sender alone.
+  assert.equal(source.ingest({...base,message_id:'om_person',sender_id:'ou_person',sender_type:'user'},now),true)
+  const person=store.snapshot().cards.find(card=>card.source.source_ref==='feishu://message/om_person')!
+  assert.notEqual(store.get('auto_run',person.id),null)
 })
 
 test('Feishu validates, deduplicates and merges only selected relevant thread events',async t=>{
