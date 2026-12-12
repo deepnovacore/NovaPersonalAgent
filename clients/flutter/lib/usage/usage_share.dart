@@ -149,24 +149,34 @@ class UsagePublisher {
         now.month - (DeviceUsage.maxMonths - 1),
       );
       final months = (await _ledger.months()).where((m) => !m.isBefore(oldest));
-      final records = <DateTime, List<UsageRecord>>{};
-      for (final m in months) {
-        final read = await _ledger.monthRead(m);
-        // A month that could not be read would publish too little.
-        if (read.failed) return;
-        records[m] = read.records;
-      }
       if (_ledger.failed) return;
-      final usage = DeviceUsage.build(records, now: now);
-      if (usage.months.isEmpty) {
-        if (space == null) return;
-        // Totals the Space still shows going to nothing need a clear: a
-        // lost line or a stray read never wipes them.
-        final shown = space.months.any(
-          (m) => m.month.compareTo(DeviceUsageMonth.key(oldest)) >= 0,
-        );
-        if (shown && _ledger.clears == _clears) return;
+      final cleared = _ledger.clears != _clears;
+      final records = <DateTime, List<UsageRecord>>{};
+      final keep = <String, DeviceUsageMonth>{};
+      for (var i = 0; i < DeviceUsage.maxMonths; i++) {
+        final m = DateTime(now.year, now.month - i);
+        final key = DeviceUsageMonth.key(m);
+        final read = months.contains(m)
+            ? await _ledger.monthRead(m)
+            : (records: const <UsageRecord>[], failed: false);
+        final shown = space?.month(key);
+        // A month the Space shows with calls that this ledger cannot read,
+        // or reads as nothing (its file lost), keeps what was shown: only
+        // a clear takes totals back to nothing.
+        final lost =
+            read.failed || !read.records.any((r) => !usageLocalHost(r.host));
+        if (lost && !cleared && shown != null && shown.total.calls > 0) {
+          keep[key] = shown;
+        } else if (read.failed) {
+          // Nothing to stand in: publishing would say too little.
+          return;
+        } else {
+          records[m] = read.records;
+        }
       }
+      // Nothing recorded and nothing shown: nothing to say yet.
+      if (space == null && records.values.every((r) => r.isEmpty)) return;
+      final usage = DeviceUsage.build(records, now: now, keep: keep);
       // Unchanged totals go out again twice a day, so this device never
       // looks a day behind while it is online.
       if (space != null && usage.content == space.content) {

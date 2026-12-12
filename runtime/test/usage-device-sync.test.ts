@@ -107,7 +107,7 @@ test('the summary folds vendors and features, rounds money and leaves external a
   const usage = buildDeviceUsage(rows, now)
   assert.ok(deviceUsage(usage))
   assert.equal(usage.priceDate, '2026-12-11')
-  assert.deepEqual(usage.months.map(m => m.month), ['2026-12', '2026-11'])
+  assert.deepEqual(usage.months.map(m => m.month), ['2026-12', '2026-11', '2026-10'], 'a quiet month is sent as zeros')
   const [dec, nov] = usage.months
   assert.equal(dec!.calls, 3, 'codex is not counted')
   assert.equal(dec!.unpriced, 1)
@@ -176,7 +176,7 @@ test('the monthly summary survives a ledger restart', async () => {
     await ledger.snapshot()
     await ledger.close(); ledger = new UsageLedger(path)
     const usage = await ledger.deviceUsage(new Date(2026, 11, 20, 12))
-    assert.deepEqual(usage?.months.map(m => [m.month, m.calls]), [['2026-12', 2], ['2026-11', 1]])
+    assert.deepEqual(usage?.months.map(m => [m.month, m.calls]), [['2026-12', 2], ['2026-11', 1], ['2026-10', 0]])
     assert.deepEqual(usage?.months[0]!.features.map(f => f.id).sort(), ['background', 'chat'])
     // Month rows never leak into the run/feature views.
     const snapshot = await ledger.snapshot()

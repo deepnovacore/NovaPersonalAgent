@@ -619,6 +619,7 @@ class _UsagePageState extends State<UsagePage> {
     final single = scope != 'all';
     final peer = single ? sharing.firstWhere((p) => p.device == scope) : null;
     final notSynced = _t('该月未同步', 'Not synced for this month');
+    final unknown = single && !peer!.usage!.covers(key);
     final stale = [
       for (final d in devices)
         // A month it never synced is told apart, not as late spending.
@@ -696,9 +697,7 @@ class _UsagePageState extends State<UsagePage> {
               ),
               const SizedBox(height: 2),
               Text(
-                single && !peer!.usage!.covers(key)
-                    ? notSynced
-                    : _lineMoney(total),
+                unknown ? notSynced : _lineMoney(total),
                 key: const ValueKey('usage.total'),
                 style: TextStyle(fontSize: 30, fontWeight: FontWeight.w700),
               ),
@@ -773,7 +772,8 @@ class _UsagePageState extends State<UsagePage> {
                   ),
             ],
           ),
-        if (merged.isEmpty)
+        // A month it never synced already says so above.
+        if (merged.isEmpty && !unknown)
           EmptyNote(
             _t(
               '用自己的 Key 对话或通话后，花费会显示在这里。',

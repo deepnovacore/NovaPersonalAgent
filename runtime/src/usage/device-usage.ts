@@ -106,8 +106,8 @@ const rounded = <T extends UsageTotals>(v: T): T => ({...v, cny: round6(v.cny), 
 const byCost = (a: UsageTotals, b: UsageTotals): number => b.cny - a.cny || b.usd - a.usd || b.calls - a.calls
 
 /**
- * This device's `device.<id>.usage` from the ledger's month rows: the last 3 local months that have calls, newest first,
- * money to 6 decimals. Over 8 KB, vendors lose their models first, then the oldest months go.
+ * This device's `device.<id>.usage` from the ledger's month rows: every one of the last 3 local months, newest first,
+ * a month without calls as zeros (a month left out is one the reader cannot vouch for), money to 6 decimals. Over 8 KB, vendors lose their models first, then the oldest months go.
  */
 export function buildDeviceUsage(rows: Iterable<readonly [string, UsageRow]>, now: Date = new Date()): DeviceUsage {
   const wanted = recentMonths(now)
@@ -135,8 +135,7 @@ export function buildDeviceUsage(rows: Iterable<readonly [string, UsageRow]>, no
     }
   }
   const out: DeviceUsage = {v: 1, updatedAt: now.toISOString(), priceDate: PRICE_DATE, months: wanted.flatMap(month => {
-    const m = months.get(month)
-    if (!m || m.total.calls === 0) return []
+    const m = months.get(month) ?? {total: empty(), vendors: new Map(), features: new Map()}
     const vendors = [...m.vendors].map(([id, v]) => ({id, ...v.total, models: [...v.models].map(([model, t]) => ({id: model, ...t})).sort(byCost).slice(0, 20).map(rounded)}))
       .sort(byCost).slice(0, 40).map(rounded)
     const features = [...m.features].map(([id, t]) => ({id, ...t})).sort(byCost).slice(0, 12).map(rounded)

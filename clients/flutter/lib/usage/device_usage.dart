@@ -23,16 +23,10 @@ class DeviceUsage {
   static const maxMonths = 3, maxBytes = 8192;
   static const _maxVendors = 40, _maxModels = 20, _maxFeatures = 12;
 
-  /// Whether these totals speak for month [key] (`YYYY-MM`): the month they
-  /// were written in and the [maxMonths] - 1 before it. Outside that, a
-  /// missing month is unknown, not nothing spent.
-  bool covers(String key) {
-    final at = updatedAt.toLocal();
-    final newest = DateTime(at.year, at.month);
-    final oldest = DateTime(at.year, at.month - (maxMonths - 1));
-    return key.compareTo(DeviceUsageMonth.key(oldest)) >= 0 &&
-        key.compareTo(DeviceUsageMonth.key(newest)) <= 0;
-  }
+  /// Whether these totals speak for month [key] (`YYYY-MM`). Every month
+  /// of the window is sent, zeros included, so one left out (trimmed for
+  /// size, or before the window) is unknown, not nothing spent.
+  bool covers(String key) => month(key) != null;
 
   DeviceUsageMonth? month(String key) {
     for (final m in months) {
@@ -87,20 +81,21 @@ class DeviceUsage {
   }
 
   /// This device's last [maxMonths] months, from its own ledger: [records]
-  /// by month start. Trimmed to [maxBytes]: models go first, then the
-  /// oldest months.
+  /// by month start. Every month of the window is sent, one without calls
+  /// as zeros; [keep] by `YYYY-MM` stands in for a month the ledger could
+  /// not vouch for. Trimmed to [maxBytes]: models go first, then the oldest
+  /// months.
   static DeviceUsage build(
     Map<DateTime, List<UsageRecord>> records, {
     required DateTime now,
+    Map<String, DeviceUsageMonth> keep = const {},
   }) {
     // The current month and the two before it, by the calendar.
-    final oldest = DateTime(now.year, now.month - (maxMonths - 1));
-    final keys = records.keys.where((k) => !k.isBefore(oldest)).toList()
-      ..sort((a, b) => b.compareTo(a));
     var months = [
-      for (final k in keys.take(maxMonths))
-        if (records[k]!.any((r) => !usageLocalHost(r.host)))
-          DeviceUsageMonth.of(k, records[k]!),
+      for (var i = 0; i < maxMonths; i++)
+        if (DateTime(now.year, now.month - i) case final k)
+          keep[DeviceUsageMonth.key(k)] ??
+              DeviceUsageMonth.of(k, records[k] ?? const []),
     ];
     DeviceUsage make() =>
         DeviceUsage(updatedAt: now, priceDate: usagePriceDate, months: months);

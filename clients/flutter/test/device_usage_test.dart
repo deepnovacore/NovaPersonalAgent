@@ -237,7 +237,15 @@ void main() {
         DateTime(2026, 12): [_r(DateTime(2026, 12, 13, 10))],
         DateTime(2026, 8): [_r(DateTime(2026, 8, 13, 10))],
       }, now: DateTime(2026, 12, 13));
-      expect(usage.months.map((m) => m.month), ['2026-12']);
+      // Every month of the window, a quiet one as zeros.
+      expect(usage.months.map((m) => m.month), [
+        '2026-12',
+        '2026-11',
+        '2026-10',
+      ]);
+      expect(usage.months[1].total.calls, 0);
+      expect(usage.months[1].vendors, isEmpty);
+      expect(DeviceUsage.fromJson(usage.toJson()), isNotNull);
     });
 
     test('a model on this machine or the LAN stays out', () {
@@ -257,7 +265,7 @@ void main() {
           _r(DateTime(2026, 12, 13, 10), provider: 'custom', host: '127.0.0.1'),
         ],
       }, now: DateTime(2026, 12, 13));
-      expect(usage.months, isEmpty);
+      expect(usage.months.map((m) => m.total.calls), [0, 0, 0]);
     });
 
     test('a long model name is cut, not the whole summary', () {
@@ -265,7 +273,7 @@ void main() {
         DateTime(2026, 12): [_r(DateTime(2026, 12, 13, 10), model: 'm' * 200)],
       }, now: DateTime(2026, 12, 13));
       expect(DeviceUsage.fromJson(usage.toJson()), isNotNull);
-      expect(usage.months.single.vendors.single.models.single.id.length, 128);
+      expect(usage.months.first.vendors.single.models.single.id.length, 128);
     });
 
     test('counts as the computer writes them, models only on vendors', () {
@@ -389,7 +397,7 @@ void main() {
       await publisher.check();
       expect(sent, hasLength(3));
       expect(sent.last.content, sent[1].content);
-      expect(sent.last.months.single.total.calls, 2);
+      expect(sent.last.months.first.total.calls, 2);
       publisher.stop();
     });
 
@@ -429,52 +437,106 @@ void main() {
       publisher.stop();
     });
 
-    test('shown totals go to nothing only after a clear', () async {
-      var now = DateTime(2026, 12, 13, 10);
-      final sent = <DeviceUsage>[];
-      // The Space still shows this month, but the ledger reads empty (a
-      // lost line, a fresh folder).
-      DeviceUsage? space = DeviceUsage.build({
-        DateTime(2026, 12): [_r(DateTime(2026, 12, 2))],
-      }, now: now.subtract(const Duration(hours: 13)));
+    test(
+      'a month the ledger lost keeps what was shown, until a clear',
+      () async {
+        var now = DateTime(2026, 12, 13, 10);
+        final sent = <DeviceUsage>[];
+        // The Space shows November and December; November's file is gone.
+        DeviceUsage? space = DeviceUsage.build({
+          DateTime(2026, 12): [_r(DateTime(2026, 12, 2))],
+          DateTime(2026, 11): [
+            _r(DateTime(2026, 11, 2)),
+            _r(DateTime(2026, 11, 3)),
+          ],
+        }, now: now.subtract(const Duration(hours: 13)));
+        final publisher = UsagePublisher(
+          ledger: ledger,
+          now: () => now,
+          publish: (u) => sent.add(space = u),
+          published: () => space,
+        );
+        ledger.record(_r(DateTime(2026, 12, 2)));
+        ledger.record(_r(DateTime(2026, 12, 4)));
+        await ledger.settle();
+        await publisher.check();
+        expect(sent, hasLength(1));
+        expect(sent.last.month('2026-12')!.total.calls, 2);
+        expect(sent.last.month('2026-11')!.total.calls, 2);
+
+        // A clear that cannot read back first: the clear still syncs.
+        ledger.failed = true;
+        expect(await ledger.clear(), isTrue);
+        expect(ledger.failed, isFalse);
+        now = now.add(const Duration(hours: 1));
+        await publisher.check();
+        expect(sent, hasLength(2));
+        expect(sent.last.months.map((m) => m.total.calls), [0, 0, 0]);
+        publisher.stop();
+      },
+    );
+
+    test(
+      'a month that cannot be read and was never shown skips the publish',
+      () async {
+        final now = DateTime(2026, 12, 13, 10);
+        final sent = <DeviceUsage>[];
+        ledger.record(_r(DateTime(2026, 12, 2)));
+        await ledger.settle();
+        // A month's file this app may not read.
+      final nov = File('${dir.path}/usage/2026-11.jsonl');
+      await nov.writeAsString('');
+      await Process.run('chmod', ['000', nov.path]);
       final publisher = UsagePublisher(
-        ledger: ledger,
-        now: () => now,
-        publish: (u) => sent.add(space = u),
-        published: () => space,
-      );
-      await publisher.check();
-      expect(sent, isEmpty);
+          ledger: ledger,
+          now: () => now,
+          publish: sent.add,
+          published: () => null,
+        );
+        await publisher.check();
+        expect(sent, isEmpty);
+        publisher.stop();
+      },
+    );
 
-      // A clear that cannot read back first: the clear still syncs.
-      ledger.failed = true;
-      expect(await ledger.clear(), isTrue);
-      expect(ledger.failed, isFalse);
-      await publisher.check();
-      expect(sent, hasLength(1));
-      expect(sent.single.months, isEmpty);
-
-      // Totals only out of the window go to nothing without a clear.
-      space = DeviceUsage.build({
-        DateTime(2026, 9): [_r(DateTime(2026, 9, 2))],
-      }, now: DateTime(2026, 9, 30));
-      now = now.add(const Duration(hours: 1));
-      await publisher.check();
-      expect(sent, hasLength(2));
-      publisher.stop();
+    test('the totals are checked again once the ledger opens', () async {
+      final late = UsageLedger();
+      var seen = 0;
+      late.revision.addListener(() => seen++);
+      await late.open(dir);
+      expect(seen, 1);
     });
 
     test('a write cut short is not a call and spoils no other', () async {
       ledger.record(_r(DateTime(2026, 12, 2)));
       await ledger.settle();
       final file = File('${dir.path}/usage/2026-12.jsonl');
-      await file.writeAsString('{"at":"2026-12-0', mode: FileMode.append);
+      // Cut inside a character of a Chinese model name.
+      final cut = utf8.encode('{"at":"2026-12-02T00:00:00.000","model":"深度');
+      await file.writeAsBytes(
+        cut.sublist(0, cut.length - 1),
+        mode: FileMode.append,
+      );
       final read = await ledger.monthRead(DateTime(2026, 12));
       expect(read.failed, isFalse);
       expect(read.records, hasLength(1));
       ledger.record(_r(DateTime(2026, 12, 3)));
       await ledger.settle();
       expect(await ledger.month(DateTime(2026, 12)), hasLength(2));
+    });
+
+    test('undoing a clear keeps the first call after a cut write', () async {
+      ledger.record(_r(DateTime(2026, 12, 2)));
+      await ledger.settle();
+      final file = File('${dir.path}/usage/2026-12.jsonl');
+      await file.writeAsString('{"at":', mode: FileMode.append);
+      await ledger.clear();
+      ledger.record(_r(DateTime(2026, 12, 3)));
+      await ledger.settle();
+      await ledger.undoClear();
+      final read = await ledger.monthRead(DateTime(2026, 12));
+      expect(read.failed, isFalse);
+      expect(read.records, hasLength(2));
     });
 
     test('a broken ledger only skips the publish', () async {
@@ -496,6 +558,14 @@ void main() {
     expect(usage.covers('2026-10'), isTrue);
     expect(usage.covers('2026-09'), isFalse);
     expect(usage.covers('2027-01'), isFalse);
+    // Read from what was sent, not the reader's clock: a month trimmed
+    // for size is not covered.
+    final trimmed = DeviceUsage.fromJson({
+      ...usage.toJson(),
+      'months': [for (final m in usage.months.take(2)) m.toJson()],
+    })!;
+    expect(trimmed.covers('2026-11'), isTrue);
+    expect(trimmed.covers('2026-10'), isFalse);
   });
 
   group('the page', () {
@@ -628,6 +698,7 @@ void main() {
       );
       expect(find.byKey(const ValueKey('usage.stale')), findsNothing);
       expect(find.text('该月未同步'), findsOneWidget);
+      expect(find.text('本月还没有调用'), findsOneWidget);
 
       await tester.tap(find.text('MacBook').first);
       await tester.pump();
@@ -635,6 +706,7 @@ void main() {
         tester.widget<Text>(find.byKey(const ValueKey('usage.total'))).data,
         '该月未同步',
       );
+      expect(find.text('本月还没有调用'), findsNothing);
     });
   });
 }

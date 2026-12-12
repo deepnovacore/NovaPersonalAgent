@@ -79,6 +79,8 @@ class UsageLedger {
       failed = true;
     }
     _scheduleFlush();
+    // Anyone who looked before it opened (the shared totals) looks again.
+    revision.value++;
   }
 
   void record(UsageRecord record) => usageSafely(() {
@@ -211,15 +213,22 @@ class UsageLedger {
     try {
       final file = _dir == null ? null : File('${_dir!.path}/$key.jsonl');
       if (file != null && await file.exists()) {
-        // A last line without its newline that does not decode is a write
-        // cut short: not a call, and not a failed read. The next write
-        // starts on a line of its own (see [_flush]).
-        for (final line in await file.readAsLines()) {
-          if (line.isEmpty) continue;
-          try {
-            final record = UsageRecord.fromJson(jsonDecode(line));
-            if (record != null) records.add(record);
-          } catch (_) {}
+        // Line by line from the bytes: a write cut short, even inside a
+        // character of a model's name, loses only its own line and is not
+        // a failed read. The next write starts on a line of its own.
+        final bytes = await file.readAsBytes();
+        var start = 0;
+        while (start < bytes.length) {
+          var end = bytes.indexOf(0x0a, start);
+          if (end < 0) end = bytes.length;
+          if (end > start) {
+            try {
+              final line = utf8.decode(bytes.sublist(start, end));
+              final record = UsageRecord.fromJson(jsonDecode(line));
+              if (record != null) records.add(record);
+            } catch (_) {}
+          }
+          start = end + 1;
         }
       }
     } catch (_) {
@@ -277,10 +286,11 @@ class UsageLedger {
         if (entity is! File) continue;
         final name = entity.uri.pathSegments.last;
         final kept = File('${trash.path}/$name');
-        await kept.writeAsString(
-          await entity.readAsString(),
-          mode: FileMode.append,
-        );
+        final cut = await _endsMidLine(kept);
+        await kept.writeAsBytes([
+          if (cut) 0x0a,
+          ...await entity.readAsBytes(),
+        ], mode: FileMode.append);
       }
       await dir.delete(recursive: true);
       await trash.rename(dir.path);
