@@ -96,6 +96,16 @@ Future<void> withFixture(Future<void> Function(Fixture f) body) async {
 }
 
 void main() {
+  test('a definition saved before the messages scope reads as not reading '
+      'messages; an unknown scope is still refused', () {
+    final old = desktopDef();
+    (old['context'] as Map).remove('messages');
+    expect(validSharedDefinition(old), isTrue);
+    final unknown = desktopDef();
+    (unknown['context'] as Map)['mail'] = true;
+    expect(validSharedDefinition(unknown), isFalse);
+  });
+
   test('a desktop definition comes in and goes back out unchanged', () async {
     await withFixture((f) async {
       await f.remote('mac', {

@@ -85,8 +85,10 @@ bool validSharedDefinition(Object? def) {
       acceptance.every((a) => text(a, _acceptanceMax)) &&
       def['rule'] is Map &&
       context is Map &&
-      context.length == contextKeys.length &&
-      contextKeys.every((k) => context[k] is bool) &&
+      context.keys.every(contextKeys.contains) &&
+      // `messages` came after the other scopes: absent reads as false.
+      contextKeys.every((k) =>
+          context[k] is bool || (k == 'messages' && !context.containsKey(k))) &&
       def['executor'] is String &&
       RegExp(r'^(auto|[A-Za-z0-9_-]{1,256})$').hasMatch(def['executor']) &&
       const {'read_only', 'auto'}.contains(def['permission']) &&

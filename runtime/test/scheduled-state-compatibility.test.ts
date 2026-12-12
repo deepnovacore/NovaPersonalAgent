@@ -92,3 +92,18 @@ for(const origin of [undefined,'non_product'] as const)test(`withholding preserv
   assert.deepEqual(reopened.getRun(run.run_id).terminal_summary,withheld)
  }finally{await service.close();await reopened.close();await rm(dir,{recursive:true,force:true})}
 })
+
+test('schedules saved before the messages scope open as not reading messages', async () => {
+  const dir = await mkdtemp(join(await realpath(tmpdir()), 'schedule-messages-')), path = join(dir, 'schedules.json')
+  const service = new ScheduleService(path), reopened = new ScheduleService(path)
+  try {
+    await service.open()
+    const mine = await service.create('create', input, authority)
+    await service.close()
+    const state = JSON.parse(await readFile(path, 'utf8')) as {items: {context: Record<string, unknown>, authority: {allowed_context: Record<string, unknown>}}[]}
+    for (const item of state.items) {delete item.context.messages;delete item.authority.allowed_context.messages}
+    await writeFile(path, JSON.stringify(state))
+    await reopened.open()
+    assert.equal(reopened.get(mine.id).context.messages, false)
+  } finally {await service.close();await reopened.close();await rm(dir, {recursive: true, force: true})}
+})

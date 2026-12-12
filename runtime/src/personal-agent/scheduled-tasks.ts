@@ -7,7 +7,8 @@ import {internalTaskInputSchema,type TaskInput} from './tasks.js'
 import {collectDueOccurrences,nextOccurrence,scheduleRuleSchema,type ScheduleSlot} from './scheduled-time.js'
 
 const id=z.string().trim().min(1).max(512),instant=z.string().datetime()
-export const scheduleContextSchema=z.object({todos:z.boolean(),goals:z.boolean(),tasks:z.boolean(),memory:z.boolean(),knowledge:z.boolean(),messages:z.boolean(),search:z.boolean()}).strict()
+// `messages` came after the other scopes: a definition saved before it reads as not reading messages.
+export const scheduleContextSchema=z.object({todos:z.boolean(),goals:z.boolean(),tasks:z.boolean(),memory:z.boolean(),knowledge:z.boolean(),messages:z.boolean().default(false),search:z.boolean()}).strict()
 export type ScheduleContext=z.infer<typeof scheduleContextSchema>
 export const scheduleInputSchema=z.object({title:z.string().trim().min(1).max(200),goal:z.string().trim().min(1).max(16000),acceptance:z.array(z.string().trim().min(1).max(2000)).min(1).max(64),rule:scheduleRuleSchema,context:scheduleContextSchema}).strict()
 export type ScheduleInput=z.infer<typeof scheduleInputSchema>

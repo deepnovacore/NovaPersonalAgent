@@ -214,7 +214,7 @@ export class SpaceSchedules {
     if (shared?.state !== 'active') return null
     const def = sharedDefinitionSchema.safeParse(shared.def)
     if (!def.success || !def.data.enabled) return null
-    const current = hash(shared.def)
+    const current = hash(def.data)
     return this.#file.synced[id] === current ? current : null
   }
 
