@@ -90,10 +90,11 @@ class SourcesSyncModel implements LogModel, WritesNoSnapshot, WithdrawsOps {
   /// Per source: `{id, revision}` of the grant sent.
   late Map<String, Json> _grants;
 
-  /// Per resource (the evidence id): `{source, version, at}`, `at` the
-  /// record's time in epoch milliseconds. While a new version is not yet
-  /// taken by the hub, `prev` keeps the entry it replaced, so withdrawing it
-  /// leaves the version the computer has to delete later.
+  /// Per resource (the evidence id): `{source, version, at, op}`, `at` the
+  /// record's time in epoch milliseconds, `op` the id of the op that sent
+  /// it. While that op is not yet taken by the hub, `prev` keeps the entry
+  /// it replaced, so withdrawing it leaves the version the computer has to
+  /// delete later.
   late Map<String, Json> _sent;
 
   /// The last round stopped at [sourcesRoundOps] with records left over.
@@ -186,17 +187,18 @@ class SourcesSyncModel implements LogModel, WritesNoSnapshot, WithdrawsOps {
     final created = row['created_at'] as int;
     final text = _capped(row['text'] as String);
     final version = sourceVersion(text);
-    final before = _sent[id];
+    final before = _sent[id], opId = newId();
     _sent[id] = {
       'source': source,
       'version': version,
       'at': created,
+      'op': opId,
       'prev': ?before,
     };
     final time = DateTime.fromMillisecondsSinceEpoch(created, isUtc: true);
     final future = time.isAfter(at);
     return {
-      'id': newId(),
+      'id': opId,
       'type': 'source.fact',
       'source_id': grant['id'],
       'grant_revision': grant['revision'],
@@ -232,7 +234,16 @@ class SourcesSyncModel implements LogModel, WritesNoSnapshot, WithdrawsOps {
       } else if (op['type'] == 'source.fact') {
         final id = op['resource_id'] as String;
         final sent = _sent[id];
-        if (sent == null || sent['version'] != op['source_version']) continue;
+        if (sent == null) continue;
+        if (!sent.containsKey('op')) {
+          // Written before entries named their op: whether an earlier
+          // version went out is unknown, so the record stays tracked (a
+          // later delete still goes; one too many does no harm) and is sent
+          // again whole to the next computer.
+          if (sent['version'] == op['source_version']) sent['version'] = null;
+          continue;
+        }
+        if (sent['op'] != op['id']) continue;
         if (sent['prev'] case final Map prev) {
           _sent[id] = Map<String, dynamic>.from(prev);
         } else {
@@ -246,9 +257,17 @@ class SourcesSyncModel implements LogModel, WritesNoSnapshot, WithdrawsOps {
   void sent(List<Json> ops) {
     for (final op in ops) {
       if (op['type'] != 'source.fact') continue;
-      final sent = _sent[op['resource_id']];
-      if (sent != null && sent['version'] == op['source_version']) {
-        sent.remove('prev');
+      // That op's own entry, wherever it is in the chain of unsent ones: what
+      // it replaced is no longer needed.
+      for (
+        Map? entry = _sent[op['resource_id']];
+        entry != null;
+        entry = entry['prev'] as Map?
+      ) {
+        if (entry['op'] == op['id']) {
+          entry.remove('prev');
+          break;
+        }
       }
     }
   }

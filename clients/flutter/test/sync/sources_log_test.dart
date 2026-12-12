@@ -325,6 +325,124 @@ void main() {
     }
   }
 
+  test('edits B, C, B queued and only the first B taken: withdrawing the '
+      'rest leaves B tracked', () async {
+    var text = '明天下午和小林去看房';
+    final m = model(
+      () => {
+        'chat': [
+          {...chatRow, 'text': text},
+        ],
+      },
+    );
+    final id = chatRow['evidence_id'];
+    m.sent(await m.changes());
+    text = 'B';
+    final b1 = await m.changes();
+    text = 'C';
+    final c = await m.changes();
+    text = 'B';
+    final b2 = await m.changes();
+    m.sent(b1);
+    m.withdrawn([...c, ...b2]);
+    expect((m.state['sent'] as Map)[id]['version'], sourceVersion('B'));
+    expect((m.state['sent'] as Map)[id]['op'], b1.single['id']);
+  });
+
+  test(
+    'a queued edit from before entries named their op stays tracked when '
+    'withdrawn: a delete still goes, and the record is sent again later',
+    () async {
+      final id = chatRow['evidence_id'] as String;
+      final v2 = {...chatRow, 'text': '改到后天下午看房'};
+      final legacy = {
+        'grants': {
+          'chat': {'id': 'chat-1', 'revision': 1},
+        },
+        'sent': {
+          id: {
+            'source': 'chat',
+            'version': sourceVersion(v2['text'] as String),
+            'at': chatRow['created_at'],
+          },
+        },
+      };
+      var rows = [v2];
+      var computer = false;
+      final m = model(
+        () => {'chat': rows},
+        state: legacy,
+        canSend: () => computer,
+      );
+      m.withdrawn([
+        {
+          'id': 'old-op',
+          'type': 'source.fact',
+          'resource_id': id,
+          'source_version': sourceVersion(v2['text'] as String),
+        },
+      ]);
+      expect((m.state['sent'] as Map)[id], isNotNull);
+      computer = true;
+      expect((await m.changes()).single['text'], v2['text']);
+      rows = [];
+      expect((await m.changes()).single['type'], 'source.delete_fact');
+    },
+  );
+
+  test('events that did not answer hold back only their own deletes', () async {
+    final now = DateTime.utc(2026, 12, 12);
+    var failing = '';
+    final byKind = <String, List<Map<String, dynamic>>>{
+      'calendar': [
+        {
+          'id': 'e1',
+          'title': 'meeting',
+          'start': now.add(const Duration(hours: 1)).toIso8601String(),
+        },
+      ],
+      'reminders': [
+        {
+          'id': 'r1',
+          'title': 'pay rent',
+          'due': now.add(const Duration(hours: 2)).toIso8601String(),
+        },
+      ],
+    };
+    final calendar = CalendarEvidenceSource((input) async {
+      if (input['scope'] == failing) throw StateError('native read failed');
+      return {'available': true, 'items': byKind[input['scope']]!};
+    });
+    final m = SourcesSyncModel(
+      read: (at) => EvidenceHub.readSources([calendar], at),
+      now: () => now,
+    );
+    expect(
+      (await m.changes()).where((o) => o['type'] == 'source.fact'),
+      hasLength(2),
+    );
+    for (final (fail, gone, kept) in [
+      ('calendar', 'reminders', 'event:'),
+      ('reminders', 'calendar', 'reminder:'),
+    ]) {
+      failing = fail;
+      final removed = byKind[gone]!.removeAt(0);
+      final deletes = [
+        for (final o in await m.changes())
+          if (o['type'] == 'source.delete_fact') o['resource_id'] as String,
+      ];
+      expect(deletes, hasLength(1), reason: '$fail failed');
+      expect(deletes.single, isNot(contains(kept)));
+      byKind[gone]!.add(removed);
+      failing = '';
+      await m.changes();
+    }
+    // Both kinds failing: the read says nothing.
+    failing = 'calendar';
+    final both = CalendarEvidenceSource((_) async => throw StateError('x'));
+    expect((await EvidenceHub.readSources([both], now))['calendar'], isNull);
+  });
+
   test('a Space of phones has no computer; an unknown kind is none', () {
     expect(
       SpaceSync.computerAmong(
@@ -471,7 +589,8 @@ void hubTests() {
       },
     );
     final id = chatRow['evidence_id'];
-    m.sent(await m.changes());
+    final v1 = await m.changes();
+    m.sent(v1);
     row = {...chatRow, 'text': '改到后天下午看房'};
     final edit = await m.changes();
     m.withdrawn(edit);
@@ -479,6 +598,7 @@ void hubTests() {
       'source': 'chat',
       'version': sourceVersion(chatRow['text'] as String),
       'at': chatRow['created_at'],
+      'op': v1.last['id'],
     });
     final again = await m.changes();
     m.sent(again);
