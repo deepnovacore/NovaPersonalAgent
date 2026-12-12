@@ -133,12 +133,12 @@ enum NativeErrorText {
     return reply
   }
 
-  /// Hands over to the Music app; Nova goes to the background. The reply
+  /// Hands over to the Music app; NearSide goes to the background. The reply
   /// says the hand-off was requested, not that Music is showing.
   private static func open() throws -> [String: Any] {
     guard UIApplication.shared.applicationState == .active else { throw LocalAgentError("foreground_required") }
     guard let url = URL(string: "music://") else { throw LocalAgentError("unsupported_command") }
-    // A moment later, so the reply reaches the chat before Nova leaves.
+    // A moment later, so the reply reaches the chat before NearSide leaves.
     Task { @MainActor in
       try? await Task.sleep(nanoseconds: 200_000_000)
       UIApplication.shared.open(url, options: [:], completionHandler: nil)

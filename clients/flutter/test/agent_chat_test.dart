@@ -236,7 +236,7 @@ void main() {
     final store = ConversationStore(MemoryPersistence());
     await store.open();
     final id = await store.create();
-    await store.append(id, {'role': 'assistant', 'content': '嗨，我是诺诺。怎么称呼你？'});
+    await store.append(id, {'role': 'assistant', 'content': '嗨，我是 NearSide。怎么称呼你？'});
     final settings = ModelSettings(native: FakeNative());
     await settings.save(endpoint: 'https://example.com', model: 'm', key: 's');
     final host = AgentCoreHost(

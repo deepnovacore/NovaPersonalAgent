@@ -41,7 +41,7 @@ const _iconsOnlyCapsule = 52.0;
 /// (taller) bar, so what clears it also clears the glyphs-only one.
 double homeTabBarExtent(double safe) => _capsule + _below(safe);
 
-/// Long-pressing Nova's key turns the keys' names off and on. Applies at
+/// Long-pressing NearSide's key turns the keys' names off and on. Applies at
 /// once; a failed save only means the next launch shows the old choice.
 Future<void> toggleHomeTabLabels({Preferences? preferences}) async {
   final shown = !NovaAppearance.tabLabels.value;
@@ -55,7 +55,7 @@ Future<void> toggleHomeTabLabels({Preferences? preferences}) async {
 
 double _below(double safe) => math.max(10, safe - 14);
 
-/// The floating bar of both shells: five equal keys, Nova's chat in the
+/// The floating bar of both shells: five equal keys, NearSide's chat in the
 /// middle. The pet lives in the chat header instead. Use it with
 /// `Scaffold.extendBody`, so pages scroll beneath it and find its height in
 /// their bottom padding.
@@ -75,7 +75,7 @@ class HomeTabBarSlot extends StatelessWidget {
   final ValueChanged<HomeTab> onTap;
   final String language;
 
-  /// Nova's portrait for its key; the default bear without one.
+  /// NearSide's portrait for its key; the default bear without one.
   final PetAvatarStore? avatar;
 
   @override
@@ -253,7 +253,7 @@ class BottomAppBarTabs extends StatelessWidget {
   /// The composer above shares it (see [novaFloating]).
   static Color get _surface => Nova.dark ? Nova.cell : Nova.page;
 
-  /// Nova's key is Nova's own face: the portrait from Settings, 23 pt, in
+  /// NearSide's key is NearSide's own face: the portrait from Settings, 23 pt, in
   /// the same glyph slot as the other keys so the selection droplet holds it
   /// and its label whole. Selected, an accent ring [value] fades in round it.
   /// At this size the portrait holds still (see [petAvatarAnimatedMinSize]).
@@ -293,7 +293,7 @@ class BottomAppBarTabs extends StatelessWidget {
               strokeAlign: BorderSide.strokeAlignInside,
             ),
           ),
-          // The key's label already names Nova.
+          // The key's label already names NearSide.
           child: ExcludeSemantics(child: portrait),
         ),
       ),

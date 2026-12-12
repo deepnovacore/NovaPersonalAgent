@@ -1,6 +1,6 @@
-// Adapted for Nova Personal Agent from qwen-audio-agent's macOS VoiceProcessingIO helper.
+// Adapted for NearSide from qwen-audio-agent's macOS VoiceProcessingIO helper.
 // Original: Copyright 2026 qwen-audio-agent contributors, Apache-2.0.
-// Changes: Nova Personal Agent generation identity, bounded protocol, and delivery events.
+// Changes: NearSide generation identity, bounded protocol, and delivery events.
 
 import AudioToolbox
 import Foundation

@@ -26,7 +26,7 @@ class AssistantText extends StatelessWidget {
   /// a folded long reply cannot hide them.
   final bool showAppLinks;
 
-  /// Opens a workspace URL/path or a legacy artifact ID inside Nova.
+  /// Opens a workspace URL/path or a legacy artifact ID inside NearSide.
   final Future<void> Function(String pathOrId)? onArtifactLink;
 
   /// Workspace files the reply names; the chat gives each a card.

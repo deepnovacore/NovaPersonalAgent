@@ -41,7 +41,7 @@ export function renderScheduledTasksPage(panel,{snapshot,command,openTask,openRe
   const historyTitle=el('div',undefined,'schedule-section-heading');historyTitle.append(el('h3','运行记录'));button('刷新记录',async()=>{local.history=await command('schedules.history',{id:item.id})},historyTitle,'ghost');root.append(historyTitle)
   if(!local.history&&!local.loadingHistory){local.loadingHistory=true;void command('schedules.history',{id:item.id}).then(page=>{if(local.selected===item.id)local.history=page}).catch(error=>{local.history={items:[]};local.error=scheduleError(error)}).finally(()=>{local.loadingHistory=false;rerender()})}
   const rows=local.history?.items??[]
-  if(!rows.length)root.append(el('p',running?'Nova 正在执行，完成后会在这里显示结果。':'还没有运行记录。你可以先运行一次。','schedule-muted'))
+  if(!rows.length)root.append(el('p',running?'NearSide 正在执行，完成后会在这里显示结果。':'还没有运行记录。你可以先运行一次。','schedule-muted'))
   for(const run of rows){
    const card=el('article',undefined,'schedule-run');card.dataset.runId=run.run_id;const status={completed:'已完成',cancelled:'已停止',missed:'已错过',skipped:'已跳过',failed:'失败'}[run.summary?.outcome]??'进行中'
    card.append(el('small',t('{0} · {1}',when(run.slot?.scheduled_at??run.claimed_at,item.rule.timezone),t(status))),el('p',run.summary?.text??t('结果生成中…')));root.append(card)
@@ -55,7 +55,7 @@ export function renderScheduledTasksPage(panel,{snapshot,command,openTask,openRe
   const removal=el('details',undefined,'schedule-removal');removal.append(el('summary','删除规则'));removal.append(el('p','删除后不再触发，已有任务和结果仍保留。','schedule-muted'));button('确认删除规则',async()=>{await scheduleMutation(local,command,'delete',{id:item.id,expected_revision:current.revision});back()},removal);root.append(removal)
   return {dispose(){}}
  }
- const header=el('header',undefined,'schedule-heading'),copy=el('div');copy.append(el('h2','留给 Nova，按时完成'),el('p','为反复需要的整理和跟进，安排一个固定时间。','schedule-muted'));header.append(copy);button('创建定时任务',()=>edit({rule:{kind:'daily',time:'09:00',timezone:snapshot?.settings?.timezone??Intl.DateTimeFormat().resolvedOptions().timeZone},acceptance:[t('完成任务并说明依据与不确定性。')]}),header,'primary');root.append(header)
+ const header=el('header',undefined,'schedule-heading'),copy=el('div');copy.append(el('h2','留给 NearSide，按时完成'),el('p','为反复需要的整理和跟进，安排一个固定时间。','schedule-muted'));header.append(copy);button('创建定时任务',()=>edit({rule:{kind:'daily',time:'09:00',timezone:snapshot?.settings?.timezone??Intl.DateTimeFormat().resolvedOptions().timeZone},acceptance:[t('完成任务并说明依据与不确定性。')]}),header,'primary');root.append(header)
  if(schedules.length){const grid=el('div',undefined,'schedule-list');root.append(grid);for(const item of schedules){const card=el('article',undefined,'schedule-card');card.dataset.scheduleId=item.id;card.dataset.enabled=String(item.enabled);grid.append(card);const icon=el('span','◷','schedule-emblem'),body=el('div',undefined,'schedule-card-copy');body.append(el('h3',item.title),el('p',scheduleRuleLabel(item.rule),'schedule-muted'),el('small',item.enabled?t('下次 {0}',when(item.next_slot?.scheduled_at,item.rule.timezone)):t('已暂停')));card.append(icon,body);button('查看',()=>load(item.id),card,'ghost')}}
  else{const empty=el('div',undefined,'schedule-empty');empty.append(el('span','◷','schedule-emblem'),el('h3','把重复的事安排好'),el('p','选择下面的常用任务，或创建自己的定时任务。','schedule-muted'));root.append(empty)}
  root.append(el('h3','常用任务','schedule-section-heading'))

@@ -36,7 +36,7 @@ export function windowMessage(e:EvidenceRecord):WindowMessage{
  const attribution=profileSourceInput(e).source!,system=e.source_metadata?.sender_type==='app'
  return {evidence_id:e.id,kind:e.source_kind as 'im'|'mail',observed_at:new Date(e.observed_at).toISOString(),text:e.raw_text??'',group:e.source_kind==='mail'?'mail':attribution.thread_id??e.source_id,sender:attribution.sender_name??attribution.sender_id??'unknown',sender_kind:system?'system':e.source_metadata?.sender_type==='user'?'person':'unknown',self:attribution.relation==='self'}
 }
-/** Where a message came from: a Feishu connection, or a phone's synced chats with Nova. Absent: every source. */
+/** Where a message came from: a Feishu connection, or a phone's synced chats with NearSide. Absent: every source. */
 export type MessageOrigin='feishu'|'phone'
 export interface WindowQuery {providers:readonly string[];since:string;before:string;after:{at:number;id:string}|null;origin?:MessageOrigin;/** Rows per page (default 500). */limit?:number}
 export interface WindowResult {messages:WindowMessage[];next:{at:number;id:string}|null;omitted:number}

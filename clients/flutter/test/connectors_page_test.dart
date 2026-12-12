@@ -1010,7 +1010,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('滴滴出行 Key'), findsOneWidget);
     expect(find.byKey(const ValueKey('didi-key-page')), findsOneWidget);
-    // A Nova sheet like every other form here, not a system alert; Connect
+    // A NearSide sheet like every other form here, not a system alert; Connect
     // waits for something to try.
     expect(find.byType(CupertinoAlertDialog), findsNothing);
     expect(find.byType(SheetHeader), findsOneWidget);

@@ -48,7 +48,7 @@ export function appMenuTemplate({productName, ready, presentation = 'workbench',
       // The global shortcut is registered by main; the menu only names it.
       {label: t('随时叫出来'), accelerator: 'Command+Shift+Space', registerAccelerator: false, click: () => actions.presentation('workbench')},
       {type: 'separator'},
-      {label: t('Nova Visor · 展开 / 收起'), accelerator: 'Command+Shift+J', registerAccelerator: false, click: actions.visor},
+      {label: t('NearSide Visor · 展开 / 收起'), accelerator: 'Command+Shift+J', registerAccelerator: false, click: actions.visor},
       {label: t('记忆面板'), enabled: ready, click: actions.memoryBoard},
       {type: 'separator'},
       // The window shortcuts already own Ctrl+M / Ctrl+L; the menu only names them.

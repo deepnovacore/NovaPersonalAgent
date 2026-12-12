@@ -6,7 +6,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../agent/local_agent.dart';
 
-/// OS permissions Nova asks for on demand. `calendar` is the Calendar row and
+/// OS permissions NearSide asks for on demand. `calendar` is the Calendar row and
 /// asks for calendar only: Reminders is a separate grant, asked for the first
 /// time a reminders tool needs it (see [PermissionPart.reminders]), never at
 /// Connect.
@@ -18,7 +18,7 @@ enum SystemPermission {
   /// counts as granted here; [PhotoIndexer.access] tells the two apart.
   photos([PermissionPart.photos]),
 
-  /// Approximate location while Nova is in use, for the Weather connector.
+  /// Approximate location while NearSide is in use, for the Weather connector.
   location([PermissionPart.location]),
 
   /// Apple Music (MusicKit): the library and the system player.
@@ -53,7 +53,7 @@ enum PermissionStatus {
   restricted,
 
   /// Calendar events can be added but not read (iOS "Add Events Only"). Not
-  /// denied: Nova can still write, and only Settings can grant full access.
+  /// denied: NearSide can still write, and only Settings can grant full access.
   writeOnly,
 
   /// This platform or runtime has no such permission to manage here.
@@ -301,7 +301,7 @@ class PermissionCoordinator extends ChangeNotifier with WidgetsBindingObserver {
   }
 }
 
-/// Opens Nova's own page in system Settings.
+/// Opens NearSide's own page in system Settings.
 Future<bool> openAppSystemSettings() async {
   if (defaultTargetPlatform == TargetPlatform.android) {
     // Android has no `app-settings:` URL: the native side opens App info.

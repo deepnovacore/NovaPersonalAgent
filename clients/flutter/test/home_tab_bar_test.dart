@@ -51,7 +51,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(tab, item);
       }
-      // Five equal keys, Nova in the middle.
+      // Five equal keys, NearSide in the middle.
       final capsule = tester.getRect(
         find.byKey(const ValueKey('home-capsule')),
       );
@@ -71,7 +71,7 @@ void main() {
       await tester.tapAt(Offset(40, capsule.top - 8));
       expect(page, 1);
       final nova = HomeTab.chat.label(language);
-      expect(nova, language == 'zh' ? '诺诺' : 'Nova');
+      expect(nova, language == 'zh' ? 'NearSide' : 'NearSide');
       await tester.tap(find.text(nova));
       await tester.pumpAndSettle();
       expect(
@@ -92,7 +92,7 @@ void main() {
     });
   }
 
-  testWidgets('Nova is its own face, within the glyph slot', (tester) async {
+  testWidgets('NearSide is its own face, within the glyph slot', (tester) async {
     for (final selected in [HomeTab.chat, HomeTab.me]) {
       await tester.pumpWidget(
         MaterialApp(
@@ -426,7 +426,7 @@ void main() {
     expect((updates.last! as Map)['selected'], HomeTab.goals.index);
   });
 
-  group('long-pressing Nova hides the names', () {
+  group('long-pressing NearSide hides the names', () {
     setUp(() => SharedPreferences.setMockInitialValues({}));
     tearDown(() => NovaAppearance.tabLabels.value = true);
 
@@ -519,12 +519,12 @@ void main() {
       expect(capsule(tester), 62);
       expect(prefs.getBool('home_tab_labels'), isTrue);
       expect(haptics, hasLength(2));
-      // A long press is not a tap: Nova's key never opened.
+      // A long press is not a tap: NearSide's key never opened.
       expect(opened, [HomeTab.goals]);
       handle.dispose();
     });
 
-    testWidgets('only Nova\'s key answers a long press', (tester) async {
+    testWidgets('only NearSide\'s key answers a long press', (tester) async {
       await pumpBar(tester);
       for (final item in HomeTab.values) {
         if (item == HomeTab.chat) continue;

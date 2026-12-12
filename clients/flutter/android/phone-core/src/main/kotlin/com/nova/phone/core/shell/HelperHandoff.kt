@@ -1,26 +1,26 @@
 // Derived from Mika (https://github.com/wangzan101/Mika, Apache-2.0, commit 5f630d9),
-// Copyright 2026 wangzan101. Modified by Nova: package names and scoped native phone integration.
+// Copyright 2026 wangzan101. Modified by NearSide: package names and scoped native phone integration.
 package com.nova.phone.core.shell
 
 import java.security.MessageDigest
 import java.security.SecureRandom
 
 /**
- * 助手进程把 Binder 交给 Nova 时双方共用的约定:provider 的方法名和 Bundle 键、助手的进程名、启动命令,
- * 以及 Nova 一侧收下之前要过的检查。
+ * 助手进程把 Binder 交给 NearSide 时双方共用的约定:provider 的方法名和 Bundle 键、助手的进程名、启动命令,
+ * 以及 NearSide 一侧收下之前要过的检查。
  */
 object HelperHandoff {
     const val SHELL_UID = 2000
     const val METHOD_ATTACH = "attach"
     const val HELPER_CLASS = "com.nova.nova_mobile.phone.shell.HelperMain"
 
-    // 助手 → Nova
+    // 助手 → NearSide
     const val KEY_NONCE = "nonce"
     const val KEY_BINDER = "binder"
     const val KEY_UID = "uid"
     const val KEY_PID = "pid"
     const val KEY_APK = "apk"
-    // Nova → 助手
+    // NearSide → 助手
     const val KEY_ACCEPTED = "accepted"
     const val KEY_NEXT = "next"
     const val KEY_TOKEN = "token"
@@ -38,7 +38,7 @@ object HelperHandoff {
      *
      * 口令不进命令行(同为 shell 的进程能读 /proc/<pid>/cmdline):App 开流后写一行 [stdinLine],
      * sh 读进变量,再用内建 echo 经管道交给助手;助手的标准输入是这条管道,不是 adb 的流。
-     * [certPin] 是 Nova 签名证书的指纹,不是秘密,放在参数里。
+     * [certPin] 是 NearSide 签名证书的指纹,不是秘密,放在参数里。
      */
     fun command(apkPath: String, packageName: String, appUid: Int, certPin: String): String =
         "read n; (echo \"\$n\" | CLASSPATH=${quote(apkPath)} setsid app_process /system/bin " +
@@ -61,7 +61,7 @@ object HelperHandoff {
         NotShell,
         /** 助手自报的 uid/pid 和 Binder 看到的调用方对不上。 */
         IdMismatch,
-        /** 助手跑的不是当前安装的这份 APK(Nova 更新过):让它退出,重新起一个。 */
+        /** 助手跑的不是当前安装的这份 APK(NearSide 更新过):让它退出,重新起一个。 */
         StaleApk,
         NoBinder,
         BadNonce,
@@ -93,8 +93,8 @@ interface NonceStore {
 }
 
 /**
- * Nova 生成、一次有效的交接口令。任何一枚被用掉,几枚都作废,并换发一枚新的 [NonceSlots.resume] 给收下的助手;
- * 存下来是为了 Nova 进程被杀后,还活着的助手拿它重新交接时新进程认得。
+ * NearSide 生成、一次有效的交接口令。任何一枚被用掉,几枚都作废,并换发一枚新的 [NonceSlots.resume] 给收下的助手;
+ * 存下来是为了 NearSide 进程被杀后,还活着的助手拿它重新交接时新进程认得。
  * [clock] measures launch credential age since boot.
  */
 class HandoffNonces(

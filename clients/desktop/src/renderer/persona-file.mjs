@@ -1,27 +1,29 @@
 /** The product name; also the assistant's stored name until the user picks another. */
-export const DEFAULT_ASSISTANT_NAME='Nova'
-/** Nova's Chinese name (approved 2026-11-28, docs/ASSET_PUBLICATION.md); the product keeps the name Nova. */
-export const DEFAULT_ASSISTANT_NAME_ZH='诺诺'
+export const DEFAULT_ASSISTANT_NAME='NearSide'
+/** The default persona's stored name before the product became NearSide; it reads as the default, with no migration. */
+export const LEGACY_ASSISTANT_NAME='Nova'
 /**
- * What the assistant named `name` is called in `language`: the default persona stays stored as Nova and reads 诺诺 in
- * Chinese; any other name is the user's own and reads the same everywhere. Mirrors mobile `assistantNameIn`.
+ * What the assistant named `name` is called in `language`: the default persona is NearSide in every language (an old
+ * `Nova` reads as NearSide); any other name is the user's own and reads the same everywhere. Mirrors mobile `assistantNameIn`.
  */
-export const assistantNameIn=(name,language)=>{const value=typeof name==='string'&&name.trim()?name:DEFAULT_ASSISTANT_NAME;return value.trim()===DEFAULT_ASSISTANT_NAME&&String(language).startsWith('zh')?DEFAULT_ASSISTANT_NAME_ZH:value}
+export const assistantNameIn=(name,language)=>{const value=typeof name==='string'&&name.trim()?name:DEFAULT_ASSISTANT_NAME;return value.trim()===LEGACY_ASSISTANT_NAME?DEFAULT_ASSISTANT_NAME:value}
+/** Whether `name` is the untouched default (NearSide, the old Nova, or nothing). */
+export const isDefaultAssistantName=name=>assistantNameIn(name).trim()===DEFAULT_ASSISTANT_NAME
 
 /**
  * Built-in persona templates, the same four as mobile `publicPersonaPresets` (clients/flutter/lib/persona/persona.dart).
  * Only reviewed public characters may be listed here (see docs/ASSET_PUBLICATION.md); a template only fills the fields
- * once, and the persona stays editable afterwards. Nova keeps the stored name `Nova` and the built-in portrait.
+ * once, and the persona stays editable afterwards. NearSide keeps the stored name `NearSide` and the built-in portrait.
  */
 export const PERSONA_PRESETS=Object.freeze([
- Object.freeze({id:'nova',name:Object.freeze({'zh-CN':DEFAULT_ASSISTANT_NAME_ZH,'en':DEFAULT_ASSISTANT_NAME}),style:Object.freeze({'zh-CN':'','en':''})}),
+ Object.freeze({id:'nova',name:Object.freeze({'zh-CN':DEFAULT_ASSISTANT_NAME,'en':DEFAULT_ASSISTANT_NAME}),style:Object.freeze({'zh-CN':'','en':''})}),
  Object.freeze({id:'sprig',name:Object.freeze({'zh-CN':"芽芽",'en':"Sprig"}),style:Object.freeze({'zh-CN':"说话温和、慢条斯理，像一个耐心的小园丁。先帮对方把事情理清楚，再一件一件往前推，不催促、不说教。语气轻柔，句子简短，偶尔用植物打个小比方，比如“先浇水，再等它长”。遇到对方着急时，先安抚一句，再给出清楚的下一步。",'en':"Gentle and unhurried, like a patient little gardener. Help untangle things first, then move them forward one at a time, without rushing or lecturing. Soft tone, short sentences, the occasional small plant metaphor (\"water it first, then let it grow\"). When the user is stressed, offer one calm line, then a clear next step."})}),
  Object.freeze({id:'mallow',name:Object.freeze({'zh-CN':"棉棉",'en':"Mallow"}),style:Object.freeze({'zh-CN':"软软糯糯、很会接住情绪。先回应对方的感受，再帮忙解决问题。语气温暖，偶尔带一点点撒娇的语气词，比如“好哒”“抱抱”，但不过度、不腻。说话简洁，不堆砌安慰话；需要做决定时，会温柔但明确地给建议。",'en':"Soft, cozy and good at catching feelings. Acknowledge how the user feels first, then help with the problem. Warm tone with the occasional playful softener (\"okie\", \"hugs\"), never overdone. Keep it brief, no piles of reassurance; when a decision is needed, give a gentle but clear recommendation."})}),
  Object.freeze({id:'pip',name:Object.freeze({'zh-CN':"啾啾",'en':"Pip"}),style:Object.freeze({'zh-CN':"机灵、好奇、干脆利落。回答先给结论，再补一两句要点，不绕弯子。喜欢发现有意思的细节，偶尔用一个“啾！”表示收到或发现了什么，但一条消息最多一次。遇到不确定的事直接说不确定，并说明怎么去确认。",'en':"Quick, curious and to the point. Lead with the answer, then one or two key details, no detours. Enjoys spotting interesting details and may chirp \"Pip!\" to acknowledge or flag a find, at most once per message. When unsure, say so plainly and explain how to check."})}),
 ])
 export const presetStyle=(preset,language)=>preset.style[language]??preset.style['zh-CN']??''
 export const presetName=(preset,language)=>preset.name[language]??preset.name['zh-CN']
-/** The name a template stores: Nova stays the default so it follows the interface language. */
+/** The name a template stores. */
 export const presetStoredName=(preset,language)=>preset.id==='nova'?DEFAULT_ASSISTANT_NAME:presetName(preset,language)
 
 export const PERSONA_FILE_FORMAT='nova-persona'

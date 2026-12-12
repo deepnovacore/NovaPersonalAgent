@@ -1,5 +1,5 @@
 // Derived from Mika (https://github.com/wangzan101/Mika, Apache-2.0, commit 5f630d9),
-// Copyright 2026 wangzan101. Modified by Nova: blocking lock instead of a coroutine Mutex, close() for run end.
+// Copyright 2026 wangzan101. Modified by NearSide: blocking lock instead of a coroutine Mutex, close() for run end.
 package com.nova.nova_mobile.phone.display
 
 import com.nova.nova_mobile.phone.PhoneActionErrors

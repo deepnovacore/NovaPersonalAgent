@@ -24,11 +24,11 @@ export class ScheduleDraft{
 }
 const node=(tag,text,cls)=>{const el=document.createElement(tag);if(text!==undefined)el.textContent=t(text);if(cls)el.className=cls;return el}
 export function mountScheduleEditor(container,{value,command,model=new ScheduleDraft(value,command),onSaved,onCancel,onReload}){
- const form=node('form',undefined,'schedule-editor'),heading=node('h3',model.value.id?'编辑定时任务':'创建定时任务');form.append(heading,node('p','写下希望 Nova 按时完成的事。每次运行都会生成独立的 Agent 任务。','schedule-muted'));container.append(form)
+ const form=node('form',undefined,'schedule-editor'),heading=node('h3',model.value.id?'编辑定时任务':'创建定时任务');form.append(heading,node('p','写下希望 NearSide 按时完成的事。每次运行都会生成独立的 Agent 任务。','schedule-muted'));container.append(form)
  const fields=[]
  const field=(label,tag,value,type,change,parent=form)=>{const wrap=node('label',undefined,'schedule-field'),labelNode=node('span',label),input=node(tag);input.setAttribute('aria-label',t(label));if(type)input.type=type;input.value=value??'';input.addEventListener(tag==='select'||type==='checkbox'?'change':'input',()=>change(input));wrap.append(labelNode,input);parent.append(wrap);fields.push(input);return input}
  field('任务名称','input',model.value.title,'text',input=>model.set('title',input.value)).maxLength=200
- const goal=field('让 Nova 做什么','textarea',model.value.goal,null,input=>model.set('goal',input.value));goal.rows=4;goal.maxLength=16000;goal.placeholder=t('例如：结合待办和目标，整理今天最重要的三件事。')
+ const goal=field('让 NearSide 做什么','textarea',model.value.goal,null,input=>model.set('goal',input.value));goal.rows=4;goal.maxLength=16000;goal.placeholder=t('例如：结合待办和目标，整理今天最重要的三件事。')
  const timing=node('section',undefined,'schedule-timing');form.append(timing)
  const frequency=field('重复','select',null,null,input=>{const kind=input.value;model.set('rule',{kind,time:time.value,timezone:zone.value,...(kind==='weekly'?{weekdays:[1]}:kind==='once'?{date:date.value}:{})});updateCalendar();void model.preview()},timing)
  for(const [key,label]of [['once','仅一次'],['daily','每天'],['weekly','每周']]){const option=node('option',label);option.value=key;frequency.append(option)}frequency.value=model.value.rule.kind

@@ -1,5 +1,5 @@
 // Derived from Mika (https://github.com/wangzan101/Mika, Apache-2.0, commit 5f630d9),
-// Copyright 2026 wangzan101. Modified by Nova: notification copy and narrow accessibility reader seam.
+// Copyright 2026 wangzan101. Modified by NearSide: notification copy and narrow accessibility reader seam.
 package com.nova.nova_mobile.phone.setup
 
 import android.app.Notification
@@ -24,14 +24,14 @@ sealed interface PairingNotice {
     data class EnterCode(val port: Int?, val error: String? = null) : PairingNotice
     data object Working : PairingNotice
     data object Done : PairingNotice
-    /** 配对后没能连上:回 Nova 看怎么处理。 */
+    /** 配对后没能连上:回 NearSide 看怎么处理。 */
     data class Problem(val title: String) : PairingNotice
 
     companion object {
         /**
          * 只在用户正在配对的这段时间里用([PairingCoordinator] 开着时)。找到配对窗口才弹输入框;
          * 配对阶段的失败(码不对、过期、窗口关了)留在通知里重填;要重新配对的失败(配对失效)找到配对窗口后也给输入框,
-         * 和无障碍读码认的一样(PairingScreen.attempt);别的失败请用户回 Nova。
+         * 和无障碍读码认的一样(PairingScreen.attempt);别的失败请用户回 NearSide。
          */
         fun of(status: BuiltinShellStatus, discovery: PairingDiscovery): PairingNotice? {
             val port = (discovery as? PairingDiscovery.Found)?.port

@@ -113,7 +113,7 @@ bool _onScreen() => const {
 }.contains(WidgetsBinding.instance.lifecycleState);
 
 /// Keeps the photo index current: the last [days] days, in small batches,
-/// only while Nova is on screen. Leaving the screen finishes the batch under
+/// only while NearSide is on screen. Leaving the screen finishes the batch under
 /// way (under a background lease) and stops; the next run picks up where
 /// this one left off. Low power mode and a hot phone stop it too.
 class PhotoIndexer extends ChangeNotifier {
@@ -136,7 +136,7 @@ class PhotoIndexer extends ChangeNotifier {
   /// Library changes seen, and the last one a run has reconciled. Until it
   /// catches up, deselected photos may still be in the index, so readers
   /// get nothing ([reconciled]). It starts one behind: the selection may
-  /// have shrunk while Nova was closed, so the index loaded from disk is
+  /// have shrunk while NearSide was closed, so the index loaded from disk is
   /// unread until a run has checked it against the current access.
   int _changes = 1, _reconciledChanges = 0;
   bool get reconciled => _reconciledChanges >= _changes;
@@ -181,7 +181,7 @@ class PhotoIndexer extends ChangeNotifier {
   Future<void>? _run;
   bool _stop = false, _disposed = false;
 
-  /// The latest batch, for the line Nova says while indexing.
+  /// The latest batch, for the line NearSide says while indexing.
   ProfileStageEvent? last;
 
   bool get readable =>

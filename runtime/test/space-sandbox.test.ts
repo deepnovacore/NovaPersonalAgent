@@ -24,7 +24,7 @@ test('the profile denies writes outside its paths, hides secrets and gives the p
  assert.ok(!read.writable.includes('/w/p')&&!read.writable.includes('/h/.npm'))
  assert.match(seatbeltProfile(read),/\(deny file-write\* \(subpath "\/w\/p"\)\)\n$/u)
  // The desktop app's profiles and a moved data root are hidden too; only named tool caches are writable.
- for(const dir of ['Nova Personal Agent','@nova-personal-agent/desktop','Nova Audio Agent Ambient Orb','@nova-audio-agent/ambient-orb'])assert.ok(write.deniedReads.includes(`/h/Library/Application Support/${dir}`),dir)
+ for(const dir of ['NearSide','@nova-personal-agent/desktop','NearSide Audio Agent Ambient Orb','@nova-audio-agent/ambient-orb'])assert.ok(write.deniedReads.includes(`/h/Library/Application Support/${dir}`),dir)
  assert.ok(!write.writable.includes('/h/Library/Caches')&&write.writable.includes('/h/Library/Caches/pip'))
  assert.ok(spaceShellSandbox({project:'/d/schedules/a',readOnly:false,dataRoot:'/d',home:'/h',temporary:'/t'}).deniedReads.includes('/d'))
  // A data root at or above home would hide everything: the named secret folders cover it then.
@@ -117,7 +117,7 @@ test('a scheduled run works in its own folder: outside paths, dangerous commands
    assert.notEqual(read.exit_code,0);assert.doesNotMatch(read.stdout as string,/private plan/u)
    const listed=record(await runScheduledLocalTool('shell_execute',{command:`ls ${JSON.stringify(documents)}`},folder,signal()))
    assert.notEqual(listed.exit_code,0);assert.doesNotMatch(listed.stdout as string,/plan\.txt/u)
-   // A Nova data root in a scratch folder stays hidden although scratch is readable; the run's own folder is not.
+   // A NearSide data root in a scratch folder stays hidden although scratch is readable; the run's own folder is not.
    const data=await realpath(await mkdtemp(join(tmpdir(),'nova-schedule-data-'))),run=join(data,'schedules','a')
    try{
     await mkdir(run,{recursive:true});await writeFile(join(data,'personal.json'),'{"key":"secret"}');await writeFile(join(run,'mine.txt'),'mine')

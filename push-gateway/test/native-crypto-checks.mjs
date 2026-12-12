@@ -17,7 +17,7 @@ if(compile.error)throw compile.error;
 if(compile.status!==0)process.exit(compile.status??1);
 // 12-hub-spec §2.7.1: the shared notice vectors, plus a JWE from an independent JOSE library.
 const fixture=JSON.parse(readFileSync(join(worktree,'tests/fixtures/push-notice/v1/vectors.json'),'utf8'));
-const plain=JSON.stringify({kind:'result',title:'Nova',body:'跨端 JWE contract'});
+const plain=JSON.stringify({kind:'result',title:'NearSide',body:'跨端 JWE contract'});
 const jose=await new CompactEncrypt(Buffer.from(plain)).setProtectedHeader({alg:'dir',enc:'A256GCM'}).encrypt(Buffer.from(fixture.key,'base64url'));
 const java=argv=>{const r=spawnSync('java',['-cp',output,'com.nova.nova_mobile.NovaPushJweChecks',...argv],{stdio:'inherit'});if(r.status!==0)process.exit(r.status??1);};
 for(const v of [...fixture.vectors,{name:'jose',compact:jose,plaintext:plain}])java(['open',fixture.key,v.compact,Buffer.from(v.plaintext).toString('base64url'),v.name]);

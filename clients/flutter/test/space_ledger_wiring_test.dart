@@ -49,7 +49,7 @@ const _memoryFile =
     '''
 {"schema_version":1,"entries":[
  {"id":"$_liveId","kind":"preference","text":"喜欢绿茶","quote":"我喜欢绿茶","createdAt":"2026-11-01T08:00:00.000Z","forgottenAt":null},
- {"id":"persona:nova:rain","kind":"fact","text":"Nova likes rain","quote":"I like rain","createdAt":"2026-10-01T00:00:00.000Z","forgottenAt":null},
+ {"id":"persona:nova:rain","kind":"fact","text":"NearSide likes rain","quote":"I like rain","createdAt":"2026-10-01T00:00:00.000Z","forgottenAt":null},
  {"id":"1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f","kind":"fact","text":"住在杭州","quote":"我住在杭州西湖边","createdAt":"2026-11-02T08:00:00.123456Z","forgottenAt":null,"origin":"observed","source":"message:c1:3"},
  {"id":"$_forgottenId","kind":"fact","text":"","quote":"","createdAt":"2026-11-03T08:00:00.000Z","forgottenAt":"2026-11-04T09:00:00.000Z","origin":"observed","source":"message:c1:5"}
 ]}''';
@@ -221,7 +221,7 @@ void main() {
       await memory.open();
       expect(memory.active.map((e) => e.text), [
         '喜欢绿茶',
-        'Nova likes rain',
+        'NearSide likes rain',
         '住在杭州',
       ]);
       expect(memory.active.last.source, 'message:c1:3');

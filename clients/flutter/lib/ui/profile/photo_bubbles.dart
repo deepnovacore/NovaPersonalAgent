@@ -73,7 +73,7 @@ List<PlacedBubble> packBubbles(
   return placed;
 }
 
-/// 「照片里的你」: labels as packed bubbles. The most frequent is solid Nova
+/// 「照片里的你」: labels as packed bubbles. The most frequent is solid NearSide
 /// blue, the next few a light blue, the rest grey. A label that appears while
 /// indexing runs grows in with a blue ring; the others grow with each batch.
 class PhotoBubbles extends StatefulWidget {

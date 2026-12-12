@@ -348,7 +348,7 @@ void main() {
       expect(brief.unavailable, 'weather_unavailable');
     });
 
-    test('offline, the booked morning still arrives at 9:00 while Nova stays '
+    test('offline, the booked morning still arrives at 9:00 while NearSide stays '
         'open', () async {
       await weather.connect();
       await brief.refresh();

@@ -64,7 +64,7 @@ Map<String, dynamic> _saved(String path) => {
 };
 
 void main() {
-  testWidgets('only what Nova says sits in the bubble', (tester) async {
+  testWidgets('only what NearSide says sits in the bubble', (tester) async {
     await _pump(tester, [
       {'role': 'user', 'content': 'question'},
       {
@@ -131,7 +131,7 @@ void main() {
     expect(_bubble, findsNothing);
   });
 
-  testWidgets('files Nova made sit under the reply, one card each', (
+  testWidgets('files NearSide made sit under the reply, one card each', (
     tester,
   ) async {
     final workspace = PreviewWorkspace();

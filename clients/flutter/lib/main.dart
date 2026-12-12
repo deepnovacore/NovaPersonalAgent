@@ -110,7 +110,7 @@ Future<void> _keepDebugLog() async {
         );
       } catch (_) {}
     };
-    debugPrint('[Nova] debug log started');
+    debugPrint('[NearSide] debug log started');
   } catch (_) {}
 }
 

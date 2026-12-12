@@ -11,7 +11,7 @@ import '../agent_core/tool_registry.dart';
 /// expired) and only the user can redo it.
 enum AccountState { off, connecting, on, broken }
 
-/// A service Nova reaches with the user's own account (GitHub, Notion).
+/// A service NearSide reaches with the user's own account (GitHub, Notion).
 /// It offers tools only while connected, so an unconnected service never
 /// costs the model a choice.
 abstract class AccountConnector extends ChangeNotifier

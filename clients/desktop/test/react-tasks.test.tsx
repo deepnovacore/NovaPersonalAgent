@@ -75,11 +75,11 @@ test('schedule editing preserves stale text, requires reload and keeps timezone 
  const v=render(<ScheduledTasksPage c={c} openTask={()=>{}} selectedId="s" />)
  await waitFor(()=>assert.ok(v.getByText('编辑')));fireEvent.click(v.getByText('编辑'))
  await waitFor(()=>assert.ok(v.getByLabelText('任务名称')))
- fireEvent.change(v.getByLabelText('让 Nova 做什么'),{target:{value:'Preserved goal'}})
+ fireEvent.change(v.getByLabelText('让 NearSide 做什么'),{target:{value:'Preserved goal'}})
  fireEvent.click(v.getByText('周一'));fireEvent.click(v.getByText('周日'))
  await waitFor(()=>assert.equal((v.getByText('保存定时任务') as HTMLButtonElement).disabled,false));fireEvent.click(v.getByText('保存定时任务'))
  await waitFor(()=>assert.ok(v.getByText('规则已更新，请载入最新版本后再保存。')))
- assert.equal((v.getByLabelText('让 Nova 做什么') as HTMLTextAreaElement).value,'Preserved goal')
+ assert.equal((v.getByLabelText('让 NearSide 做什么') as HTMLTextAreaElement).value,'Preserved goal')
  assert.equal((v.getByText('保存定时任务') as HTMLButtonElement).disabled,true)
  assert.ok(v.getByText('载入最新版本'));assert.deepEqual(calls.find(c=>c[0]==='schedules.update')[1].input.rule,{kind:'weekly',weekdays:[7],time:'09:00',timezone:'Asia/Shanghai'})
 })
@@ -105,7 +105,7 @@ test('task approvals are single flight, task-scoped and disabled without a conne
   for(const button of v.container.querySelectorAll('.task-controls button, section[aria-label="任务审批"] button'))assert.equal((button as HTMLButtonElement).disabled,true)
 })
 
-test('Nova control permits reconciliation and Todo completion with exact version fences', async()=>{
+test('NearSide control permits reconciliation and Todo completion with exact version fences', async()=>{
   const calls:any[]=[];let detail=task({phase:'waiting',capabilities:{input:false,reconcile:true}})
   const c=controller(async(method:string,params:any)=>{calls.push([method,params]);return detail})
   const ref=createRef<any>(),v=render(<TaskDetail ref={ref} id="t" c={c} onClose={()=>{}} />)
@@ -146,7 +146,7 @@ test('lost schedule save acknowledgement locks the draft and retries the same re
   const calls:any[]=[];let writes=0
   const c=controller(async(method:string,params:any,options:any)=>{calls.push([method,params,options]);if(method==='schedules.presets'||method==='schedules.list'||method==='schedules.history')return {items:[]};if(method==='schedules.preview')return {next_slot:{scheduled_at:'2026-11-01T09:00:00Z'}};if(method==='schedules.create'){if(++writes===1)throw Error('timeout');return schedule(params.input)};return {}},{schedules:{items:[]},settings:{timezone:'UTC'}})
   const v=render(<ScheduledTasksPage c={c} openTask={()=>{}} />)
-  fireEvent.click(v.getByText('创建定时任务'));fireEvent.change(v.getByLabelText('任务名称'),{target:{value:'Recover'}});fireEvent.change(v.getByLabelText('让 Nova 做什么'),{target:{value:'Retain exact input'}})
+  fireEvent.click(v.getByText('创建定时任务'));fireEvent.change(v.getByLabelText('任务名称'),{target:{value:'Recover'}});fireEvent.change(v.getByLabelText('让 NearSide 做什么'),{target:{value:'Retain exact input'}})
   fireEvent.change(v.getByLabelText('完成标准（每行一条）'),{target:{value:'One\n\nTwo\n'}})
   await waitFor(()=>assert.equal((v.getByText('保存定时任务') as HTMLButtonElement).disabled,false));fireEvent.click(v.getByText('保存定时任务'))
   await waitFor(()=>assert.ok(v.getByText('重试确认保存')))
@@ -258,7 +258,7 @@ test('artifact starters only prefill a draft and the empty state explains itself
  const drafts:string[]=[],calls:string[]=[]
  const c=controller(async(method:string)=>{calls.push(method);return {items:[]}})
  const v=render(<ArtifactsPage c={c} run={(f:any)=>f()} compose={(text:string)=>drafts.push(text)}/>)
- await waitFor(()=>v.getByText('Nova 做好的网页和文档会出现在这里'))
+ await waitFor(()=>v.getByText('NearSide 做好的网页和文档会出现在这里'))
  fireEvent.click(v.getByText('网页'));await waitFor(()=>assert.deepEqual(drafts,['做一个网页：']));assert.deepEqual(calls,['artifacts.list'])
 })
 

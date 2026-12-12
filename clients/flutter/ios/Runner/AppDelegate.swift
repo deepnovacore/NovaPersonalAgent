@@ -55,7 +55,7 @@ import Network
   override func application(_ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable: Any], fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void) {
     NovaSpacePush.shared.wake(completionHandler)
   }
-  // A reminder the user set rings with Nova on screen too; anything else is as before.
+  // A reminder the user set rings with NearSide on screen too; anything else is as before.
   override func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification, withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
     // A scheduled task's "time's up" shares the prefix: only the to-do's own reminder (it carries nova_todo) rings here.
     if notification.request.identifier.hasPrefix(NovaReminders.prefix), notification.request.content.userInfo["nova_todo"] is String {
@@ -162,7 +162,7 @@ import Network
         }
         guard call.method == "open", let args = call.arguments as? [String:Any],
               let text = args["url"] as? String, let url = URL(string:text),
-              // Only the account sign-in pages Nova starts: ChatGPT, OpenRouter,
+              // Only the account sign-in pages NearSide starts: ChatGPT, OpenRouter,
               // Kimi Code, DeepSeek Platform and Notion's MCP consent page.
               url.scheme == "https",
               (url.host == "auth.openai.com" && url.path == "/api/accounts/authorize")

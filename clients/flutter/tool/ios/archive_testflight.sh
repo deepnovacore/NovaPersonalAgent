@@ -2,7 +2,7 @@
 # Archives and exports the TestFlight build under the public identity.
 #
 # The Xcode project defaults to the development identity
-# (com.nova.novaMobile.dev, "Nova Dev") so local and device builds never
+# (com.nova.novaMobile.dev, "NearSide Dev") so local and device builds never
 # replace the TestFlight install. Only this script switches back to the
 # release identity. An archive made any other way carries the dev bundle id,
 # which has no App Store Connect record, so its upload fails.

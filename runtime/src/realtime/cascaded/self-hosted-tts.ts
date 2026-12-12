@@ -84,7 +84,7 @@ export class SelfHostedTtsClient implements TtsClient {
         if(finished||total+text.length>32000)throw new Error('invalid TTS text')
         if(text.length)firstTextAt??=performance.now()
         total+=text.length
-        // Nova's TextChunker already chooses speech boundaries; do not buffer twice.
+        // NearSide's TextChunker already chooses speech boundaries; do not buffer twice.
         enqueue(text)
       },
       finish:async requestSignal=>{requestSignal?.throwIfAborted();combined.throwIfAborted();if(finished)throw new Error('TTS already finished');finished=true;await tail;combined.throwIfAborted();output.end()},

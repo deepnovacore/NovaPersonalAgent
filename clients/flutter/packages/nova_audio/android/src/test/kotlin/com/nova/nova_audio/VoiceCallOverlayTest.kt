@@ -82,13 +82,13 @@ class VoiceCallOverlayTest {
     @Test fun expandFirstThenTaskArrivesShowsPreviewAndRow() {
         overlay.setMode(false, null, false)
         assertTrue(overlay.show()); orb.performClick()
-        assertNotNull(labelled("Return to Nova"))
+        assertNotNull(labelled("Return to NearSide"))
         assertNull(labelled("Stop"))
         overlay.setMode(false, task, false)
         assertNotNull(labelled("Virtual screen preview"))
-        control("Open Nova").performClick()
+        control("Open NearSide").performClick()
         assertEquals(listOf("open"), actions)
-        assertNull(labelled("Return to Nova"))
+        assertNull(labelled("Return to NearSide"))
     }
 
     @Test fun taskFirstThenExpandShowsPreviewAndRow() {
@@ -96,7 +96,7 @@ class VoiceCallOverlayTest {
         assertTrue(overlay.show())
         assertNull(labelled("Stop"))
         orb.performClick()
-        assertNotNull(labelled("Stop")); assertNotNull(labelled("Open Nova"))
+        assertNotNull(labelled("Stop")); assertNotNull(labelled("Open NearSide"))
         idle()
         assertEquals(preview().layoutParams.width + dp(8), params.width)
     }
@@ -106,10 +106,10 @@ class VoiceCallOverlayTest {
         assertTrue(overlay.show()); orb.performClick()
         val row = control("Stop").parent as LinearLayout
         assertEquals(LinearLayout.HORIZONTAL, row.orientation)
-        assertEquals(listOf("Stop", "Open Nova"), (0 until row.childCount).map { row.getChildAt(it).contentDescription.toString() })
+        assertEquals(listOf("Stop", "Open NearSide"), (0 until row.childCount).map { row.getChildAt(it).contentDescription.toString() })
         overlay.setMode(true, task, false)
         val callRow = control("Stop").parent as LinearLayout
-        assertEquals(listOf("Stop", "Open Nova", "Mute", "End call"), (0 until callRow.childCount).map { callRow.getChildAt(it).contentDescription.toString() })
+        assertEquals(listOf("Stop", "Open NearSide", "Mute", "End call"), (0 until callRow.childCount).map { callRow.getChildAt(it).contentDescription.toString() })
         (0 until callRow.childCount).forEach { assertTrue(callRow.getChildAt(it).layoutParams.height >= dp(44)) }
         overlay.setMode(true, task, true)
         assertSame(callRow, control("Unmute").parent)
@@ -200,7 +200,7 @@ class VoiceCallOverlayTest {
         val stop = control("Stop")
         assertFalse(stop.isEnabled)
         assertTrue(stop.alpha < 1f)
-        assertTrue(control("Open Nova").isEnabled)
+        assertTrue(control("Open NearSide").isEnabled)
     }
     @Test fun callAndTaskWindowsAllowUserScreenshotsAcrossModeChanges() {
         ShadowSettings.setCanDrawOverlays(true)

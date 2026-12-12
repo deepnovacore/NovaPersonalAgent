@@ -102,7 +102,7 @@ enum NovaPushCrypto {
     case "approval": return (chinese ? "需要你确认" : "Needs your confirmation", open)
     case "reminder": return (chinese ? "到点了" : "It's time", open)
     case "result": return (chinese ? "有新结果" : "New result", open)
-    case "message": return (chinese ? "Nova 有新消息" : "New message from Nova", open)
+    case "message": return (chinese ? "NearSide 有新消息" : "New message from NearSide", open)
     default: return ("NearSide", open)
     }
   }
@@ -165,7 +165,7 @@ enum NovaReminders {
       if prefs.showContent { content.title = String(title.prefix(120)); content.body = String(body.prefix(240)) }
       else { (content.title, content.body) = NovaPushCrypto.generic("reminder", chinese: chinese) }
       let parts = local.dateComponents([.hour, .minute], from: date)
-      // A reminder the owner set by hand rings through Nova's quiet hours.
+      // A reminder the owner set by hand rings through NearSide's quiet hours.
       if !personal && NovaPushCrypto.quiet(prefs, minute: (parts.hour ?? 0) * 60 + (parts.minute ?? 0)) {
         if #available(iOS 15.0, *) { content.interruptionLevel = .passive }
       } else { content.sound = .default }

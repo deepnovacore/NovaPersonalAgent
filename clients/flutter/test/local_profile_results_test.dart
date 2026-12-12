@@ -917,7 +917,7 @@ void main() {
     expect(find.text('Nothing here yet'), findsOneWidget);
     expect(
       find.text(
-        'Connect your calendar, and Nova will gather what you’ve been up to here.',
+        'Connect your calendar, and NearSide will gather what you’ve been up to here.',
       ),
       findsOneWidget,
     );
@@ -968,7 +968,7 @@ void main() {
     );
     await phase(ProfileGenerationPhase.paused);
     expect(find.text('这里还空空如也'), findsOneWidget);
-    expect(find.text('和 Nova 聊聊、记下日程，整理好的近况会出现在这里。'), findsOneWidget);
+    expect(find.text('和 NearSide 聊聊、记下日程，整理好的近况会出现在这里。'), findsOneWidget);
     expect(find.text('去连接'), findsNothing);
     expect(find.text('已暂停整理'), findsNothing);
     await phase(ProfileGenerationPhase.working);

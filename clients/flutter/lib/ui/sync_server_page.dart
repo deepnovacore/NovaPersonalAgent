@@ -374,8 +374,8 @@ class _SyncServerPageState extends State<SyncServerPage> {
                     Text(
                       named(
                         t(
-                          '连不上，或者这不是 Nova 的同步服务器',
-                          'Can’t connect, or this isn’t a Nova sync server',
+                          '连不上，或者这不是 NearSide 的同步服务器',
+                          'Can’t connect, or this isn’t a NearSide sync server',
                         ),
                         assistantNameIn(activeAssistantName, widget.language),
                       ),

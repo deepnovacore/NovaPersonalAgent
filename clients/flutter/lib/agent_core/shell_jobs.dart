@@ -5,7 +5,7 @@ import 'package:flutter/services.dart';
 
 import 'workspace_shell.dart';
 
-/// The one command Nova keeps running past the end of its shell call, such as
+/// The one command NearSide keeps running past the end of its shell call, such as
 /// a dev server it opens in its browser. Native owns its lifetime (30 minutes,
 /// a Space change, a newer job or a stop); this mirrors it for the chat.
 @immutable

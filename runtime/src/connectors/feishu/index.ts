@@ -970,7 +970,7 @@ export class FeishuConnector {
     this.saved.deliveries[proposal.id] = delivery; await this.save();
     const card = { config: { wide_screen_mode: true }, header: { title: { tag: 'plain_text', content: proposal.title.slice(0, 150) } }, elements: [
       { tag: 'div', text: { tag: 'plain_text', content: proposal.body.slice(0, 2000) } },
-      { tag: 'action', actions: [['open', '在 Nova 中查看'], ['snooze', '稍后提醒'], ['ignore', '忽略']].map(([action, label]) => ({ tag: 'button', text: { tag: 'plain_text', content: label }, value: { nonce: delivery.nonce, proposal_id: proposal.id, action } })) },
+      { tag: 'action', actions: [['open', '在 NearSide 中查看'], ['snooze', '稍后提醒'], ['ignore', '忽略']].map(([action, label]) => ({ tag: 'button', text: { tag: 'plain_text', content: label }, value: { nonce: delivery.nonce, proposal_id: proposal.id, action } })) },
     ] };
     const result = await this.json(['im', '+messages-send', '--as', 'bot', '--user-id', this.saved.openId, '--msg-type', 'interactive', '--content', JSON.stringify(card), '--idempotency-key', delivery.nonce, '--format', 'json']);
     delivery.message = str(result.message_id); delivery.chat = str(result.chat_id);
@@ -988,7 +988,7 @@ export class FeishuConnector {
       onLine: (line) => {
         if (++queued > 200) { controller.abort(); throw new Error('Feishu callback queue limit'); }
         const event = jsonObject(line);
-        callbacks = callbacks.then(async () => { await this.acceptAction(event); }).catch(() => { this.view.error = '飞书操作未保存，请在 Nova 中处理'; }).finally(() => { queued--; this.publish(); });
+        callbacks = callbacks.then(async () => { await this.acceptAction(event); }).catch(() => { this.view.error = '飞书操作未保存，请在 NearSide 中处理'; }).finally(() => { queued--; this.publish(); });
       },
     });
     const listener = task.then(() => { /* Process completion only: host callbacks use a separate queue. */ });

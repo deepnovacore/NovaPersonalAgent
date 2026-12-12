@@ -20,7 +20,7 @@ final class DocLink {
   /// null when neither said.
   final String? name;
 
-  /// Nova created it in this run.
+  /// NearSide created it in this run.
   final bool created;
 }
 

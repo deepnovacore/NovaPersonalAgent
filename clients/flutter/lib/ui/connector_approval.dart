@@ -227,7 +227,7 @@ ConnectorApproval? connectorApproval(
     ),
     'alarms.cancel' => card(
       t('取消这个闹钟？', 'Cancel this alarm?'),
-      [named(t('只能取消 Nova 设置的闹钟', 'Only alarms Nova set can be cancelled'))],
+      [named(t('只能取消 NearSide 设置的闹钟', 'Only alarms NearSide set can be cancelled'))],
       '',
       t('取消闹钟', 'Cancel alarm'),
       t('闹钟', 'Alarms'),
@@ -248,7 +248,7 @@ ConnectorApproval? connectorApproval(
     ),
     'music.open' => card(
       t('打开音乐 App？', 'Open the Music app?'),
-      [t('会离开 Nova，打开音乐 App', 'Leaves Nova and opens the Music app')],
+      [t('会离开 NearSide，打开音乐 App', 'Leaves NearSide and opens the Music app')],
       '',
       t('打开音乐', 'Open Music'),
       t('音乐', 'Music'),
@@ -257,7 +257,7 @@ ConnectorApproval? connectorApproval(
       args['mode'] == 'directions'
           ? t('导航到「${s('name')}」？', 'Navigate to “${s('name')}”?')
           : t('在地图中查看「${s('name')}」？', 'Show “${s('name')}” in Maps?'),
-      [named(t('会离开 Nova，打开地图 App', 'Leaves Nova and opens the Maps app'))],
+      [named(t('会离开 NearSide，打开地图 App', 'Leaves NearSide and opens the Maps app'))],
       '',
       t('打开地图', 'Open Maps'),
       t('地图', 'Maps'),
@@ -476,7 +476,7 @@ ApprovalAsk approvalAskFor(
       (
         t('影响', 'Effect'),
         named(
-          t('Nova 会用详情里的内容执行一次', 'Nova runs it once with the details below'),
+          t('NearSide 会用详情里的内容执行一次', 'NearSide runs it once with the details below'),
         ),
       ),
     ],

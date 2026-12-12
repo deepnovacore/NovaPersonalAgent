@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Home-screen widget colours: the Nova tokens of lib/ui/theme.dart. -->
+<!-- Home-screen widget colours: the NearSide tokens of lib/ui/theme.dart. -->
 <resources>
     <color name="nova_widget_page">#0F1216</color>
     <color name="nova_widget_inset">#1E232B</color>

@@ -13,7 +13,7 @@ const text = await readFile(new URL('../../../skins/jarvis.nova-skin.json', impo
 const skin = parseSkin(text)
 const imported = importSkin(DEFAULT_SETTINGS, text)
 
-test('old settings retain Nova; missing and damaged skins recover to Nova', () => {
+test('old settings retain NearSide; missing and damaged skins recover to NearSide', () => {
   assert.equal(normalizeSettings({palette: 'graphite'}).skinId, 'nova')
   assert.equal(selectedSkin({skinId: 'missing', importedSkins: [skin]}).id, 'nova')
   assert.deepEqual(normalizeSkinSettings({skinId: skin.id, importedSkins: [{...skin, renderer: 'script'}]}), {skinId: 'nova', importedSkins: []})
@@ -102,7 +102,7 @@ test('live switching disposes old loops and preserves voice/Codex state and leve
   visual.destroy(); visual.setSkin(imported)
   assert.equal(created.length, 3)
 })
-test('asynchronous custom draw failure releases resources and falls back to Nova', () => {
+test('asynchronous custom draw failure releases resources and falls back to NearSide', () => {
   const {visual, created} = visualFixture()
   visual.setSkin(imported); visual.setState('speaking')
   created[1].options.onError(new Error('canvas lost'))

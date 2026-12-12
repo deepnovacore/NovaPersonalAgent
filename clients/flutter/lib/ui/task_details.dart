@@ -167,7 +167,7 @@ class _TaskDetailsState extends State<TaskDetails> {
                         }
                       : null,
                   child: Text(
-                    named(t('在 Nova 中讨论或补充', 'Discuss / add input in Nova')),
+                    named(t('在 NearSide 中讨论或补充', 'Discuss / add input in NearSide')),
                   ),
                 ),
                 if (!['completed', 'cancelled'].contains(current['phase']))

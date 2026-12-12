@@ -26,7 +26,7 @@ import java.util.concurrent.TimeUnit
 import kotlin.math.abs
 
 /**
- * Shell-only. Bridges the audio of the cellular call that is already active to Nova over two
+ * Shell-only. Bridges the audio of the cellular call that is already active to NearSide over two
  * pipes. It owns no call state: when the call or the owner goes away, the session ends.
  */
 @SuppressLint("PrivateApi", "DiscouragedPrivateApi", "MissingPermission")
@@ -365,7 +365,7 @@ class CallAudioService(
             else -> emptyList()
         }
 
-        /** Shell commands granting or removing Nova's companion view of carrier calls; null for an unsafe package name. */
+        /** Shell commands granting or removing NearSide's companion view of carrier calls; null for an unsafe package name. */
         internal fun companionCommands(packageName: String, user: Int, enabled: Boolean): List<List<String>>? {
             if (!PACKAGE.matches(packageName) || user < 0) return null
             val op = listOf("cmd", "appops", "set", "--user", user.toString(), packageName, "MANAGE_ONGOING_CALLS",

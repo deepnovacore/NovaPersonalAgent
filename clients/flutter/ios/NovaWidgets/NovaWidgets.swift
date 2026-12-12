@@ -131,7 +131,7 @@ struct NovaOpening: Decodable, Hashable {
 
 struct NovaSnapshot: Decodable {
   var lang: String = Locale.preferredLanguages.first?.hasPrefix("zh") == true ? "zh" : "en"
-  var assistant: String = "Nova"
+  var assistant: String = "NearSide"
   var todos: [NovaTodo] = []
   var opening: NovaOpening?
   var briefs: [NovaBrief] = []

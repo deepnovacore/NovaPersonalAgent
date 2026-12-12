@@ -26,7 +26,7 @@ Map<String, ArtifactSource> artifactSources(
 ) {
   final result = <String, ArtifactSource>{}, times = <String, String>{};
   for (final row in conversations) {
-    // The main chat is the Nova tab, not a task that can be opened here.
+    // The main chat is the NearSide tab, not a task that can be opened here.
     if (row['id'] == ConversationStore.mainId) continue;
     final messages = row['messages'] as List? ?? [];
     final title =
@@ -207,7 +207,7 @@ class _ArtifactsPageState extends State<ArtifactsPage> {
   };
 
   /// The unsent request an empty kind offers to start; null for a kind
-  /// Nova cannot make, which then offers nothing.
+  /// NearSide cannot make, which then offers nothing.
   String? _draft(ArtifactType type) => switch (type) {
     ArtifactType.web => t('帮我做一个网页：', 'Make me a web page: '),
     ArtifactType.document => t('帮我写一份文档：', 'Write me a document: '),
@@ -261,8 +261,8 @@ class _ArtifactsPageState extends State<ArtifactsPage> {
             SliverToBoxAdapter(
               child: EmptyNote(
                 t(
-                  named('Nova 做好的网页和文档会出现在这里'),
-                  named('Pages and documents Nova makes will appear here'),
+                  named('NearSide 做好的网页和文档会出现在这里'),
+                  named('Pages and documents NearSide makes will appear here'),
                 ),
                 icon: LucideIcons.layoutGrid,
               ),
@@ -412,7 +412,7 @@ class _ArtifactsPageState extends State<ArtifactsPage> {
       actions: [
         if ((create, _draft(type)) case (final ask?, final draft?))
           (
-            label: named(t('让 Nova 做一个', 'Ask Nova to make one')),
+            label: named(t('让 NearSide 做一个', 'Ask NearSide to make one')),
             onPressed: () => ask(draft),
           ),
       ],

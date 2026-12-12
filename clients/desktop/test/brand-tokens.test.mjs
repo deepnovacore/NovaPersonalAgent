@@ -35,7 +35,7 @@ test('desktop radii and surface levels equal the shared brand contract',()=>{
  }
 })
 
-test('the UI kit reads only Nova tokens, never raw palette colours',()=>{
+test('the UI kit reads only NearSide tokens, never raw palette colours',()=>{
  const rules=kit.replace(/\/\*[\s\S]*?\*\//gu,'')
  // Hex colours are allowed only as the white that lightens the primary key's gradient.
  const stray=[...rules.matchAll(/#[0-9a-f]{3,8}\b/giu)].map(match=>match[0]).filter(value=>value.toLowerCase()!=='#fff')

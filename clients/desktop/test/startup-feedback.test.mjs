@@ -378,7 +378,7 @@ test('startup notice displays fixed actionable memory configuration hints, never
   }
   for (const configuration of [{code: privateDetail, variables: ['MEMORY_PROVIDER']},
     {code: 'memory_configuration_invalid', variables: [privateDetail]}]) {
-    assert.equal(startupMessage({stage: 'failed', startupConfiguration: configuration}), 'Nova 没能启动。到设置里检查模型密钥和工作区，再点「重启」。')
+    assert.equal(startupMessage({stage: 'failed', startupConfiguration: configuration}), 'NearSide 没能启动。到设置里检查模型密钥和工作区，再点「重启」。')
   }
 })
 

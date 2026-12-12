@@ -14,7 +14,7 @@
             android:exported="false" android:foregroundServiceType="specialUse"
             android:stopWithTask="true">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="User-started phone task floating progress and takeover controls outside Nova; no microphone use" />
+                android:value="User-started phone task floating progress and takeover controls outside NearSide; no microphone use" />
         </service>
     </application>
 </manifest>

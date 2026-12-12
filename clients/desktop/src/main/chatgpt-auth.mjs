@@ -144,8 +144,8 @@ export class ChatGptAccounts {
       if(existing&&existing.subject!==identity.sub)throw Error('identity_mismatch')
       if(this.#state.active!==clientId){this.#state.model=''}
       this.#state.accounts=this.#state.accounts.filter(a=>a.clientId!==clientId).concat(record);this.#state.active=clientId
-      await this.#save();this.#retryRegistration=null;this.onAccountChanged();response.end('ChatGPT 已连接。请返回 Nova。')
-    }catch{response.writeHead(400);response.end('登录未完成。请返回 Nova 后重试。')}
+      await this.#save();this.#retryRegistration=null;this.onAccountChanged();response.end('ChatGPT 已连接。请返回 NearSide。')
+    }catch{response.writeHead(400);response.end('登录未完成。请返回 NearSide 后重试。')}
     finally{if(pending.consumed&&this.#pending===pending)this.cancel()}
   }
   cancel(){this.#generation++;const p=this.#pending;this.#pending=null;if(p){clearTimeout(p.timer);p.server?.close()}}

@@ -29,23 +29,24 @@ export function pinyinTokens(name) {
 }
 const HELLO_EN = ['HH', 'AY1']
 
-/** Fixed pronunciations of the four public characters, so both their names wake them. */
+/** Fixed pronunciations of the four public characters, so both their names wake them. NearSide has only an English name. */
 const ZH = Object.freeze({
-  诺诺: ['n', 'uò', 'n', 'uò'],
   芽芽: ['y', 'á', 'y', 'á'],
   棉棉: ['m', 'ián', 'm', 'ián'],
   啾啾: ['j', 'iū', 'j', 'iū'],
 })
 const EN = Object.freeze({
-  NOVA: ['N', 'OW1', 'V', 'AH0'],
+  NEARSIDE: ['N', 'IH1', 'R', 'S', 'AY2', 'D'],
   SPRIG: ['S', 'P', 'R', 'IH1', 'G'],
   MALLOW: ['M', 'AE1', 'L', 'OW0'],
   PIP: ['P', 'IH1', 'P'],
 })
 /** The same character's name in the other language, so either greeting wakes it. */
-const PAIRS = [['诺诺', 'Nova'], ['芽芽', 'Sprig'], ['棉棉', 'Mallow'], ['啾啾', 'Pip']]
+const PAIRS = [['芽芽', 'Sprig'], ['棉棉', 'Mallow'], ['啾啾', 'Pip']]
+/** The default persona's stored name before the product became NearSide; it wakes as NearSide. */
+const LEGACY_NAME = 'Nova'
 
-export const DEFAULT_WAKE_NAME = 'Nova'
+export const DEFAULT_WAKE_NAME = 'NearSide'
 
 function line(tokens, tag) { return `${tokens.join(' ')} @${tag}` }
 
@@ -55,15 +56,18 @@ function line(tokens, tag) { return `${tokens.join(' ')} @${tag}` }
  * and says so (`fallback: true`).
  */
 export function wakeKeywordsFor(name) {
-  const value = typeof name === 'string' ? name.trim() : ''
+  const raw = typeof name === 'string' ? name.trim() : ''
+  const value = raw.toUpperCase() === LEGACY_NAME.toUpperCase() ? DEFAULT_WAKE_NAME : raw
   const pair = PAIRS.find(([zh, en]) => value === zh || value.toUpperCase() === en.toUpperCase())
   const names = pair ?? [value]
   const lines = [], phrases = []
   for (const each of names) {
     // Own entries only: a name like "constructor" must not find Object's prototype.
     const zh = (Object.hasOwn(ZH, each) ? ZH[each] : null) ?? pinyinTokens(each)
-    if (zh) { lines.push(line([...HELLO_ZH, ...zh], `你好${each}`)); phrases.push(`你好${each}`) }
     const upper = each.toUpperCase()
+    if (zh) { lines.push(line([...HELLO_ZH, ...zh], `你好${each}`)); phrases.push(`你好${each}`) }
+    // The default name is English only, so "你好 NearSide" greets it in Chinese with the English phones.
+    else if (each === DEFAULT_WAKE_NAME) { lines.push(line([...HELLO_ZH, ...EN[upper]], `你好_${upper}`)); phrases.push(`你好 ${each}`) }
     if (Object.hasOwn(EN, upper)) { lines.push(line([...HELLO_EN, ...EN[upper]], `HI_${upper}`)); phrases.push(`Hi ${each}`) }
   }
   if (!lines.length) return {...wakeKeywordsFor(DEFAULT_WAKE_NAME), name: value, fallback: value !== ''}

@@ -3,7 +3,7 @@ export const TASK_PHASE_LABEL={queued:'已排队',running:'进行中',verifying:
 export const WAITING_LABEL={task_check_unavailable:'暂时无法验证任务结果，请稍后重试',correction_limit:'自动修正次数已用完，请决定是否继续',task_effect_unknown:'操作结果待确认，请核对后继续',uncertain_recovery:'恢复结果待确认，请核对已有操作',task_delivery_uncertain:'上次交付状态待确认',delivery_interrupted:'交付已中断，请决定是否继续',task_executor_unavailable:'执行器暂不可用',task_runtime_unavailable:'任务执行服务暂不可用',task_runtime_recovery_unavailable:'任务执行服务尚未恢复',task_session_recovery_unavailable:'执行器会话尚未恢复',task_work_recovery_unavailable:'执行状态尚未恢复',task_recovery_blocked:'任务恢复待处理',task_execution_rejected:'本次执行未获接收，请核对任务状态',task_execution_unconfirmed:'执行是否开始仍待确认',task_initial_pending:'正在确认任务启动',executor_admission_pending:'正在等待执行器接收',execution_route_required:'请选择任务的执行方式',user_reconciled:'已核对执行结果，可以继续任务'}
 export const taskWaitingLabel=reason=>reason?t(Object.hasOwn(WAITING_LABEL,reason)?WAITING_LABEL[reason]:'任务需要你处理'):''
 export function taskNotificationText(message){
- const match=message.id?.startsWith('notification:')&&/^需要你处理\n([a-z_]+)\n请在 Nova 中查看并处理。$/.exec(message.text??'')
+ const match=message.id?.startsWith('notification:')&&/^需要你处理\n([a-z_]+)\n请在 NearSide 中查看并处理。$/.exec(message.text??'')
  return match?taskWaitingLabel(match[1]):message.text
 }
 // Older hosts projected pending decisions and executor progress into the transcript as `notification:` chat
@@ -20,7 +20,7 @@ export function hiddenTranscriptNotification(message,{decisionPending=false}={})
 }
 export const visibleTranscriptMessages=(messages,options)=>messages.filter(message=>!hiddenTranscriptNotification(message,options))
 /** Who acts next on a delegated task, in one short phrase for cards. */
-export const taskNextStep=task=>task.phase==='waiting'?t('需要你：{0}',taskWaitingLabel(task.waiting_reason)||t('任务需要你处理')):task.controller?.kind==='user'?t('你在控制'):['completed','cancelled'].includes(task.phase)?t('无需操作'):t('Nova 在推进')
+export const taskNextStep=task=>task.phase==='waiting'?t('需要你：{0}',taskWaitingLabel(task.waiting_reason)||t('任务需要你处理')):task.controller?.kind==='user'?t('你在控制'):['completed','cancelled'].includes(task.phase)?t('无需操作'):t('NearSide 在推进')
 // Built-in source maintenance keeps its recovery ledger without becoming a user task.
 export const isSourceProcessingTask=task=>task.trigger?.schedule_id?.startsWith('builtin-source-')===true
 const DURABLE_ACTIVE=['queued','running','verifying','waiting'],WORK_ACTIVE=['started','working'],BUILD_WAITING=['awaiting_approval','paused','outcome_unknown']

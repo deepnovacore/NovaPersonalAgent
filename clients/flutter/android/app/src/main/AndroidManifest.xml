@@ -12,7 +12,7 @@
     <uses-permission android:name="android.permission.USE_EXACT_ALARM"/>
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" android:maxSdkVersion="32"/>
     <uses-permission android:name="android.permission.CAMERA" />
-    <!-- Phone calls: granted to Nova by its shell helper during call setup, never requested from Play. -->
+    <!-- Phone calls: granted to NearSide by its shell helper during call setup, never requested from Play. -->
     <uses-permission android:name="android.permission.MANAGE_ONGOING_CALLS" />
     <uses-permission android:name="android.permission.CALL_COMPANION_APP" tools:ignore="ProtectedPermissions" />
     <!-- Outgoing agent calls are placed with the owner's SIM after a runtime prompt. -->
@@ -80,7 +80,7 @@
             </intent-filter>
             <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts"/>
         </activity>
-        <!-- 分享给 Nova lands here and is handed to MainActivity in Nova's own task (see ShareTargetActivity). -->
+        <!-- 分享给 NearSide lands here and is handed to MainActivity in NearSide's own task (see ShareTargetActivity). -->
         <activity
             android:name=".ShareTargetActivity"
             android:exported="true"
@@ -117,7 +117,7 @@
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/nova_widget_ask_info" />
         </receiver>
-        <!-- A sign-in page's "返回 Nova" hop (nearside://oauth-return): brings Nova's task back over the browser. -->
+        <!-- A sign-in page's "返回 NearSide" hop (nearside://oauth-return): brings NearSide's task back over the browser. -->
         <activity
             android:name=".OAuthReturnActivity"
             android:exported="true"

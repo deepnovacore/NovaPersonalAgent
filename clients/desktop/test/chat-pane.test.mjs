@@ -200,7 +200,7 @@ test('main presentation request enters host path while collapsed display ACK sen
  const m=mount(),change=m.callbacks.presentation('orb'),request=m.sent.at(-1)
  assert.equal(request.method,'presentation.set');assert.equal(request.params.mode,'orb');const count=m.sent.length;m.callbacks.collapsed(true);assert.equal(m.sent.length,count)
  m.view.receive({type:'personal.result',request_id:request.request_id,ok:true,data:{mode:'orb',returned_task_ids:['t'],task_control_revisions:{t:2}}});await change
- assert.equal(m.view.controller.taskNotice,'已交还 Nova，未发送的草稿已保留')
+ assert.equal(m.view.controller.taskNotice,'已交还 NearSide，未发送的草稿已保留')
 })
 
 test('late detail response after background exit neither steals focus nor advances the viewed cursor',async()=>{
@@ -347,7 +347,7 @@ test('goal adoption and status changes use the shared pending guard; conflicts r
  assert.equal(select().disabled,false);assert.equal(select().value,'active')
 })
 
- test('the permanent Nova conversation opens beside the full Timeline and keeps reminder identity',async()=>{
+ test('the permanent NearSide conversation opens beside the full Timeline and keeps reminder identity',async()=>{
  const m=mount({defaultHome:true});const main={id:'chat:main',kind:'chat',title:'Historical main',unread_count:1};
  m.view.receive(feedState(1,'chat:main',{life:{todos:[],goals:[]},conversations:{selected_id:'chat:main',items:[main],messages:[{id:'feed:f1',conversation_id:'chat:main',role:'assistant',origin:'proactive',text:'Reminder'}],home_messages:[]}}));
  assert.equal(m.all().find(n=>n.dataset.page==='timeline').attrs['aria-selected'],'true');
@@ -377,7 +377,7 @@ test('adding a Timeline reference preserves the draft and earlier references; li
  assert.deepEqual(c.state().references.map(ref=>ref.id),['a','b']);assert.equal(c.draft,'Existing draft');assert.match(c.error,/2/)
 })
 
-test('right pane switches keep Nova mounted, visible, and preserve the main draft at every window width',async()=>{
+test('right pane switches keep NearSide mounted, visible, and preserve the main draft at every window width',async()=>{
  const previous=globalThis.matchMedia
  try{
   for(const width of [1200,900,720,600]){
@@ -450,7 +450,7 @@ test('assistant replies carry the identity avatar in a grid gutter while user me
  const convo=(revision,messages)=>({type:'personal.state',revision,feed:[],memory:{entries:[]},tasks:[],conversations:{selected_id:'chat:main',voice_id:null,items:[{id:'chat:main',kind:'chat'}],messages,home_messages:[]}})
  const message=(id,role,text,created_at)=>({id,conversation_id:'chat:main',role,text,created_at})
  m.view.receive(convo(1,[]))
- m.view.identity({profile:{assistantName:'Nova',userName:'Alice',avatar:'data:image/png;base64,AVATAR',introduced:true},defaultAvatar:'default-avatar.png'})
+ m.view.identity({profile:{assistantName:'NearSide',userName:'Alice',avatar:'data:image/png;base64,AVATAR',introduced:true},defaultAvatar:'default-avatar.png'})
  m.view.receive(convo(2,[
   message('a1','assistant','第一段','2026-10-27T10:00:01Z'),
   message('a2','assistant','第二段','2026-10-27T10:00:02Z'),
@@ -479,7 +479,7 @@ test('the avatar falls back to the default identity image and is decorative',()=
  const m=mount({defaultHome:true})
  const convo=(revision,messages)=>({type:'personal.state',revision,feed:[],memory:{entries:[]},tasks:[],conversations:{selected_id:'chat:main',voice_id:null,items:[{id:'chat:main',kind:'chat'}],messages,home_messages:[]}})
  m.view.receive(convo(1,[]))
- m.view.identity({profile:{assistantName:'Nova',userName:'',avatar:null,introduced:true},defaultAvatar:'default-avatar.png'})
+ m.view.identity({profile:{assistantName:'NearSide',userName:'',avatar:null,introduced:true},defaultAvatar:'default-avatar.png'})
  m.view.receive(convo(2,[{id:'a1',conversation_id:'chat:main',role:'assistant',text:'你好','created_at':'2026-10-27T10:00:01Z'}]))
  const article=m.all().find(node=>typeof node.className==='string'&&node.className.split(' ').includes('message')&&node.dataset.messageId==='a1')
  const image=article.children[0].children[0]
@@ -490,7 +490,7 @@ test('the avatar falls back to the default identity image and is decorative',()=
 test('feed messages count as assistant turns for avatar grouping',()=>{
  const m=mount({defaultHome:true})
  m.view.receive(feedState(1,'chat:main',{conversations:{selected_id:'chat:main',voice_id:null,items:[{id:'chat:main',kind:'chat'}],messages:[]}}))
- m.view.identity({profile:{assistantName:'Nova',userName:'',avatar:'data:image/png;base64,AVATAR',introduced:true},defaultAvatar:'default-avatar.png'})
+ m.view.identity({profile:{assistantName:'NearSide',userName:'',avatar:'data:image/png;base64,AVATAR',introduced:true},defaultAvatar:'default-avatar.png'})
  m.view.receive(feedState(2,'chat:main',{conversations:{selected_id:'chat:main',voice_id:null,items:[{id:'chat:main',kind:'chat'}],messages:[
   {id:'feed:f1',conversation_id:'chat:main',role:'assistant',origin:'proactive',text:'T\n## 前瞻\n- 一条',created_at:'2026-10-27T10:00:01Z'},
   {id:'a2',conversation_id:'chat:main',role:'assistant',text:'跟进','created_at':'2026-10-27T10:00:02Z'},
@@ -712,7 +712,7 @@ test('English covers user labels, generation status, voice ownership and the app
   assert.ok(m.all().some(n=>n.textContent==='You'),'the user role falls back to a translated label')
   assert.ok(m.all().some(n=>n.textContent==='Reply failed. Send again.'))
   assert.ok(m.all().some(n=>n.textContent==='Handle approval: Approve run'))
-  m.view.identity({profile:{assistantName:'Nova',userName:'Alice',avatar:null,introduced:true},defaultAvatar:''})
+  m.view.identity({profile:{assistantName:'NearSide',userName:'Alice',avatar:null,introduced:true},defaultAvatar:''})
   assert.ok(m.all().some(n=>n.textContent==='Alice'),'a profile user name labels the user bubble')
   m.view.receive(convo(2,'c'))
   assert.ok(m.all().some(n=>n.textContent==='Voice: C'),'voice ownership names the speaking conversation')
@@ -748,17 +748,17 @@ test('legacy decision and progress notification bubbles stay out of the transcri
  const message=(id,text)=>({id,conversation_id:'chat:main',role:'assistant',origin:'proactive',text,created_at:'2026-10-27T10:00:00Z'})
  const snapshot=(revision,pendingApprovals)=>feedState(revision,'chat:main',{feed:[],pending_approvals:pendingApprovals,conversations:{selected_id:'chat:main',items:[{id:'chat:main',kind:'chat'}],messages:[
   {id:'u1',conversation_id:'chat:main',role:'user',text:'开始吧',created_at:'2026-10-27T09:59:00Z'},
-  message('notification:approval','需要你处理\nCodex 请求执行一条工作区命令。\n请在 Nova 中查看并处理。'),
+  message('notification:approval','需要你处理\nCodex 请求执行一条工作区命令。\n请在 NearSide 中查看并处理。'),
   message('notification:progress','任务进展\n正在运行测试'),
  ],home_messages:[]}})
  const m=mount({defaultHome:true})
  m.view.receive(snapshot(1,[{approval_id:'a1',conversation_id:'chat:main',summary:'Codex 请求执行一条工作区命令。',queued:false}]))
- assert.equal(containsText(m,'请在 Nova 中查看并处理'),false,'the decision duplicate is hidden')
+ assert.equal(containsText(m,'请在 NearSide 中查看并处理'),false,'the decision duplicate is hidden')
  assert.equal(containsText(m,'正在运行测试'),false,'progress is noise while a decision blocks the task')
  assert.equal(m.all().some(n=>n.className==='approval-dock'&&!n.hidden),true,'the dock is the one decision surface')
  m.view.receive(snapshot(2,[]))
  assert.equal(containsText(m,'正在运行测试'),true,'without a pending decision the progress row is the transcript record')
- assert.equal(containsText(m,'请在 Nova 中查看并处理'),false,'a decided legacy row never comes back')
+ assert.equal(containsText(m,'请在 NearSide 中查看并处理'),false,'a decided legacy row never comes back')
 })
 
 test('captions are ordered by sequence and an older segment retraction cannot erase the newer reply',async()=>{

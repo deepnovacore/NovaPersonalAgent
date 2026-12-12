@@ -1,7 +1,7 @@
 import React,{useEffect,useRef,useState} from 'react'
 import {Action,Field,usePage,t} from './shared'
 import {message,shown,currentLanguage} from '../../locale.mjs'
-import {PERSONA_FILE_MAX_BYTES,PERSONA_PRESETS,assistantNameIn,presetName,presetStoredName,presetStyle,exportPersona,parsePersonaFile} from '../../persona-file.mjs'
+import {PERSONA_FILE_MAX_BYTES,PERSONA_PRESETS,assistantNameIn,isDefaultAssistantName,presetName,presetStoredName,presetStyle,exportPersona,parsePersonaFile} from '../../persona-file.mjs'
 import {personaPresetChosen} from '../../accent-tint.mjs'
 import {Segmented} from '../ui/kit'
 import {PERSONA_PORTRAITS} from '../pet-clips'
@@ -21,7 +21,7 @@ export function AssistantPage({onBack}:{onBack?:()=>void}={}){const {snapshot:s,
    <PersonaUndo/>
    <h4 className="persona-group-label">{t('设定')}</h4>
    <div className="persona-form" role="group" aria-label={t('设定')}>
-    <NameRow title="名字" field="assistant_name" value={soul.assistant_name} shownValue={name} empty="Nova" label="助手名字" edit="改名字" saveLabel="保存名字" cancelLabel="取消改名" maxLength={40} required/>
+    <NameRow title="名字" field="assistant_name" value={soul.assistant_name} shownValue={name} empty="NearSide" label="助手名字" edit="改名字" saveLabel="保存名字" cancelLabel="取消改名" maxLength={40} required/>
     <PersonalityRow soul={soul}/>
     <PersonaStrength soul={soul}/>
    </div>
@@ -68,7 +68,7 @@ const personaError=(error:any)=>{const code=error?.refusal_code??error?.message?
 function usePersonaApply(soul:any){
  const {command,setLocal}=usePage()
  return async(next:{assistant_name:string;style:string;preset:string|null},label:string,portrait?:string|null)=>{
-  const previous:Record<string,unknown>={assistant_name:soul.assistant_name||'Nova',style:soul.role??'',preset:soul.preset??null}
+  const previous:Record<string,unknown>={assistant_name:soul.assistant_name||'NearSide',style:soul.role??'',preset:soul.preset??null}
   if(portrait!==undefined)previous.image=(await command('persona.avatar.get',{}))?.avatar?.image??null
   const result=await command('persona.apply',{...next,...(portrait!==undefined?{image:portrait}:{}),expected_version:soul.version})
   setLocal('personaUndo',{label,previous,version:result?.version})
@@ -86,7 +86,7 @@ function useAvatarPicker(){
 
 /** Rare actions, one level down: import, export, the default portrait. */
 function PersonaMore({soul}:any){
- const {identity,command,setLocal,execute}=usePage(),input=useRef<HTMLInputElement>(null),root=useRef<HTMLDivElement>(null),[open,setOpen]=useState(false),pick=useAvatarPicker(),custom=Boolean(identity?.profile?.avatar),name=soul.assistant_name||'Nova'
+ const {identity,command,setLocal,execute}=usePage(),input=useRef<HTMLInputElement>(null),root=useRef<HTMLDivElement>(null),[open,setOpen]=useState(false),pick=useAvatarPicker(),custom=Boolean(identity?.profile?.avatar),name=soul.assistant_name||'NearSide'
  const close=()=>setOpen(false)
  // A menu closes on Escape or a click elsewhere, like a native one.
  useEffect(()=>{if(!open)return;const away=(event:Event)=>{if(!root.current?.contains(event.target as Node))setOpen(false)};const key=(event:KeyboardEvent)=>{if(event.key==='Escape')setOpen(false)};document.addEventListener('pointerdown',away);document.addEventListener('keydown',key);return()=>{document.removeEventListener('pointerdown',away);document.removeEventListener('keydown',key)}},[open])
@@ -118,12 +118,12 @@ function PersonaImportPreview({soul}:any){
 
 /**
  * The four reviewed templates, each with its portrait. A template fills name, style and template at once and puts its
- * portrait in place of one the user picked (Nova brings back the built-in one); the accent colour follows it unless a
- * colour was chosen by hand. Nova stays stored as the default name, so it reads 诺诺 or Nova by language.
+ * portrait in place of one the user picked (NearSide brings back the built-in one); the accent colour follows it unless a
+ * colour was chosen by hand.
  */
 function PersonaTemplates({soul}:any){
  const apply=usePersonaApply(soul),{setLocal,identity}=usePage(),language=currentLanguage(),pick=useAvatarPicker(),custom=Boolean(identity?.profile?.avatar),portrait=usePortrait()
- const current=(id:string)=>!custom&&(soul.preset===id||(!soul.preset&&id==='nova'&&!soul.role?.trim()&&(soul.assistant_name||'Nova')==='Nova'))
+ const current=(id:string)=>!custom&&(soul.preset===id||(!soul.preset&&id==='nova'&&!soul.role?.trim()&&isDefaultAssistantName(soul.assistant_name)))
  return <div className="persona-chars" role="list" aria-label={t('形象')}>{PERSONA_PRESETS.map((preset:any)=>{const name=presetName(preset,language);return <Action key={preset.id} role="listitem" className={current(preset.id)?'persona-char selected':'persona-char'} aria-pressed={current(preset.id)} actionKey={`persona:preset:${preset.id}`} action={async()=>{try{setLocal('personaError',undefined);await apply({assistant_name:presetStoredName(preset,language),style:presetStyle(preset,language),preset:preset.id},name,null);personaPresetChosen(preset.id)}catch(error){setLocal('personaError',personaError(error));throw error}}}>{PERSONA_PORTRAITS[preset.id]&&<img src={portrait(PERSONA_PORTRAITS[preset.id])} alt="" aria-hidden="true"/>}<span>{name}</span></Action>})}
   {pick&&<Action role="listitem" className={custom?'persona-char persona-char-own selected':'persona-char persona-char-own'} aria-pressed={custom} actionKey="persona:avatar" action={()=>pick(false)}>{custom&&identity?.profile?.avatar?<img src={identity.profile.avatar} alt="" aria-hidden="true"/>:<span className="persona-char-plus" aria-hidden="true">＋</span>}<span>{t('换头像')}</span></Action>}
  </div>
@@ -134,7 +134,7 @@ type Strength='off'|'light'|'standard'
 function strengthLine(soul:any,strength:Strength){
  if(strength==='off')return t('明天上午 10 点提醒你交报销。')
  if(strength==='light')return t('明天上午 10 点提醒你交报销，记下了。')
- const id=soul.preset??((soul.assistant_name||'Nova').trim()==='Nova'?'nova':null)
+ const id=soul.preset??(isDefaultAssistantName(soul.assistant_name)?'nova':null)
  return id==='nova'?t('好的，明天上午 10 点提醒你交报销，到时候我叫你。'):id==='sprig'?t('记下了，明天上午 10 点提醒你交报销，先把票据理一理就好。'):id==='mallow'?t('好哒，明天上午 10 点提醒你交报销，别担心，我记着呢。'):id==='pip'?t('收到！明天上午 10 点提醒你交报销，票据别忘了带。'):t('明天上午 10 点提醒你交报销，记下了。会按你设的性格来说。')
 }
 /** How much personality shows. Names always apply; 不加 sends no style at all. Stored in the runtime, shared with the phone. */
@@ -145,7 +145,7 @@ function PersonaStrength({soul}:any){
 }
 /** One line in, a whole style out: the system writes the setting and speaks one line in it before anything changes. */
 function PersonaIdea({soul}:any){
- const {command,local,setLocal}=usePage(),idea=local.personaIdea??{hint:''},apply=usePersonaApply(soul),name=soul.assistant_name||'Nova'
+ const {command,local,setLocal}=usePage(),idea=local.personaIdea??{hint:''},apply=usePersonaApply(soul),name=soul.assistant_name||'NearSide'
  const draft=async()=>{try{const result=await command('persona.draft',{language:currentLanguage(),assistant_name:name,hint:idea.hint.trim()});setLocal('personaIdea',{...idea,result,error:''})}catch(error){setLocal('personaIdea',{...idea,error:personaError(error)});throw error}}
  return <div className="persona-idea"><h4>{t('或者用一句话描述它')}</h4><Field label="一句话描述" value={idea.hint} maxLength={120} placeholder={t('比如：毒舌但心软的猫；像老派绅士一样讲究')} onChange={(hint:string)=>setLocal('personaIdea',{hint,error:''})}/><div className="preference-actions"><Action actionKey="persona:draft" disabled={!idea.hint.trim()} action={draft}>{t(idea.result?'换一个':'生成')}</Action></div>{idea.error&&<p className="soul-error" role="alert">{shown(idea.error)}</p>}{idea.result&&<div className="persona-preview"><p className="persona-sample">“{idea.result.sample}”</p><details><summary>{t('看看完整设定')}</summary><p className="soul-role">{idea.result.style}</p></details><div className="preference-actions"><Action className="page-add" actionKey="persona:use" action={async()=>{await apply({assistant_name:name,style:idea.result.style,preset:soul.preset??null},name);setLocal('personaIdea',undefined)}}>{t('就用这个')}</Action></div></div>}</div>
 }

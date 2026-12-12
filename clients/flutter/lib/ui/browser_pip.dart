@@ -31,7 +31,7 @@ String _stateLabel(BrowserViewState state, String language) {
   return switch (state.phase) {
     BrowserPhase.needsConfirm => zh ? '需要你确认$host' : 'Needs your OK$host',
     BrowserPhase.needsUser => zh ? '需要你处理$host' : 'Needs you$host',
-    _ => zh ? named('Nova 正在浏览$host') : named('Nova is browsing$host'),
+    _ => zh ? named('NearSide 正在浏览$host') : named('NearSide is browsing$host'),
   };
 }
 

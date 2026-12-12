@@ -11,11 +11,11 @@ const reasons={
 }
 /** Why the diary list is empty, from the host's content-free status. */
 export function diaryEmptyText(memory){
- return t(reasons[memory?.diary_status?.state]??'还没有日记。聊过天或有新的记忆之后，Nova 第二天会写下来。')
+ return t(reasons[memory?.diary_status?.state]??'还没有日记。聊过天或有新的记忆之后，NearSide 第二天会写下来。')
 }
 export function renderDiarySection(parent,{memory,caps,el,button,command,connected}){
  if(!caps.memory?.diaries)return
- const section=el('section',undefined,'card');section.append(el('h3',t('Nova 的日记')),el('p',t('由模型整理，可能不完整；不会作为新的事实输入模型。')));parent.append(section)
+ const section=el('section',undefined,'card');section.append(el('h3',t('NearSide 的日记')),el('p',t('由模型整理，可能不完整；不会作为新的事实输入模型。')));parent.append(section)
  const entries=memory?.diaries??[]
  if(!entries.length)section.append(el('p',diaryEmptyText(memory)))
  for(const [index,entry] of entries.entries()){

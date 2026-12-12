@@ -25,7 +25,7 @@ List<Map<String, dynamic>> _matching(
   ];
 }
 
-/// What the user said to Nova on this phone. Replies, tool results and
+/// What the user said to NearSide on this phone. Replies, tool results and
 /// delegated contexts are left out, as in the diary.
 class ConversationEvidenceSource implements EvidenceSource {
   ConversationEvidenceSource(this.store);
@@ -79,7 +79,7 @@ class ConversationEvidenceSource implements EvidenceSource {
       _matching(_all(), ids);
 }
 
-/// What the user asked Nova to remember. Standing facts: every memory that
+/// What the user asked NearSide to remember. Standing facts: every memory that
 /// is not forgotten is read, whatever its age.
 class MemoryEvidenceSource implements EvidenceSource {
   MemoryEvidenceSource(this.store, {this.limit = 200});
@@ -323,7 +323,7 @@ class CalendarEvidenceSource implements StrictEvidenceSource {
       _matching(_latest, ids);
 }
 
-/// The diary Nova wrote on this phone: one record per day. It is Nova's own
+/// The diary NearSide wrote on this phone: one record per day. It is NearSide's own
 /// text about the user, so it is background and never the user's own words.
 class DiaryEvidenceSource implements EvidenceSource {
   DiaryEvidenceSource(this.entries);
@@ -360,7 +360,7 @@ class DiaryEvidenceSource implements EvidenceSource {
       _matching(_all(), ids);
 }
 
-/// The todos, goals and ideas kept in Nova. Open ones are standing: they are
+/// The todos, goals and ideas kept in NearSide. Open ones are standing: they are
 /// read whatever their age.
 class ItemsEvidenceSource implements EvidenceSource {
   ItemsEvidenceSource(

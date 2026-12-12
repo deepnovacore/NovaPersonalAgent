@@ -2,7 +2,7 @@ import SwiftUI
 import UIKit
 import WidgetKit
 
-/// Nova tokens, mirrored from clients/flutter/lib/ui/theme.dart (light, dark).
+/// NearSide tokens, mirrored from clients/flutter/lib/ui/theme.dart (light, dark).
 enum NovaColor {
   private static func p(_ light: UInt32, _ dark: UInt32, alpha: CGFloat = 1) -> Color {
     Color(UIColor { trait in
@@ -73,7 +73,7 @@ private struct MicDot: View {
   }
 }
 
-/// The "Ask Nova" pill: the words open the chat, the mic a voice call.
+/// The "Ask NearSide" pill: the words open the chat, the mic a voice call.
 private struct AskPill: View {
   let placeholder: String
   let space: String?

@@ -36,12 +36,12 @@ test('inferred memories may suggest topics but cannot supply personal facts',asy
  const service=new ProfileWarmup(join(dir,'draft.json'),()=>Promise.resolve(draft),()=>{/* observer fixture */})
  try{await service.open();service.update(entries.map(e=>({...e,origin:'inferred'})));await service.refresh();assert.equal(service.snapshot().status,'failed');assert.equal(service.snapshot().draft,null)}finally{await service.close();await rm(dir,{recursive:true,force:true})}
 })
-const fileA={id:'source:a',version:'f1',content:'Active voice project',origin:'inferred' as const,source:{project:'Nova',document:'README.md'}}
+const fileA={id:'source:a',version:'f1',content:'Active voice project',origin:'inferred' as const,source:{project:'NearSide',document:'README.md'}}
 const fileB={id:'source:b',version:'f1',content:'Reads papers on speech models',origin:'inferred' as const,source:{project:'Notes',document:'papers.md'}}
 const fileDraft={about:{text:'Builds a voice agent',refs:[{entry_id:fileA.id,version:fileA.version}]},work:[],interests:[{text:'Speech models',refs:[{entry_id:fileB.id,version:fileB.version}]}]}
 test('each generation is one compaction that receives the stored entries with their ids',async()=>{
  const dir=await mkdtemp(join(await realpath(tmpdir()),'nova-warmup-incremental-'));let calls=0;const previous:unknown[]=[]
- const service=new ProfileWarmup(join(dir,'draft.json'),(_entries,_signal,_observations,prior)=>{previous.push(prior);return Promise.resolve(++calls===1?{...fileDraft,work:[{title:'Nova',text:'Builds the agent',refs:[{entry_id:fileA.id,version:fileA.version}]}]}:{about:{text:'Works on speech',refs:[{entry_id:fileA.id,version:fileA.version}]},work:prior?.work??[],interests:[]})},()=>{/* snapshot observer */});
+ const service=new ProfileWarmup(join(dir,'draft.json'),(_entries,_signal,_observations,prior)=>{previous.push(prior);return Promise.resolve(++calls===1?{...fileDraft,work:[{title:'NearSide',text:'Builds the agent',refs:[{entry_id:fileA.id,version:fileA.version}]}]}:{about:{text:'Works on speech',refs:[{entry_id:fileA.id,version:fileA.version}]},work:prior?.work??[],interests:[]})},()=>{/* snapshot observer */});
  try{await service.open();service.update([fileA,fileB]);await service.refresh();const id=service.snapshot().draft?.work[0]?.id;assert.match(id??'',/^w_[0-9a-f]{12}$/)
   service.update([fileA,fileB,{...fileB,id:'source:c'}]);await service.refresh()
   assert.equal(previous[0]??null,null,'the first generation has nothing to compact');assert.equal((previous[1] as {work:{id:string}[]}).work[0]!.id,id,'the compaction sees the stored id')
@@ -200,7 +200,7 @@ test('a source resumed with unchanged content is read again',async()=>{
 })
 test('a profile answer citing a withdrawn project digest is dropped even when the project is re-digested before it returns',async()=>{
  const dir=await mkdtemp(join(await realpath(tmpdir()),'nova-warmup-'));let resolve!:(v:typeof fileDraft)=>void
- const project={id:'project:k',version:'d1',content:'Voice agent from secret notes',origin:'inferred' as const,source:{project:'Nova',document:''}}
+ const project={id:'project:k',version:'d1',content:'Voice agent from secret notes',origin:'inferred' as const,source:{project:'NearSide',document:''}}
  const service=new ProfileWarmup(join(dir,'draft.json'),()=>new Promise(r=>{resolve=r}),()=>{/* observer fixture */})
  try{
   await service.open();service.update([project,fileB]);const run=service.refresh()

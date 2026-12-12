@@ -2,7 +2,7 @@
  * Computer Use indicator. Two windows share this sheet:
  *  - edge: click-through, covers the display; a living gradient frame plus input marks
  *  - bar: the only interactive surface; status and Stop
- * The palette is Nova's accent family so the frame reads as "Nova", not as a system alert.
+ * The palette is NearSide's accent family so the frame reads as "NearSide", not as a system alert.
  */
 @property --cu-angle{syntax:'<angle>';initial-value:0deg;inherits:false}
 :root{
@@ -40,7 +40,7 @@ html,body{margin:0;height:100%;background:transparent;overflow:hidden;font-famil
 .corner.bl{bottom:10px;left:10px;border-bottom-width:2px;border-left-width:2px;border-bottom-left-radius:6px}
 .corner.br{bottom:10px;right:10px;border-bottom-width:2px;border-right-width:2px;border-bottom-right-radius:6px}
 
-/* Input marks: where Nova clicked or scrolled, for a moment. */
+/* Input marks: where NearSide clicked or scrolled, for a moment. */
 .computer-marks{position:fixed;inset:0;pointer-events:none}
 .computer-mark{position:absolute;width:0;height:0;animation:cu-mark-life 1.6s ease forwards}
 .computer-mark-ring{position:absolute;left:-28px;top:-28px;width:56px;height:56px;border-radius:50%;border:2px solid var(--cu-a);background:radial-gradient(circle,rgba(91,140,255,.28),rgba(91,140,255,0) 70%);box-shadow:0 0 18px var(--cu-glow);animation:cu-ripple .9s cubic-bezier(.2,.7,.3,1) forwards}

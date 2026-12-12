@@ -351,7 +351,7 @@ void main() {
     });
 
     test('an index loaded from disk is unread until checked again', () async {
-      // Tagged earlier; the selection may have shrunk while Nova was closed.
+      // Tagged earlier; the selection may have shrunk while NearSide was closed.
       final memory = _Memory();
       final first = _indexer(
         _Native({'a': _at(20), 'b': _at(21)}),
@@ -381,7 +381,7 @@ void main() {
       final photos = _indexer(native);
       await photos.run();
       expect(photos.reconciled, isTrue);
-      // The selection shrank while Nova was away; the check fails this time.
+      // The selection shrank while NearSide was away; the check fails this time.
       native
         ..assets.remove('b')
         ..failPending = true;

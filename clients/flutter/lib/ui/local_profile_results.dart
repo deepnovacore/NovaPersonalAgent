@@ -143,7 +143,7 @@ class LocalProfileResults extends StatelessWidget
       ? null
       : shownProfileValue(repository!, ownerGate, derived);
 
-  /// What the run under way last said; with [generation] it puts Nova's
+  /// What the run under way last said; with [generation] it puts NearSide's
   /// progress line under the Timeline header.
   final ProfileProgress? progress;
 
@@ -459,15 +459,15 @@ class LocalProfileResults extends StatelessWidget
             onOpenConnectors != null
                 ? connectHint ??
                       t(
-                        named('连上日历，Nova 会把你最近在忙的事整理到这里。'),
+                        named('连上日历，NearSide 会把你最近在忙的事整理到这里。'),
                         named(
-                          'Connect your calendar, and Nova will gather what you’ve been up to here.',
+                          'Connect your calendar, and NearSide will gather what you’ve been up to here.',
                         ),
                       )
                 : t(
-                    named('和 Nova 聊聊、记下日程，整理好的近况会出现在这里。'),
+                    named('和 NearSide 聊聊、记下日程，整理好的近况会出现在这里。'),
                     named(
-                      'Chat with Nova or add events, and your recent updates will show up here.',
+                      'Chat with NearSide or add events, and your recent updates will show up here.',
                     ),
                   ),
             title: t('这里还空空如也', 'Nothing here yet'),

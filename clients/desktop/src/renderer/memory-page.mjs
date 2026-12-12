@@ -2,7 +2,7 @@ import {renderDiarySection} from './diary-view.mjs'
 import {memoryOverview} from './memory-overview.mjs'
 /** The memory section under Profile: host-generated overview first, editable records behind a disclosure. */
 export function renderMemorySection(parent,{snapshot:s,caps,el,button,chips,command,continueChat,connected,bindPending,local={}}){
- const section=el('details',undefined,'memory-section');section.append(el('summary','Nova 对你的了解'));section.open=Boolean(local.memoryOpen);section.addEventListener('toggle',()=>{local.memoryOpen=section.open});parent.append(section)
+ const section=el('details',undefined,'memory-section');section.append(el('summary','NearSide 对你的了解'));section.open=Boolean(local.memoryOpen);section.addEventListener('toggle',()=>{local.memoryOpen=section.open});parent.append(section)
  const card=(title,summary)=>{const a=el('article',undefined,'card');a.append(el('h3',title));if(summary)a.append(el('p',summary));section.append(a);return a}
  for(const pending of s?.memory?.pending_purges??[]){
   const a=card('彻底删除尚未完成','仍有历史或备份副本未清除。恢复备份访问后可继续清理。')

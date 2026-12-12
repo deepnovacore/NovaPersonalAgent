@@ -30,7 +30,7 @@ fun phoneTierForAdmission(apiLevel: Int, accessibility: Boolean, helperRunning: 
  * Consent scope of a virtual-tier run (contract "App scope (virtual tier)"): the user chose [target]; the agent may act
  * while the display shows [target], a system mediator (permission dialogs, pickers, the keyboard) or a page that
  * [target] opened inside its own task. [mediators] are the system packages that serve the standard permission and
- * picker intents on this device ([resolveMediators]); OEMs replace them, so they are resolved, not listed. Nova's own
+ * picker intents on this device ([resolveMediators]); OEMs replace them, so they are resolved, not listed. NearSide's own
  * package ([own]) is never in scope.
  */
 class VirtualScope(val target: String, private val own: String, private val defaultIme: String?,

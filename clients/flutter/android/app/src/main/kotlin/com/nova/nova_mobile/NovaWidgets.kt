@@ -237,7 +237,7 @@ internal class WidgetState(context: Context, val settings: WidgetSettings = Widg
         ?: JSONObject()
     val content = settings.content
     val zh = json.optString("lang").ifEmpty { if (Locale.getDefault().language == "zh") "zh" else "en" } == "zh"
-    val assistant = json.optString("assistant").ifEmpty { "Nova" }
+    val assistant = json.optString("assistant").ifEmpty { "NearSide" }
     val today = day(now)
     val todos = json.optJSONArray("todos").let { array ->
         (0 until (array?.length() ?: 0)).mapNotNull { i ->
@@ -540,7 +540,7 @@ class NovaTodayWidget : AppWidgetProvider() {
     override fun onDeleted(context: Context, ids: IntArray) = WidgetSettings.forget(context, ids)
 }
 
-/** "Ask Nova": the portrait and one tap into the chat. */
+/** "Ask NearSide": the portrait and one tap into the chat. */
 class NovaAskWidget : AppWidgetProvider() {
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
         for (id in ids) manager.updateAppWidget(id, WidgetDraw.ask(context, id))

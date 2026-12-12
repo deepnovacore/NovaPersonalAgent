@@ -48,7 +48,7 @@ class NumberLookup {
     'display_unavailable': _setup,
   };
   static const _setup =
-      'Nova\'s phone control is not set up or not connected. The user can pair it in Nova under Phone control, then try again, or give you the number.';
+      'NearSide\'s phone control is not set up or not connected. The user can pair it in NearSide under Phone control, then try again, or give you the number.';
 
   /// One line of plain text: no control characters, no brackets that could
   /// close the quoted business name, capped at [max] characters.

@@ -1,15 +1,15 @@
 // Derived from Mika (https://github.com/wangzan101/Mika, Apache-2.0, commit 5f630d9),
-// Copyright 2026 wangzan101. Modified by Nova: slim 14-method subset of IMikaShell with English contract docs.
+// Copyright 2026 wangzan101. Modified by NearSide: slim 14-method subset of IMikaShell with English contract docs.
 package com.nova.nova_mobile.phone.shell;
 
 import android.view.Surface;
 
 /**
- * Privileged service running as the shell user (uid 2000) inside the Nova helper process
+ * Privileged service running as the shell user (uid 2000) inside the NearSide helper process
  * (`app_process`, launched over the device's own wireless-debugging adbd). Contract:
  * docs/specs/mobile-virtual-display.md.
  *
- * Every call is rejected with SecurityException unless Binder.getCallingUid() is Nova's app uid.
+ * Every call is rejected with SecurityException unless Binder.getCallingUid() is NearSide's app uid.
  * "Own display" means a display created by this service instance through createDisplay and not yet
  * released; every display-scoped method fails closed (false / -1 / null / START_ERROR) otherwise,
  * so a wrong id (for example the main display 0) can never act on the user's screen.

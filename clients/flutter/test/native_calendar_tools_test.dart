@@ -5,7 +5,7 @@ import 'agent_core_test.dart' show MemoryPersistence;
 
 void main() {
   test(
-    'chat exposes system calendar and reminders separately from Nova items',
+    'chat exposes system calendar and reminders separately from NearSide items',
     () async {
       final life = LocalLife(MemoryPersistence());
       await life.open();

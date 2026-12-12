@@ -693,7 +693,7 @@ void main() {
   });
 
   group('StepRail', () {
-    test('dots use Nova colors per state', () {
+    test('dots use NearSide colors per state', () {
       expect(StepRailPainter.dotColor(ToolStepState.run), Nova.accent);
       expect(StepRailPainter.dotColor(ToolStepState.wait), Nova.amber);
       expect(StepRailPainter.dotColor(ToolStepState.ok), Nova.secondary);

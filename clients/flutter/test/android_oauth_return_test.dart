@@ -1,4 +1,4 @@
-// Android sign-in: the loopback answer sends the person back to Nova, a slow
+// Android sign-in: the loopback answer sends the person back to NearSide, a slow
 // return is not mistaken for backing out, and a failed connect names a code.
 import 'dart:async';
 import 'dart:io';
@@ -83,16 +83,16 @@ class _MemoryPersistence implements LifePersistence {
 
 void main() {
   group('sign-in return page', () {
-    test('Android hops back to Nova on its own and offers a button', () {
+    test('Android hops back to NearSide on its own and offers a button', () {
       final page = oauthReturnPage(android: true);
       expect(page, contains('location.replace("$oauthReturnUri")'));
       expect(page, contains('href="$oauthReturnUri"'));
-      expect(page, contains('返回 Nova'));
+      expect(page, contains('返回 NearSide'));
     });
 
     test('iOS keeps the plain line, no hop', () {
       final page = oauthReturnPage(android: false);
-      expect(page, contains('Return to Nova Personal Agent.'));
+      expect(page, contains('Return to NearSide.'));
       expect(page, isNot(contains(oauthReturnUri)));
       expect(page, isNot(contains('<script')));
     });

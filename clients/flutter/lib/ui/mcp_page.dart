@@ -337,8 +337,8 @@ class McpServerRows {
           ),
           KeyedService.didi => named(
             t(
-              'Nova 只帮你查价，并打开滴滴把起终点填好；下单和付款在滴滴里由你确认。只存在这台手机里。',
-              'Nova only checks fares and opens DiDi with the trip filled in; you order and pay in DiDi. It stays on this phone.',
+              'NearSide 只帮你查价，并打开滴滴把起终点填好；下单和付款在滴滴里由你确认。只存在这台手机里。',
+              'NearSide only checks fares and opens DiDi with the trip filled in; you order and pay in DiDi. It stays on this phone.',
             ),
           ),
         },
@@ -427,7 +427,7 @@ class McpServerRows {
               '${note == null ? '' : '$note\n'}'
               // Only the sentence follows the assistant's name; the server's
               // tool names are shown exactly as they will be pinned.
-              '${named(t('这个服务器的工具变了。采用后 Nova 会按新的说明使用：', 'This server changed its tools. Nova will use the new list once you accept: '))}'
+              '${named(t('这个服务器的工具变了。采用后 NearSide 会按新的说明使用：', 'This server changed its tools. NearSide will use the new list once you accept: '))}'
               '${names.join(t('、', ', '))}',
           actions: [
             (
@@ -754,9 +754,9 @@ class _AddServerSheetState extends State<_AddServerSheet> {
     below: [
       _blurb(
         t(
-          named('只添加你信任的服务器：Nova 会把查询内容发给它，并读取它返回的结果。'),
+          named('只添加你信任的服务器：NearSide 会把查询内容发给它，并读取它返回的结果。'),
           named(
-            'Add only servers you trust: Nova sends them your lookups and reads what they return.',
+            'Add only servers you trust: NearSide sends them your lookups and reads what they return.',
           ),
         ),
       ),

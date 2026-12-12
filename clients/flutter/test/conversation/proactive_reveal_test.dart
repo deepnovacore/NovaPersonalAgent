@@ -116,7 +116,7 @@ void main() {
         tester.getTopLeft(source).dy,
         lessThan(tester.getTopLeft(find.text('morning brief')).dy),
       );
-      // The reply before it stays: a message Nova sent on its own is not
+      // The reply before it stays: a message NearSide sent on its own is not
       // the turn's reply.
       expect(find.text('plain reply'), findsOneWidget);
     });

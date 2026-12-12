@@ -38,14 +38,14 @@
     <main>
       <section class="setting-section" id="desktop-permissions-section"><h2>电脑操作与系统权限</h2><div id="desktop-permissions-panel"></div><details class="computer-configuration"><summary>高级配置</summary><p>Build 的电脑操作默认使用主屏幕和当前对话模型，无需另配 GUI 模型或密钥。当前对话模型需支持视觉，系统权限和操作审批仍然有效。</p><p>整屏模式目前仅支持一个显示器。仅在需要指定屏幕或调整执行限制时覆盖启动配置；修改后重启 NearSide。</p></details></section>
       <section class="setting-section" id="visor-section">
-        <h2>Nova Visor · 桌面驾驶舱</h2>
-        <p class="hint">在桌面上叠加一层半透明的 Nova 状态面板。</p>
+        <h2>NearSide Visor · 桌面驾驶舱</h2>
+        <p class="hint">在桌面上叠加一层半透明的 NearSide 状态面板。</p>
         <label class="toggle-row"><input type="checkbox" role="switch" id="visor-enabled">启用桌面 HUD</label>
         <div class="field"><label for="visor-mode">显示模式</label><select id="visor-mode"><option value="focus">专注 · 低动态</option><option value="showcase">展示 · 完整动画</option></select></div>
         <div class="field"><label for="visor-opacity">界面亮度 / 不透明度</label><input id="visor-opacity" type="range" min="0.3" max="1" step="0.05" value="0.8"></div>
         <label class="toggle-row"><input type="checkbox" role="switch" id="visor-motion">动态效果（跟随系统的减弱动态设置）</label>
         <label class="toggle-row"><input type="checkbox" role="switch" id="visor-hardware">显示电脑硬件数据</label>
-        <label class="toggle-row"><input type="checkbox" role="switch" id="visor-ai">显示 Nova 状态与用量</label>
+        <label class="toggle-row"><input type="checkbox" role="switch" id="visor-ai">显示 NearSide 状态与用量</label>
         <p class="hint">修改即时生效。⌘ / Ctrl + Shift + J 展开或收起。</p>
         <p id="visor-settings-status" role="status"></p>
       </section>
@@ -55,7 +55,7 @@
           <canvas id="orb-skin-preview" width="116" height="116" role="img" aria-label="所选皮肤静态预览"></canvas>
           <div class="skin-controls">
             <label for="orb-skin">当前皮肤</label>
-            <select id="orb-skin"><option value="nova">Nova</option></select>
+            <select id="orb-skin"><option value="nova">NearSide</option></select>
             <label for="orb-skin-file">导入皮肤</label>
             <input id="orb-skin-file" type="file" accept=".json,application/json">
             <button type="button" id="orb-skin-remove" disabled>移除所选皮肤</button>

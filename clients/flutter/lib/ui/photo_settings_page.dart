@@ -21,7 +21,7 @@ class PhotoSettingsPage extends StatelessWidget {
   final PhotoIndexer photos;
   final String language;
 
-  /// Nova's page in system Settings, where access can be widened.
+  /// NearSide's page in system Settings, where access can be widened.
   final VoidCallback? onOpenSettings;
 
   String t(String zh, String en) => language == 'zh' ? zh : en;
@@ -72,7 +72,7 @@ class PhotoSettingsPage extends StatelessWidget {
             named(
               t(
                 '现在只能看到你选的 ${_number(photos.total)} 张',
-                'Nova sees only the ${_number(photos.total)} you picked',
+                'NearSide sees only the ${_number(photos.total)} you picked',
               ),
             ),
             style: TextStyle(

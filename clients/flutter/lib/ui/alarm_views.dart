@@ -12,10 +12,10 @@ import 'nova_notice.dart';
 import 'motion.dart';
 import 'theme.dart';
 
-// Nova's alarms in the three places that show them (board alarm-board v2):
+// NearSide's alarms in the three places that show them (board alarm-board v2):
 // the chat card, 朝暮 and the Alarms connector page. One row, one sheet.
 // The alarm's colour is the orange AlarmKit rings in on the lock screen;
-// Nova blue stays for what can be tapped.
+// NearSide blue stays for what can be tapped.
 
 String _t(String language, String zh, String en) => language == 'zh' ? zh : en;
 
@@ -879,8 +879,8 @@ class AlarmsPage extends StatelessWidget {
                           named(
                             _t(
                               language,
-                              '跟 Nova 说「明早 7 点叫我」就能设',
-                              'Tell Nova “wake me at 7 tomorrow” to set one',
+                              '跟 NearSide 说「明早 7 点叫我」就能设',
+                              'Tell NearSide “wake me at 7 tomorrow” to set one',
                             ),
                           ),
                           textAlign: TextAlign.center,
@@ -923,8 +923,8 @@ class AlarmsPage extends StatelessWidget {
                     named(
                       _t(
                         language,
-                        '只显示 Nova 设的闹钟，「时钟」App 里的不在这里。',
-                        'Only alarms Nova set. Alarms from the Clock app aren’t here.',
+                        '只显示 NearSide 设的闹钟，「时钟」App 里的不在这里。',
+                        'Only alarms NearSide set. Alarms from the Clock app aren’t here.',
                       ),
                     ),
                     style: TextStyle(fontSize: 13, color: Nova.tertiary),
@@ -949,8 +949,8 @@ class AlarmsPage extends StatelessWidget {
       title: named(
         _t(
           language,
-          '断开后 Nova 不能再设、改闹钟；已设的闹钟照常会响。',
-          'Nova won’t set or change alarms once disconnected. Alarms already set still ring.',
+          '断开后 NearSide 不能再设、改闹钟；已设的闹钟照常会响。',
+          'NearSide won’t set or change alarms once disconnected. Alarms already set still ring.',
         ),
       ),
       actions: [

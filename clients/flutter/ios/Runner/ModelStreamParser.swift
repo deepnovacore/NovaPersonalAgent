@@ -103,7 +103,7 @@ final class ModelStreamParser {
     let response = root["response"] as? [String:Any]
     let error = (response?["error"] as? [String:Any]) ?? (root["error"] as? [String:Any])
     let code = (error?["code"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "model_response_failed"
-    NSLog("Nova model stream failure: %@ %@", code, String((error?["message"] as? String ?? "").prefix(300)))
+    NSLog("NearSide model stream failure: %@ %@", code, String((error?["message"] as? String ?? "").prefix(300)))
     return LocalAgentError(code)
   }
   func response() -> [String: Any] {

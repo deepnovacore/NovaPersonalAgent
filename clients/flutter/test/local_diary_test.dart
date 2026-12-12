@@ -511,7 +511,7 @@ void main() {
       f.now = f.now.add(const Duration(minutes: 6));
       await diary.check();
       // Only the entry went; the day is not blocked, and what was removed is
-      // not in what Nova reads the second time.
+      // not in what NearSide reads the second time.
       expect(f.prompts, hasLength(2));
       final read = jsonEncode(f.prompts.last);
       expect(read, contains('也是昨天'));

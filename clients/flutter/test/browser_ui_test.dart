@@ -292,7 +292,7 @@ void main() {
       findsOneWidget,
     );
     expect(
-      find.text('What you type here is not shared with Nova'),
+      find.text('What you type here is not shared with NearSide'),
       findsOneWidget,
     );
     await tester.tap(find.text('Done, continue'));

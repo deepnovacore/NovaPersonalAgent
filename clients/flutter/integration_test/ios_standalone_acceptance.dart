@@ -56,7 +56,7 @@ class _StandaloneAcceptanceState extends State<StandaloneAcceptance> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Nova synthetic standalone acceptance')),
+    appBar: AppBar(title: const Text('NearSide synthetic standalone acceptance')),
     body: SingleChildScrollView(
       child: Padding(
         padding: const EdgeInsets.all(24),

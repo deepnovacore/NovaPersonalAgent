@@ -798,11 +798,11 @@ void main() {
         },
       });
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Discuss / add input in Nova'));
+      await tester.tap(find.text('Discuss / add input in NearSide'));
       await tester.pump();
       final request = sent.last['request_id'];
       Navigator.of(
-        tester.element(find.text('Discuss / add input in Nova')),
+        tester.element(find.text('Discuss / add input in NearSide')),
       ).pop();
       await tester.pumpAndSettle();
       store.receive({
@@ -909,7 +909,7 @@ void main() {
         'recap': {
           'text': 'Busy with the workbench',
           'projects': [
-            {'name': 'Nova', 'line': 'Polish mobile'},
+            {'name': 'NearSide', 'line': 'Polish mobile'},
           ],
         },
         'cards': [
@@ -925,7 +925,7 @@ void main() {
             'id': 'g1',
             'tab': 'goals',
             'title': 'Daily assistant',
-            'body': 'Use Nova every day',
+            'body': 'Use NearSide every day',
             'source_count': 1,
           },
         ],

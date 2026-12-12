@@ -73,7 +73,7 @@ void main() {
     await propose(tester);
     await open(tester);
     expect(find.text(_number), findsOneWidget);
-    expect(find.text('让 Nova 打这通电话？'), findsOneWidget);
+    expect(find.text('让 NearSide 打这通电话？'), findsOneWidget);
     expect(find.text('完成通话设置'), findsOneWidget);
     expect(callButton(tester).onPressed, isNull);
 
@@ -128,7 +128,7 @@ void main() {
       await tester.runAsync(() => calls.proposal!.decision.future),
       isNull,
     );
-    expect(find.text('让 Nova 打这通电话？'), findsNothing);
+    expect(find.text('让 NearSide 打这通电话？'), findsNothing);
   });
 
   testWidgets('result face closes and clears the outcome', (tester) async {
@@ -169,7 +169,7 @@ void main() {
     });
     await tester.pump();
     expect(find.byType(SegmentedButton<CallMonitorMode>), findsNothing);
-    expect(find.textContaining('听不到 Nova'), findsOneWidget);
+    expect(find.textContaining('听不到 NearSide'), findsOneWidget);
     await tester.runAsync(() async {
       await calls.session!.hangup();
       platform.push('ended', {'reason': 'local_hangup'});
@@ -201,7 +201,7 @@ void main() {
     await open(tester);
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
-    expect(find.text('让 Nova 打这通电话？'), findsOneWidget);
+    expect(find.text('让 NearSide 打这通电话？'), findsOneWidget);
     expect(calls.proposal!.decision.isCompleted, isFalse);
   });
 

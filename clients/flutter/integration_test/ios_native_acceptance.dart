@@ -127,7 +127,7 @@ class _NativeAcceptanceState extends State<NativeAcceptance> {
       (result['checks'] as List).add('real_model_read_verify_replay');
       final title = 'iPhone synthetic create ${requestId()}';
       final create = await start(
-        'Create exactly one Nova todo with title "$title". Do not modify existing items.',
+        'Create exactly one NearSide todo with title "$title". Do not modify existing items.',
         'Exactly one new todo with that title is present.',
       );
       var t = await waitFor(active!, {'waiting_approval'});
@@ -186,7 +186,7 @@ class _NativeAcceptanceState extends State<NativeAcceptance> {
       );
       (result['checks'] as List).add('real_model_approve_create_verify_replay');
       await start(
-        'Create exactly one Nova todo with title "iPhone synthetic create ${requestId()}". Do not modify existing items.',
+        'Create exactly one NearSide todo with title "iPhone synthetic create ${requestId()}". Do not modify existing items.',
         'One new synthetic todo exists.',
       );
       t = await waitFor(active!, {'waiting_approval'});
@@ -244,7 +244,7 @@ class _NativeAcceptanceState extends State<NativeAcceptance> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Nova 合成数据验收')),
+    appBar: AppBar(title: const Text('NearSide 合成数据验收')),
     body: Padding(padding: const EdgeInsets.all(24), child: Text(status)),
   );
 }

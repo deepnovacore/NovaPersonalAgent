@@ -24,7 +24,7 @@ export function withoutSuppressedProfile<T extends Suppressible>(draft:T,hidden:
  return {...rest,about:draft.about&&!hidden.has(suppressKey('about',draft.about.text))?draft.about:null,work:draft.work.filter(item=>!hidden.has(suppressKey('work',profileEntryName('work',item)))),interests:draft.interests.filter(item=>!hidden.has(suppressKey('interests',profileEntryName('interests',item)))),...keywordsField((keywords??[]).filter(item=>!hidden.has(suppressKey('keywords',item.text))))} as T
 }
 const writtenAboutSchema=z.object({text:z.string().max(5000),version:z.number().int().nonnegative(),at:z.string()})
-/** The introduction the user wrote themself; it shows in place of Nova's while it is not empty. */
+/** The introduction the user wrote themself; it shows in place of NearSide's while it is not empty. */
 function writtenAbout(db:LedgerDatabase,prefix:string){const row=db.prepare("SELECT value FROM processing_decisions WHERE prefix=? AND kind='profile_about' AND id='about'").get(prefix);if(!row)return null;const parsed=writtenAboutSchema.safeParse(JSON.parse(String(row.value)));return parsed.success?parsed.data:null}
 
 const id=z.string().min(1).max(512)

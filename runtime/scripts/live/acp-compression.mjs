@@ -1,4 +1,4 @@
-/** Opt-in, synthetic ACP + real Nova reducer/compressor cost regression. No personal state. */
+/** Opt-in, synthetic ACP + real NearSide reducer/compressor cost regression. No personal state. */
 import assert from 'node:assert/strict'
 import {mkdtemp, mkdir, readFile, writeFile, rm, realpath} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
@@ -21,7 +21,7 @@ const root = await realpath(await mkdtemp(join(tmpdir(), `nova-acp-compression-$
 const workspace = join(root, 'workspace'), configHome = join(root, 'config')
 await mkdir(workspace); await mkdir(join(configHome, 'opencode'), {recursive: true})
 const baseline = process.env.NOVA_ACP_BASELINE_REF ?? 'd425dcb5'
-const report = {variant, baseline, root, scope: 'Real OpenCode ACP, CodexLiveAdapter, CausalRuntime and GatewayCompressor. Synthetic retained context; qwen-flash on both sides. Token share covers Nova host gateway calls only, not backend-internal usage. No microphone/GUI acceptance.', progress: [], modelCalls: [], compressorJobs: [], permissions: 0}
+const report = {variant, baseline, root, scope: 'Real OpenCode ACP, CodexLiveAdapter, CausalRuntime and GatewayCompressor. Synthetic retained context; qwen-flash on both sides. Token share covers NearSide host gateway calls only, not backend-internal usage. No microphone/GUI acceptance.', progress: [], modelCalls: [], compressorJobs: [], permissions: 0}
 const moduleUrl = path => pathToFileURL(path).href
 const dist = variant === 'before' ? process.env.NOVA_ACP_BASELINE_DIST : (process.env.NOVA_ACP_AFTER_DIST ?? resolve(repo, 'runtime/dist'))
 report.scriptSha256 = createHash('sha256').update(await readFile(import.meta.filename)).digest('hex')

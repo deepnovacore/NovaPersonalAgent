@@ -1,5 +1,5 @@
 // Derived from Mika (https://github.com/wangzan101/Mika, Apache-2.0, commit 5f630d9),
-// Copyright 2026 wangzan101. Modified by Nova: package names and scoped native phone integration.
+// Copyright 2026 wangzan101. Modified by NearSide: package names and scoped native phone integration.
 package com.nova.phone.core.shell
 
 import kotlinx.coroutines.flow.StateFlow
@@ -32,7 +32,7 @@ enum class BuiltinShellFailure(val defaultFix: BuiltinShellFix, val duringPairin
     PairingWindowClosed(BuiltinShellFix.RePair, duringPairing = true),
     /** 没连 Wi-Fi:无线调试打不开或连不上。 */
     NoWifi(BuiltinShellFix.OpenWifi, duringPairing = false),
-    /** Reserved: Nova does not auto-enable wireless debugging or detect network refusal. */
+    /** Reserved: NearSide does not auto-enable wireless debugging or detect network refusal. */
     WifiNotAllowed(BuiltinShellFix.OpenWirelessDebugging, duringPairing = false),
     /** 连不上本机的无线调试。 */
     ConnectFailed(BuiltinShellFix.Retry, duringPairing = false),
@@ -84,7 +84,7 @@ interface BuiltinShellControl {
     /** 用已配对的钥匙重新连接并启动助手。 */
     suspend fun retry()
 
-    /** 删除配对钥匙、停掉助手、撤销助手给 Nova 的授权;之后状态是 [BuiltinShellStatus.NotPaired]。 */
+    /** 删除配对钥匙、停掉助手、撤销助手给 NearSide 的授权;之后状态是 [BuiltinShellStatus.NotPaired]。 */
     suspend fun unpair()
 }
 

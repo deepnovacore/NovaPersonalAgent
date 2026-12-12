@@ -188,7 +188,7 @@ List<SkillEntry> skillEntries(
   ];
 }
 
-/// 「技能 · N 个已启用」: skills Nova can use now (on, or always on) and the
+/// 「技能 · N 个已启用」: skills NearSide can use now (on, or always on) and the
 /// user's own that are on. One waiting for its connector does not count.
 int enabledSkillCount(SkillStore store, [SkillSources? sources]) =>
     skillEntries(store, sources, 'en').where((e) => e.counts).length +
@@ -397,7 +397,7 @@ class SkillsSettingsPage extends StatelessWidget {
             subtitle: Text(
               store.isEnabled(skill.id)
                   ? skill.description
-                  : named(_t('关闭后 Nova 不会再用它', 'Off: Nova won’t use it')),
+                  : named(_t('关闭后 NearSide 不会再用它', 'Off: NearSide won’t use it')),
             ),
             trailing: _Switch(
               value: store.isEnabled(skill.id),
@@ -474,7 +474,7 @@ String skillSubtitle(SkillEntry e, String language) {
   final connector = connectorName(e.connector ?? '', zh);
   return switch (e.state) {
     SkillState.off => named(
-      zh ? '关闭后 Nova 不会再用${e.name}' : 'Off: Nova won’t use ${e.name}',
+      zh ? '关闭后 NearSide 不会再用${e.name}' : 'Off: NearSide won’t use ${e.name}',
     ),
     SkillState.needsConnection =>
       zh ? '要先连接「$connector」' : 'Connect $connector first',
@@ -997,8 +997,8 @@ class _SkillEditorPageState extends State<SkillEditorPage> {
                 ),
                 placeholder: named(
                   _t(
-                    '写给 Nova 的做法，支持 Markdown',
-                    'How Nova should do it. Markdown works.',
+                    '写给 NearSide 的做法，支持 Markdown',
+                    'How NearSide should do it. Markdown works.',
                   ),
                 ),
               ),

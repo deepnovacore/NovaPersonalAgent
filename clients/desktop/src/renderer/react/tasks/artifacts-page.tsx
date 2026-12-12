@@ -84,7 +84,7 @@ export function ArtifactsPage({c,run,api,openTask,openConversation,compose,now=D
   function choose(next:string) { setView(next); try { window.localStorage.setItem(VIEW_KEY,next) } catch {} }
   const starters=<div className="artifact-starters" role="group" aria-label={t('新建作品')}>{STARTERS.map(([label,prompt,Icon])=><button type="button" key={label} disabled={!connected} onClick={()=>void perform(()=>compose?.(t(prompt)))}><Icon size={18} strokeWidth={1.6} aria-hidden="true"/><span>{t(label)}</span></button>)}</div>
   return <section className="artifacts-page" aria-label={t('作品')}>
-    <h3 className="artifact-heading">{t('让 Nova 做点新的')}</h3>
+    <h3 className="artifact-heading">{t('让 NearSide 做点新的')}</h3>
     {starters}
     {error&&<p className="artifact-error" role="alert">{display(error)}{!items&&<button type="button" onClick={()=>{setError('');setAttempt(value=>value+1)}}>{t('重试')}</button>}</p>}
     {!!items?.length&&<div className="artifact-toolbar">
@@ -93,7 +93,7 @@ export function ArtifactsPage({c,run,api,openTask,openConversation,compose,now=D
       <div className="artifact-views" role="group" aria-label={t('显示方式')}>{([['grid','网格',LayoutGrid],['list','列表',List]] as const).map(([id,label,Icon])=><button type="button" key={id} title={t(label)} aria-label={t(label)} aria-pressed={view===id} onClick={()=>choose(id)}><Icon size={15} aria-hidden="true"/></button>)}</div>
     </div>}
     {!items&&!error&&<p className="artifact-note" role="status">{t(connected?'正在加载…':'尚未连接')}</p>}
-    {items&&!items.length&&<p className="artifact-empty">{t('Nova 做好的网页和文档会出现在这里')}</p>}
+    {items&&!items.length&&<p className="artifact-empty">{t('NearSide 做好的网页和文档会出现在这里')}</p>}
     {!!items?.length&&!shown.length&&<p className="artifact-empty">{t('没有匹配的作品')}</p>}
     <ul className="artifact-grid" data-view={view}>{shown.map(item=><li key={item.id} className="artifact-card">
       <button type="button" className="artifact-open" title={item.name} disabled={!connected} onClick={()=>void open(item)}>

@@ -337,7 +337,7 @@ void main() {
     await gesture.up();
   });
 
-  testWidgets('the send key is Nova-blue glass that buds out of the pill', (
+  testWidgets('the send key is NearSide-blue glass that buds out of the pill', (
     tester,
   ) async {
     debugNovaGlass = true;

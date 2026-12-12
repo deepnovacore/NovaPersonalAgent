@@ -719,14 +719,14 @@ void main() {
       LocalMemoryEntry(
         id: 'persona:nova:rain',
         kind: 'fact',
-        text: 'Nova likes rain',
+        text: 'NearSide likes rain',
         quote: 'I like rain',
         createdAt: anchor,
       ),
       LocalMemoryEntry(
         id: 'persona:nova:tea',
         kind: 'preference',
-        text: 'Nova likes tea',
+        text: 'NearSide likes tea',
         quote: 'I like tea',
         createdAt: precise,
       ),

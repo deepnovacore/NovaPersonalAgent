@@ -7,7 +7,7 @@ import AlarmKit
 /// The Alarms connector's native half. iOS has no public way to edit the
 /// Clock app's alarms; AlarmKit (iOS 26) lets an app schedule its own
 /// one-time alarms and list or cancel only those. A small ledger on this
-/// phone records which alarms Nova made and the operation ids already
+/// phone records which alarms NearSide made and the operation ids already
 /// answered, so a repeated request never rings twice. Below iOS 26 the
 /// connector is not available.
 @MainActor final class NovaAlarms {
@@ -136,7 +136,7 @@ import AlarmKit
     }
     guard date > Date().addingTimeInterval(5) else { throw LocalAgentError("fire_date_in_past") }
     let id = UUID().uuidString
-    // Recorded before the system call: if Nova is killed in between, the
+    // Recorded before the system call: if NearSide is killed in between, the
     // retry finds the entry and does not schedule a second alarm.
     ledger.operations[operation] = .init(kind: "create", title: title, fire: fire, alarmID: id)
     try save()
@@ -189,7 +189,7 @@ import AlarmKit
     return !live.contains(id)
   }
 
-  /// Settles moves cut short (Nova killed between scheduling the new alarm
+  /// Settles moves cut short (NearSide killed between scheduling the new alarm
   /// and recording it): the new one is ringing, so finish the move; it is
   /// not, so drop it and the old alarm stands.
   @available(iOS 26.0, *)
@@ -213,7 +213,7 @@ import AlarmKit
     try? save()
   }
 
-  /// Moves or renames one of Nova's alarms. The new alarm is scheduled
+  /// Moves or renames one of NearSide's alarms. The new alarm is scheduled
   /// before the old one goes, so a failure never loses it, and the
   /// alarm_id stays the same for the chat card and 朝暮.
   @available(iOS 26.0, *)
@@ -279,7 +279,7 @@ import AlarmKit
     return ["status": "completed", "alarm_id": id, "title": title, "fire_date": fire]
   }
 
-  /// Nova's alarms, by their stable alarm_id. By default only those still
+  /// NearSide's alarms, by their stable alarm_id. By default only those still
   /// scheduled (what the model sees); with `all`, also the ones that rang
   /// (`done`) or were cancelled, so a chat card can say what became of it.
   @available(iOS 26.0, *)
@@ -306,7 +306,7 @@ import AlarmKit
       guard earlier.kind == "cancel", earlier.alarmID == id else { throw LocalAgentError("operation_conflict") }
       return ["status": "already_done", "alarm_id": id]
     }
-    // Only alarms Nova itself made; a moved one rings under its new id.
+    // Only alarms NearSide itself made; a moved one rings under its new id.
     guard let key = creation(id), let made = ledger.operations[key] else {
       throw LocalAgentError("alarm_not_owned")
     }

@@ -59,8 +59,8 @@
         "en": "Speaks up first"
       },
       "caption": {
-        "zh-CN": "看剧时，Nova 用系统通知问你：这个邀请要不要推掉？",
-        "en": "While you watch, Nova asks whether to decline an invite."
+        "zh-CN": "看剧时，NearSide 用系统通知问你：这个邀请要不要推掉？",
+        "en": "While you watch, NearSide asks whether to decline an invite."
       }
     },
     {
@@ -370,7 +370,7 @@
       },
       "caption": {
         "zh-CN": "手机上边聊边做：读完论文，交回一份 docx。",
-        "en": "Keep chatting on your phone while Nova reads a paper and hands back a docx."
+        "en": "Keep chatting on your phone while NearSide reads a paper and hands back a docx."
       }
     },
     {
@@ -387,8 +387,8 @@
         "en": "A website from one sentence"
       },
       "caption": {
-        "zh-CN": "用语音描述想法，Nova 在后台做成网页并交付文件。",
-        "en": "Describe an idea by voice; Nova builds the page in the background and delivers the file."
+        "zh-CN": "用语音描述想法，NearSide 在后台做成网页并交付文件。",
+        "en": "Describe an idea by voice; NearSide builds the page in the background and delivers the file."
       }
     },
     {
@@ -453,8 +453,8 @@
       "width": 1280,
       "height": 720,
       "title": {
-        "zh-CN": "Nova 产品片",
-        "en": "Nova launch film"
+        "zh-CN": "NearSide 产品片",
+        "en": "NearSide launch film"
       },
       "caption": {
         "zh-CN": "产品场景演绎，人物为虚构。完整版链接待补充。",

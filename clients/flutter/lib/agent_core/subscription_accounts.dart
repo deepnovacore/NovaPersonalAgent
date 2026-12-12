@@ -313,7 +313,7 @@ class SubscriptionAccounts {
     _ensureCurrent(attempt);
     onCode?.call(code);
     // The answer comes by polling, not by a redirect: leaving the page (to
-    // copy the code, or back to Nova) is not giving up. The card's own
+    // copy the code, or back to NearSide) is not giving up. The card's own
     // Cancel ends it.
     final opened = await _watchBrowser(
       code.verificationUri,
@@ -437,7 +437,7 @@ class SubscriptionAccounts {
               ..headers.contentType = ContentType.html
               ..headers.set('Cache-Control', 'no-store')
               ..write(
-                '<!doctype html><meta name="viewport" content="width=device-width"><p>Return to Nova Personal Agent.</p>',
+                '<!doctype html><meta name="viewport" content="width=device-width"><p>Return to NearSide.</p>',
               );
             await incoming.response.close();
           } catch (_) {
@@ -466,7 +466,7 @@ class SubscriptionAccounts {
           return;
         }
         // Answered once the code is exchanged: with the Platform's own
-        // completion page, or a note to go back to Nova.
+        // completion page, or a note to go back to NearSide.
         held = incoming.response;
         returned.complete(uri.queryParameters['code']);
       });
@@ -546,7 +546,7 @@ class SubscriptionAccounts {
           } else {
             response.headers.contentType = ContentType.html;
             response.write(
-              '<!doctype html><meta name="viewport" content="width=device-width"><p>Return to Nova Personal Agent.</p>',
+              '<!doctype html><meta name="viewport" content="width=device-width"><p>Return to NearSide.</p>',
             );
           }
           response.headers.set('Cache-Control', 'no-store');
@@ -807,7 +807,7 @@ class SubscriptionAccounts {
   }
 
   /// Opens [page] and, with [leavingAbandons], treats closing it (iOS) or
-  /// coming back to Nova without finishing (Android) as abandoning the
+  /// coming back to NearSide without finishing (Android) as abandoning the
   /// sign-in.
   Future<BrowserReturn?> _watchBrowser(
     Uri page, {

@@ -91,7 +91,7 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('home.settings')));
       await tester.tap(find.byKey(const ValueKey('home.call')));
       expect((settings, call), (1, 1));
-      expect(find.text('诺诺'), findsOneWidget);
+      expect(find.text('NearSide'), findsOneWidget);
       expect(find.textContaining('独立运行'), findsNothing);
       expect(tester.takeException(), isNull);
     });
@@ -114,7 +114,7 @@ void main() {
 
     await pump(tester, avatar);
     expect(ring(), Colors.transparent);
-    expect(find.byTooltip('给诺诺打电话'), findsOneWidget);
+    expect(find.byTooltip('给 NearSide 打电话'), findsOneWidget);
     var back = 0;
     await pump(
       tester,

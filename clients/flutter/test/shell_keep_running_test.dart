@@ -431,7 +431,7 @@ void main() {
       expect(jobs.value, isNull);
     });
 
-    test('shows the command without Nova\'s own setup line', () async {
+    test('shows the command without NearSide\'s own setup line', () async {
       const setup = 'chmod 700 /workspace/.nova/bin/nova-browser || exit \$?\n';
       final stored = {..._job, 'command': '${setup}npm run dev'};
       final jobs = ShellJobs(

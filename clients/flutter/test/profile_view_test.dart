@@ -14,7 +14,7 @@ Map<String, dynamic> _value() => {
     {
       'key': 'about',
       'kind': 'profile',
-      'text': 'Nova 写的介绍',
+      'text': 'NearSide 写的介绍',
       'evidence_ids': ['e1'],
     },
     {
@@ -102,9 +102,9 @@ void main() {
   group('local view', () {
     test('maps sections, newest first, and dedupes keywords', () {
       final view = ProfileView.local(value: _value());
-      expect(view.about!.text, 'Nova 写的介绍');
+      expect(view.about!.text, 'NearSide 写的介绍');
       expect(view.about!.author, ProfileAuthor.nova);
-      expect(view.about!.names, ['Nova 写的介绍']);
+      expect(view.about!.names, ['NearSide 写的介绍']);
       // Newest first; one line per item.
       expect(view.work!.text, '周报\n示例项目：整理接口');
       expect(view.work!.names, ['周报', '示例项目']);
@@ -126,7 +126,7 @@ void main() {
       expect(view.isEmpty, isFalse);
     });
 
-    test('what the user wrote wins over what Nova drafted', () {
+    test('what the user wrote wins over what NearSide drafted', () {
       final view = ProfileView.local(value: _value(), written: ' 我自己写的 ');
       expect(view.about!.text, '我自己写的');
       expect(view.about!.author, ProfileAuthor.you);
@@ -273,7 +273,7 @@ void main() {
     );
     test('markdown holds every section and nothing hidden', () {
       final text = profileMarkdown(view.without({view.interests[1].key}));
-      expect(text, startsWith('# 关于我\n\nNova 写的介绍\n'));
+      expect(text, startsWith('# 关于我\n\nNearSide 写的介绍\n'));
       expect(text, contains('## 工作\n\n- 周报\n- 示例项目：整理接口'));
       expect(text, contains('- 兴趣0：详细说明'));
       expect(text, isNot(contains('- 兴趣5')));
@@ -296,7 +296,7 @@ void main() {
 
     test('json is structured', () {
       final json = jsonDecode(profileJson(view)) as Map;
-      expect(json['about'], 'Nova 写的介绍');
+      expect(json['about'], 'NearSide 写的介绍');
       expect(json['about_author'], 'nova');
       expect(json['work'], ['周报', '示例项目：整理接口']);
       expect((json['interests'] as List).first, {

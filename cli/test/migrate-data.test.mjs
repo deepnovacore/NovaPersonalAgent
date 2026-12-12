@@ -91,7 +91,7 @@ test('the dry run prints the plan, sizes and effect and changes nothing', t => {
   assert.match(output, /Dry run: nothing was changed\./u)
   assert.deepEqual(tree(directory), before)
   // Reported blockers do not change anything either.
-  run(directory, {dryRun: true, blockers: () => ['a Nova desktop window owns x']})
+  run(directory, {dryRun: true, blockers: () => ['a NearSide desktop window owns x']})
   assert.deepEqual(tree(directory), before)
 })
 
@@ -119,7 +119,7 @@ test('the move merges skills, moves every entry by rename, writes marker last an
   assert.deepEqual(tree(root), snapshot)
 })
 
-test('migrate-data refuses while a desktop, a runtime lock or a Nova process is present', {skip: process.platform === 'win32'}, async t => {
+test('migrate-data refuses while a desktop, a runtime lock or a NearSide process is present', {skip: process.platform === 'win32'}, async t => {
   const {directory, legacy} = fixture(t)
   const before = tree(directory)
   const blockers = processes => () => migrationBlockers({home: directory, platform: 'darwin', environment: {}, processes: () => processes})
@@ -134,7 +134,7 @@ test('migrate-data refuses while a desktop, a runtime lock or a Nova process is 
   fs.unlinkSync(join(profile, 'SingletonLock'))
 
   result = run(directory, {blockers: blockers([{pid: 2 ** 30, ppid: 1, command: '/Applications/Nova Personal Agent.app/Contents/MacOS/Nova Personal Agent'}])})
-  assert.match(result.output, /Nova process 1073741824 is running/u)
+  assert.match(result.output, /NearSide process 1073741824 is running/u)
   assert.match(run(directory, {blockers: blockers(null)}).output, /process list could not be read/u)
   assert.deepEqual(novaProcesses([{pid: process.pid, ppid: 1, command: 'node nearside.mjs migrate-data'}]), [])
 
@@ -401,14 +401,14 @@ test('a resume re-checks database groups: a stray member keeps the journal and n
   assert.equal(fs.readFileSync(join(root, 'workspace-graph.sqlite'), 'utf8'), 'ledger')
 })
 
-test('the final Nova check runs after the journal is published; a late start rolls back and removes the journal', t => {
+test('the final NearSide check runs after the journal is published; a late start rolls back and removes the journal', t => {
   const {directory, legacy, root} = fixture(t)
   const before = tree(directory)
   const seen = []
   const {code} = run(directory, {blockers: () => {
     const published = fs.existsSync(join(root, DATA_ROOT_JOURNAL))
     seen.push(published)
-    return published ? ['Nova process 42 is running'] : []
+    return published ? ['NearSide process 42 is running'] : []
   }})
   assert.equal(code, 1)
   assert.equal(seen.at(-1), true, 'the last check saw the published journal')

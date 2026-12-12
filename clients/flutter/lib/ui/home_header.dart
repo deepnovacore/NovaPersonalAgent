@@ -89,7 +89,7 @@ class NovaHomeHeader extends StatelessWidget implements PreferredSizeWidget {
   /// A smaller pet for short windows (see [novaHomeHeaderCompact]).
   final bool compact;
 
-  /// Starts a voice call with Nova, or returns to the one that is running;
+  /// Starts a voice call with NearSide, or returns to the one that is running;
   /// null shows no call key.
   final VoidCallback? onCall;
   final String name;
@@ -112,7 +112,7 @@ class NovaHomeHeader extends StatelessWidget implements PreferredSizeWidget {
 
   String _t(String zh, String en) => language == 'zh' ? zh : en;
 
-  /// The persona's name as this language calls it (Nova reads 诺诺 in Chinese).
+  /// The persona's name as this language calls it (NearSide reads NearSide in Chinese).
   String _shown(PersonaStore? persona, String name) =>
       assistantNameIn(persona?.persona.name ?? name, language);
 
@@ -160,7 +160,7 @@ class NovaHomeHeader extends StatelessWidget implements PreferredSizeWidget {
             ? _t('回到通话', 'Back to the call')
             : callAvailable
             ? _t(
-                named('给 Nova 打电话', _shown(persona, name)),
+                named('给 NearSide 打电话', _shown(persona, name)),
                 'Call ${_shown(persona, name)}',
               )
             : callUnavailableReason ?? _t('暂时不能通话', 'Calls are unavailable'),
@@ -457,7 +457,7 @@ class IdeasPill extends StatelessWidget {
 
 String _presenceLabel(String name, String language, bool onDevice) {
   final zh = language == 'zh';
-  final base = zh ? '打开$name的主页' : 'Open $name\'s page';
+  final base = zh ? named('打开 NearSide 的主页', name) : 'Open $name\'s page';
   if (!onDevice) return base;
   return zh ? '$base，正在用这台手机上的模型' : '$base, using this phone’s own model';
 }
@@ -1066,10 +1066,10 @@ const novaPageFade = 14.0;
 Widget novaPageBody(Widget body) =>
     novaGlassAvailable ? NovaTopFade(height: novaPageFade, child: body) : body;
 
-/// How far content takes to come in under a header: Nova's one scroll edge.
+/// How far content takes to come in under a header: NearSide's one scroll edge.
 const novaScrollEdgeLength = 56.0;
 
-/// The colours and stops of Nova's scroll edge, for a mask over a box
+/// The colours and stops of NearSide's scroll edge, for a mask over a box
 /// [height] tall: content is clear above [clearUntil] and comes in over
 /// [length] points on a smoothstep curve, so there is no line where it starts.
 /// No blur: iOS keeps stale samples behind a BackdropFilter.

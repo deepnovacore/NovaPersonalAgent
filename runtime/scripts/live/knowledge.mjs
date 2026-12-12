@@ -18,7 +18,7 @@ try {
   knowledge = await prepareKnowledge(settings, capabilities)
   assert.ok(knowledge)
   const file = join(directory, 'synthetic-manual.md')
-  await writeFile(file, '# Nova synthetic guide\nThe blue indicator means the device is ready. The amber indicator means it is waiting for input.\n')
+  await writeFile(file, '# NearSide synthetic guide\nThe blue indicator means the device is ready. The amber indicator means it is waiting for input.\n')
   const ingest = await knowledge.service.handle('knowledge.ingest', {kind: 'file', locator: file, consent: true})
   assert.equal(ingest?.ok, true)
   const result = await knowledge.adapter.dispatch('recall', {query: 'What does the blue indicator mean?', k: 3}, {

@@ -88,7 +88,7 @@ export function workbenchCopy(language:Language){
     },
     unverifiable(command:string):string{
       return en?`I cannot confirm that what "${command}" left behind has exited. Once you are sure that is fine, click "Continue" and I will carry on.`
-        :`Nova 没法确认「${command}」留下的进程是否已退出。你确认没问题后点「继续」，Nova 会接着做。`
+        :`NearSide 没法确认「${command}」留下的进程是否已退出。你确认没问题后点「继续」，NearSide 会接着做。`
     },
     unverifiableShort(command:string):string{return en?`Cannot confirm "${command}" left nothing running`:`没法确认「${command}」留下的进程已退出`},
     pausedShort:en?'Paused; completed steps are kept':'已暂停，做过的步骤都保留了',

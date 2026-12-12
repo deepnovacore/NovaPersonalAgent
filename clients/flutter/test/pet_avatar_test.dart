@@ -736,7 +736,7 @@ void main() {
       tester,
     ) async {
       // The assistant is shared by every Space while portraits are kept per
-      // Space: a Space joined later installs none, yet must not show Nova
+      // Space: a Space joined later installs none, yet must not show NearSide
       // beside 芽芽's name.
       final persona = await tester.runAsync(() => personaAs('sprig'));
       final first = PetAvatarStore(
@@ -807,7 +807,7 @@ void main() {
       });
     });
 
-    testWidgets('a store without the user\'s assistant keeps Nova', (
+    testWidgets('a store without the user\'s assistant keeps NearSide', (
       tester,
     ) async {
       // An experience Space passes no persona even though the user's own

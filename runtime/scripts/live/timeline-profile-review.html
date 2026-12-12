@@ -132,7 +132,7 @@ const pcSrc=()=>`pc.html?page=${tab==='profile'?'profile':'timeline'}&theme=ligh
 function frames(){
  const pages=(D.mobile?.manifest??[]).filter(p=>p.page.startsWith(tab==='profile'?'profile':'timeline'))
  return `<section class="col"><h2>PC 真实渲染 <small>桌面端 WorkspacePage · ${D.status.pc?`${D.status.pc.cards} 张卡`:'无 PC 结果'}${D.status.pc?.failed_batches?.length?` · ${D.status.pc.failed_batches.length} 批失败`:''}</small></h2>
- <div class="win"><div class="bar"><i></i><i></i><i></i><em>Nova · 工作台 · ${tab==='profile'?'画像':'时间线'}</em></div>
+ <div class="win"><div class="bar"><i></i><i></i><i></i><em>NearSide · 工作台 · ${tab==='profile'?'画像':'时间线'}</em></div>
  <div class="stage">${D.pc?`<iframe id="pc" title="PC 页面" src="${pcSrc()}"></iframe><div class="layer" id="pcLayer"></div>`:'<p class="empty">这次运行没有 PC 结果</p>'}</div></div></section>
  <section class="col"><h2>手机真实渲染 <small>Flutter · ${D.status.mobile?`${D.status.mobile.cards} 张卡`:'无手机结果'}${D.status.mobile?.failure?` · 末轮：${h(D.status.mobile.failure)}`:''}</small></h2>
  <div class="phone"><div class="screen"><div class="sb"><span>${D.as_of.slice(11,16)}</span><span>5G</span></div>

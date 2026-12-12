@@ -134,7 +134,7 @@ Widget _chat(
                 PetAvatar(store: avatar, size: 30),
                 const SizedBox(width: 8),
                 const Text(
-                  'Nova',
+                  'NearSide',
                   style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
                 ),
               ],
@@ -214,7 +214,7 @@ Widget _chat(
                       borderRadius: BorderRadius.circular(23),
                     ),
                     child: Text(
-                      copy.t('给 Nova 发消息', 'Message Nova'),
+                      copy.t('给 NearSide 发消息', 'Message NearSide'),
                       style: TextStyle(color: Nova.tertiary, fontSize: 16),
                     ),
                   ),

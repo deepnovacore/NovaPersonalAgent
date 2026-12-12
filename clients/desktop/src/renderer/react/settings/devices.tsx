@@ -8,8 +8,8 @@ import {JoinConflicts,type JoinConflict,type JoinSide} from './join-conflicts'
 // answers through `space.action` (13 §6). Same flow and wording as the phone's devices_page.dart and sync_pages.dart.
 
 type Space={action(input:Record<string,unknown>):Promise<any>}
-/** The assistant's own name in every line that mentions it (诺诺 by default). */
-const NameContext=createContext('诺诺')
+/** The assistant's own name in every line that mentions it (NearSide by default). */
+const NameContext=createContext('NearSide')
 type Status={mode:'local'|'synced',device?:string,hub?:string,members?:string[],health?:string,lastSynced?:string|null,owner?:{preference:string,extractionPreference?:string,extraction?:string|null,all:string|null},extractionOff?:string[],extractionReasons?:Record<string,string>,memoryReason?:string|null,seen?:Record<string,{at:string,kind:string|null}>,names?:Record<string,{name:string,model:string}>,syncError?:string|null,hubOutdated?:string[],recoveryCode?:string,error?:string,memoryLearning?:boolean,available?:boolean,unavailable?:string}
 /** A message kept as data (locale.mjs): it reads in the language current when shown. */
 type Note=any
@@ -90,7 +90,7 @@ function CopyButton({text,id,children}:{text:string,id?:string,children:React.Re
 }
 
 /** `experienceActive` is null while the experience state is still being read: nothing about devices shows yet. */
-export function DevicesPanel({space,experienceActive=false,assistantName='诺诺'}:{space?:Space,experienceActive?:boolean|null,assistantName?:string}){
+export function DevicesPanel({space,experienceActive=false,assistantName='NearSide'}:{space?:Space,experienceActive?:boolean|null,assistantName?:string}){
  return <NameContext.Provider value={assistantName}><DevicesBody space={space} experienceActive={experienceActive}/></NameContext.Provider>
 }
 function DevicesBody({space,experienceActive=false}:{space?:Space,experienceActive?:boolean|null}){

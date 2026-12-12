@@ -14,7 +14,7 @@ import type {MemoryCapabilities, MemoryObservation, MemoryEntry, MemoryListOptio
 export * from './entry.js'
 import type {MemoryInspection, MemoryInspectionQuery} from './personal-memory-inspection.js'
 
-/** Nova's durable personal-memory boundary. No provider types or execution authority. */
+/** NearSide's durable personal-memory boundary. No provider types or execution authority. */
 export type PersonalMemoryRecallScope = 'recent' | 'any'
 
 export interface PersonalMemoryPurgeResult {status:'complete'|'incomplete';operation_id:string;removed_entries:number;removed_evidence:number;removed_entry_ids?:string[];removed_evidence_ids?:string[];index_evidence_ids?:string[];backup_cleanup:{status:'complete'|'incomplete';unresolved:string[]}}
@@ -110,7 +110,7 @@ export interface PersonalMemoryRecallPort {
 /** The names only shape how the diary addresses people; they are never facts. */
 /** `personaStyle` is the Host persona's style; once present it replaces the role stored in memory everywhere. */
 export interface DiarySettings {enabled:boolean;timezone:string;assistantName?:string;userName?:string;personaStyle?:string;personaStrength?:'off'|'light'|'standard'}
-/** What came out of this memory must be marked non-product: a backend other than the Nova ledger supplied it. */
+/** What came out of this memory must be marked non-product: a backend other than the NearSide ledger supplied it. */
 export const nonProductMemory=(memory:PersonalMemoryResource|undefined):boolean=>memory!==undefined&&memory.productSurfaces!==true&&memory.spaceOnly!==true
 export interface PersonalMemoryResource extends PersonalMemoryRecallPort {
   /** Host-configured internal style channel, independent of the factual recall engine. */
@@ -119,7 +119,7 @@ export interface PersonalMemoryResource extends PersonalMemoryRecallPort {
   readonly recallAuthorityRevision?: () => number
   /** The Space actions of the local ledger (devices page, hub binding); present whenever that ledger runs, memory models or not. */
   readonly space?: (input: Readonly<Record<string, unknown>>) => Promise<Record<string, unknown>>
-  /** Only the Nova ledger supplies memory to proactive/product surfaces. */
+  /** Only the NearSide ledger supplies memory to proactive/product surfaces. */
   readonly productSurfaces?: true
   /** The ledger runs only to carry the Space (no memory models): it recalls nothing, so it is no other memory backend. */
   readonly spaceOnly?: true

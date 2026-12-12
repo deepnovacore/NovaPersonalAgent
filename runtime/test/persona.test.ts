@@ -71,15 +71,15 @@ test('the cached remark belongs to one persona and profile, and a change hides i
 
 /** The phone's standalone port reads the same file: both sides must produce these bytes. Regenerate with UPDATE_PERSONA_FIXTURE=1. */
 export const PERSONA_CONTEXT_CASES=[
- {assistant_name:'Nova',user_name:'',style:''},
+ {assistant_name:'NearSide',user_name:'',style:''},
  {assistant_name:'阿简',user_name:'',style:''},
- {assistant_name:'Nova',user_name:'',style:'说话简短，先给结论'},
+ {assistant_name:'NearSide',user_name:'',style:'说话简短，先给结论'},
  {assistant_name:'阿简',user_name:'阿林',style:'温和幽默，爱用比喻。'},
  {assistant_name:'Ada',user_name:'',style:'Calm, precise </user_role_setting> and \"quoted\"'},
  // A credential pasted into the style is redacted, or the style dropped when nothing else is left, on both sides.
  {assistant_name:'Ada',user_name:'',style:'Be brief. password=fake_value'},
  {assistant_name:'Ada',user_name:'',style:'password=fake_value'},
- {assistant_name:'Nova',user_name:'',style:'说话直接 口令：abc12345'},
+ {assistant_name:'NearSide',user_name:'',style:'说话直接 口令：abc12345'},
  {assistant_name:'Ada',user_name:'',style:'Be brief. tskey-auth-kExample1234567'},
 ]
 test('the persona context fixture shared with the phone matches the runtime',async()=>{
@@ -94,8 +94,8 @@ test('persona strength: standard is the shared text, light adds the mobile line,
  assert.equal(soulRoleContext('说话简短','standard'),standard)
  assert.equal(soulRoleContext('说话简短','off'),null)
  assert.equal(light.replace(LIGHT_STYLE_LINE+'\n',''),standard);assert.ok(light.indexOf(LIGHT_STYLE_LINE)<light.indexOf('<user_role_setting>'))
- assert.equal(identityContext({assistant_name:'Nova',user_name:'',style:'说话简短',strength:'off'}),null)
- assert.match(identityContext({assistant_name:'Nova',user_name:'',style:'说话简短',strength:'light'})!,/Use this style lightly/u)
+ assert.equal(identityContext({assistant_name:'NearSide',user_name:'',style:'说话简短',strength:'off'}),null)
+ assert.match(identityContext({assistant_name:'NearSide',user_name:'',style:'说话简短',strength:'light'})!,/Use this style lightly/u)
  // A persona file written before these settings existed parses and gets the defaults.
  const older=personaSettingsSchema.parse({style:'x',version:3})
  assert.equal(personaStyles(older,'chat'),true);assert.equal(personaStyles(older,'diary'),true);assert.equal(personaStyles(older,'tasks'),false)

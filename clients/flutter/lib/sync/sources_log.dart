@@ -8,7 +8,7 @@ import '../protocol/request_id.dart';
 import 'op_log.dart';
 
 // space-source-sync §1.2–1.3: the `sources` log. This phone sends what the
-// user said to Nova, the calendar and reminders, and the photo days, so the
+// user said to NearSide, the calendar and reminders, and the photo days, so the
 // Space's owner computer can work them up; that computer reads it
 // (runtime/src/ledger-v2/sources-log.ts) and nothing here reads it back.
 // Memory, the diary and items already travel in the ledger.

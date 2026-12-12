@@ -18,7 +18,7 @@ String browserConfirmSentence(BrowserConfirm confirm, String language) {
     'long_query' =>
       zh ? '把一段较长的内容带到 $host？' : 'Send a long piece of text to $host?',
     _ =>
-      zh ? named('允许 Nova 在 $host 继续？') : named('Let Nova continue on $host?'),
+      zh ? named('允许 NearSide 在 $host 继续？') : named('Let NearSide continue on $host?'),
   };
 }
 
@@ -158,7 +158,7 @@ class BrowserConfirmStrip extends StatelessWidget {
       ),
       'new_site' => (
         t('打开', 'Open'),
-        named(t('Nova 会去这个新网站继续', 'Nova continues on this new site')),
+        named(t('NearSide 会去这个新网站继续', 'NearSide continues on this new site')),
       ),
       'long_query' => (
         t('发送', 'Send'),
@@ -166,7 +166,7 @@ class BrowserConfirmStrip extends StatelessWidget {
       ),
       _ => (
         t('继续', 'Continue'),
-        named(t('Nova 会在这个网站继续操作', 'Nova keeps going on this site')),
+        named(t('NearSide 会在这个网站继续操作', 'NearSide keeps going on this site')),
       ),
     };
     return Padding(
@@ -268,7 +268,7 @@ String phoneHandoverLine(PhoneRun run, String language) {
   final zh = language == 'zh';
   if (run.takeoverActive) {
     return zh
-        ? named('这个 App 现在在你的屏幕上。处理完点“处理好了”，Nova 接着做。')
+        ? named('这个 App 现在在你的屏幕上。处理完点“处理好了”，NearSide 接着做。')
         : 'The app is on your screen now. Tap Done when you have handled it.';
   }
   final reason = run.takeoverReason?.trim() ?? '';

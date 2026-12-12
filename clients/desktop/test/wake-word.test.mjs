@@ -365,7 +365,7 @@ test('explicit bubble sleep works without a detector and resumes without changin
   }
 })
 
-test('Control M toggles the microphone and Control L sleeps only while a Nova window is focused', () => {
+test('Control M toggles the microphone and Control L sleeps only while a NearSide window is focused', () => {
   const source = readFileSync(new URL('../src/main/main.mjs', import.meta.url), 'utf8')
   assert.doesNotMatch(source, /'Control\+[ML]'/, 'Control+M/L must not be registered globally')
   assert.match(source, /bindWindowShortcuts\(window, \{toggleMicrophone: \(\) => sendToOrb\('nova:microphone:toggle'\), sleep: sleepOrb\}\)/)

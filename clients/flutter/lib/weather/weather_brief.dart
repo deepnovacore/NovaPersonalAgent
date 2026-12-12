@@ -14,11 +14,11 @@ import 'weather_connector.dart';
 // The morning weather brief: with Weather connected, the day's weather
 // comes into the main conversation at 9:00 local time. The phone alone does
 // it, from a forecast it looked up beforehand (the evening before, usually):
-// each time Nova is open, or the system lends it background time, it looks
+// each time NearSide is open, or the system lends it background time, it looks
 // up tomorrow and books a 9:00 notification with the words already written,
 // so it rings offline too. Whether it rings is decided then: only a day
 // with rain, or another reason to say so, rings; any other day only reaches
-// the conversation, the first time Nova opens at or after 9:00 that day.
+// the conversation, the first time NearSide opens at or after 9:00 that day.
 
 /// The brief's hour, local time.
 const weatherBriefHour = 9;
@@ -466,7 +466,7 @@ class WeatherBrief extends ChangeNotifier implements ExtraReminders {
   /// At or after 9:00 writes today's message, then reads the forecast
   /// again and books the next morning. [lastKnown] lets a background wake
   /// use the last position the system has. Called on each open and return
-  /// to Nova, on a background wake and when Weather connects.
+  /// to NearSide, on a background wake and when Weather connects.
   Future<void> refresh({bool lastKnown = false}) => _serial(() async {
     if (_disposed) return;
     final store = conversations();
@@ -539,7 +539,7 @@ class WeatherBrief extends ChangeNotifier implements ExtraReminders {
     _arm();
   }
 
-  /// While Nova stays open across 9:00, the brief comes at 9:00. Armed
+  /// While NearSide stays open across 9:00, the brief comes at 9:00. Armed
   /// even before the chat is open (a cold start): the 9:00 refresh looks
   /// for it again then.
   void _arm() {

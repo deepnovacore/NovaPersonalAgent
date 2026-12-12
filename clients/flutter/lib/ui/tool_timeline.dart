@@ -1,6 +1,6 @@
 // Layout and collapse rules adapted from Mika (https://github.com/wangzan101/Mika,
-// Apache-2.0, commit 5f630d9), Copyright 2026 wangzan101. Modified by Nova:
-// reimplemented in Flutter on Nova tool messages (ChatViewModel.rows, StepLine,
+// Apache-2.0, commit 5f630d9), Copyright 2026 wangzan101. Modified by NearSide:
+// reimplemented in Flutter on NearSide tool messages (ChatViewModel.rows, StepLine,
 // DoneLine; no Mika code or assets are copied).
 import 'motion.dart';
 import 'dart:async';
@@ -151,7 +151,7 @@ String clipNarration(String text) {
       : '${String.fromCharCodes(runes.take(toolNarrationMaxChars - 1))}…';
 }
 
-/// The single line a finished run collapses to. Keeps Nova's established
+/// The single line a finished run collapses to. Keeps NearSide's established
 /// wording: "查看了 N 个文件 · N 次工具调用" plus an incomplete-step count.
 String toolTimelineSummary({
   required String language,

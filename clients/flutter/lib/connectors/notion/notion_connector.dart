@@ -12,7 +12,7 @@ import '../oauth.dart';
 final notionMcpEndpoint = Uri.parse('https://mcp.notion.com/mcp');
 
 /// Notion through its official MCP server, signed in with OAuth. Only four
-/// of the server's tools reach the model, under Nova's own flat names; the
+/// of the server's tools reach the model, under NearSide's own flat names; the
 /// rest stay hidden so they cannot crowd the model's choice.
 class NotionConnector extends AccountConnector {
   NotionConnector({
@@ -25,7 +25,7 @@ class NotionConnector extends AccountConnector {
            oauth ??
            McpOAuth(
              endpoint: notionMcpEndpoint,
-             clientName: 'Nova Personal Agent',
+             clientName: 'NearSide',
            ),
        _injected = connect,
        now = now ?? DateTime.now;
@@ -398,7 +398,7 @@ typedef NotionCall =
       Map<String, dynamic> args,
     );
 
-/// Nova's flat tool → the Notion MCP tool and its arguments. Null when the
+/// NearSide's flat tool → the Notion MCP tool and its arguments. Null when the
 /// arguments are not usable.
 ({String tool, Map<String, dynamic> args})? notionRemoteCall(
   String name,

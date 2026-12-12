@@ -1,13 +1,13 @@
 export {assistantNameIn} from './persona-file.mjs'
-import {PERSONA_PRESETS,presetStyle} from './persona-file.mjs'
+import {PERSONA_PRESETS,presetStyle,assistantNameIn,isDefaultAssistantName} from './persona-file.mjs'
 import {currentLanguage} from './locale.mjs'
 import {portraitFor} from './persona-stills.mjs'
 
 /**
  * The runtime owns both names. The desktop profile only keeps a copy for the startup screen, where no snapshot exists yet.
  * Until that profile has loaded there is no avatar either, so nothing is shown rather than half an identity.
- * A persona template other than Nova brings its own portrait (`portraits`, by template id): while no portrait of the
- * user's own is set it replaces the default one, and its animated loop replaces Nova's idle loop.
+ * A persona template other than NearSide brings its own portrait (`portraits`, by template id): while no portrait of the
+ * user's own is set it replaces the default one, and its animated loop replaces NearSide's idle loop.
  */
 export function withRuntimeNames(value,controller,portraits={}){
  // An experience Space carries its own sample persona: the user's character never shows there.
@@ -22,7 +22,7 @@ export function withRuntimeNames(value,controller,portraits={}){
  // The still is the template's first frame under Reduce Motion; the loop stays the animated file.
  const shown=portrait?{...value,defaultAvatar:portraitFor(portrait),defaultLoop:portrait}:value
  if(!soul)return shown
- return {...shown,profile:{...value.profile,assistantName:soul.assistant_name||'Nova',userName:controller.snapshot.settings?.user_name??''}}
+ return {...shown,profile:{...value.profile,assistantName:assistantNameIn(soul.assistant_name),userName:controller.snapshot.settings?.user_name??''}}
 }
 
 /**
@@ -44,8 +44,8 @@ export function createNameMirror({controller,save}){
    if(profile.namesMigrated&&same(profile,seen))return
    // A fresh profile is still meeting the assistant: its pick is applied once that screen saves it.
    if(!profile.namesMigrated&&!profile.meetSeen&&!profile.permissionsSeen)return
-   const picked=!profile.namesMigrated&&seen.assistantName==='Nova'&&PERSONA_PRESETS.some(item=>item.id===profile.preset&&item.id!=='nova')
-   const adopt=picked||(!profile.namesMigrated&&seen.assistantName==='Nova'&&profile.assistantName!=='Nova')
+   const picked=!profile.namesMigrated&&isDefaultAssistantName(seen.assistantName)&&PERSONA_PRESETS.some(item=>item.id===profile.preset&&item.id!=='nova')
+   const adopt=picked||(!profile.namesMigrated&&isDefaultAssistantName(seen.assistantName)&&!isDefaultAssistantName(profile.assistantName))
    let read=seen
    busy=true
    try{
@@ -57,7 +57,7 @@ export function createNameMirror({controller,save}){
      const language=currentLanguage()==='en'?'en':'zh-CN'
      await controller.command('persona.apply',{assistant_name:profile.assistantName,style:presetStyle(preset,language),preset:preset.id,expected_version:soul?.version})
      read=current()??seen
-     names={...read,assistantName:read.assistantName==='Nova'?profile.assistantName:read.assistantName}
+     names={...read,assistantName:isDefaultAssistantName(read.assistantName)?profile.assistantName:read.assistantName}
     }else if(adopt){
      // The runtime answers with the name it kept: one chosen since on another device stays.
      const kept=await controller.command('identity.configure',{assistant_name:profile.assistantName,if_default:true})

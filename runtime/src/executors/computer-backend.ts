@@ -1,4 +1,4 @@
-/** SDK isolation: synchronous native calls must never block Nova's cancellation/budget clock. */
+/** SDK isolation: synchronous native calls must never block NearSide's cancellation/budget clock. */
 import {z} from '@midscene/core'
 import {tmpdir} from 'node:os'
 import {randomInt} from 'node:crypto'

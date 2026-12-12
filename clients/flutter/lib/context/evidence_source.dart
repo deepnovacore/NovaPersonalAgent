@@ -54,7 +54,7 @@ String localDay(DateTime time) {
 }
 
 /// A record of a source on this phone. [relation] is `self` for what the
-/// user wrote or keeps, `app` for text Nova wrote about the user.
+/// user wrote or keeps, `app` for text NearSide wrote about the user.
 Map<String, dynamic> localEvidenceRecord({
   required String source,
   required String id,

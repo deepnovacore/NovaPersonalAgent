@@ -1,14 +1,15 @@
-import '../persona/persona.dart' show activeAssistantName, assistantNameIn;
+import '../persona/persona.dart'
+    show activeAssistantName, assistantNameIn, named;
 import '../persona/user_name.dart' show activeUserName;
 import 'shared_ideas.dart';
 
-/// What an opening is for. [intro] is the first meeting: Nova introduces
+/// What an opening is for. [intro] is the first meeting: NearSide introduces
 /// itself and asks what to call the user, which is answered, not swapped.
 /// [topic] greets and offers one shared topic that can be swapped.
 enum OpeningKind { intro, topic }
 
-/// What Nova says first in an empty main chat: a greeting, then one topic at a
-/// time. The topics are written in the user's voice, so Nova offers one and
+/// What NearSide says first in an empty main chat: a greeting, then one topic at a
+/// time. The topics are written in the user's voice, so NearSide offers one and
 /// the user's tap sends it; [topics] holds the few it can be swapped for.
 class NovaOpening {
   const NovaOpening({
@@ -110,7 +111,7 @@ class NovaOpening {
     },
   };
 
-  /// Hands the topic over without pretending Nova just thought of it: the
+  /// Hands the topic over without pretending NearSide just thought of it: the
   /// topics come from a shared list and are worded as the user's own question.
   /// Picked by the hour, so one opening keeps its line when redrawn.
   static String _lead(DateTime now, bool zh) {
@@ -135,10 +136,10 @@ class NovaOpening {
     return leads[hours % leads.length];
   }
 
-  /// Before the user has said what to call them, Nova introduces itself and
+  /// Before the user has said what to call them, NearSide introduces itself and
   /// asks; the answer is picked up by the chat (see `userNameFrom`).
   static String _askName(String assistant, bool zh) => zh
-      ? '嗨，我是$assistant，以后就在这儿陪你。怎么称呼你？'
+      ? named('嗨，我是 NearSide，以后就在这儿陪你。怎么称呼你？', assistant)
       : 'Hi, I’m $assistant. I’ll be here from now on. What should I call you?';
 
   /// Addressed to the user by name, so it reads as said to them.

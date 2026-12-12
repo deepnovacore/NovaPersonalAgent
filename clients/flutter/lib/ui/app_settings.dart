@@ -99,7 +99,7 @@ extension _SettingsRoutes on _WorkbenchShellState {
         ),
     ];
     return [
-      // What Nova thinks with. Keys live inside 模型服务: they only matter
+      // What NearSide thinks with. Keys live inside 模型服务: they only matter
       // as the way to a model.
       SettingsSection(
         _t('模型', 'Model'),
@@ -121,7 +121,7 @@ extension _SettingsRoutes on _WorkbenchShellState {
         disabled: locked,
         hue: NovaHue.models,
       ),
-      // What Nova can do for you.
+      // What NearSide can do for you.
       SettingsSection(
         _t('能力', 'Capabilities'),
         capabilities,
@@ -138,7 +138,7 @@ extension _SettingsRoutes on _WorkbenchShellState {
         disabled: locked,
         hue: NovaHue.outside,
       ),
-      // Where Nova is.
+      // Where NearSide is.
       SettingsSection(
         _t('设备与空间', 'Devices and Space'),
         whereRows,

@@ -61,7 +61,7 @@ class _UserNameDialogState extends State<_UserNameDialog> {
     final zh = widget.zh;
     final error = _error;
     return CupertinoAlertDialog(
-      title: Text(named(zh ? 'Nova 怎么称呼你' : 'What Nova calls you')),
+      title: Text(named(zh ? 'NearSide 怎么称呼你' : 'What NearSide calls you')),
       content: Padding(
         padding: const EdgeInsets.only(top: 12),
         child: Column(

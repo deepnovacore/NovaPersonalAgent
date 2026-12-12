@@ -32,16 +32,23 @@ void main() {
     }
   });
 
-  test('Nova is 诺诺 in Chinese and stays stored as Nova', () {
-    expect(assistantNameIn('Nova', 'zh'), '诺诺');
-    expect(assistantNameIn('Nova', 'en'), 'Nova');
-    expect(assistantNameIn('芽芽', 'en'), '芽芽');
-    expect(presetName(publicPersonaPresets.first, 'zh'), '诺诺');
-    expect(presetName(publicPersonaPresets.first, 'en'), 'Nova');
-    // The model calls itself 诺诺 in Chinese; English needs no name at all.
-    expect(personaContext(Persona.initial, language: 'zh'), contains('诺诺'));
-    expect(personaContext(Persona.initial, language: 'en'), isNull);
-  });
+  test(
+    'the default is NearSide in every language; an old Nova reads as it',
+    () {
+      expect(assistantNameIn('NearSide', 'zh'), 'NearSide');
+      expect(assistantNameIn('NearSide', 'en'), 'NearSide');
+      expect(assistantNameIn('Nova', 'zh'), 'NearSide');
+      expect(assistantNameIn(' Nova ', 'en'), 'NearSide');
+      expect(assistantNameIn('芽芽', 'en'), '芽芽');
+      expect(Persona.fromJson({'name': 'Nova'}).name, 'NearSide');
+      expect(named('和 NearSide 聊聊', 'Nova'), '和 NearSide 聊聊');
+      expect(presetName(publicPersonaPresets.first, 'zh'), 'NearSide');
+      expect(presetName(publicPersonaPresets.first, 'en'), 'NearSide');
+      // The default persona needs no name line in either language.
+      expect(personaContext(Persona.initial, language: 'zh'), isNull);
+      expect(personaContext(Persona.initial, language: 'en'), isNull);
+    },
+  );
 
   test('a damaged stored persona reads as the default one', () {
     expect(Persona.fromJson('x'), Persona.initial);
@@ -101,7 +108,7 @@ void main() {
       expect(plain.first['content'], isNot(contains('<user_role_setting>')));
       expect(
         jsonDecode(plain.last['content'] as String)['assistant_name'],
-        'Nova',
+        'NearSide',
       );
       final styled = LocalDiary.messages(
         '2026-11-25',
@@ -313,19 +320,19 @@ void main() {
     tearDown(() => activeAssistantName = defaultAssistantName);
 
     test('a CJK name drops the spaces around it, a Latin one keeps them', () {
-      expect(named('和 Nova 聊聊', '啾啾'), '和啾啾聊聊');
-      expect(named('Nova 做好的网页', '啾啾'), '啾啾做好的网页');
-      expect(named('Talk it over with Nova', '啾啾'), 'Talk it over with 啾啾');
-      expect(named('和 Nova 聊聊', 'Pip'), '和 Pip 聊聊');
-      expect(named('NovaCore 显示在上层', '啾啾'), 'NovaCore 显示在上层');
-      expect(named('打开 NearSide 查看结果', '啾啾'), '打开 NearSide 查看结果');
-      expect(named('和 Nova 聊聊'), '和 Nova 聊聊');
+      expect(named('和 NearSide 聊聊', '啾啾'), '和啾啾聊聊');
+      expect(named('NearSide 做好的网页', '啾啾'), '啾啾做好的网页');
+      expect(named('Talk it over with NearSide', '啾啾'), 'Talk it over with 啾啾');
+      expect(named('和 NearSide 聊聊', 'Pip'), '和 Pip 聊聊');
+      expect(named('NearSideCore 显示在上层', '啾啾'), 'NearSideCore 显示在上层');
+      expect(named('打开 {app} 查看结果', '啾啾'), '打开 NearSide 查看结果');
+      expect(named('和 NearSide 聊聊'), '和 NearSide 聊聊');
     });
 
     test('shared strings and the chat tab use the active name', () {
       activeAssistantName = '啾啾';
-      expect(tr('zh', 'Talk it over with Nova'), '和啾啾聊聊');
-      expect(tr('en', 'Talk it over with Nova'), 'Talk it over with 啾啾');
+      expect(tr('zh', 'Talk it over with NearSide'), '和啾啾聊聊');
+      expect(tr('en', 'Talk it over with NearSide'), 'Talk it over with 啾啾');
       expect(HomeTab.chat.label('zh'), '啾啾');
     });
   });

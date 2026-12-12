@@ -189,7 +189,7 @@ void main() {
     expect(find.text('有用'), findsNothing);
     expect(find.text('没用'), findsNothing);
     // A schedule the user set up names itself; only the gated message
-    // Nova chose to send says 「主动提醒」, where it came from read out only.
+    // NearSide chose to send says 「主动提醒」, where it came from read out only.
     expect(find.text('定时任务：晨报'), findsOneWidget);
     expect(find.text('主动提醒'), findsOneWidget);
     expect(find.text('日历：晨报'), findsNothing);

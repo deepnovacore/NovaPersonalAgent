@@ -63,10 +63,10 @@ const _zh = <String, String>{
       "尚未确认保存结果，草稿已保留。重试会核对同一请求。",
   "Edit schedule": "编辑定时任务",
   "Create schedule": "创建定时任务",
-  "Describe what Nova should do on schedule. Each run creates its own Agent task.":
-      "写下希望 Nova 按时完成的事。每次运行都会生成独立的 Agent 任务。",
+  "Describe what NearSide should do on schedule. Each run creates its own Agent task.":
+      "写下希望 NearSide 按时完成的事。每次运行都会生成独立的 Agent 任务。",
   "Task name": "任务名称",
-  "What should Nova do?": "让 Nova 做什么",
+  "What should NearSide do?": "让 NearSide 做什么",
   "For example: review my todos and goals and identify today's top three priorities.":
       "例如：结合待办和目标，整理今天最重要的三件事。",
   "Repeat": "重复",
@@ -111,8 +111,8 @@ const _zh = <String, String>{
   "Success criteria": "完成标准",
   "Run history": "运行记录",
   "Refresh history": "刷新记录",
-  "Nova is working. The result will appear here when ready.":
-      "Nova 正在执行，完成后会在这里显示结果。",
+  "NearSide is working. The result will appear here when ready.":
+      "NearSide 正在执行，完成后会在这里显示结果。",
   "No runs yet. Try running this task now.": "还没有运行记录。你可以先运行一次。",
   "Missed": "已错过",
   "Skipped": "已跳过",
@@ -126,7 +126,7 @@ const _zh = <String, String>{
   "No further runs will start. Existing tasks and results are kept.":
       "删除后不再触发，已有任务和结果仍保留。",
   "Confirm deletion": "确认删除规则",
-  "Let Nova take it from here": "留给 Nova，按时完成",
+  "Let NearSide take it from here": "留给 NearSide，按时完成",
   "Set a regular time for the reviews and follow-ups you need.":
       "为反复需要的整理和跟进，安排一个固定时间。",
   "Complete the task and explain the evidence and uncertainties.":
@@ -303,9 +303,9 @@ const _zh = <String, String>{
       '冒出来的念头先放这儿，\n哪天想展开了，我们一起聊。',
   'What’s one thing you’d like to get done lately? I’ll break it into small steps.':
       '说说最近想做成的一件事？\n我帮你拆成一步步的小事。',
-  'Talk it over with Nova': '和 Nova 聊聊',
-  'Pick a direction and tell Nova what you’d like to get done. I’ll break it into small steps.':
-      '挑一个方向，跟 Nova 说说想做成什么，\n我帮你拆成一步步的小事。',
+  'Talk it over with NearSide': '和 NearSide 聊聊',
+  'Pick a direction and tell NearSide what you’d like to get done. I’ll break it into small steps.':
+      '挑一个方向，跟 NearSide 说说想做成什么，\n我帮你拆成一步步的小事。',
   'Health': '健康',
   'Relationships': '人际关系',
   'Money': '财务',
@@ -342,7 +342,7 @@ const _zh = <String, String>{
   'Add another direction': '再加一个方向',
   'Pick up next': '可以接着做',
   'Directions to set': '可以定下的方向',
-  'Nova\'s ideas': '我想到的',
+  'NearSide\'s ideas': '我想到的',
   'Start with': '先从',
   'Next': '下一步',
   'Based on {0} sources': '依据 {0} 条来源',
@@ -392,14 +392,14 @@ const _zh = <String, String>{
   'Written by you': '你写下的介绍',
   'You cleared your introduction. Write a new one any time.':
       '你已清空个人介绍，可以随时重新写一段。',
-  'Drafted by Nova from your recent work. Edit any time.': '我照你最近的工作写的，随时可以改。',
-  'Nova will draft one after reading your sources, or write your own.':
+  'Drafted by NearSide from your recent work. Edit any time.': '我照你最近的工作写的，随时可以改。',
+  'NearSide will draft one after reading your sources, or write your own.':
       '看完你的资料我会先写一版，你也可以自己写一段。',
-  'Drafted by Nova from your recent work.': '我照你最近的工作写的。',
-  'Nova will draft one after reading your sources.': '看完你的资料我会先写一版。',
+  'Drafted by NearSide from your recent work.': '我照你最近的工作写的。',
+  'NearSide will draft one after reading your sources.': '看完你的资料我会先写一版。',
   'Write': '写一段',
   'Edit': '编辑',
-  'Tell Nova about yourself': '向 Nova 介绍一下你自己',
+  'Tell NearSide about yourself': '向 NearSide 介绍一下你自己',
   'Recently working on': '最近在做',
   'Memory': '记忆',
   'Nothing remembered yet': '还没有记住任何事',
@@ -434,7 +434,7 @@ const _zh = <String, String>{
   'Nothing new under this topic yet': '这个关注词下暂时没有新内容',
   'Sources are unreachable right now. Try again in a moment.':
       '来源暂时都打不开，过一会儿再试',
-  'Add a topic and Nova picks a few stories each day.': '加一个关注词，Nova 每天替你挑几条。',
+  'Add a topic and NearSide picks a few stories each day.': '加一个关注词，NearSide 每天替你挑几条。',
   'What would you like to read?': '想看点什么？',
   'Add a topic': '加个关注词',
   'Todos': '待办',
@@ -457,7 +457,7 @@ const _zh = <String, String>{
   '{0} due today': '{0} 件今天到期',
   '{0} ideas': '{0} 个想法',
   '{0} active goals': '{0} 个进行中的目标',
-  'Say it to Nova': '对 Nova 说',
+  'Say it to NearSide': '对 NearSide 说',
   'Conversations': '对话',
   'New': '新建',
   'Proactive reminders': '主动提醒',

@@ -1,6 +1,6 @@
 import { BrowserWindow, nativeImage, session } from 'electron'
 
-// Pages Nova made are untrusted here: they run sandboxed, offline and unseen, only to be photographed once.
+// Pages NearSide made are untrusted here: they run sandboxed, offline and unseen, only to be photographed once.
 const PAGE = 'nova-thumbnail://page/'
 const POLICY = "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:"
 const VIEW = { width: 1200, height: 750 }, WIDTH = 480, TIMEOUT_MS = 10_000, SETTLE_MS = 400

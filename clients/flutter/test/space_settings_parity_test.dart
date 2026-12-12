@@ -65,7 +65,7 @@ void main() {
         for (final key in ['model_services', 'devices', 'connectors']) {
           expect(entries.last, contains(key), reason: 'persona: $persona');
         }
-        // The portrait and persona live on the Nova card in 我的 alone.
+        // The portrait and persona live on the NearSide card in 我的 alone.
         expect(entries.last, isNot(contains('pet_avatar')));
         // Connectors replaced the separate online-tools page.
         expect(entries.last, isNot(contains('mcp')));

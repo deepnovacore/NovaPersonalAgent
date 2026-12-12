@@ -2,7 +2,7 @@ import type * as LocalInference from '@livekit/local-inference'
 import type {LiveKitExecutor} from './endpointing-capability.js'
 
 // The native package owns a process-wide model singleton and runs predict on
-// libuv's worker pool. Standalone Nova hosts do not have a LiveKit JobContext.
+// libuv's worker pool. Standalone NearSide hosts do not have a LiveKit JobContext.
 // Keep loading lazy so unsupported hosts can still use silence endpointing.
 let native: Promise<typeof LocalInference> | undefined
 

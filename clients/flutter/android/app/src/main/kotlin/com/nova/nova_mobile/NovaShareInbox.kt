@@ -14,7 +14,7 @@ import java.util.UUID
 import java.util.concurrent.Executors
 
 /**
- * Things handed to Nova from outside the app (the share sheet, the "发给 Nova" launcher shortcut) wait in
+ * Things handed to NearSide from outside the app (the share sheet, the "发给 NearSide" launcher shortcut) wait in
  * `noBackupFilesDir/inbox/` until Dart takes them. Same item layout and limits as iOS (`ios/Runner/NovaInbox.swift`):
  * one folder per item named by an upper-case UUID, holding `manifest.json` ({id, note, files, created_at, text?, url?})
  * and the files as `<n>-<name>`. Written to a staging folder and moved in whole, so a half-copied item is never listed.
@@ -46,7 +46,7 @@ object NovaShareInbox {
 
     /**
      * Only what a share carries, for handing on to MainActivity: never the sender's launch flags (the chooser's
-     * NEW_DOCUMENT | MULTIPLE_TASK would open a second Nova task) nor its other extras (a `nova_task` would pass for a
+     * NEW_DOCUMENT | MULTIPLE_TASK would open a second NearSide task) nor its other extras (a `nova_task` would pass for a
      * notification tap). The URIs ride in ClipData so the read grant goes with them.
      */
     @Suppress("DEPRECATION")
@@ -66,7 +66,7 @@ object NovaShareInbox {
         return out
     }
 
-    /** The launcher shortcut: whatever is on the clipboard goes to Nova. Needs window focus on Android 10+. */
+    /** The launcher shortcut: whatever is on the clipboard goes to NearSide. Needs window focus on Android 10+. */
     fun acceptClipboard(context: Context): Boolean {
         val clip = (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).primaryClip ?: return false
         var text: String? = null
@@ -115,7 +115,7 @@ object NovaShareInbox {
             one?.let(found::add)
         }
         intent.clipData?.let { clip -> for (i in 0 until clip.itemCount) clip.getItemAt(i).uri?.let(found::add) }
-        // Only another app's content; never a path into Nova's own files.
+        // Only another app's content; never a path into NearSide's own files.
         return found.filter { it.scheme == "content" && it.authority?.startsWith(BuildConfig.APPLICATION_ID) != true }
             .take(FILE_LIMIT)
     }

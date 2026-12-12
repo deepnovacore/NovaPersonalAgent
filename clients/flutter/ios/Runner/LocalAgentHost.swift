@@ -21,7 +21,7 @@ enum NovaPermissionLog {
 }
 
 /// One OS permission dialog at a time. Concurrent asks for the same permission
-/// share one dialog; different ones wait in order. Never asks unless Nova is
+/// share one dialog; different ones wait in order. Never asks unless NearSide is
 /// on screen.
 @MainActor final class NovaPermissionPrompts {
   static let shared = NovaPermissionPrompts()
@@ -40,7 +40,7 @@ enum NovaPermissionLog {
     let previous = tail
     let task = Task { @MainActor () -> Bool in
       _ = await previous?.value
-      // Nova may have left the screen while the earlier dialog was up.
+      // NearSide may have left the screen while the earlier dialog was up.
       guard await Self.readyToPrompt() else { return false }
       // A dialog that never answers must not hold every later one; the
       // request itself cannot be cancelled and is left to finish.
@@ -61,10 +61,10 @@ enum NovaPermissionLog {
   static var onScreen: Bool { UIApplication.shared.applicationState == .active }
   /// Active, or the inactive moment a just-dismissed dialog leaves behind.
   static var onScreenOrSettling: Bool { UIApplication.shared.applicationState != .background }
-  /// A dismissed system dialog leaves Nova `.inactive` until UIKit delivers
+  /// A dismissed system dialog leaves NearSide `.inactive` until UIKit delivers
   /// didBecomeActive, which may come after the answer: wait for that
   /// notification (up to [timeout]) rather than a guess. Background never
-  /// waits: nothing is asked while Nova is not on screen.
+  /// waits: nothing is asked while NearSide is not on screen.
   static func readyToPrompt(timeout: TimeInterval = 5) async -> Bool {
     let state = UIApplication.shared.applicationState
     guard state == .inactive else { return state == .active }
@@ -191,7 +191,7 @@ enum NovaPermissionLog {
     backgroundObserver = NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
       Task { @MainActor in
         guard let self = self, let id = self.active, !NovaBackgroundExecution.hasExecutionTime() else { return }
-        try? self.stop(id, phase: "interrupted", summary: self.tr("Nova 已进入后台，任务暂停；请核对结果后重新委托。", "Nova moved to the background, so the task paused. Review the results before delegating again."), reason: "execution_interrupted")
+        try? self.stop(id, phase: "interrupted", summary: self.tr("NearSide 已进入后台，任务暂停；请核对结果后重新委托。", "NearSide moved to the background, so the task paused. Review the results before delegating again."), reason: "execution_interrupted")
       }
     }
     expiryObserver = NotificationCenter.default.addObserver(forName: NSNotification.Name("NovaAgentExecutionExpired"), object: nil, queue: .main) { [weak self] _ in
@@ -216,17 +216,17 @@ enum NovaPermissionLog {
     switch method {
     case "capabilities": return ["platform": "ios", "model_runtime": true, "model_configured": try settings.read() != nil,
       "native_tools": ["nova", "calendar", "reminders"], "foreground_only": false, "background_execution": "system_managed"]
-    case "apps": return [["package": "nova", "label": tr("Nova 待办、想法与目标", "Nova to-dos, ideas & goals")], ["package": "calendar", "label": tr("系统日历", "Calendar")], ["package": "reminders", "label": tr("系统提醒事项", "Reminders")]]
+    case "apps": return [["package": "nova", "label": tr("NearSide 待办、想法与目标", "NearSide to-dos, ideas & goals")], ["package": "calendar", "label": tr("系统日历", "Calendar")], ["package": "reminders", "label": tr("系统提醒事项", "Reminders")]]
     case "permissionStatus":
       return await NovaPermissionPrompts.statuses()
     case "requestPermission":
-      // Connectors → Connect. Prompts only while Nova is on screen, and only
+      // Connectors → Connect. Prompts only while NearSide is on screen, and only
       // for what is still undecided (calendar asks for whichever of calendar
       // and reminders is); either way it replies with every current status.
       guard let name = input["permission"] as? String, ["calendar", "notifications", "photos", "location", "music", "alarms"].contains(name) else { throw LocalAgentError("invalid_permission") }
       NovaPermissionLog.info("requestPermission \(name) start state=\(NovaPermissionLog.appState)")
       // A request queued behind an earlier dialog may arrive while that one
-      // still leaves Nova inactive: wait for active, and say so if it never is.
+      // still leaves NearSide inactive: wait for active, and say so if it never is.
       guard await NovaPermissionPrompts.readyToPrompt() else {
         NovaPermissionLog.error("requestPermission \(name) failed: foreground_required state=\(NovaPermissionLog.appState)")
         throw LocalAgentError("foreground_required")
@@ -336,7 +336,7 @@ enum NovaPermissionLog {
     worker = Task { [weak self] in
       guard let self = self else { return }
       do {
-        // Chat or manual, first use asks while Nova is on screen; never from the background.
+        // Chat or manual, first use asks while NearSide is on screen; never from the background.
         if scope != "nova" { try await tools.permission(scope) }
         try check(id)
         for _ in 0..<30 {
@@ -384,7 +384,7 @@ enum NovaPermissionLog {
           let reason = [
             "task_stopped": tr("任务已停止", "Task stopped"),
             "cancelled": tr("任务已取消", "Task cancelled"),
-            "foreground_required": tr("需要回到 Nova 才能继续", "Return to Nova to continue"),
+            "foreground_required": tr("需要回到 NearSide 才能继续", "Return to NearSide to continue"),
             "permission_denied": tr("你未允许访问，操作没有执行", "Access was denied, so the action did not run"),
             "permission_required_in_settings": tr("需要在系统设置中允许访问", "Allow access in system Settings"),
             "model_settings_required": tr("请先配置模型", "Configure a model first"),
@@ -470,7 +470,7 @@ enum NovaPermissionLog {
   }
   private func schema(_ scope: String) -> [String: Any] {
     let detail = scope == "nova"
-      ? "Nova input: op create or update; kind todo, idea or goal; title, note, importance normal/high, todo due YYYY-MM-DD, todo or idea goal_id, goal success_criteria. Update requires observed id and integer expected_version; status todo open/doing/waiting/done/cancelled, idea active/archived or goal active/paused/completed/archived."
+      ? "NearSide input: op create or update; kind todo, idea or goal; title, note, importance normal/high, todo due YYYY-MM-DD, todo or idea goal_id, goal success_criteria. Update requires observed id and integer expected_version; status todo open/doing/waiting/done/cancelled, idea active/archived or goal active/paused/completed/archived."
       : "Native input: op create or update; title, note. Create requires observed calendar_id. Update requires observed id and string expected_version; cannot move calendar or edit recurring/shared attendee events. Calendar create requires ISO8601 start and end with timezone. Calendar events also take location (the place name or address as text) and alarm_minutes (whole minutes before the start to alert, 0 to 10080); set them when the request names a place or asks to be reminded. Reminders supports ISO8601 due and boolean completed."
     return ["type": "object", "additionalProperties": false, "required": ["kind", "summary"], "properties": [
       "kind": ["type": "string", "enum": ["action", "complete", "wait"]], "summary": ["type": "string"],

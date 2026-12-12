@@ -62,7 +62,7 @@ export class ComposioClient {
  }
  async createAuthConfig(toolkit:z.infer<typeof toolkitSchema>,budget:ComposioBudget):Promise<string>{
   toolkit=parse(toolkitSchema,toolkit)
-  const d=await this.#request('/auth_configs','POST',budget,{toolkit:{slug:toolkit},auth_config:{type:'use_composio_managed_auth',name:'Nova readonly connector'}})
+  const d=await this.#request('/auth_configs','POST',budget,{toolkit:{slug:toolkit},auth_config:{type:'use_composio_managed_auth',name:'NearSide readonly connector'}})
   return parse(z.object({auth_config:z.object({id})}),d).auth_config.id
  }
  async link(authConfigId:string,userId:string,budget:ComposioBudget):Promise<{accountId:string;url:string;expiresAt:string}>{

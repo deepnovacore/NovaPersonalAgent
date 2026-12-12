@@ -48,7 +48,7 @@ void main() {
     'groundWarm': () => Nova.groundWarm,
   };
 
-  test('Nova colours equal the shared brand contract in both schemes', () {
+  test('NearSide colours equal the shared brand contract in both schemes', () {
     final colors = contract['color'] as Map<String, dynamic>;
     expect(palette.keys.toSet(), colors.keys.toSet());
     final previous = Nova.dark, previousTint = Nova.tint;

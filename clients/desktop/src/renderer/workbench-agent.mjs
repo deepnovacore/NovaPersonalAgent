@@ -35,7 +35,7 @@ export function mountWorkbenchAgent(parent,{c,el,run,api,planHost}){
   if(loadingApproval===pending.id||loadedApproval===pending.id)return
   if(pending.name==='computer_connect'){
    let app;try{app=JSON.parse(pending.preview)?.params?.application}catch{}
-   if(app?.name){preview.textContent=t('允许 Nova 操作 {0}？',app.name);approvalTitle.textContent=t('应用控制授权');always.hidden=false;approval.setAttribute('data-kind','app');loadedApproval=pending.id;previewFallback=null;syncApprovalControls();return}
+   if(app?.name){preview.textContent=t('允许 NearSide 操作 {0}？',app.name);approvalTitle.textContent=t('应用控制授权');always.hidden=false;approval.setAttribute('data-kind','app');loadedApproval=pending.id;previewFallback=null;syncApprovalControls();return}
   }
   always.hidden=true;approval.setAttribute('data-kind','tool');approvalTitle.textContent=t('本地工具待确认')
   loadingApproval=pending.id
@@ -86,7 +86,7 @@ export function mountWorkbenchAgent(parent,{c,el,run,api,planHost}){
    const targets=await c.command('conversations.targets',{});if(token!==sequence)return
    localBuildSupported=targets.local_build_supported===true
    registered=(targets.targets??[]).filter(target=>target.directory)
-   const previous=runner.value;runner.replaceChildren();if(localBuildSupported)runner.append(Object.assign(el('option',t('Nova 内置 · Build')),{value:''}));for(const name of targets.executors??[])runner.append(Object.assign(el('option',name),{value:name}))
+   const previous=runner.value;runner.replaceChildren();if(localBuildSupported)runner.append(Object.assign(el('option',t('NearSide 内置 · Build')),{value:''}));for(const name of targets.executors??[])runner.append(Object.assign(el('option',name),{value:name}))
    runner.value=[...runner.options].some(option=>option.value===previous)?previous:runner.options[0]?.value??''
    // The composer's Delegate mode pre-selects the first executor, once per plan.
    if(preselected!==key){preselected=key;if(c.state?.(c.selectedId)?.execution==='delegate'&&(targets.executors??[]).length)runner.value=targets.executors[0]}

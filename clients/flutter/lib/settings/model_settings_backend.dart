@@ -98,7 +98,7 @@ class SavedProvider {
 }
 
 /// The role names [ProviderCredentials] appended (" · 语音识别") when it moved
-/// keys out of older settings. They are Nova's words, not the person's, and a
+/// keys out of older settings. They are NearSide's words, not the person's, and a
 /// provider has one key now, so they are dropped from the name.
 const _migratedRoles = {'对话', '端到端语音', '语音识别', '语音合成', '前脑'};
 

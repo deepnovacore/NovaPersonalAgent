@@ -1,6 +1,6 @@
-// The user can rename the assistant, so copy that calls it `Nova` must go
+// The user can rename the assistant, so copy that calls it `NearSide` must go
 // through `named()` (or `tr()`, which calls it). This test scans lib/ for
-// string literals that say the standalone word Nova outside such a call.
+// string literals that say the standalone word NearSide outside such a call.
 //
 // Heuristic: a lexer walks each file, skipping comments and following string
 // interpolation, and keeps a stack of open brackets. A literal passes when an
@@ -11,7 +11,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
-/// Whole files whose Nova literals are never UI copy.
+/// Whole files whose NearSide literals are never UI copy.
 const _allowedFiles = <String, String>{
   // Values reach the UI only through tr(), which calls named().
   'lib/ui/strings.dart': 'tr() table',
@@ -28,60 +28,135 @@ const _allowedFiles = <String, String>{
 const _allowedLiterals = <String, List<String>>{
   // Read through reasonCopy(), which applies named() to the looked-up copy.
   'lib/ui/reason_copy.dart': [
-    '登录好后 Nova 再继续',
-    'Nova continues after that',
-    'Nova 未执行',
-    'Nova did not execute this',
-    '请更新 Nova 后再试',
-    'update Nova and try again',
+    '登录好后 NearSide 再继续',
+    'NearSide continues after that',
+    'NearSide 未执行',
+    'NearSide did not execute this',
   ],
   // The app being open, not the assistant: the Kimi sign-in renews only
   // in the foreground.
   'lib/conversation/local_chat_panel.dart': [
-    '在打开 Nova 时续期',
-    'renews only while Nova is open',
+    '在打开 NearSide 时续期',
+    'renews only while NearSide is open',
   ],
   // Model-facing: prompts, tool descriptions and tool results.
-  'lib/agent_core/skills.dart': ["drive Nova\\'s own browser"],
+  'lib/agent_core/skills.dart': ["drive NearSide\\'s own browser"],
   'lib/agent_core/agent_core_host.dart': [
-    'You are Nova, a personal AI.',
-    'A plain reminder is a Nova',
+    'You are NearSide, a personal AI.',
+    'A plain reminder is a NearSide',
     'Every reminder the user asks for',
   ],
   'lib/agent_core/workspace_browser.dart': ['X-Nova-Token', '#!/bin/sh'],
-  'lib/agent_core/model_client.dart': ['under Nova authority'],
-  'lib/sync/peer_tools.dart': ['not the Nova todo list'],
+  'lib/agent_core/model_client.dart': ['under NearSide authority'],
+  'lib/sync/peer_tools.dart': ['not the NearSide todo list'],
   'lib/location/location_connector.dart': ['Where the user is right now'],
-  'lib/mcp/mcp_hub.dart': ['Nova cannot order or cancel a ride'],
+  'lib/mcp/mcp_hub.dart': ['NearSide cannot order or cancel a ride'],
   'lib/browser/browser_session.dart': [
-    'Nova does not do this step',
-    'an address Nova does not open',
+    'NearSide does not do this step',
+    'an address NearSide does not open',
   ],
-  'lib/agent/native_chat_task.dart': ['Nova 的手机助手没在运行'],
+  'lib/agent/native_chat_task.dart': ['NearSide 的手机助手没在运行'],
   'lib/call/call_task.dart': [
     'Nothing was dialled.',
     'an AI assistant on a live phone call',
     'an AI assistant answering this phone',
   ],
-  'lib/call/number_lookup.dart': ["Nova\\'s phone control is not set up"],
+  'lib/call/number_lookup.dart': ["NearSide\\'s phone control is not set up"],
   'lib/voice/phone_voice_session.dart': ['Current device local date and time'],
   // The product, not the assistant: sign-in return pages and client names
   // shown by other services, logs, a support report, the font's name, and
-  // the Nova preset's colour (named like the other presets' colours).
-  'lib/connectors/oauth.dart': ['Nova'],
-  'lib/connectors/notion/notion_connector.dart': ['Nova Personal Agent'],
-  'lib/agent_core/openrouter_account.dart': ['Nova Personal Agent'],
-  'lib/agent_core/subscription_accounts.dart': ['Nova Personal Agent'],
-  'lib/agent_core/chatgpt_accounts.dart': ['Nova Personal Agent'],
-  'lib/ui/feishu_direct_page.dart': ['返回 Nova', 'return to Nova'],
-  'lib/ui/phone_setup_copy.dart': ['Nova phone self-check'],
+  // the NearSide preset's colour (named like the other presets' colours).
+  'lib/connectors/oauth.dart': ['NearSide'],
+  // The app, not the assistant: NearSide is also the product's name, and
+  // these name the app (its icon, share target, accessibility service,
+  // gateway, privacy policy), which stays NearSide after a rename.
+  'lib/call/call_controller.dart': ['Open NearSide for the cal'],
+  'lib/ui/app_settings.dart': ['分享到 NearSide', 'Share to NearSide'],
+  'lib/ui/app.dart': [
+    '有分享给 NearSide 的内容',
+    's shared to NearSide',
+    '权限。去系统设置里允许 NearSide 使用麦克风，再重新开始',
+    'nied. Allow NearSide to use the ',
+    ' to turn on NearSide in system a',
+    '允许 NearSide 显示在其他应用上层后，',
+    'Allow NearSide to display ',
+  ],
+  'lib/ui/connector_approval.dart': [
+    '会离开 NearSide，打开音乐 App',
+    'Leaves NearSide and opens t',
+  ],
+  'lib/ui/local_tasks.dart': [
+    '需要开启 NearSide 无障碍服务',
+    'Turn on NearSide’s accessibi',
+  ],
+  'lib/ui/map_apps.dart': ['NearSide'],
+  'lib/ui/phone_setup_copy.dart': [
+    'NearSide phone self-check',
+    '打开 NearSide 的无障碍',
+    'Turn on NearSide’s accessibi',
+    '空间，自检没做完：确认 NearSide 的无障碍已打开，再查一',
+    '. Make sure NearSide’s accessibi',
+    '无障碍没开：在上面打开 NearSide 的无障碍，再查一次。',
+    'ff: turn on NearSide’s accessibi',
+    '刚才断开或没能切换：把 NearSide 的无障碍关掉再打开，然',
+    'witch: turn NearSide’s accessibi',
+    '读不到页面上的控件。把 NearSide 的无障碍关掉再打开，再',
+    ' page. Turn NearSide’s accessibi',
+    '点按被系统拒绝：把 NearSide 的无障碍关掉再打开，再',
+    'e tap: turn NearSide’s accessibi',
+    '打字没生效：把 NearSide 的无障碍关掉再打开，再',
+    ' work: turn NearSide’s accessibi',
+  ],
+  'lib/ui/photo_settings_page.dart': [
+    '回到 NearSide 时接着看。',
+    '’re back in NearSide.',
+  ],
+  'lib/ui/privacy_data_page.dart': [
+    'NearSide 开源，发送哪些字段、怎',
+    'NearSide is open sou',
+    '帮 NearSide 变得更好？',
+    'elp improve NearSide?',
+    '发送给 NearSide',
+    'Sent to NearSide',
+  ],
+  'lib/ui/quick_entry_page.dart': [
+    '一次：点「更多」，加上 NearSide',
+    'ore and add NearSide',
+    '选 NearSide，想说的写一句',
+    'Choose NearSide and add a l',
+    '」新建：截屏 → 发给 NearSide',
+    't → Send to NearSide',
+    '分享到 NearSide',
+    'Share to NearSide',
+    '在分享面板里选 NearSide',
+    'Choose NearSide',
+    '长按 NearSide 图标',
+    'g-press the NearSide icon',
+    '长按图标，点「发给 NearSide」',
+    'tap Send to NearSide',
+  ],
+  'lib/ui/trial_status_card.dart': [
+    '对话内容会经过 NearSide 网关。',
+    'through the NearSide gateway.',
+  ],
+  'lib/voice/phone_voice_panel.dart': [
+    '权限。去系统设置里允许 NearSide 使用麦克风，再重新开始',
+    'nied. Allow NearSide to use the ',
+  ],
+  'lib/connectors/notion/notion_connector.dart': ['NearSide'],
+  'lib/agent_core/openrouter_account.dart': ['NearSide'],
+  'lib/agent_core/subscription_accounts.dart': ['NearSide'],
+  'lib/agent_core/chatgpt_accounts.dart': ['NearSide'],
+  'lib/ui/feishu_direct_page.dart': ['返回 NearSide', 'return to NearSide'],
   'lib/ui/document_font_license.dart': ['Nova Document Sans SC'],
-  'lib/ui/appearance.dart': ['Nova 蓝', 'Nova blue'],
-  'lib/space/push_client.dart': ['[Nova] push wake'],
-  'lib/main.dart': ['[Nova] debug log started'],
+  'lib/ui/appearance.dart': ['NearSide 蓝', 'NearSide blue'],
+  'lib/space/push_client.dart': ['[NearSide] push wake'],
+  'lib/main.dart': ['[NearSide] debug log started'],
 };
 
-final _nova = RegExp(r'(?<![A-Za-z0-9_])Nova(?![A-Za-z0-9_])(?!\.[A-Za-z])');
+final _nova = RegExp(
+  r'(?<![A-Za-z0-9_])NearSide(?![A-Za-z0-9_])(?!\.[A-Za-z])',
+);
 const _namingCalls = {'named', 'tr'};
 
 class Hit {
@@ -90,7 +165,7 @@ class Hit {
   final String text;
 }
 
-/// Bare Nova literals in [src].
+/// Bare NearSide literals in [src].
 List<Hit> bareNovaLiterals(String src) {
   final hits = <Hit>[];
   // Each entry: '{', '[' or '(name' for a `(` preceded by identifier name.
@@ -232,18 +307,21 @@ List<Hit> bareNovaLiterals(String src) {
 
 void main() {
   test('the scanner catches bare copy and passes named copy', () {
-    expect(bareNovaLiterals("Text('和 Nova 聊聊')"), hasLength(1));
-    expect(bareNovaLiterals("Text(t('问 Nova', 'Ask Nova.'))"), hasLength(2));
+    expect(bareNovaLiterals("Text('和 NearSide 聊聊')"), hasLength(1));
     expect(
-      bareNovaLiterals("Text(named(t('问 Nova', 'Ask \${x} Nova')))"),
+      bareNovaLiterals("Text(t('问 NearSide', 'Ask NearSide.'))"),
+      hasLength(2),
+    );
+    expect(
+      bareNovaLiterals("Text(named(t('问 NearSide', 'Ask \${x} NearSide')))"),
       isEmpty,
     );
-    expect(bareNovaLiterals("tr(language, 'Nova')"), isEmpty);
+    expect(bareNovaLiterals("tr(language, 'NearSide')"), isEmpty);
     expect(
-      bareNovaLiterals("x('NovaCore'); y('Nova.app'); // 'Nova'"),
+      bareNovaLiterals("x('NearSideCore'); y('NearSide.app'); // 'NearSide'"),
       isEmpty,
     );
-    expect(bareNovaLiterals("const m = {'k': 'Nova'};"), hasLength(1));
+    expect(bareNovaLiterals("const m = {'k': 'NearSide'};"), hasLength(1));
   });
 
   test('user-visible copy names the assistant through named()', () {
@@ -271,7 +349,7 @@ void main() {
     );
   });
 
-  test('no copy hard-codes 诺诺; it comes from assistantNameIn', () {
+  test('no copy hard-codes the retired Chinese name 诺诺', () {
     final offenders = <String>[];
     for (final file in Directory('lib').listSync(recursive: true)) {
       if (file is! File || !file.path.endsWith('.dart')) continue;

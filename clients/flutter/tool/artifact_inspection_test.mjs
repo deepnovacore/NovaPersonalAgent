@@ -81,7 +81,7 @@ test('sandbox policy and snapshot viewport match across platforms', () => {
   assert.equal(width, contract.match(/snapshotWidth = (\d+)/)[1]);
   assert.equal(height, contract.match(/snapshotHeight = (\d+)/)[1]);
   // Open, reload, inspect and snapshot all load the contained document; only
-  // exporting shares the page as Nova wrote it.
+  // exporting shares the page as NearSide wrote it.
   const loads = swift.match(/loadHTMLString\([^,]+,/g);
   assert.equal(loads.length, 2);
   for (const load of loads) assert.equal(load, 'loadHTMLString(Self.contained(html),');

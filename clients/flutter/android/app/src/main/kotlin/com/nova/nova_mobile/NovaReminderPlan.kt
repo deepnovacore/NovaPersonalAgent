@@ -121,7 +121,7 @@ object NovaReminderPlan {
      */
     fun stale(due: Long, booked: Long?): Boolean = booked != null && booked > due
 
-    /** `reminderReadiness.notifications`: undecided only on Android 13+ before Nova ever asked. */
+    /** `reminderReadiness.notifications`: undecided only on Android 13+ before NearSide ever asked. */
     fun notificationState(sdk: Int, enabled: Boolean, permission: Boolean, asked: Boolean): String = when {
         enabled && (sdk < 33 || permission) -> "granted"
         sdk >= 33 && !permission && !asked -> "undecided"
