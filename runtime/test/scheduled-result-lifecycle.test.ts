@@ -14,7 +14,7 @@ import {buildCascadedTextProvider} from '../src/cascaded-text-provider.js'
 import {cascadedProviderRegistries} from '../src/composition/cascaded-realtime-assembly.js'
 import {SubstrateMemoryResource} from '../src/memory-substrate/resource.js'
 import {MemoryLedgerClient} from '../src/memory-ledger/store-client.js'
-const context={todos:true,goals:false,tasks:false,memory:false,knowledge:false,search:false}
+const context={todos:true,goals:false,tasks:false,memory:false,knowledge:false,messages:false,search:false}
 const input={title:'Review',goal:'Prioritize',acceptance:['One action'],rule:{kind:'daily' as const,timezone:'UTC',time:'10:00'},context}
 const authority={user_scope:'test',source:'ui' as const,origin_ref:'ui:create',source_refs:[],allowed_context:context}
 const create=(host:PersonalAgentHost,key:string)=>host.schedules.create(key,input,authority)

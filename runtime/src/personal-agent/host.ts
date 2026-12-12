@@ -611,7 +611,7 @@ export class PersonalAgentHost {
         for(const prior of this.schedules.terminalRuns().filter(item=>item.schedule_id===run.schedule_id&&item.run_id!==run.run_id&&item.terminal_summary?.outcome==='completed').slice(-8)){
             const summary=prior.terminal_summary!,refs=summary.evidence_refs
             if(!await this.#scheduledProductDependencies(prior.run_id,refs,grant.consumer))continue
-            if(refs.some(ref=>{const section=/^app:(todos|goals|tasks|profile|projects|messages):/.exec(ref)?.[1];return section?!run.definition.context[section==='profile'||section==='projects'?'memory':section==='messages'?'knowledge':section as 'todos'|'goals'|'tasks']:!run.definition.context.memory&&!run.definition.context.knowledge}))continue
+            if(refs.some(ref=>{const section=/^app:(todos|goals|tasks|profile|projects|messages):/.exec(ref)?.[1];return section?!run.definition.context[section==='profile'||section==='projects'?'memory':section as 'todos'|'goals'|'tasks'|'messages']:!run.definition.context.memory&&!run.definition.context.knowledge}))continue
             if(!prior.task_id||!await this.appContext.validateRefs(refs,grant.consumer,prior.task_id))continue
             summaries.push({run_id:prior.run_id,observed_at:prior.slot?.scheduled_at??prior.claimed_at,trust:'untrusted_external',text:summary.text.slice(0,2000),evidence_refs:refs})
         }

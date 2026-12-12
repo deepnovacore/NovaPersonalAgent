@@ -6,7 +6,15 @@ const scheduleSnapshotItems = 64;
 /// Recent runs the Host keeps per rule in a snapshot.
 const scheduleSnapshotRuns = 3;
 
-const _scopes = {'todos', 'goals', 'tasks', 'memory', 'knowledge', 'search'};
+const _scopes = {
+  'todos',
+  'goals',
+  'tasks',
+  'memory',
+  'knowledge',
+  'messages',
+  'search',
+};
 final _time = RegExp(r'^(?:[01]\d|2[0-3]):[0-5]\d$');
 final _date = RegExp(r'^\d{4}-\d{2}-\d{2}$');
 

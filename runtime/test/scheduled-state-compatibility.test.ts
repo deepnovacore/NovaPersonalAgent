@@ -5,7 +5,7 @@ import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {ScheduleService} from '../src/personal-agent/scheduled-tasks.js'
 
-const context={todos:true,goals:false,tasks:false,memory:false,knowledge:false,search:false}
+const context={todos:true,goals:false,tasks:false,memory:false,knowledge:false,messages:false,search:false}
 const input={title:'Review',goal:'Report',acceptance:['Report'],rule:{kind:'daily' as const,timezone:'UTC',time:'09:00'},context}
 const authority={user_scope:'test',source:'ui' as const,origin_ref:'ui:create',source_refs:[],allowed_context:context}
 

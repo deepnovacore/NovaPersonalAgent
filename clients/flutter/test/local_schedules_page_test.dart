@@ -250,8 +250,8 @@ void main() {
     final item = runner.repository.items.single;
     expect(item['permission'], 'auto');
     expect(item['rule'], {'kind': 'daily', 'timezone': 'UTC', 'time': '09:00'});
-    // A new hand-written task may read connected messages (12-12).
-    expect((item['context'] as Map)['knowledge'], isTrue);
+    // A new hand-written task reads connected messages only when chosen.
+    expect((item['context'] as Map)['messages'], isNot(true));
     // The list says only when; the rest is in the detail (board B ④).
     expect(find.text('自动执行'), findsNothing);
     expect(find.text('定时任务已创建'), findsOneWidget);
@@ -348,7 +348,7 @@ void main() {
     expect(runner.repository.items.single['revision'], 2);
     // An edit keeps what the rule had: no connected messages added.
     expect(
-      (runner.repository.items.single['context'] as Map)['knowledge'],
+      (runner.repository.items.single['context'] as Map)['messages'],
       isNot(true),
     );
     expect(find.text('Dawn'), findsWidgets);

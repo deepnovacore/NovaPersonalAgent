@@ -113,3 +113,21 @@ test('one scheduled run uses its own folder tools and a read-only MCP tool toget
   assert.equal((await call('file_read',{path:'watchlist.md'})).accepted,true)
  }finally{await host.close();await rm(dir,{recursive:true,force:true})}
 })
+
+test('a run with messages but not files (knowledge) gets no file snippets from memory__recall, and no memory__evidence',async()=>{
+ const dir=await mkdtemp(join(await realpath(tmpdir()),'nova-scheduled-messages-only-')),host=new PersonalAgentHost({path:join(dir,'p.json'),userScope:'test',memory:()=>undefined,pool:new SuggestionPool(),evidence:()=>null})
+ try{await host.open();const input={...schedulePresets('Asia/Shanghai')[0]!.input};input.context={...input.context,memory:true,knowledge:false,messages:true}
+  const s=await host.schedules.create('s',input,{user_scope:'test',source:'ui',origin_ref:'ui:s',source_refs:[],allowed_context:input.context}),run=await host.schedules.runNow('r',s.id,1),task=await host.tasks.delegate('t',run.input)
+  await host.schedules.bindTask(run.run_id,task.id)
+  const grant=host.scheduledRunGrant(run.run_id,new AbortController().signal,'chat'),scope=new ScheduledResponseScope(host.scheduledAuthority,grant)
+  scope.bind(1,'response',['root'],[],new Set(['root']))
+  const retrieval=new UnifiedRetrieval({memory:()=>undefined})
+  retrieval.recall=()=>Promise.resolve({state:'found',scope:'any',entries:[],snippets:[{evidence_id:'knowledge:file-1',text:'文件原文',context_kind:'knowledge_reference',trust:'untrusted_external'}],degraded:false} as unknown as Awaited<ReturnType<UnifiedRetrieval['recall']>>)
+  const tools=new ScheduledToolRuntime({host,grant,scope,tools:compileToolSchema([],{includeSchedules:true,includeAppContext:true,includeMemoryRecall:true}),retrieval,session:()=>({sessionEpoch:1,activeProviderResponseId:'response',providerTurnPhase:()=>'active',providerTurnWasFenced:()=>false}),readonlyOperation:()=>false,dispatch:()=>Promise.reject(Error('unexpected'))})
+  const result=await tools.accept({kind:'tool_call_ready',session_epoch:1,call_id:'c',item_id:'i',response_id:'response',name:'memory__recall',arguments:{query:'周报',scope:'any'}})
+  assert.equal(result.accepted,true,JSON.stringify(result.host_item))
+  assert.equal(JSON.stringify(result.host_item).includes('文件原文'),false)
+  const evidence=await tools.accept({kind:'tool_call_ready',session_epoch:1,call_id:'c2',item_id:'i2',response_id:'response',name:'memory__evidence',arguments:{evidence_id:'knowledge:file-1'}})
+  assert.equal(evidence.accepted,false)
+ }finally{await host.close();await rm(dir,{recursive:true,force:true})}
+})

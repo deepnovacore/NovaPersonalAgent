@@ -3857,7 +3857,7 @@ for(const [recipient,scenario] of [['provider-a','immediate'],['provider-b','imm
  try{
   await host.open();await host.scheduledTaskTick()
   await host.life.mutate({op:'from_suggestion',kind:'todo',title:'Private receiving-provider fact',note:'Private receiving-provider body',suggestion_id:'derived',due:null,todo_id:null,sources:[],provenance_refs:['source:private']},'derived')
-  const context={todos:true,goals:false,tasks:false,memory:false,knowledge:false,search:false}
+  const context={todos:true,goals:false,tasks:false,memory:false,knowledge:false,messages:false,search:false}
   const schedule=await host.schedules.create('create',{title:'Private receiving-provider fact',goal:'Review',acceptance:['Report'],rule:{kind:'daily',timezone:'UTC',time:'09:00'},context},{user_scope:'test',source:'ui',origin_ref:'ui:create',source_refs:[],allowed_context:context})
   const run=await host.schedules.runNow('run',schedule.id,1),task=await host.tasks.delegate('scheduled:'+run.run_id,run.input),fence={task_id:task.id,control_revision:task.control_revision,goal_revision:task.goal_revision}
   await host.schedules.bindTask(run.run_id,task.id);await host.schedules.markPrepared(run.run_id,'schedule-run:'+run.run_id)

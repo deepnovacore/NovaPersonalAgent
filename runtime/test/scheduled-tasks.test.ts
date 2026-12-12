@@ -6,7 +6,7 @@ import {join} from 'node:path'
 import {ScheduleService,type ScheduleInput,type ScheduleCreateAuthority} from '../src/personal-agent/scheduled-tasks.js'
 import {TaskService} from '../src/personal-agent/tasks.js'
 
-const input:ScheduleInput={title:'Morning review',goal:'Review current priorities',acceptance:['Explain the highest priorities'],rule:{kind:'daily',timezone:'Asia/Shanghai',time:'10:30'},context:{todos:true,goals:true,tasks:true,memory:false,knowledge:false,search:false}}
+const input:ScheduleInput={title:'Morning review',goal:'Review current priorities',acceptance:['Explain the highest priorities'],rule:{kind:'daily',timezone:'Asia/Shanghai',time:'10:30'},context:{todos:true,goals:true,tasks:true,memory:false,knowledge:false,messages:false,search:false}}
 const authority:ScheduleCreateAuthority={user_scope:'local',source:'ui',origin_ref:'ui:create',source_refs:[],allowed_context:input.context}
 async function fixture(run:(s:ScheduleService,t:TaskService,setNow:(iso:string)=>void,path:string)=>Promise<void>){
  const dir=await mkdtemp(join(await realpath(tmpdir()),'nova-schedules-')),path=join(dir,'schedules.json')

@@ -19,7 +19,7 @@ import type {NotificationChannelAdapter,NotificationInput} from '../src/notifica
 
 // 0-WP5: every proactive assistant message goes through one host outlet: one envelope, one bubble, one phone push.
 
-const context={todos:true,goals:false,tasks:false,memory:false,search:false,knowledge:false}
+const context={todos:true,goals:false,tasks:false,memory:false,search:false,knowledge:false,messages:false}
 const now=new Date('2026-10-12T12:00:00Z')
 type Message=PersonalState['conversations']['items'][number]['messages'][number]
 

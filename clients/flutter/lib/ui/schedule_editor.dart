@@ -159,6 +159,7 @@ class _ScheduleEditorState extends State<ScheduleEditor> {
         'tasks',
         'memory',
         'knowledge',
+        'messages',
         'search',
       ])
         key:
@@ -521,6 +522,7 @@ class _ScheduleEditorState extends State<ScheduleEditor> {
                   'tasks': 'Agent tasks',
                   'memory': 'Memory',
                   'knowledge': 'Authorized sources',
+                  'messages': 'Connected messages',
                   'search': 'Web search',
                 }.entries)
                   CheckboxListTile(

@@ -47,7 +47,7 @@ test('the adapted schema accepts what the full schema accepts', async () => {
   const call = {operation: 'create', origin_ref: 'conversation:1', source_refs: ['conversation:1'], input: {
     title: '每日科技新闻', goal: '总结当天科技新闻', acceptance: ['包含重要新闻'],
     rule: {kind: 'daily', timezone: 'Asia/Shanghai', time: '08:00'},
-    context: {todos: false, goals: false, tasks: false, memory: false, knowledge: false, search: true},
+    context: {todos: false, goals: false, tasks: false, memory: false, knowledge: false, messages: false, search: true},
   }}
   assert.deepEqual(schemaViolations(parametersOf('schedule'), call), [])
   const {origin_ref: _host, ...sent} = call
@@ -108,7 +108,7 @@ test('a nested rule becomes one object with an enum, and a call keeps only its k
   assert.match(rule.properties.weekdays?.description ?? '', /仅 kind 为 weekly 时填写/u)
   assert.match(rule.properties.date?.description ?? '', /kind 为 once 时必填/u)
   assert.deepEqual(rule.required, ['kind', 'timezone', 'time'])
-  const context = {todos: false, goals: false, tasks: false, memory: false, knowledge: false, search: true}
+  const context = {todos: false, goals: false, tasks: false, memory: false, knowledge: false, messages: false, search: true}
   const sent = {operation: 'create', source_refs: ['conversation:1'], id: null, input: {title: '每日科技新闻', goal: '总结', acceptance: ['完成'],
     rule: {kind: 'daily', timezone: 'Asia/Shanghai', time: '08:00', weekdays: [1, 2, 3, 4, 5]}, context}}
   const received = selfHostedToolArguments(schedule, sent)

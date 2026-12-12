@@ -9,7 +9,7 @@ const { TasksPage, TaskDetail, ScheduledTasksPage, ScheduleEditor, ArtifactsPage
 const { ScheduleDraft } = await import('../src/renderer/react/tasks/helpers.mjs')
 afterEach(() => { cleanup(); dom.window.localStorage.clear() })
 const task = (extra: any = {}) => ({ id:'t',conversation_id:'chat:t',goal:'Fix login',phase:'running',control_revision:0,goal_revision:0,controller:{kind:'nova'},session_ids:['s1','s2'],events:{items:[],next:0},artifact_refs:[],approvals:[],viewer:{client_id:'client',can_takeover:true},capabilities:{detail:'conversation',input:true},...extra })
-const schedule = (extra: any = {}) => ({id:'s',revision:1,enabled:true,title:'Daily',goal:'Review priorities',acceptance:['Summary'],rule:{kind:'daily',time:'09:00',timezone:'UTC'},context:{todos:true,goals:true,tasks:true,memory:false,knowledge:false,search:false},...extra})
+const schedule = (extra: any = {}) => ({id:'s',revision:1,enabled:true,title:'Daily',goal:'Review priorities',acceptance:['Summary'],rule:{kind:'daily',time:'09:00',timezone:'UTC'},context:{todos:true,goals:true,tasks:true,memory:false,knowledge:false,messages:false,search:false},...extra})
 const controller = (command: any, snapshot: any = {}) => ({ command, snapshot, connected:true, selectedId:'chat:t', voiceId:null, state:()=>({}), changed(){} })
 
 test('conversation task status favors waiting and active work over old stopped records', async () => {

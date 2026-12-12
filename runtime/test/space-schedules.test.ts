@@ -10,12 +10,16 @@ import {SpaceSchedules, type SharedDefinition} from '../src/personal-agent/space
 import {serveScheduleRunNow} from '../src/personal-agent/schedule-api.js'
 import {DeviceCallError} from '../src/ledger-v2/device-calls.js'
 import type {PersonalAgentHost} from '../src/personal-agent/host.js'
+import {createHash} from 'node:crypto'
+import {canonicalJson} from '../src/text/canonical-json.js'
 
 // 15 §3 (P6) on the desktop: definitions mirrored through the `work` log, claim before running, result and notice.
 
 const input: ScheduleInput = {title: '晨间简报', goal: '说今天的日程', acceptance: ['列出日程'], rule: {kind: 'daily', timezone: 'UTC', time: '08:00'},
-  context: {todos: true, goals: false, tasks: false, memory: false, knowledge: false, search: false}}
+  context: {todos: true, goals: false, tasks: false, memory: false, knowledge: false, messages: false, search: false}}
 const authority: ScheduleCreateAuthority = {user_scope: 'local', source: 'ui', origin_ref: 'ui:create', source_refs: [], allowed_context: input.context}
+/** What a phone sends as `def_hash` (clients/flutter sharedDefinitionHash). */
+const defHash = (def: unknown): string => createHash('sha256').update(canonicalJson(def)).digest('base64url')
 const SLOT = Date.parse('2026-12-04T08:00:00.000Z'), MIN = 60_000
 
 async function fixture(run: (f: {space: SpaceSchedules, schedules: ScheduleService, work: WorkModel,
@@ -239,21 +243,25 @@ test('立即执行 that never claimed (a restart before the logs were read) stil
 
 test('schedule.run_now from a phone: checks its params, knows the schedule, starts one run, a second is running', () => fixture(async f => {
   const created = await f.schedules.create('c1', input, authority)
+  await f.space.sync()
+  await f.readBack()
   let ticks = 0
   const host = {schedules: f.schedules, spaceSchedules: f.space, scheduledTaskTick: () => { ticks++; return Promise.resolve() }} as unknown as PersonalAgentHost
   const code = async (params: unknown): Promise<string> => {
     try { await serveScheduleRunNow(host, params); return 'ok' } catch (error) { assert.ok(error instanceof DeviceCallError); return error.code }
   }
+  const def_hash = defHash(f.work.item(definitionKey(created.id))!.def)
   assert.equal(await code({}), 'invalid_params')
-  assert.equal(await code({schedule: created.id, extra: 1}), 'invalid_params')
-  assert.equal(await code({schedule: 'nope'}), 'unknown_schedule')
-  const started = await serveScheduleRunNow(host, {schedule: created.id})
+  assert.equal(await code({schedule: created.id}), 'invalid_params')
+  assert.equal(await code({schedule: created.id, def_hash, extra: 1}), 'invalid_params')
+  assert.equal(await code({schedule: 'nope', def_hash}), 'unknown_schedule')
+  const started = await serveScheduleRunNow(host, {schedule: created.id, def_hash})
   assert.equal(started.status, 'started')
   assert.equal(f.schedules.getRun((started as {run_id: string}).run_id).trigger, 'manual')
   assert.equal(ticks, 1)
-  assert.deepEqual(await serveScheduleRunNow(host, {schedule: created.id}), {status: 'running'})
+  assert.deepEqual(await serveScheduleRunNow(host, {schedule: created.id, def_hash}), {status: 'running'})
   await f.schedules.delete('d1', created.id, f.schedules.get(created.id).revision)
-  assert.equal(await code({schedule: created.id}), 'unknown_schedule')
+  assert.equal(await code({schedule: created.id, def_hash}), 'unknown_schedule')
   // Pinned to the iPhone in the Space since the phone last looked: not run here.
   const other = await f.schedules.create('c2', input, authority)
   await f.space.sync()
@@ -261,5 +269,40 @@ test('schedule.run_now from a phone: checks its params, knows the schedule, star
   const def = f.work.item(definitionKey(other.id))!.def as SharedDefinition
   await f.remote('iphone', {type: 'schedule.define', schedule: other.id, def: {...def, executor: 'iphone'}})
   await f.space.sync()
-  assert.equal(await code({schedule: other.id}), 'not_executor')
+  assert.equal(await code({schedule: other.id, def_hash: defHash(def)}), 'not_executor')
+}))
+
+test('schedule.run_now runs only the version the phone saw: changed, not taken up yet, paused or removed is refused', () => fixture(async f => {
+  const created = await f.schedules.create('c1', input, authority)
+  await f.space.sync()
+  await f.readBack()
+  const host = {schedules: f.schedules, spaceSchedules: f.space, scheduledTaskTick: () => Promise.resolve()} as unknown as PersonalAgentHost
+  const code = async (params: unknown): Promise<string> => {
+    try { await serveScheduleRunNow(host, params); return 'ok' } catch (error) { assert.ok(error instanceof DeviceCallError); return error.code }
+  }
+  const def = f.work.item(definitionKey(created.id))!.def as SharedDefinition
+  // The phone saw an older version than the Space holds.
+  assert.equal(await code({schedule: created.id, def_hash: defHash({...def, goal: '旧目标'})}), 'schedule_version_changed')
+  // The Space changed and this desktop has not taken it up yet: the hash the phone saw is not what would run here.
+  const edited = {...def, goal: '只读飞书消息', context: {...def.context, messages: true}}
+  await f.remote('iphone', {type: 'schedule.define', schedule: created.id, def: edited})
+  assert.equal(await code({schedule: created.id, def_hash: defHash(edited)}), 'schedule_version_changed')
+  assert.equal(f.schedules.list().find(item => item.id === created.id)!.context.messages, false)
+  await f.space.sync()
+  assert.equal(f.schedules.get(created.id).context.messages, true)
+  // Paused in the Space: refused, and a manual run already asked is skipped.
+  const paused = {...edited, enabled: false}
+  await f.remote('iphone', {type: 'schedule.define', schedule: created.id, def: paused})
+  assert.equal(await code({schedule: created.id, def_hash: defHash(paused)}), 'schedule_version_changed')
+  const run = await f.schedules.runNow('r1', created.id, f.schedules.get(created.id).revision)
+  assert.equal(f.space.gate(run), 'skip')
+  // Removed in the Space.
+  await f.remote('iphone', {type: 'schedule.remove', schedule: created.id})
+  assert.equal(await code({schedule: created.id, def_hash: defHash(edited)}), 'schedule_version_changed')
+  // Taken up: the current version runs.
+  const again = await f.schedules.create('c2', input, authority)
+  await f.space.sync()
+  await f.readBack()
+  const current = f.work.item(definitionKey(again.id))!.def
+  assert.equal((await serveScheduleRunNow(host, {schedule: again.id, def_hash: defHash(current)})).status, 'started')
 }))

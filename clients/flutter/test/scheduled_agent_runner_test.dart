@@ -433,7 +433,7 @@ void main() {
     Future<void> create(
       String? permission, {
       bool life = true,
-      bool knowledge = false,
+      bool messages = false,
     }) => repo.create({
       'title': 'Fixture',
       'goal': 'Work',
@@ -444,7 +444,7 @@ void main() {
         'life': life,
         'web': true,
         'workspace': true,
-        if (knowledge) 'knowledge': true,
+        if (messages) 'messages': true,
       },
       'permission': ?permission,
     });
@@ -559,9 +559,9 @@ void main() {
       await value.wake();
       expect(repo.runs.last['status'], 'completed');
     });
-    test('a task with the knowledge scope is offered messages.read, read '
+    test('a task with the messages scope is offered messages.read, read '
         'where they are (board connector-read-1211)', () async {
-      await create(null, knowledge: true);
+      await create(null, messages: true);
       final model = ScheduleModel()
         ..tool = 'messages_read'
         ..arguments = '{}';
@@ -576,7 +576,7 @@ void main() {
       expect(model.advertised, contains('messages_read'));
       expect(provider, 'https://model.invalid|fixture');
       expect(repo.runs.single['status'], 'completed');
-      // Without the knowledge scope a task does not read them, as on the
+      // Without the messages scope a task does not read them, as on the
       // computer.
       await create(null);
       final plain = ScheduleModel();
@@ -587,7 +587,7 @@ void main() {
     });
     test('the background engine, which cannot read messages, defers a task '
         'that needs them; the app resumes it', () async {
-      await create(null, knowledge: true);
+      await create(null, messages: true);
       final background = ScheduleModel();
       now = DateTime.utc(2026, 10, 17, 9);
       await runner(background, headless: true).wake();
@@ -605,6 +605,15 @@ void main() {
       await value.wake();
       expect(front.advertised, contains('messages_read'));
       expect(repo.runs.single['status'], 'completed');
+    });
+    test('the background engine runs a task that reads no messages at '
+        'once', () async {
+      await create(null);
+      final background = ScheduleModel();
+      now = DateTime.utc(2026, 10, 17, 9);
+      await runner(background, headless: true).wake();
+      expect(repo.runs.single['status'], 'completed');
+      expect(background.advertised, isNot(contains('messages_read')));
     });
     test('read-only (the default) advertises no writing tool', () async {
       await create(null);

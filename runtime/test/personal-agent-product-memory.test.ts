@@ -129,7 +129,7 @@ for(const backend of ['mem0','ledger'] as const)test(`host product memory: ${bac
  await host.tasks.recordDelivery(fence,'product-task-answer',taskText)
  const verified=await host.tasks.applyDecision(fence,{kind:'complete',evidence_refs:['task-delivery:product-task-answer'],criteria:[{index:0,evidence_refs:['task-delivery:product-task-answer']}]})
  await host.taskResult(task.id,'Verified task',verified)
- const scope={todos:false,goals:false,tasks:false,memory:true,knowledge:false,search:false}
+ const scope={todos:false,goals:false,tasks:false,memory:true,knowledge:false,messages:false,search:false}
  const schedule=await host.schedules.create('product-schedule',{title:'Scheduled report',goal:'Report',acceptance:['Report delivered'],rule:{kind:'daily',timezone:'UTC',time:'10:00'},context:scope},{user_scope:'test',source:'ui',origin_ref:'ui:product-schedule',source_refs:[],allowed_context:scope})
  const run=await host.schedules.runNow('product-run',schedule.id,1),scheduled=await host.tasks.delegate('scheduled:'+run.run_id,run.input)
  const scheduledFence={task_id:scheduled.id,control_revision:scheduled.control_revision,goal_revision:scheduled.goal_revision}

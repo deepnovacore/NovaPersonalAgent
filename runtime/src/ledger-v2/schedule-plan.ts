@@ -27,7 +27,7 @@ export interface PlanInput {
   /** Whether the slot's key already has a claim (any device's, read back). */
   claimed: boolean
   /**
-   * Whether this device can read what the task reads: false only for a task that reads connected messages (`knowledge`)
+   * Whether this device can read what the task reads: false only for a task that reads connected messages (`messages`)
    * on a device that neither holds them nor reaches one that does (board connector-read-1211). Absent counts as true.
    */
   reads?: boolean

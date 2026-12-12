@@ -451,6 +451,13 @@ class _ScheduleDetailPageState extends State<ScheduleDetailPage> {
                 '${space.name(device, widget.language)} 已不再执行此任务，请稍后重试',
                 '${space.name(device, widget.language)} no longer runs this task. Try again shortly.',
               )
+            // The task changed since this phone read it; the page refreshes
+            // with the new version.
+            : e is DeviceCallError && e.code == 'schedule_version_changed'
+            ? t(
+                '任务已在其他设备上修改，已刷新为最新版本，请确认后重试',
+                'This task was changed on another device. It has been refreshed; check it and try again.',
+              )
             // Pinned to another phone: phones do not take "立即执行".
             : e is DeviceCallError && e.code == 'unknown_method'
             ? t(

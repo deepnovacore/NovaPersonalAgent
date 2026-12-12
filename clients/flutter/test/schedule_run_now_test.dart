@@ -383,7 +383,7 @@ void main() {
       return runner;
     }
 
-    final knowledge = find.byKey(const ValueKey('schedule.knowledge'));
+    final knowledge = find.byKey(const ValueKey('schedule.messages'));
     bool on(WidgetTester tester) => tester
         .widget<CupertinoSwitch>(
           find.descendant(
@@ -400,7 +400,7 @@ void main() {
           const Offset(0, -200),
         );
 
-    testWidgets('a new task may read them; saving says so', (tester) async {
+    testWidgets('a new task does not read them unless chosen', (tester) async {
       final runner = await list(tester);
       final link = find.byKey(const ValueKey('schedule.manual'));
       await tester.scrollUntilVisible(
@@ -415,7 +415,7 @@ void main() {
       await show(tester, knowledge);
       expect(find.text('已连接的消息'), findsOneWidget);
       expect(find.text('飞书等来源中已选择的会话'), findsOneWidget);
-      expect(on(tester), isTrue);
+      expect(on(tester), isFalse);
       await settle(tester);
       await tester.tap(find.byKey(const ValueKey('schedule.save')));
       for (var i = 0; i < 10; i++) {
@@ -424,8 +424,8 @@ void main() {
       await settle(tester);
       await settle(tester);
       expect(
-        (runner.repository.items.single['context'] as Map)['knowledge'],
-        isTrue,
+        (runner.repository.items.single['context'] as Map)['messages'],
+        isNot(true),
       );
       await drain(tester);
     });
@@ -463,7 +463,7 @@ void main() {
         await tester.pump(const Duration(milliseconds: 200));
       }
       final context = runner.repository.items.single['context'] as Map;
-      expect(context['knowledge'], isTrue);
+      expect(context['messages'], isTrue);
       expect(context['life'], isTrue);
     });
   });

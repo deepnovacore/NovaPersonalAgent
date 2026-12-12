@@ -33,6 +33,7 @@ Map<String, dynamic> desktopDef({String title = '晨间简报'}) => {
     'tasks': false,
     'memory': false,
     'knowledge': true,
+    'messages': true,
     'search': false,
   },
   'executor': 'auto',
@@ -107,11 +108,18 @@ void main() {
       expect(item['id'], 's1');
       expect(item['acceptance'], '列出日程\n提醒带伞');
       // Only todos: the phone's all-records scope would be wider, so it is
-      // not granted. Connected messages map one to one.
-      expect(item['context'], {'life': false, 'web': false, 'knowledge': true});
+      // not granted. Connected messages map one to one; files (knowledge)
+      // stay as shared.
+      expect(item['context'], {'life': false, 'web': false, 'messages': true});
       expect(item['permission'], 'auto');
       expect(item['provider'], ScheduleRepository.spaceProvider);
       expect(sharedDefinition(item), desktopDef());
+      // "立即执行" elsewhere sends this; the desktop hashes the log's
+      // definition alike (runtime space-schedules.test.ts defHash).
+      expect(
+        sharedDefinitionHash(item),
+        'V7OC7A1KSxkeamAthFd5T_VaM-hSAmV1FKq36bANz5Q',
+      );
       // Nothing to send back.
       await f.space.sync();
       expect(await f.work.changes(), isEmpty);
@@ -150,7 +158,7 @@ void main() {
           'permission',
         ])
           k: edited[k],
-        'context': {'life': false, 'web': true, 'knowledge': true},
+        'context': {'life': false, 'web': true, 'messages': true},
       });
       await f.space.sync();
       final web = await f.work.changes();
@@ -189,6 +197,7 @@ void main() {
         'tasks': false,
         'memory': false,
         'knowledge': false,
+        'messages': false,
         'search': true,
       });
       expect(def['permission'], 'read_only');
@@ -236,7 +245,7 @@ void main() {
   });
 
   test(
-    'the Feishu preset shares knowledge, and a later edit keeps it',
+    'the Feishu preset shares messages, and a later edit keeps it',
     () async {
       await withFixture((f) async {
         final preset = schedulePresets(
@@ -250,25 +259,26 @@ void main() {
             provider: 'https://api.example.com/v1|m1',
           ),
         );
-        expect((item['context'] as Map)['knowledge'], true);
-        expect((sharedDefinition(item)['context'] as Map)['knowledge'], true);
+        expect((item['context'] as Map)['messages'], true);
+        expect((sharedDefinition(item)['context'] as Map)['messages'], true);
         // Turned off in the form: off in the Space too, even with the last
         // shared version still on.
         final off = {
           ...item,
-          'context': {...item['context'] as Map}..remove('knowledge'),
+          'context': {...item['context'] as Map}..remove('messages'),
           'space': {
             'context': {
               'todos': false,
               'goals': false,
               'tasks': false,
               'memory': false,
-              'knowledge': true,
+              'knowledge': false,
+              'messages': true,
               'search': false,
             },
           },
         };
-        expect((sharedDefinition(off)['context'] as Map)['knowledge'], false);
+        expect((sharedDefinition(off)['context'] as Map)['messages'], false);
       });
     },
   );

@@ -70,7 +70,7 @@ test('authorization changed mid-batch publishes nothing, fails the run and leave
   const run=await host.sourceProcessingAgent.runBatch((await f.op({action:'claim'}) as ProcessingBatch))
   assert.equal(run.outcome,'failed');assert.equal(host.sourceProcessingAgent.lastFailure,'processing_context_unavailable')
   assert.equal(published,0);assert.equal(f.db.prepare('SELECT count(*) AS n FROM processing_profiles').get()!.n,0)
-  const context={todos:true,goals:false,tasks:false,memory:false,knowledge:false,search:false}
+  const context={todos:true,goals:false,tasks:false,memory:false,knowledge:false,messages:false,search:false}
   const mine=await host.schedules.create('mine',{title:'Review',goal:'Review priorities',acceptance:['State priorities'],rule:{kind:'daily',timezone:'UTC',time:'10:00'},context},{user_scope:'test',source:'ui',origin_ref:'ui:create',source_refs:[],allowed_context:context})
   const manual=await host.schedules.runNow('run',mine.id,1);await host.scheduledTaskTick()
   assert.ok(host.schedules.getRun(manual.run_id).task_id,'an ordinary schedule is still reconciled')
@@ -95,7 +95,7 @@ test('what an older version left under the built-in schedule rule is cleared on 
  const dir=await mkdtemp(join(await realpath(tmpdir()),'source-legacy-')),f=pipelineFixture(dir);let host=f.make()
  try{
   await host.open();await host.scheduledTaskTick();await host.sourceProcessingAgent.idle();f.add()
-  const context={todos:false,goals:false,tasks:false,memory:false,knowledge:false,search:false}
+  const context={todos:false,goals:false,tasks:false,memory:false,knowledge:false,messages:false,search:false}
   const mine=await host.schedules.create('mine',{title:'Review',goal:'Review priorities',acceptance:['State priorities'],rule:{kind:'daily',timezone:'UTC',time:'10:00'},context},{user_scope:'test',source:'ui',origin_ref:'ui:create',source_refs:[],allowed_context:context})
   const batch=await f.op({action:'claim'}) as ProcessingBatch,ruleId='builtin-source-0123',runId='legacy-run'
   const input={execution_route:'nova' as const,conversation_id:'schedule:'+ruleId,conversation_generation:0,goal:'Process sources',acceptance:['Processed'],origin_ref:'schedule-run:'+runId,trigger:{kind:'schedule' as const,schedule_id:ruleId,run_id:runId,definition_revision:1,definition_hash:'0'.repeat(64)}}

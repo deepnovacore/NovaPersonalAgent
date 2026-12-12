@@ -79,7 +79,7 @@ test('setting the device timezone moves schedules written in the old one; null r
  const f=await fixture()
  try{
   assert.equal((await f.configure({timezone:'America/New_York'})).ok,true)
-  const context={todos:false,goals:false,tasks:false,memory:false,knowledge:false,search:false}
+  const context={todos:false,goals:false,tasks:false,memory:false,knowledge:false,messages:false,search:false}
   const created=await f.host().schedules.create('tz',{title:'English',goal:'Teach three phrases',acceptance:['Three phrases'],rule:{kind:'daily',timezone:'America/New_York',time:'07:30'},context},{user_scope:'u',source:'ui',origin_ref:'ui:create',source_refs:[],allowed_context:context})
   assert.equal((await f.configure({timezone:'Asia/Shanghai'})).ok,true)
   assert.equal((f.host().snapshot() as {settings:{timezone:string}}).settings.timezone,'Asia/Shanghai')

@@ -190,14 +190,14 @@ class ScheduleRepository extends ChangeNotifier {
           'life',
           'web',
           'workspace',
-          'knowledge',
+          'messages',
         }).isNotEmpty ||
         input['context']['life'] is! bool ||
         input['context']['web'] is! bool ||
         ((input['context'] as Map).containsKey('workspace') &&
             input['context']['workspace'] is! bool) ||
-        ((input['context'] as Map).containsKey('knowledge') &&
-            input['context']['knowledge'] is! bool)) {
+        ((input['context'] as Map).containsKey('messages') &&
+            input['context']['messages'] is! bool)) {
       throw StateError('invalid_context');
     }
   }

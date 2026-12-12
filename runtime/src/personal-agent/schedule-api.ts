@@ -41,10 +41,12 @@ export async function executeScheduleCommand(host:PersonalAgentHost,method:strin
  return scheduleView(result)
 }
 
-const runNowCall=z.object({schedule:id}).strict()
+const runNowCall=z.object({schedule:id,def_hash:id}).strict()
 /**
  * A phone's "立即执行" of a schedule pinned to this desktop (`schedule.run_now`, board schedule-run-now-1212 ④): one run
  * now, outside the rule. One already running answers `running`; the result reaches the phone through the work log.
+ * It runs only the version the phone saw (`def_hash`): one changed, paused or removed since, or not taken up here
+ * yet, answers `schedule_version_changed`.
  */
 export async function serveScheduleRunNow(host:PersonalAgentHost,params:unknown):Promise<{status:'started',run_id:string}|{status:'running'}>{
  const q=runNowCall.safeParse(params)
@@ -53,6 +55,7 @@ export async function serveScheduleRunNow(host:PersonalAgentHost,params:unknown)
  try{revision=host.schedules.get(q.data.schedule).revision}catch{throw new DeviceCallError('unknown_schedule')}
  // Pinned to another member since the phone last looked: the Space's choice stands.
  if(host.spaceSchedules&&!host.spaceSchedules.runsHere(q.data.schedule))throw new DeviceCallError('not_executor')
+ if(host.spaceSchedules?.currentHash(q.data.schedule)!==q.data.def_hash)throw new DeviceCallError('schedule_version_changed')
  try{
   const run=await host.schedules.runNow(randomUUID(),q.data.schedule,revision)
   void host.scheduledTaskTick().catch(()=>{/* pending run remains recoverable */})

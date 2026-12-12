@@ -163,6 +163,9 @@ export class SpaceSchedules {
     // "立即执行" (board schedule-run-now-1212): runs here at once; its claim under the moment it was asked tells the
     // other devices, and finished() reports its result under the same slot.
     if (run.trigger === 'manual' && !run.slot) {
+      // Paused or removed in the Space since it was asked: not run.
+      const shared = WORK_ID.test(run.schedule_id) ? work?.item(definitionKey(run.schedule_id)) : undefined
+      if (shared?.state === 'removed' || (shared?.def as {enabled?: unknown} | undefined)?.enabled === false) return 'skip'
       const slot = run.claimed_at
       if (work && logs.device && WORK_ID.test(run.schedule_id) && !this.#claimed.has(run.run_id) && !work.item(scheduleKey(run.schedule_id, slot))) {
         if (work.write({type: 'schedule.claim', schedule: run.schedule_id, slot})) this.#claimed.add(run.run_id)
@@ -202,6 +205,19 @@ export class SpaceSchedules {
    * Whether another device may ask this desktop to run [id] now (`schedule.run_now`): not when the Space pins it to
    * another member (a phone that has not heard of the change yet).
    */
+  /**
+   * The hash of the definition the Space holds for `id` now, once this desktop has taken it up; null while it is
+   * removed, paused, unreadable or not mapped here yet. A phone's "立即执行" names the hash it saw.
+   */
+  currentHash(id: string): string | null {
+    const shared = WORK_ID.test(id) ? this.options.logs()?.work?.item(definitionKey(id)) : undefined
+    if (shared?.state !== 'active') return null
+    const def = sharedDefinitionSchema.safeParse(shared.def)
+    if (!def.success || !def.data.enabled) return null
+    const current = hash(shared.def)
+    return this.#file.synced[id] === current ? current : null
+  }
+
   runsHere(id: string): boolean {
     const logs = this.options.logs(), executor = this.#file.extras[id]?.executor ?? 'auto'
     return executor === 'auto' || !logs?.device || executor === logs.device || !logs.members?.has(executor)

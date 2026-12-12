@@ -13,7 +13,7 @@ test('verified scheduled delivery is idempotent, continues in the main chat, and
  const make=()=>new PersonalAgentHost({path,userScope:'test',memory:()=>undefined,pool:new SuggestionPool(),evidence:()=>null})
  let host=make()
  try{await host.open()
-  const context={todos:true,goals:false,tasks:false,memory:false,search:false,knowledge:false}
+  const context={todos:true,goals:false,tasks:false,memory:false,search:false,knowledge:false,messages:false}
   const s=await host.schedules.create('create',{title:'Review',goal:'Prioritize',acceptance:['Suggest one action'],rule:{kind:'daily',timezone:'UTC',time:'10:00'},context},{user_scope:'test',source:'ui',origin_ref:'ui:create',source_refs:[],allowed_context:context}),run=await host.schedules.runNow('run',s.id,1),task=await host.tasks.delegate('scheduled:'+run.run_id,run.input),fence={task_id:task.id,control_revision:0,goal_revision:0}
   await host.schedules.bindTask(run.run_id,task.id);await host.schedules.markPrepared(run.run_id,'schedule-run:'+run.run_id)
   const page=await host.readAppContext('todos',null,host.scheduledRunGrant(run.run_id,new AbortController().signal))
@@ -67,7 +67,7 @@ test('missed occurrences without Agent Tasks settle publication without blocking
  const dir=await mkdtemp(join(await realpath(tmpdir()),'nova-schedule-missed-')),path=join(dir,'personal.json')
  let now=new Date('2026-10-12T08:00:00Z')
  const host=new PersonalAgentHost({path,userScope:'test',memory:()=>undefined,pool:new SuggestionPool(),evidence:()=>null,now:()=>now})
- try{await host.open();const context={todos:false,goals:false,tasks:false,memory:false,search:false,knowledge:false}
+ try{await host.open();const context={todos:false,goals:false,tasks:false,memory:false,search:false,knowledge:false,messages:false}
   const schedule=await host.schedules.create('rule',{title:'Once',goal:'Review',acceptance:['A review'],rule:{kind:'once',timezone:'UTC',date:'2026-10-12',time:'09:00'},context},{user_scope:'test',source:'ui',origin_ref:'ui:rule',source_refs:[],allowed_context:context})
   await host.schedules.runNow('manual',schedule.id,1)
   now=new Date('2026-10-12T09:00:00Z');await host.scheduledTaskTick()
