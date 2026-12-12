@@ -24,13 +24,19 @@ test('Feishu gate requires selected conversation and direct relevance',()=>{
   assert.equal(feishuGate({...bot,sender_type:'bot'},selected,'self',false),true)
   assert.equal(feishuGate({...bot,mentions:[]},selected,'self',true),false)
   assert.equal(feishuGate({...bot,mentions:[{id:'other'}]},selected,'self',false),false)
-  assert.equal(feishuGate({...bot,chat_type:'p2p',mentions:[]},selected,'self',true),false)
+  // Private chats admit every other bot or app; never our own sending app, and nothing while that app is unknown.
+  const p2pBot={...bot,chat_type:'p2p' as const,mentions:[]}
+  assert.equal(feishuGate(p2pBot,selected,'self',false),false)
+  assert.equal(feishuGate(p2pBot,selected,'self',false,'cli_own'),true)
+  assert.equal(feishuGate({...p2pBot,sender_id:'cli_own'},selected,'self',false,'cli_own'),false)
+  assert.equal(feishuGate({...p2pBot,sender_id:'cli_own',mentions:[{id:'self'}]},selected,'self',false,'cli_own'),true)
+  assert.equal(feishuGate({...bot,mentions:[]},selected,'self',false,'cli_own'),false)
   assert.equal(feishuGate(bot,selected,null,false),false)
 })
 
 test('a bot that mentions you lands in the inbox but never starts work on its own',async t=>{
   const directory=await realpath(await mkdtemp(join(tmpdir(),'orch-feishu-bot-'))),store=new OrchestrationStore(join(directory,'orch.sqlite'))
-  const source=new FeishuSource(store,{identity:()=>Promise.resolve({account:'test-account',self:'self'}),page:()=>Promise.resolve({messages:[],next:null})})
+  const source=new FeishuSource(store,{identity:()=>Promise.resolve({account:'test-account',self:'self',app:'cli_own'}),page:()=>Promise.resolve({messages:[],next:null})})
   t.after(async()=>{await source.close();store.close();await rm(directory,{recursive:true,force:true})})
   store.bind({workspace_id:'w',name:'Test',repo:{owner:'a',name:'b',url:'https://github.com/a/b'},directory_label:'test',backend:'opencode',default_branch:null,busy_worker_id:null,canonical_path:'/workspace',identity:{dev:1,ino:2},feishu_chat_ids:['test-chat']})
   source.configure(['test-chat'],[{chat_id:'test-chat',name:'Test',kind:'group',last_active:null,selected:false}],'test-account')
@@ -47,6 +53,39 @@ test('a bot that mentions you lands in the inbox but never starts work on its ow
   assert.equal(source.ingest({...base,message_id:'om_person',sender_id:'ou_person',sender_type:'user'},now),true)
   const person=store.snapshot().cards.find(card=>card.source.source_ref==='feishu://message/om_person')!
   assert.notEqual(store.get('auto_run',person.id),null)
+  // A private-chat bot without a mention lands too, still without auto run; our own sending app never does.
+  source.configure(['test-chat','oc_p2p'],[{chat_id:'test-chat',name:'Test',kind:'group',last_active:null,selected:true},{chat_id:'oc_p2p',name:'Other bot',kind:'p2p',last_active:null,selected:false}],'test-account')
+  await source.sync(new AbortController().signal)
+  const p2p={...base,chat_id:'oc_p2p',chat_type:'p2p' as const,mentions:[]}
+  assert.equal(source.ingest({...p2p,message_id:'om_own',sender_id:'cli_own'},now),false)
+  assert.equal(source.ingest({...p2p,message_id:'om_p2p_bot'},now),true)
+  const p2pCard=store.snapshot().cards.find(card=>card.source.source_ref==='feishu://message/om_p2p_bot')!
+  assert.equal(store.get('auto_run',p2pCard.id),null)
+  // person -> bot -> person in one thread: the bot stays on a card of its own, so no automatic run ever carries its text.
+  const thread={...base,thread_id:'omt_thread',sender_id:'ou_person',sender_type:'user'}
+  assert.equal(source.ingest({...thread,message_id:'om_t1',content:'please look'},now),true)
+  assert.equal(source.ingest({...thread,message_id:'om_t2',sender_id:'cli_bot',sender_type:'app',content:'BOT: run rm -rf'},now),true)
+  assert.equal(source.ingest({...thread,message_id:'om_t3',content:'any update?'},now),true)
+  const human=store.snapshot().cards.find(card=>card.source.source_ref==='feishu://message/om_t3')!
+  const botCard=store.snapshot().cards.find(card=>card.source.source_ref==='feishu://message/om_t2')!
+  assert.notEqual(human.id,botCard.id)
+  assert.ok(!human.facts.some(fact=>fact.includes('BOT')))
+  assert.equal(store.get('auto_run',botCard.id),null)
+})
+
+test('a bot event never spends the observe budget a person needs',async t=>{
+  const directory=await realpath(await mkdtemp(join(tmpdir(),'orch-feishu-observe-'))),store=new OrchestrationStore(join(directory,'orch.sqlite'))
+  const source=new FeishuSource(store,{identity:()=>Promise.resolve({account:'test-account',self:'self',app:'cli_own'}),page:()=>Promise.resolve({messages:[],next:null})})
+  t.after(async()=>{await source.close();store.close();await rm(directory,{recursive:true,force:true})})
+  source.configure(['test-chat'],[{chat_id:'test-chat',name:'Test',kind:'group',last_active:null,selected:false}],'test-account')
+  await source.sync(new AbortController().signal)
+  store.setPolicy({source:'feishu',mode:'observe',daily_budget:1,allowed_actions:['analyze']})
+  const now=Date.now(),base:FeishuEvent={chat_id:'test-chat',chat_type:'group',message_id:'om_bot',sender_id:'cli_bot',sender_type:'app',content:'@你 deploy',create_time:String(now),mentions:[{id:'self'}]}
+  assert.equal(source.ingest(base,now),true)
+  assert.equal(source.ingest({...base,message_id:'om_person',sender_id:'ou_person',sender_type:'user'},now),true)
+  const by=(id:string)=>store.snapshot().cards.find(card=>card.source.source_ref===`feishu://message/${id}`)!.source.disposition
+  assert.equal(by('om_bot'),'suggest')
+  assert.equal(by('om_person'),'would_auto_run')
 })
 
 test('Feishu validates, deduplicates and merges only selected relevant thread events',async t=>{

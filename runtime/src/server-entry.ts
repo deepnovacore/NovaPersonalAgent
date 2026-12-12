@@ -6,9 +6,12 @@ import {readFileSync, renameSync, rmSync, writeFileSync} from 'node:fs'
 import {parseEnv} from 'node:util'
 import type {ChildProcess} from 'node:child_process'
 import type {OwnerLock} from './config/data-root.js'
+import type {buildProductionComposition} from './composition/production-composition.js'
 import {renamedEnvironmentWarnings} from './config/config.js'
 import {initializeServerToken, loadServerConfig, type ServerConfig} from './server/server-config.js'
 import type {DesktopEntryOptions, DesktopStopEventSource} from './desktop/desktop-session.js'
+
+type ProductionComposition = Awaited<ReturnType<typeof buildProductionComposition>>
 
 export async function runServerEntry(options: {
   readonly environment?: NodeJS.ProcessEnv
@@ -16,6 +19,8 @@ export async function runServerEntry(options: {
   readonly processEvents?: DesktopStopEventSource
   readonly construct?: DesktopEntryOptions['construct']
   readonly onDiagnostic?: (line: string) => void
+  /** Live acceptance only: sees the default composition once it is built (scripts/live/inbox-proactive-live.mjs). */
+  readonly onComposition?: (composition: ProductionComposition) => void
   /** Shared-root supervisor only: starts one runtime turn process (default: this entry with NEARSIDE_SHARED_TURN=1). */
   readonly spawnTurn?: () => ChildProcess
   /** Shared-root supervisor only: test seams for the desktop presence probe and its period. */
@@ -132,6 +137,7 @@ export async function runServerEntry(options: {
         const control = {space: (input: Readonly<Record<string, unknown>>) => composition.realtime.space(input),
           deviceNames: () => composition.realtime.spaceDeviceNames(), self: thisDesktop()}
         spaceAdmin.answer = params => handleSpace(control, params)
+        options.onComposition?.(composition)
         return composition
       }),
     })

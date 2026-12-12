@@ -226,7 +226,7 @@ export class FeishuConnector {
       if (status.unverified) throw Error('feishu_user_verification_failed');
       if (!status.signed_in || !this.saved.account || !this.saved.openId) throw Error('feishu_user_authorization_required');
       const displayName = this.saved.name?.trim();
-      return { account: this.saved.account, self: this.saved.openId, ...(displayName && displayName !== '已登录' ? { displayName } : {}) };
+      return { account: this.saved.account, self: this.saved.openId, ...(displayName && displayName !== '已登录' ? { displayName } : {}), ...(this.currentApp ? { app: this.currentApp } : {}) };
     },
     page: async (identity, chat, start, end, page, signal) => {
       this.checkWorkIdentity(identity,signal);
@@ -244,8 +244,8 @@ export class FeishuConnector {
         const type = chat.kind === 'p2p' ? 'p2p' as const : 'group' as const;
         const direct = structuredMention(row,identity.self) === 'direct';
         const thread = str(row.thread_id ?? row.root_id);
-        // A bot or app only reaches the inbox when it mentions you by name.
-        if (bot ? !direct : type === 'group' && !direct && !thread) return [];
+        // A bot or app reaches the inbox when it mentions you by name, or in a private chat unless it is our own sending app.
+        if (bot ? !direct && !(type === 'p2p' && identity.app && senderId !== identity.app) : type === 'group' && !direct && !thread) return [];
         let content: string|null;
         try { content = messageText(row); } catch { return []; }
         if (!content?.trim()) return [];

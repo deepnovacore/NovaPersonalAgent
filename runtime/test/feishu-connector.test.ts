@@ -987,7 +987,7 @@ test('a synced login Feishu refused reads as expired; a network failure only fen
   }finally{await connector.close();await rm(directory,{recursive:true,force:true});}
 });
 
-test('the work reader admits a bot or app only when it mentions you, in pages and in message details',async()=>{
+test('the work reader admits a bot or app that mentions you, or any other bot in a private chat, in pages and details',async()=>{
   const directory=await mkdtemp(join(tmpdir(),'nova-feishu-work-bot-')),statePath=join(directory,'state.json');
   await writeFile(statePath,JSON.stringify({account:'account',openId:'ou_self',name:'Self',paused:false,connected:true,bot:false,selected:[],cursors:{},deliveries:{},actions:[],generation:1,sources:[]}));
   const now=Date.now(),chat={chat_id:'oc_group',name:'Group',kind:'group',last_active:null,selected:true} as const;
@@ -1022,5 +1022,14 @@ test('the work reader admits a bot or app only when it mentions you, in pages an
     assert.equal(messages[0]!.content,'@你 build failed');
     const details=await connector.workReader.details!(identity,['om_bot_mention','om_system'],signal);
     assert.deepEqual(details,[{id:'om_bot_mention',chatId:'oc_group',senderId:'cli_testbot',senderName:'',content:'@你 build failed'}]);
+    // In a private chat every other bot is read without a mention; our own sending app and an unknown own app are not.
+    const p2p={...chat,chat_id:'oc_group',kind:'p2p'} as const;
+    const own=await connector.workReader.page({...identity,app:'cli_testbot'},p2p,now-60_000,now+1000,null,signal);
+    // Our own app only by mentioning you, as anywhere else; its unmentioned private messages are not work.
+    assert.deepEqual(own.messages.map(message=>message.message_id),['om_bot_mention','om_person']);
+    const other=await connector.workReader.page({...identity,app:'cli_own'},p2p,now-60_000,now+1000,null,signal);
+    assert.deepEqual(other.messages.map(message=>[message.message_id,message.chat_type]),[['om_bot_mention','p2p'],['om_bot_other','p2p'],['om_bot_plain','p2p'],['om_person','p2p']]);
+    const unknown=await connector.workReader.page(identity,p2p,now-60_000,now+1000,null,signal);
+    assert.deepEqual(unknown.messages.map(message=>message.message_id),['om_bot_mention','om_person']);
   }finally{await connector.close();await rm(directory,{recursive:true,force:true});}
 });
