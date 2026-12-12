@@ -313,9 +313,17 @@ import AlarmKit
     let ringing = made.nowID.flatMap(UUID.init(uuidString:)) ?? uuid
     // Recorded only once AlarmKit no longer lists it (cancelled now, or
     // already rang); a cancel that failed leaves no record, so a retry tries again.
-    guard retire(ringing.uuidString) else { throw LocalAgentError("alarm_failed") }
+    // A move cut short and not yet settled may have both alarms scheduled: both go.
+    let moves = ledger.operations.filter { $0.value.kind == "move" && $0.value.alarmID == id }
+    let ids = Set([ringing.uuidString] + moves.compactMap { $0.value.nowID })
+    guard ids.allSatisfy(retire) else { throw LocalAgentError("alarm_failed") }
+    for key in moves.keys { ledger.operations[key] = nil }
     ledger.operations[operation] = .init(kind: "cancel", title: nil, fire: nil, alarmID: id)
-    try save()
+    do { try save() } catch {
+      // Not on disk, so not done: a retry with this operation runs again (the alarm is gone, so it records then).
+      ledger.operations[operation] = nil
+      throw error
+    }
     return ["status": "completed", "alarm_id": id]
   }
   #endif
