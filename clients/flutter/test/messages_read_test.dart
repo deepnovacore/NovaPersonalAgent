@@ -274,6 +274,107 @@ void main() {
     expect(paged['next_cursor'], '~R:k2');
   });
 
+  test(
+    'a cursor from the other device is stale, never a fresh start',
+    () async {
+      final store = SourceStore(MemoryLifePersistence(), now: () => now);
+      await store.bind('self', 1);
+      await store.select('c', now.subtract(const Duration(days: 3)));
+      await store.grantProcessing('p|m', 'profile', true);
+      var asked = 0;
+      Future<Object?> remote(Map<String, dynamic> params) async {
+        asked++;
+        return {
+          'messages': [
+            {'text': '电脑上的飞书'},
+          ],
+          'next_cursor': 'eyJhZnRlciI6eyJhdCI6MX19',
+          'coverage': {'complete': false},
+        };
+      }
+
+      // The computer served page one; Feishu collection then moved here.
+      final first = await readConnectedMessages(
+        args: {'source': 'feishu'},
+        provider: 'p|m',
+        local: null,
+        remote: remote,
+        now: () => now,
+      );
+      for (final cursor in [
+        first['next_cursor'],
+        '~${first['next_cursor']}',
+        '12',
+        'L:x',
+      ]) {
+        final next = await readConnectedMessages(
+          args: {'source': 'feishu', 'cursor': cursor},
+          provider: 'p|m',
+          local: store,
+          remote: remote,
+          now: () => now,
+        );
+        expect(next['available'], isFalse, reason: '$cursor');
+        expect(next['reason'], 'cursor_stale', reason: '$cursor');
+      }
+      expect(asked, 1);
+      // And the other way: this phone's position means nothing on the computer.
+      final moved = await readConnectedMessages(
+        args: {'source': 'feishu', 'cursor': 'L:3'},
+        provider: 'p|m',
+        local: null,
+        remote: remote,
+        now: () => now,
+      );
+      expect(moved['reason'], 'cursor_stale');
+      expect(asked, 1);
+    },
+  );
+
+  test('local pages go on from where the last one stopped', () async {
+    final store = SourceStore(MemoryLifePersistence(), now: () => now);
+    await store.bind('self', 1);
+    await store.select('c', now.subtract(const Duration(days: 3)));
+    await store.grantProcessing('p|m', 'profile', true);
+    final scope = store.checkpoint('c')['scope_revision'] as int;
+    for (var batch = 0; batch < 5; batch++) {
+      await store.ingestWindow(
+        'c',
+        [
+          for (var i = batch * 50; i < batch * 50 + 50; i++)
+            {
+              'message_id': 'm$i',
+              'create_time':
+                  '${now.subtract(Duration(minutes: 300 - i)).millisecondsSinceEpoch}',
+              'msg_type': 'text',
+              'body': {'content': '{"text":"第$i条"}'},
+            },
+        ],
+        expectedIdentity: 'self',
+        expectedGeneration: 1,
+        expectedScopeRevision: scope,
+        request: store.nextRequest(),
+      );
+    }
+    final texts = <String>[];
+    Object? cursor;
+    var pages = 0;
+    do {
+      final read = await readConnectedMessages(
+        args: {'source': 'feishu', 'cursor': ?cursor},
+        provider: 'p|m',
+        local: store,
+        remote: null,
+        now: () => now,
+      );
+      texts.addAll([for (final m in read['messages']) m['text'] as String]);
+      cursor = read['next_cursor'];
+      pages++;
+    } while (cursor != null);
+    expect(pages, 2);
+    expect(texts, [for (var i = 0; i < 250; i++) '第$i条']);
+  });
+
   test('a local read pulls first and says when the pull fell short', () async {
     final store = SourceStore(MemoryLifePersistence(), now: () => now);
     await store.bind('self', 1);

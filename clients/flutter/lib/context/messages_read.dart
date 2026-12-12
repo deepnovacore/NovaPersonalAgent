@@ -49,14 +49,20 @@ typedef LocalPull =
 /// A chat's display name on this phone (its Feishu name), or null.
 typedef ChatName = String? Function(String chatId);
 
-/// With no source (`all`) and both a local copy and a computer, the cursor
-/// says which part a page is in: `L:<offset>` this phone's Feishu, then
-/// `R:<computer cursor>` the phone chats the computer keeps.
+/// A cursor says which device made it: `L:<offset>` this phone's Feishu,
+/// else the computer's own cursor. With no source (`all`) and both a local
+/// copy and a computer, `R:<computer cursor>` the phone chats the computer
+/// keeps follow the local part. A cursor made on the other device means
+/// collection moved mid-read: the caller reads again (`cursor_stale`).
 const _localPart = 'L:', _remotePart = 'R:';
 
 /// A cursor starting with this mark comes from a read whose first-page pull
 /// was not fresh: every later page stays incomplete.
 const _partialMark = '~';
+
+/// Feishu collection moved to the other device in the middle of a read.
+Map<String, dynamic> get _stale =>
+    _unavailable('cursor_stale', '读取中途飞书改由另一台设备同步，请从头再读一次。');
 
 /// Carries an incomplete pull to the read's later pages.
 Map<String, dynamic> _carryPartial(Map<String, dynamic> read, bool partial) {
@@ -147,9 +153,14 @@ Future<Map<String, dynamic>> readConnectedMessages({
   // it syncs to, read after the local part when every source is asked for.
   if (local != null && source != 'phone') {
     final both = source == null && remote != null;
-    final localCursor = cursor != null && cursor.startsWith(_localPart)
-        ? cursor.substring(_localPart.length)
-        : cursor;
+    final offset = cursor == null
+        ? 0
+        : cursor.startsWith(_localPart)
+        ? int.tryParse(cursor.substring(_localPart.length))
+        : null;
+    // The computer made this cursor before Feishu collection moved here; its
+    // position means nothing in this store.
+    if (offset == null || offset < 0) return _stale;
     final fetched = cursor == null && pull != null
         ? await pull(since, before)
         : null;
@@ -158,7 +169,7 @@ Future<Map<String, dynamic>> readConnectedMessages({
       provider,
       since,
       before,
-      localCursor,
+      offset,
       at,
       chatName,
     );
@@ -171,7 +182,7 @@ Future<Map<String, dynamic>> readConnectedMessages({
     if (both && read['available'] == true) {
       final next = read['next_cursor'];
       // The computer's phone chats follow: the window is not done yet.
-      read['next_cursor'] = next == null ? _remotePart : '$_localPart$next';
+      read['next_cursor'] = next ?? _remotePart;
       if (read['coverage'] case final Map coverage) {
         coverage['complete'] = false;
       }
@@ -180,9 +191,7 @@ Future<Map<String, dynamic>> readConnectedMessages({
   }
   // Feishu collection moved to the computer in the middle of a merged read:
   // the computer's part goes on; a local position means nothing there.
-  if (cursor != null && cursor.startsWith(_localPart)) {
-    return _unavailable('cursor_stale', '读取中途飞书改由电脑同步，请从头再读一次。');
-  }
+  if (cursor != null && cursor.startsWith(_localPart)) return _stale;
   final rest = cursor != null && cursor.startsWith(_remotePart)
       ? cursor.substring(_remotePart.length)
       : cursor;
@@ -197,7 +206,7 @@ Future<Map<String, dynamic>> _readLocal(
   String provider,
   DateTime since,
   DateTime before,
-  Object? cursor,
+  int offset,
   DateTime now,
   ChatName? chatName,
 ) async {
@@ -219,7 +228,6 @@ Future<Map<String, dynamic>> _readLocal(
     for (final m in rows)
       if ((m['created_at'] as int) >= from && (m['created_at'] as int) < to) m,
   ];
-  final offset = cursor is String ? int.tryParse(cursor) ?? 0 : 0;
   final page = inWindow.skip(offset).take(_pageMessages).toList();
   final next = offset + page.length;
   final kept = now.subtract(messageRetention);
@@ -245,7 +253,7 @@ Future<Map<String, dynamic>> _readLocal(
           'text': _clip(m['text'] as String? ?? ''),
         },
     ],
-    'next_cursor': next < inWindow.length ? '$next' : null,
+    'next_cursor': next < inWindow.length ? '$_localPart$next' : null,
     'coverage': {
       'complete': next >= inWindow.length && !since.isBefore(kept),
       'kept_since': kept.toIso8601String(),
