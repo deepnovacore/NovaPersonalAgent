@@ -101,6 +101,16 @@ extension _ConnectorRoutes on _WorkbenchShellState {
     );
   }
 
+  /// 我的 → Tencent Docs / DiDi → 连接 (or 重新连接): the key form.
+  Future<void> _enterServiceKey(KeyedService service) async {
+    final rows = McpServerRows(_mcp, language: language);
+    try {
+      await rows.enterServiceKey(context, service);
+    } finally {
+      rows.dispose();
+    }
+  }
+
   /// Connectors → GitHub / Notion → Connect (or 重新登录).
   Future<void> _connectAccount(AccountConnector account) async {
     try {

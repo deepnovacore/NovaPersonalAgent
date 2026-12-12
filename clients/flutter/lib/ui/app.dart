@@ -197,6 +197,7 @@ import '../conversation/message_tags.dart';
 import '../dev/demo_seed.dart' show DemoSeed, DemoSeedScope;
 import '../conversation/share_inbox.dart';
 import '../mcp/mcp_hub.dart';
+import 'mcp_page.dart' show McpServerRows;
 import '../agent_core/provider_credentials.dart';
 import '../agent_core/dev_key_seed.dart';
 import 'package:path_provider/path_provider.dart';
@@ -3869,6 +3870,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       ?_weather,
       ..._apple.values,
       ..._accounts,
+      _mcp,
     ]),
     builder: (context, _) => _overview(),
   );
@@ -3945,6 +3947,14 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
             account,
             language: language,
             onConnect: () => unawaited(_connectAccount(account)),
+          ),
+        for (final service in KeyedService.values)
+          keyedConnectorItem(
+            _mcp,
+            service,
+            language: language,
+            onConnect: () => unawaited(_enterServiceKey(service)),
+            onOpen: () => unawaited(_openConnectors()),
           ),
       ],
       onConnectors: () => unawaited(_openConnectors()),

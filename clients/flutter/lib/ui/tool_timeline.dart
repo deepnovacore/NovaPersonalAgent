@@ -3,10 +3,12 @@
 // reimplemented in Flutter on Nova tool messages (ChatViewModel.rows, StepLine,
 // DoneLine; no Mika code or assets are copied).
 import 'motion.dart';
+import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show ScrollDirection;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'theme.dart';
 import 'tool_step.dart';
@@ -240,9 +242,10 @@ class ToolTimelineRow {
 }
 
 class _Draft {
-  _Draft(this.index, this.first) : last = first;
+  _Draft(this.index, this.first) : last = first, members = [first];
   final int index;
   final ToolStep first;
+  final List<ToolStep> members;
   ToolStep last;
   int count = 1;
 }
@@ -267,9 +270,14 @@ String? _narrationOf(ToolStep step) {
 /// * Other tools read `label · target`.
 /// * Only the last row carries a live [ToolStepState]; [running] says whether the
 ///   run is still going.
+/// * With [mergeRuns] (a delegated task's timeline, board 1212 B), every run
+///   of one tool after a clean step is one row too, whatever it acted on:
+///   「执行命令 ×3 · npm, find, ls」, its steps' details listed when tapped.
+///   A step that failed or partly failed ends its run, so it keeps its row.
 List<ToolTimelineRow> buildToolSteps(
   List<ToolStep> steps, {
   bool running = false,
+  bool mergeRuns = false,
 }) {
   if (steps.isEmpty) return const [];
   String t(String zh, String en) => steps.first.language == 'zh' ? zh : en;
@@ -277,7 +285,18 @@ List<ToolTimelineRow> buildToolSteps(
   for (var i = 0; i < steps.length; i++) {
     final step = steps[i];
     final previous = drafts.isEmpty ? null : drafts.last;
-    if (previous != null &&
+    if (mergeRuns &&
+        previous != null &&
+        step.name == previous.last.name &&
+        _narrationOf(step) == _narrationOf(previous.last) &&
+        _cleanOrLive(previous.last) &&
+        _cleanOrLive(step)) {
+      previous
+        ..members.add(step)
+        ..last = step
+        ..count += 1;
+    } else if (!mergeRuns &&
+        previous != null &&
         isObserveTool(step.name) &&
         step.name == previous.first.name &&
         step.mergeKey != null &&
@@ -286,6 +305,7 @@ List<ToolTimelineRow> buildToolSteps(
         step.explanation == previous.last.explanation &&
         _narrationOf(step) == _narrationOf(previous.first)) {
       previous
+        ..members.add(step)
         ..last = step
         ..count += 1;
     } else {
@@ -300,15 +320,23 @@ List<ToolTimelineRow> buildToolSteps(
         final target = first.target;
         final title = target == null ? first.label : '${first.label} · $target';
         final reasoning = first.reasoning?.trim();
+        final run = mergeRuns && draft.count > 1;
+        final runDetail = run
+            ? draft.members
+                  .map((m) => (m.reasoning ?? m.target ?? '').trim())
+                  .where((d) => d.isNotEmpty)
+                  .join('\n')
+            : null;
         return ToolTimelineRow(
           step: first.stepIndex ?? draft.index + 1,
           title: title,
           narration: narration,
-          text:
-              narration ??
-              (draft.count > 1
-                  ? '$title · ${t('${draft.count} 次', '×${draft.count}')}'
-                  : title),
+          text: run
+              ? _runText(narration ?? first.label, draft.members)
+              : narration ??
+                    (draft.count > 1
+                        ? '$title · ${t('${draft.count} 次', '×${draft.count}')}'
+                        : title),
           subtitle: [
             if (!last.completed || last.warned) last.state,
             if (last.explanation.isNotEmpty) last.explanation,
@@ -317,12 +345,36 @@ List<ToolTimelineRow> buildToolSteps(
               ? _liveState(last.status, running)
               : ToolStepState.ok,
           count: draft.count,
-          detail: reasoning == null || reasoning.isEmpty ? null : reasoning,
+          detail: run
+              ? (runDetail!.isEmpty ? null : runDetail)
+              : reasoning == null || reasoning.isEmpty
+              ? null
+              : reasoning,
           refLabel: last.refLabel ?? first.refLabel,
           frame: last.frame ?? first.frame,
         );
       }(),
   ];
+}
+
+/// A step that may share a merged run: done cleanly, or still going. One
+/// that failed or partly failed keeps its own row.
+bool _cleanOrLive(ToolStep step) => step.completed
+    ? !step.warned
+    : const {'running', 'executing', 'prepared'}.contains(step.status);
+
+/// A merged run of one tool: 「执行命令 ×3 · npm, find, ls」, at most three
+/// of the places it acted on.
+String _runText(String label, List<ToolStep> members) {
+  final places = <String>{
+    for (final m in members)
+      if (m.target case final target? when target.isNotEmpty) target,
+  }.toList();
+  final shown = places.take(3).join(', ');
+  return [
+    '$label ×${members.length}',
+    if (places.isNotEmpty) places.length > 3 ? '$shown…' : shown,
+  ].join(' · ');
 }
 
 /// A run's steps: the live rail while running, one expandable line when done.
@@ -332,9 +384,17 @@ class ToolTimeline extends StatefulWidget {
     required this.steps,
     this.running = false,
     this.fromLive,
+    this.scrolls = false,
   });
   final List<ToolStep> steps;
   final bool running;
+
+  /// A delegated task's timeline (board 1212 A+B): runs of one tool merge
+  /// into a row, and the rail, live or opened from its line, scrolls inside
+  /// a card about [toolTimelineVisibleSteps] rows tall that follows the
+  /// newest step, instead of an "earlier steps" link and a rail that
+  /// grows with the run.
+  final bool scrolls;
 
   /// Asked once: true when, built done, the steps were just now seen
   /// running elsewhere (they moved into the reply's card as the run ended),
@@ -385,18 +445,32 @@ class _ToolTimelineState extends State<ToolTimeline> {
   Widget build(BuildContext context) {
     if (widget.steps.isEmpty) return const SizedBox.shrink();
     final live = _live;
-    final rows = buildToolSteps(widget.steps, running: live);
-    final rail = StepRail(
-      rows: rows,
-      language: widget.steps.first.language,
-      hiddenCount: hiddenEarlierSteps(
-        rows.length,
-        running: live,
-        showAll: showAll,
-      ),
-      onShowEarlier: () => setState(() => showAll = true),
-      claim: live ? _claim : null,
+    final rows = buildToolSteps(
+      widget.steps,
+      running: live,
+      mergeRuns: widget.scrolls,
     );
+    final language = widget.steps.first.language;
+    final Widget rail = widget.scrolls
+        ? ScrollingRail(
+            language: language,
+            child: StepRail(
+              rows: rows,
+              language: language,
+              claim: live ? _claim : null,
+            ),
+          )
+        : StepRail(
+            rows: rows,
+            language: language,
+            hiddenCount: hiddenEarlierSteps(
+              rows.length,
+              running: live,
+              showAll: showAll,
+            ),
+            onShowEarlier: () => setState(() => showAll = true),
+            claim: live ? _claim : null,
+          );
     // The live rail folds into its line in place: one fades as the other
     // comes, and the height follows. This one size animation also carries
     // every change inside (a row landing, the line opening), so nothing
@@ -424,7 +498,12 @@ class _ToolTimelineState extends State<ToolTimeline> {
     String t(String zh, String en) => language == 'zh' ? zh : en;
     final incomplete = !widget.steps.every((step) => step.completed);
     final body = open
-        ? Padding(padding: const EdgeInsets.fromLTRB(8, 8, 8, 2), child: rail)
+        ? Padding(
+            padding: widget.scrolls
+                ? const EdgeInsets.only(top: 4, bottom: 2)
+                : const EdgeInsets.fromLTRB(8, 8, 8, 2),
+            child: rail,
+          )
         : const SizedBox(width: double.infinity);
     final summary = toolTimelineSummary(
       language: language,
@@ -494,6 +573,192 @@ class _ToolTimelineState extends State<ToolTimeline> {
         alignment: Alignment.centerLeft,
         heightFactor: 1,
         child: capsule,
+      ),
+    );
+  }
+}
+
+/// Height of a [ScrollingRail]: about [toolTimelineVisibleSteps] tappable
+/// rows.
+const scrollingRailHeight = toolTimelineVisibleSteps * _tapTargetHeight;
+
+/// A rail in a card of at most [scrollingRailHeight] that scrolls inside
+/// (board 1212 A). It stays on the newest row as rows land; once the reader
+/// scrolls up it stays put, and 「回到最新」 takes it back down and on.
+class ScrollingRail extends StatefulWidget {
+  const ScrollingRail({super.key, required this.child, this.language = 'zh'});
+  final Widget child;
+  final String language;
+
+  @override
+  State<ScrollingRail> createState() => _ScrollingRailState();
+}
+
+class _ScrollingRailState extends State<ScrollingRail> {
+  final controller = ScrollController();
+
+  /// Kept on the newest row as the rail grows.
+  bool follow = true;
+
+  /// Rows above the view (the top fades) and below it (「回到最新」).
+  bool above = false, below = false;
+
+  @override
+  void dispose() {
+    controller.dispose();
+    super.dispose();
+  }
+
+  void _toEnd() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !follow || !controller.hasClients) return;
+      final end = controller.position.maxScrollExtent;
+      if (controller.offset != end) controller.jumpTo(end);
+    });
+  }
+
+  void _measure(ScrollMetrics m) {
+    final nowAbove = m.pixels > 1;
+    final nowBelow = m.pixels < m.maxScrollExtent - 1;
+    if (nowAbove != above || nowBelow != below) {
+      setState(() {
+        above = nowAbove;
+        below = nowBelow;
+      });
+    }
+  }
+
+  bool _onScroll(Notification n) {
+    if (n is UserScrollNotification) {
+      // The reader took over: follow again only once they leave it at the
+      // newest row.
+      follow =
+          n.direction == ScrollDirection.idle &&
+          n.metrics.pixels >= n.metrics.maxScrollExtent - 1;
+    }
+    if (n is ScrollMetricsNotification) {
+      _measure(n.metrics);
+      // The rail grew (a row landed, a row opened).
+      _toEnd();
+    } else if (n is ScrollUpdateNotification || n is ScrollEndNotification) {
+      _measure((n as ScrollNotification).metrics);
+    }
+    // The card's own scrolling stays in the card: the chat list around it
+    // would read a drag here as its own (and drop the keyboard).
+    return n is ScrollNotification || n is ScrollMetricsNotification;
+  }
+
+  void _latest() {
+    follow = true;
+    if (!controller.hasClients) return;
+    final end = controller.position.maxScrollExtent;
+    if (NovaMotion.of(context).reduced) {
+      controller.jumpTo(end);
+    } else {
+      unawaited(
+        controller.animateTo(
+          end,
+          duration: NovaMotion.quick,
+          curve: NovaMotion.standard,
+        ),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    _toEnd();
+    final label = widget.language == 'zh' ? '回到最新' : 'Latest';
+    Widget list = SingleChildScrollView(
+      controller: controller,
+      padding: const EdgeInsets.fromLTRB(10, 4, 12, 4),
+      child: widget.child,
+    );
+    // The top fades while there is more above. The mask is always there,
+    // so the scroll view keeps its place in the tree (and its position).
+    list = ShaderMask(
+      blendMode: BlendMode.dstIn,
+      shaderCallback: (rect) => LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: [
+          Color(above ? 0x00000000 : 0xff000000),
+          const Color(0xff000000),
+        ],
+        stops: const [0, .18],
+      ).createShader(rect),
+      child: list,
+    );
+    return Container(
+      key: const ValueKey('scrolling-rail'),
+      decoration: BoxDecoration(
+        color: Nova.cell,
+        borderRadius: BorderRadius.circular(14),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxHeight: scrollingRailHeight),
+        child: NotificationListener<Notification>(
+          onNotification: _onScroll,
+          child: Stack(
+            children: [
+              list,
+              if (below && !follow)
+                PositionedDirectional(
+                  end: 8,
+                  bottom: 6,
+                  child: Semantics(
+                    button: true,
+                    label: label,
+                    excludeSemantics: true,
+                    onTap: _latest,
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: _latest,
+                      child: novaChipTarget(
+                        Container(
+                          key: const ValueKey('scrolling-rail.latest'),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 5,
+                          ),
+                          decoration: BoxDecoration(
+                            color: Nova.page,
+                            borderRadius: BorderRadius.circular(999),
+                            boxShadow: const [
+                              BoxShadow(
+                                color: Color(0x1f000000),
+                                blurRadius: 8,
+                                offset: Offset(0, 2),
+                              ),
+                            ],
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                LucideIcons.arrowDown,
+                                size: 13,
+                                color: Nova.accent,
+                              ),
+                              const SizedBox(width: 4),
+                              Text(
+                                label,
+                                style: TextStyle(
+                                  color: Nova.accent,
+                                  fontSize: 12,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
       ),
     );
   }

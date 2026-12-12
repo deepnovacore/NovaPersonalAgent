@@ -330,6 +330,61 @@ void main() {
       );
     });
 
+    test('mergeRuns: a run of one tool is one row, whatever its places', () {
+      ToolStep shell(String program, {String status = 'completed'}) => ToolStep(
+        name: 'shell_execute',
+        status: status,
+        target: program,
+        reasoning: '$program --flag',
+      );
+      final steps = [
+        shell('mkdir'),
+        shell('npm'),
+        const ToolStep(
+          name: 'file_write',
+          status: 'completed',
+          target: 'index.html',
+        ),
+        shell('npm'),
+        shell('find'),
+        shell('ls'),
+        shell('open'),
+        shell('node', status: 'failed'),
+        shell('npm', status: 'running'),
+      ];
+      final rows = buildToolSteps(steps, running: true, mergeRuns: true);
+      expect(rows.map((r) => r.text), [
+        '执行命令 ×2 · mkdir, npm',
+        '写入文件 · index.html',
+        // Places once each, three at most.
+        '执行命令 ×4 · npm, find, ls…',
+        // A failure keeps its own row and subtitle, and ends the run.
+        '执行命令 · node',
+        '执行命令 · npm',
+      ]);
+      expect(rows[0].count, 2);
+      expect(rows[0].detail, 'mkdir --flag\nnpm --flag');
+      expect(rows[2].count, 4);
+      expect(rows[2].subtitle, isEmpty);
+      expect(rows[3].subtitle, isNotEmpty);
+      // A partly failed step keeps its own row too.
+      expect(
+        buildToolSteps([
+          shell('npm'),
+          const ToolStep(
+            name: 'shell_execute',
+            status: 'completed',
+            target: 'du',
+            note: '部分报错',
+          ),
+        ], mergeRuns: true).length,
+        2,
+      );
+      expect(rows.last.state, ToolStepState.run);
+      // Without it nothing changes: only same-target reads merge.
+      expect(buildToolSteps(steps).length, steps.length);
+    });
+
     test('running shows the last five rows', () {
       expect(hiddenEarlierSteps(5, running: true), 0);
       expect(hiddenEarlierSteps(6, running: true), 1);
@@ -359,6 +414,98 @@ void main() {
       for (var i = 0; i < 8; i++) {
         expect(find.text('执行命令 · step$i'), findsOneWidget);
       }
+    });
+
+    testWidgets('scrolls: the rail scrolls in a card on the newest step, '
+        'no earlier-steps link, and 回到最新 after scrolling up', (tester) async {
+      List<ToolStep> steps(int n, {bool running = true}) => [
+        for (var i = 0; i < n; i++) ...[
+          ToolStep(name: 'shell_execute', status: 'completed', target: 'c$i'),
+          ToolStep(
+            name: 'file_write',
+            status: running && i == n - 1 ? 'running' : 'completed',
+            target: 'f$i.js',
+          ),
+        ],
+      ];
+      Future<void> pump(List<ToolStep> s, {bool running = true}) =>
+          tester.pumpWidget(
+            MaterialApp(
+              home: Scaffold(
+                body: SingleChildScrollView(
+                  child: ToolTimeline(
+                    steps: s,
+                    running: running,
+                    scrolls: true,
+                  ),
+                ),
+              ),
+            ),
+          );
+      await pump(steps(8));
+      await tester.pumpAndSettle();
+      final card = find.byKey(const ValueKey('scrolling-rail'));
+      expect(card, findsOneWidget);
+      expect(find.textContaining('更早的'), findsNothing);
+      expect(
+        tester.getSize(card).height,
+        lessThanOrEqualTo(scrollingRailHeight),
+      );
+      bool inCard(String text) {
+        final box = tester.getRect(card);
+        final row = tester.getRect(find.text(text));
+        return row.top >= box.top - 1 && row.bottom <= box.bottom + 1;
+      }
+
+      expect(inCard('写入文件 · f7.js'), isTrue);
+      expect(inCard('执行命令 · c0'), isFalse);
+      expect(find.byKey(const ValueKey('scrolling-rail.latest')), findsNothing);
+
+      // A new row lands: still on the newest.
+      await pump(steps(9));
+      await tester.pumpAndSettle();
+      expect(inCard('写入文件 · f8.js'), isTrue);
+
+      // The reader scrolls up: it stays there as rows land, and offers the
+      // way back.
+      await tester.drag(card, const Offset(0, 600));
+      await tester.pumpAndSettle();
+      expect(inCard('执行命令 · c0'), isTrue);
+      // A little back down from the top keeps the place (the fade comes in
+      // without moving the list).
+      final before = tester.getTopLeft(find.text('执行命令 · c0')).dy;
+      await tester.drag(card, const Offset(0, -20));
+      await tester.pumpAndSettle();
+      expect(
+        tester.getTopLeft(find.text('执行命令 · c0')).dy,
+        closeTo(before - 20, 8),
+      );
+      await pump(steps(10));
+      await tester.pumpAndSettle();
+      expect(
+        tester.getTopLeft(find.text('执行命令 · c0')).dy,
+        closeTo(before - 20, 8),
+        reason: 'rows landing leave the reader where they are',
+      );
+      final latest = find.byKey(const ValueKey('scrolling-rail.latest'));
+      expect(latest, findsOneWidget);
+      await tester.tap(latest);
+      await tester.pumpAndSettle();
+      expect(inCard('写入文件 · f9.js'), isTrue);
+      expect(latest, findsNothing);
+
+      // Done: one line; opened, the same card, on the last step.
+      await pump(steps(10, running: false), running: false);
+      await tester.pumpAndSettle();
+      expect(card, findsNothing);
+      await tester.tap(find.textContaining('次工具调用'));
+      await tester.pumpAndSettle();
+      expect(card, findsOneWidget);
+      expect(
+        tester.getSize(card).height,
+        lessThanOrEqualTo(scrollingRailHeight),
+      );
+      expect(inCard('写入文件 · f9.js'), isTrue);
     });
 
     testWidgets('an empty step list renders nothing', (tester) async {
@@ -578,9 +725,7 @@ void main() {
     });
   });
 
-  testWidgets('a rail that ends folds into its line in place', (
-    tester,
-  ) async {
+  testWidgets('a rail that ends folds into its line in place', (tester) async {
     Widget build(bool running) => MaterialApp(
       home: Scaffold(
         body: ToolTimeline(steps: _shells(3), running: running),

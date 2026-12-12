@@ -9,6 +9,8 @@ import 'package:nova_mobile/mcp/didi_trips.dart';
 import 'package:nova_mobile/mcp/mcp_client.dart';
 import 'package:nova_mobile/mcp/mcp_hub.dart';
 import 'package:nova_mobile/mcp/mcp_tool_source.dart';
+import 'package:nova_mobile/ui/connector_row.dart';
+import 'package:nova_mobile/ui/connectors_page.dart';
 import 'package:nova_mobile/ui/mcp_page.dart';
 
 /// A small MCP server on loopback. [tools] and the reply style can change
@@ -1013,7 +1015,22 @@ void main() {
       'inputSchema': {'type': 'object', 'properties': {}},
     });
     expect(hub.connectorStates, {'qqdocs': false, 'didi': false});
+    // On 我的: one tap away under 可连接 until its key is saved.
+    var connect = 0;
+    ConnectorItem mine() => keyedConnectorItem(
+      hub,
+      KeyedService.qqDocs,
+      language: 'zh',
+      onConnect: () => connect++,
+    );
+    expect(mine().title, '腾讯文档');
+    expect(mine().connectable, isTrue);
+    expect(mine().purpose, '查找、阅读和创建在线文档');
+    (mine().end as ConnectorConnect).onPressed?.call();
+    expect(connect, 1);
     await hub.setServiceKey(KeyedService.qqDocs, ' $token ');
+    expect(mine().connected, isTrue);
+    expect(mine().detail, isNull);
     // Pinned before it returns: the next chat request has the tools.
     expect(
       hub.definitions.map((t) => t.name),
@@ -1034,6 +1051,7 @@ void main() {
     await hub.clearServiceKey(KeyedService.qqDocs);
     expect(hub.hasKey(KeyedService.qqDocs), isFalse);
     expect(hub.sources, isEmpty);
+    expect(mine().connectable, isTrue);
   });
 
   test('DiDi ride links gain the place names and car seen before', () {
