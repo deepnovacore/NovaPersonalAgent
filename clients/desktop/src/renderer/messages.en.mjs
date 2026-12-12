@@ -512,7 +512,7 @@ export const ENGLISH_MESSAGES = Object.freeze({
   "定时任务只读取和整理信息，结果会发到主对话，由你决定下一步；它不会代你发送消息、创建事项或执行命令。": "A scheduled task only reads and summarises. Its result arrives in the main conversation for you to act on; it never sends messages, creates items or runs commands for you.",
   "暂停定时": "Pause schedule",
   "恢复定时": "Resume schedule",
-  "现在运行": "Run now",
+  "立即执行": "Run now",
   "查看当前任务": "View active task",
   "停止当前任务": "Stop active task",
   "完成标准": "Success criteria",

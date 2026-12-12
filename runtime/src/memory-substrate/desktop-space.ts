@@ -190,12 +190,13 @@ export class DesktopSpace {
 
   /**
    * What other devices may call here: reachability, and whatever the main thread serves (a delegated task's progress,
-   * asked when its card is open; in a development run also `dev.proactive`) and its one published tool, `source_read` (15 §P3);
+   * asked when its card is open; a phone's "立即执行" of a schedule pinned here, `schedule.run_now`; in a development run
+   * also `dev.proactive`) and its one published tool, `source_read` (15 §P3);
    * other work for it comes as a delegated task (15 §P4).
    */
   private async served(from: string, method: string, params: JsonValue): Promise<JsonValue> {
     if (method === 'ping') return {}
-    if (method !== 'task.progress' && method !== 'tool.source_read' && !(method === 'dev.proactive' && devProactiveServed())) throw new DeviceCallError('unknown_method')
+    if (method !== 'task.progress' && method !== 'tool.source_read' && method !== 'schedule.run_now' && !(method === 'dev.proactive' && devProactiveServed())) throw new DeviceCallError('unknown_method')
     return (this.forwarder ??= new ServedCallForwarder(this.directory)).forward(from, method, params)
   }
 
