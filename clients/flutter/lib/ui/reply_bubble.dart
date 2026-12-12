@@ -15,8 +15,13 @@ class ReplyBubble extends StatefulWidget {
     this.style,
     this.literal = false,
     this.streaming = false,
+    this.reading = false,
   });
   final Widget child;
+
+  /// Being read aloud now: a ring in the voice colour, drawn over the card
+  /// so the words do not move.
+  final bool reading;
   final Widget? header;
 
   /// The reply's markdown, set in [style]. With it the card hugs its longest
@@ -72,6 +77,12 @@ class _ReplyBubbleState extends State<ReplyBubble> {
       width: width,
       padding: padding,
       decoration: novaReplyCard(context),
+      foregroundDecoration: widget.reading
+          ? BoxDecoration(
+              border: Border.all(color: Nova.voice, width: 2),
+              borderRadius: novaReplyCard(context).borderRadius,
+            )
+          : null,
       child: child,
     );
     final measure = widget.measure;

@@ -1423,7 +1423,13 @@ class MessageHold extends StatelessWidget {
     this.feedback,
     this.onFeedback,
     this.onDelete,
+    this.onReadAloud,
+    this.readingAloud = false,
   });
+
+  /// Offers 「朗读」 when set, or 「停止朗读」 while [readingAloud].
+  final VoidCallback? onReadAloud;
+  final bool readingAloud;
 
   /// The text 「复制」 copies; empty offers no copy.
   final String copy;
@@ -1452,6 +1458,15 @@ class MessageHold extends StatelessWidget {
           value: 'copy',
           title: _t('复制', 'Copy'),
           icon: LucideIcons.copy,
+        ),
+      if (onReadAloud != null)
+        NovaMenuItem(
+          key: const ValueKey('message.read'),
+          value: 'read',
+          title: readingAloud
+              ? _t('停止朗读', 'Stop reading')
+              : _t('朗读', 'Read aloud'),
+          icon: readingAloud ? LucideIcons.square : LucideIcons.volume2,
         ),
       if (onRegenerate != null)
         NovaMenuItem(
@@ -1518,6 +1533,8 @@ class MessageHold extends StatelessWidget {
           tone: NovaNoticeTone.success,
           duration: const Duration(milliseconds: 1500),
         );
+      case 'read':
+        onReadAloud?.call();
       case 'regenerate':
         onRegenerate?.call();
       case 'like' || 'dislike':
@@ -1553,6 +1570,8 @@ class MessageHold extends StatelessWidget {
     child: Semantics(
       onLongPressHint: [
         if (copy.isNotEmpty) _t('复制', 'Copy'),
+        if (onReadAloud != null)
+          readingAloud ? _t('停止朗读', 'stop reading') : _t('朗读', 'read aloud'),
         if (onRegenerate != null) _t('重新生成', 'regenerate'),
         if (onFeedback != null) _t('评价是否有用', 'say if it helped'),
         if (onDelete != null) _t('删除', copy.isEmpty ? 'Delete' : 'delete'),
@@ -1565,4 +1584,61 @@ class MessageHold extends StatelessWidget {
       ),
     ),
   );
+}
+
+/// Under a reply being read aloud: 「正在朗读 · 停止」, a tap stops it
+/// (board read-aloud-1212 A).
+class ReadingPill extends StatelessWidget {
+  const ReadingPill({super.key, required this.language, required this.onStop});
+  final String language;
+  final VoidCallback onStop;
+
+  @override
+  Widget build(BuildContext context) {
+    String t(String zh, String en) => language == 'zh' ? zh : en;
+    return Semantics(
+      button: true,
+      label: t('停止朗读', 'Stop reading'),
+      excludeSemantics: true,
+      child: GestureDetector(
+        key: const ValueKey('message.reading.stop'),
+        behavior: HitTestBehavior.opaque,
+        onTap: onStop,
+        // 44 high to tap; the pill itself is smaller.
+        child: SizedBox(
+          height: 44,
+          child: Align(
+            alignment: Alignment.centerLeft,
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: Nova.voice,
+                borderRadius: BorderRadius.circular(999),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 6,
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(LucideIcons.volume2, size: 14, color: Nova.onAccent),
+                    const SizedBox(width: 6),
+                    Text(
+                      t('正在朗读 · 停止', 'Reading · Stop'),
+                      style: TextStyle(
+                        color: Nova.onAccent,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }

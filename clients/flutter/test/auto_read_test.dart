@@ -242,9 +242,7 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('leaving the chat for another tab keeps reading', (
-    tester,
-  ) async {
+  testWidgets('leaving the chat for another tab keeps reading', (tester) async {
     SharedPreferences.setMockInitialValues({AutoRead.prefsKey: true});
     final chat = await _open(tester, threePieces);
     final gate = Completer<void>();
@@ -260,24 +258,41 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('muting stops the reading at once and reads nothing after', (
-    tester,
-  ) async {
-    SharedPreferences.setMockInitialValues({AutoRead.prefsKey: true});
+  testWidgets('a reply is read from its menu, ringed, and stopped by its '
+      'pill, with the switch off (board read-aloud-1212 A)', (tester) async {
     final chat = await _open(tester, threePieces);
+    await chat.send('hello');
+    expect(chat.speech.spoken, isEmpty);
+
     final gate = Completer<void>();
     chat.speech.gate = gate;
-    await chat.send('hello');
+    await tester.longPress(find.textContaining('One word').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('message.read')));
+    await tester.pump();
     expect(chat.speech.spoken, hasLength(1));
+    expect(find.byKey(const ValueKey('message.reading.stop')), findsOneWidget);
 
-    await tester.runAsync(() => AutoRead.setMuted(true));
+    await tester.tap(find.byKey(const ValueKey('message.reading.stop')));
+    await tester.pump();
+    expect(find.byKey(const ValueKey('message.reading.stop')), findsNothing);
     gate.complete();
     await tester.pumpAndSettle();
+    // The rest stays unread.
     expect(chat.speech.spoken, hasLength(1));
+    expect(AutoRead.enabled.value, isFalse);
+    await tester.pumpWidget(const SizedBox());
+  });
 
-    await chat.send('again');
-    expect(chat.speech.spoken, hasLength(1));
-    expect(AutoRead.enabled.value, isTrue);
+  testWidgets('a reply read to the end drops its pill', (tester) async {
+    final chat = await _open(tester, 'Hi there.');
+    await chat.send('hello');
+    await tester.longPress(find.textContaining('Hi there').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('message.read')));
+    await tester.pumpAndSettle();
+    expect(chat.speech.spoken, ['Hi there.']);
+    expect(find.byKey(const ValueKey('message.reading.stop')), findsNothing);
     await tester.pumpWidget(const SizedBox());
   });
 
@@ -407,13 +422,6 @@ void main() {
     await chat.send('one');
     expect(find.byKey(NovaFloatingNotice.key), findsNothing);
     await tester.pumpWidget(const SizedBox());
-  });
-
-  test('the mute is kept across runs', () async {
-    SharedPreferences.setMockInitialValues({AutoRead.mutedPrefsKey: true});
-    await AutoRead.load();
-    expect(AutoRead.muted.value, isTrue);
-    expect(AutoRead.reading, isFalse);
   });
 
   test('a switch made before the saved one is read wins', () async {

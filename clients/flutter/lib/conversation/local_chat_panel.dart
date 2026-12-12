@@ -635,7 +635,6 @@ class LocalChatPanelState extends State<LocalChatPanel>
     widget.host.addListener(_autoRead);
     widget.timelineChanges?.addListener(_timelinesChanged);
     AutoRead.enabled.addListener(_autoReadSwitched);
-    AutoRead.muted.addListener(_autoReadSwitched);
     _syncRunning();
     unawaited(AutoRead.load());
     scroll.addListener(() {
@@ -1128,10 +1127,37 @@ class LocalChatPanelState extends State<LocalChatPanel>
     if (mounted) setState(() {});
   }
 
-  /// Turning the switch off, or muting from the speaker key, silences what
-  /// is being read at once.
+  /// Turning the switch off silences an automatic reading at once; one
+  /// asked for from a message's menu goes on.
   void _autoReadSwitched() {
-    if (!AutoRead.reading) _stopAutoRead();
+    if (!AutoRead.enabled.value && !_readingManual) _stopAutoRead();
+  }
+
+  /// The message (by its time) being read aloud now, for its ring and its
+  /// stop pill; [_readingManual] when asked for from its menu.
+  String? _readingId;
+  bool _readingManual = false;
+
+  void _setReading(String? id, {bool manual = false}) {
+    _readingManual = id != null && manual;
+    if (_readingId == id) return;
+    _readingId = id;
+    if (mounted) setState(() {});
+  }
+
+  /// 「朗读」 from a message's menu, or 「停止朗读」 on the one being read.
+  void _readMessage(String id, String text) {
+    final speech = widget.speech;
+    if (speech == null) return;
+    if (_readingId == id) {
+      _stopAutoRead();
+      setState(() {});
+      return;
+    }
+    final pieces = AutoRead.pieces(AutoRead.spoken(text));
+    if (pieces.isEmpty) return;
+    _stopAutoRead();
+    unawaited(_readAloud(speech, pieces, id, manual: true));
   }
 
   /// A reply starting stops the last one being read; a reply finishing
@@ -1147,7 +1173,7 @@ class LocalChatPanelState extends State<LocalChatPanel>
     final speech = widget.speech;
     if (speech == null ||
         !widget.autoRead ||
-        !AutoRead.reading ||
+        !AutoRead.enabled.value ||
         !widget.active ||
         widget.voiceBusy ||
         dictating ||
@@ -1180,16 +1206,32 @@ class LocalChatPanelState extends State<LocalChatPanel>
   Future<void> _readAloud(
     SpeechPlayer speech,
     List<String> pieces,
-    String id,
-  ) async {
+    String id, {
+    bool manual = false,
+  }) async {
     final seq = ++_autoReadSeq;
     // A call or dictation that took the audio between pieces keeps it.
     bool wanted() =>
         mounted &&
         seq == _autoReadSeq &&
-        AutoRead.reading &&
+        (manual || AutoRead.enabled.value) &&
         !widget.voiceBusy &&
         !dictating;
+    _setReading(id, manual: manual);
+    try {
+      await _readPieces(speech, pieces, id, wanted, manual: manual);
+    } finally {
+      if (seq == _autoReadSeq) _setReading(null);
+    }
+  }
+
+  Future<void> _readPieces(
+    SpeechPlayer speech,
+    List<String> pieces,
+    String id,
+    bool Function() wanted, {
+    required bool manual,
+  }) async {
     for (final (i, piece) in pieces.indexed) {
       if (!wanted()) return;
       final result = await speech.speak(
@@ -1205,19 +1247,21 @@ class LocalChatPanelState extends State<LocalChatPanel>
       // quietly. Anything else is a failure nobody should have to guess at.
       if (result.outcome == SpeechOutcome.unavailable ||
           result.outcome == SpeechOutcome.failed) {
-        _autoReadFailed(result);
+        _autoReadFailed(result, asked: manual);
       }
       return;
     }
   }
 
-  void _autoReadFailed(SpeechResult result) {
+  /// Told once per app run for automatic readings; every time for one the
+  /// user [asked] for.
+  void _autoReadFailed(SpeechResult result, {bool asked = false}) {
     debugPrint(
       '[NovaSpeech] auto-read ${result.outcome.name}'
       '${result.code == null ? '' : ' (${result.code})'}',
     );
-    if (AutoRead.failureNoticed || !mounted) return;
-    AutoRead.failureNoticed = true;
+    if (!mounted || (!asked && AutoRead.failureNoticed)) return;
+    if (!asked) AutoRead.failureNoticed = true;
     NovaFloatingNotice.show(
       context,
       title:
@@ -1232,6 +1276,8 @@ class LocalChatPanelState extends State<LocalChatPanel>
 
   void _stopAutoRead() {
     _autoReadSeq++;
+    _readingId = null;
+    _readingManual = false;
     final speech = widget.speech;
     if (speech != null && speech.tag == AutoRead.tag) {
       unawaited(speech.stop());
@@ -1347,7 +1393,6 @@ class LocalChatPanelState extends State<LocalChatPanel>
     widget.host.removeListener(_autoRead);
     widget.timelineChanges?.removeListener(_timelinesChanged);
     AutoRead.enabled.removeListener(_autoReadSwitched);
-    AutoRead.muted.removeListener(_autoReadSwitched);
     _stopAutoRead();
     _modelSub?.cancel();
     _accountSub?.cancel();
@@ -3823,6 +3868,11 @@ class LocalChatPanelState extends State<LocalChatPanel>
         : actions?.copy ?? (process || message['time'] is! String ? '' : text);
     final regenerate =
         actions?.regenerate == true && _canRegenerate && _regenerating == null;
+    // A finished reply can be read aloud from its menu (board read-aloud-1212
+    // A); the one being read wears a ring and a stop pill.
+    final time = message['time'];
+    final readable = !user && !process && time is String && copyText.isNotEmpty;
+    final reading = readable && _readingId == time;
     final shown = parts.text;
     // A message Nova sent on its own says where it came from.
     final envelope = !user && validProactiveEnvelope(message['proactive'])
@@ -3839,6 +3889,7 @@ class LocalChatPanelState extends State<LocalChatPanel>
       // Long replies fold once finished: a streaming draft (no time yet)
       // and process steps stay whole.
       fold: !user && !process && message['time'] is String,
+      reading: reading,
     );
     final body = photos.isEmpty && parts.files.isEmpty
         ? bubble
@@ -3873,9 +3924,23 @@ class LocalChatPanelState extends State<LocalChatPanel>
               ],
             ],
           );
-    final sourced = envelope == null || !widget.proactiveSource
+    final shownBody = !reading
         ? body
-        : _proactive(message, envelope, body);
+        : Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              body,
+              const SizedBox(height: 6),
+              ReadingPill(
+                language: widget.language,
+                onStop: () => _readMessage(time, copyText),
+              ),
+            ],
+          );
+    final sourced = envelope == null || !widget.proactiveSource
+        ? shownBody
+        : _proactive(message, envelope, shownBody);
     final id = message['id'];
     final feedback = message['feedback'];
     final onDelete = _onDelete(message);
@@ -3907,6 +3972,10 @@ class LocalChatPanelState extends State<LocalChatPanel>
                   ? (value) => _setFeedback(id, value)
                   : null,
               onDelete: onDelete,
+              onReadAloud: readable && widget.speech != null
+                  ? () => _readMessage(time, copyText)
+                  : null,
+              readingAloud: reading,
               child: sourced,
             ),
     );
@@ -4135,6 +4204,7 @@ class LocalChatPanelState extends State<LocalChatPanel>
     Widget? steps,
     List<Widget> after = const [],
     bool fold = false,
+    bool reading = false,
   }) {
     final opening = message['nova_welcome'] == true
         ? NovaOpening.from(message)
@@ -4247,6 +4317,7 @@ class LocalChatPanelState extends State<LocalChatPanel>
       // A draft still arriving has no time yet.
       streaming: message['time'] is! String,
       style: _chatWords,
+      reading: reading,
       child: words,
     );
     return Align(

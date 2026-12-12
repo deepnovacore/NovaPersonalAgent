@@ -2186,12 +2186,7 @@ class _VoiceSettingsSheetState extends State<VoiceSettingsSheet> {
     }
     if (!mounted) return;
     setState(() => _autoReadNeedsVoice = !usable);
-    if (usable) {
-      // Switching reading on means hearing it: a mute left on from the chat's
-      // speaker key is lifted too.
-      await AutoRead.set(true);
-      await AutoRead.setMuted(false);
-    }
+    if (usable) await AutoRead.set(true);
   }
 
   @override

@@ -709,7 +709,6 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   /// The Bailian key the remote lookups last loaded with: a key saved from
   /// any screen (models, voice, settings) reconnects search and maps.
   StreamSubscription<void>? _credentialChanges;
-  StreamSubscription<LocalModelEvent>? _modelPackChanges;
 
   /// Conversation selection changes from anywhere (an Undo after the sheet
   /// closed, a model deleted), folded into one rebuild per frame.
@@ -1082,12 +1081,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     _redeemed;
     OnDeviceDot.openModels = () => unawaited(_openSetting('chat_model'));
     WidgetsBinding.instance.addObserver(_resumed);
-    VoiceSettings.saved.addListener(_readSpeechUsable);
-    AutoRead.enabled.addListener(_readSpeechUsable);
-    _speechUsable.addListener(_speakerShownChanged);
-    AutoRead.enabled.addListener(_speakerShownChanged);
     unawaited(AutoRead.load());
-    _readSpeechUsable();
     ScheduleWake.onOpened(() => unawaited(_takeOpenedTask()));
     _homeWidgets.onRoute(() => unawaited(_takeWidgetRoute()));
     unawaited(_mcp.reload());
@@ -1102,18 +1096,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     );
     _credentialChanges = ProviderCredentials.changes.listen((_) {
       unawaited(_mcpKeyChanged().catchError((Object _) {}));
-      // A removed key can take the read-aloud voice with it.
-      _readSpeechUsable();
     });
-    // So does an offline voice pack being installed or removed.
-    unawaited(
-      LocalRuntime.instance.manager().then((manager) {
-        if (manager == null || !mounted) return;
-        _modelPackChanges = manager.events.listen((event) {
-          if (event is LocalModelStateEvent) _readSpeechUsable();
-        });
-      }),
-    );
     _permissions.addListener(_onPermissionsChanged);
     unawaited(_permissions.refresh());
     _spaceLeave = SpaceLeaveScope.read(context)?..add(_leaveLoss);
@@ -4757,13 +4740,8 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     WidgetsBinding.instance.removeObserver(_resumed);
     _chatHeaderCollapsed.dispose();
     _chatOnDevice.dispose();
-    VoiceSettings.saved.removeListener(_readSpeechUsable);
-    AutoRead.enabled.removeListener(_readSpeechUsable);
-    AutoRead.enabled.removeListener(_speakerShownChanged);
-    _speechUsable.dispose();
     OnDeviceDot.openModels = null;
     unawaited(_credentialChanges?.cancel());
-    unawaited(_modelPackChanges?.cancel());
     unawaited(_selectionChanges?.cancel());
     unawaited(_accountChanges?.cancel());
     ScheduleWake.onOpened(null);
@@ -4978,50 +4956,6 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     }
   }
 
-  /// A saved voice can read replies aloud; with [AutoRead] on, the main chat
-  /// shows its speaker key.
-  final _speechUsable = ValueNotifier<bool>(false);
-  int _speechUsableSeq = 0;
-
-  void _readSpeechUsable() {
-    final seq = ++_speechUsableSeq;
-    unawaited(() async {
-      var usable = false;
-      try {
-        usable = await voiceSettings.readForSpeech() != null;
-      } catch (_) {}
-      if (mounted && seq == _speechUsableSeq) _speechUsable.value = usable;
-    }());
-  }
-
-  /// Whether the speaker key shows: a voice is usable and reading is on. The
-  /// shell rebuilds when either changes ([_speakerShownChanged]), so a hidden
-  /// key leaves no room in the bars.
-  bool get _speakerShown => _speechUsable.value && AutoRead.enabled.value;
-
-  void _speakerShownChanged() {
-    if (mounted) setState(() {});
-  }
-
-  /// Mutes or unmutes reading aloud without touching the setting; null while
-  /// a voice is not usable or reading is switched off.
-  Widget? _speakerKey() => !_speakerShown
-      ? null
-      : ValueListenableBuilder<bool>(
-          valueListenable: AutoRead.muted,
-          builder: (context, muted, _) {
-            return HeaderKey(
-              key: const ValueKey('home.speaker'),
-              icon: muted ? LucideIcons.volumeX : LucideIcons.volume2,
-              tooltip: muted
-                  ? _t('恢复朗读', 'Read replies aloud')
-                  : _t('静音朗读', 'Mute read-aloud'),
-              color: muted ? Nova.secondary : Nova.voice,
-              onPressed: () => unawaited(AutoRead.setMuted(!muted)),
-            );
-          },
-        );
-
   bool get _voiceLive =>
       phoneVoice?.active == true || phoneVoice?.connecting == true;
 
@@ -5057,12 +4991,8 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   );
 
   /// The Nova chat: settings, the pet that folds as it scrolls, and a call.
-  PreferredSizeWidget _novaBar() => _homeBar(
-    floating: true,
-    settings: true,
-    call: true,
-    speaker: _speakerKey(),
-  );
+  PreferredSizeWidget _novaBar() =>
+      _homeBar(floating: true, settings: true, call: true);
 
   /// Every other root tab: the pet held still and that page's action. The
   /// read-aloud mute stays on the chat, where replies are read.
@@ -5364,8 +5294,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       },
     ),
     actions: [
-      // The call key, then the speaker key, as on the chat (board
-      // task-call-entry-1209). Its own builder: the key follows the call.
+      // The call key, as on the chat (board task-call-entry-1209). Its own builder: the key follows the call.
       ListenableBuilder(
         listenable: Listenable.merge([
           ?phoneVoice,
