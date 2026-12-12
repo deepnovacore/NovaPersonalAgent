@@ -6,20 +6,25 @@ import {NEWS_SOURCES,newsLanguage,digest,fetchFeed,type Article,type NewsSource}
 import {newsRankFailure,scoreSchema,validateScores,type NewsRanker,type Score} from './ranking.js'
 const interest=z.object({id:z.string(),text:z.string().min(1).max(100),weight:z.number().min(0).max(2),seeded:z.boolean().optional(),seeded_at:z.string().optional()})
 const article=z.object({id:z.string(),source_id:z.string(),title:z.string().max(300),summary:z.string().max(1500),url:z.string().url(),published_at:z.string().nullable(),first_seen:z.string(),content_hash:z.string(),read:z.boolean(),saved:z.boolean(),ranking:scoreSchema.extend({profile_version:z.number(),ready_at:z.string()}).nullable()})
-const schema=z.object({version:z.literal(1),profile_version:z.number(),enabled:z.boolean(),explore:z.boolean(),interests:z.array(interest).max(8),/** Mined interests may rank the page (authorized), never personal facts or push authorization. */interests_seeded:z.boolean().default(false),blocked:z.array(z.string()).max(20),items:z.array(article).max(500),sources:z.array(z.object({id:z.string(),last_attempt:z.string().nullable(),last_success:z.string().nullable(),error:z.string().nullable(),count:z.number()})),rank_error:z.string().nullable(),/** Why ranking runs on the fallback model; null when the primary ranker works or none is configured. */rank_fallback:z.string().nullable().default(null)})
+const schema=z.object({version:z.literal(1),profile_version:z.number(),enabled:z.boolean(),explore:z.boolean(),interests:z.array(interest).max(8),/** Mined interests may rank the page (authorized), never personal facts or push authorization. */interests_seeded:z.boolean().default(false),blocked:z.array(z.string()).max(20),items:z.array(article).max(500),sources:z.array(z.object({id:z.string(),last_attempt:z.string().nullable(),last_success:z.string().nullable(),error:z.string().nullable(),count:z.number()})),rank_error:z.string().nullable()})
 type State=z.infer<typeof schema>
 export interface NewsOptions {path:string;language?:string;sources?:NewsSource[];rank?:NewsRanker;/** Consulted per batch: the ranker to use when [rank] is missing or fails; undefined while the user does not allow one. */rankFallback?:()=>NewsRanker|undefined;fetcher?:typeof fetch;changed?:()=>void;/** Called after refresh and each saved ranking batch so the host can reconsider cached push candidates. */ranked?:()=>void;now?:()=>Date;/** Delay before the first automatic refresh after open, so launch work goes first; null turns automatic refresh off. */firstRefreshMs?:number|null;/** S7: false while another device of the synced Space fetches the news. */allowed?:()=>boolean}
 /** A push interrupts the user, so it needs a clearly strong match and news that is still news. */
 const PUSH_MIN_STRENGTH=0.85,PUSH_MAX_AGE_MS=NEWS_MAX_AGE_MS,PRIMARY_RETRY_MS=15*60*1000
+/** What is ranked against: the interests' identities, not their mined timestamps or weights. */
+const interestIds=(state:{interests:{id:string}[]})=>state.interests.map(i=>i.id).join('\n')
 /** A ranking failure with its reason code, reported as `rank_error`. */
-class NewsRankError extends Error{constructor(readonly code:string,readonly fallback:string|null){super(code)}}
+class NewsRankError extends Error{constructor(readonly code:string){super(code)}}
 // ponytail: bounded 500-article cache; add indexed storage only if this measured ceiling grows.
 export class NewsService{
- #store:BoundedJsonStore<State>;#state:State;#opened=false;#abort=new AbortController();#timer:ReturnType<typeof setInterval>|undefined;#first:ReturnType<typeof setTimeout>|undefined;#run:Promise<void>|undefined;#rerun=false;#tail:Promise<unknown>=Promise.resolve();#sources:NewsSource[];#primaryDown:{reason:string;until:number}|null=null
- constructor(readonly options:NewsOptions){this.#store=new BoundedJsonStore(options.path,schema);this.#sources=(options.sources??NEWS_SOURCES).filter(s=>(s.language??'en')===newsLanguage(options.language??'en'));this.#state={version:1,profile_version:0,enabled:true,explore:true,interests:[],interests_seeded:false,blocked:[],items:[],sources:this.#sources.map(s=>({id:s.id,last_attempt:null,last_success:null,error:null,count:0})),rank_error:null,rank_fallback:null}}
+ #store:BoundedJsonStore<State>;#state:State;#opened=false;#abort=new AbortController();#timer:ReturnType<typeof setInterval>|undefined;#first:ReturnType<typeof setTimeout>|undefined;#run:Promise<void>|undefined;#rerun=false;#tail:Promise<unknown>=Promise.resolve();#sources:NewsSource[];#primaryDown:{reason:string;until:number}|null=null;#generation=0
+ constructor(readonly options:NewsOptions){this.#store=new BoundedJsonStore(options.path,schema);this.#sources=(options.sources??NEWS_SOURCES).filter(s=>(s.language??'en')===newsLanguage(options.language??'en'));this.#state={version:1,profile_version:0,enabled:true,explore:true,interests:[],interests_seeded:false,blocked:[],items:[],sources:this.#sources.map(s=>({id:s.id,last_attempt:null,last_success:null,error:null,count:0})),rank_error:null}}
  #now(){return this.options.now?.()??new Date()}
  #serial<T>(fn:()=>Promise<T>):Promise<T>{const run=this.#tail.then(fn);this.#tail=run.catch(()=>{/* optional cleanup/observer */});return run}
- async #save(next:State){await this.#store.write(next);this.#state=next;this.options.changed?.()}
+ async #save(next:State){const prev=this.#state
+  // profile_version may return to an earlier value (withdrawn mined interests reset it), so rounds in flight fence on this instead.
+  if(next.profile_version!==prev.profile_version||next.enabled!==prev.enabled||interestIds(next)!==interestIds(prev))this.#generation++
+  await this.#store.write(next);this.#state=next;this.options.changed?.()}
  async open(){if(this.#opened)return;this.#state=await this.#store.read(this.#state)
   // News is on by default; a never-configured file that says off is the old default, while any explicit choice advanced profile_version.
   if(this.#state.profile_version===0&&!this.#state.enabled)this.#state={...this.#state,enabled:true}
@@ -87,7 +92,7 @@ export class NewsService{
   while(selected.length<12&&queues.some(q=>q.length))for(const q of queues){const a=q.shift();if(a&&selected.length<12&&add(a)&&exploration.size<exploreSlots)exploration.add(a.id)}
   for(const a of ranked){if(selected.length>=12)break;add(a)}
   const map=(a:typeof s.items[number])=>({...a,summary:a.summary.slice(0,700),ranking:a.ranking?.profile_version===s.profile_version?a.ranking:null,exploration:exploration.has(a.id)})
-  return {enabled:s.enabled,explore:s.explore,rank_fallback:s.rank_fallback,interests:structuredClone(s.interests),interests_seeded:s.interests_seeded,profile_version:s.profile_version,refreshing:!!this.#run,mode:fallback?'timeline':'personalized',rank_error:s.rank_error,pending:fresh.filter(a=>a.ranking?.profile_version!==s.profile_version).length,total:visible.length,items:selected.map(map),saved:s.items.filter(a=>a.saved&&this.#sources.some(source=>source.id===a.source_id)).map(map),sources:this.#sources.map(source=>({...source,...s.sources.find(s=>s.id===source.id),blocked:s.blocked.includes(source.id)}))}
+  return {enabled:s.enabled,explore:s.explore,interests:structuredClone(s.interests),interests_seeded:s.interests_seeded,profile_version:s.profile_version,refreshing:!!this.#run,mode:fallback?'timeline':'personalized',rank_error:s.rank_error,pending:fresh.filter(a=>a.ranking?.profile_version!==s.profile_version).length,total:visible.length,items:selected.map(map),saved:s.items.filter(a=>a.saved&&this.#sources.some(source=>source.id===a.source_id)).map(map),sources:this.#sources.map(source=>({...source,...s.sources.find(s=>s.id===source.id),blocked:s.blocked.includes(source.id)}))}
  }
  /** Articles strong enough to interrupt the user for: confirmed interests only, fresh, concrete, best first. */
  pushCandidates(){
@@ -120,43 +125,61 @@ export class NewsService{
   }
   if(signal.aborted||!this.#state.enabled)return
   // The user authorizes mined cues for page ranking (public excerpts + interests go to the provider), not for facts or push.
-  if(!this.#state.interests.length){if(this.#state.rank_error||this.#state.rank_fallback)await this.#serial(()=>this.#save({...this.#state,rank_error:null,rank_fallback:null}));return}
-  if(!this.options.rank&&!this.options.rankFallback?.()){await this.#serial(()=>this.#save({...this.#state,rank_error:'not_configured',rank_fallback:null}));return}
+  if(!this.#state.interests.length){if(this.#state.rank_error)await this.#serial(()=>this.#save({...this.#state,rank_error:null}));return}
+  if(!this.options.rank&&!this.options.rankFallback?.()){await this.#serial(()=>this.#save({...this.#state,rank_error:'not_configured'}));return}
   // Round-robin by source bounds cost without a semantic keyword prefilter.
   const version=this.#state.profile_version,interests=structuredClone(this.#state.interests)
   const queues=this.#sources.filter(s=>!this.#state.blocked.includes(s.id)).map(s=>this.#state.items.filter(a=>a.source_id===s.id&&a.ranking?.profile_version!==version&&this.#now().getTime()-Date.parse(a.published_at??a.first_seen)<7*86400000).sort((a,b)=>b.first_seen.localeCompare(a.first_seen)))
   const limit=Math.min(96,Math.max(24,queues.length*4)),quota=Math.ceil(limit/Math.max(1,queues.length))
   const batch:Article[]=[];for(let round=0;round<quota&&batch.length<limit;round++)for(const q of queues){const a=q.shift();if(a&&batch.length<limit)batch.push(a)}
   if(!batch.length)return
-  // A batch whose answer is invalid is skipped and retried next refresh; a provider failure stops the round. Ranking is
-  // reported unavailable only when no batch of the round succeeded.
-  let ranked=false,failure:NewsRankError|null=null
+  // A batch whose answer is unusable is skipped and retried next refresh; a provider failure stops the round. Ranking is
+  // reported unavailable only when no batch of the round succeeded, and only for the profile it ran for.
+  const generation=this.#generation,current=()=>this.#opened&&this.#state.enabled&&this.#state.profile_version===version&&this.#generation===generation
+  let ranked=false,failure:string|null=null
   try{
-   for(let start=0;start<batch.length;start+=8){if(signal.aborted||!this.#state.enabled||this.#state.profile_version!==version)return
-    const part=batch.slice(start,start+8);let outcome:{scores:Score[];fallback:string|null}
-    try{outcome=await this.#rank(interests,part,signal)}catch(error){if(signal.aborted)throw error;failure=error instanceof NewsRankError?error:new NewsRankError(newsRankFailure(error),null);if(failure.code==='invalid_response')continue;break}
-    const {scores,fallback}=outcome;ranked=true
-    await this.#serial(async()=>{if(!this.#opened||!this.#state.enabled||this.#state.profile_version!==version)return;const next=structuredClone(this.#state)
+   for(let start=0;start<batch.length;start+=8){if(signal.aborted||!current())return
+    const part=batch.slice(start,start+8);let scores:Score[]|null
+    try{scores=await this.#rank(interests,part,signal,current)}catch(error){if(signal.aborted)throw error;failure=error instanceof NewsRankError?error.code:newsRankFailure(error);if(failure==='invalid_response')continue;break}
+    if(!scores)return
+    ranked=true
+    await this.#serial(async()=>{if(!current())return;const next=structuredClone(this.#state)
      for(const score of scores){const row=next.items.find(a=>a.id===score.id);if(row&&row.content_hash===part.find(a=>a.id===score.id)?.content_hash)row.ranking={...score,profile_version:version,ready_at:this.#now().toISOString()}}
-     next.rank_error=null;next.rank_fallback=fallback;await this.#save(next)
+     next.rank_error=null;await this.#save(next)
     })
     try{this.options.ranked?.()}catch{/* optional host hook; ranking itself succeeded */}
    }
-  }catch(error){if(!signal.aborted)failure=error instanceof NewsRankError?error:new NewsRankError(newsRankFailure(error),null)}
-  if(!ranked&&failure&&!signal.aborted){const {code,fallback}=failure;await this.#serial(()=>this.#save({...this.#state,rank_error:code,rank_fallback:fallback}))}
+  }catch(error){if(!signal.aborted)failure=error instanceof NewsRankError?error.code:newsRankFailure(error)}
+  const code=failure
+  if(!ranked&&code&&!signal.aborted)await this.#serial(async()=>{if(current())await this.#save({...this.#state,rank_error:code})})
  }
- /** Ranks one batch with the primary ranker, or the fallback while the primary is missing or failing; a failing primary is retried after PRIMARY_RETRY_MS. */
- async #rank(interests:State['interests'],part:Article[],signal:AbortSignal):Promise<{scores:Score[];fallback:string|null}>{
-  const primary=this.options.rank,fallback=this.options.rankFallback?.(),now=this.#now().getTime()
+ /**
+  * Ranks one batch with the primary ranker, or the fallback while the primary is missing or failing. A primary that
+  * failed at the provider is skipped for PRIMARY_RETRY_MS. Null when the profile changed or ranking stopped meanwhile.
+  */
+ async #rank(interests:State['interests'],part:Article[],signal:AbortSignal,current:()=>boolean):Promise<Score[]|null>{
+  const primary=this.options.rank,now=this.#now().getTime()
   const call=async(ranker:NewsRanker)=>validateScores(await ranker(interests,part,AbortSignal.any([signal,AbortSignal.timeout(45000)])),interests,part)
-  if(primary&&!(fallback&&this.#primaryDown&&this.#primaryDown.until>now)){
-   try{const scores=await call(primary);this.#primaryDown=null;return {scores,fallback:null}}
-   catch(error){if(signal.aborted)throw error;const reason=newsRankFailure(error);if(!fallback)throw new NewsRankError(reason,null);this.#primaryDown={reason,until:now+PRIMARY_RETRY_MS}}
+  let reason:string|null=null
+  if(primary&&this.#primaryDown&&this.#primaryDown.until>now&&this.options.rankFallback?.())reason=this.#primaryDown.reason
+  else if(primary){
+   try{const scores=await call(primary);this.#primaryDown=null;return scores}
+   catch(error){if(signal.aborted)throw error;reason=newsRankFailure(error)
+    // An unusable answer still means the provider answered: it ends any pause, and only provider failures start one.
+    this.#primaryDown=reason==='invalid_response'?null:{reason,until:now+PRIMARY_RETRY_MS}}
   }
-  // A primary that is simply not configured is the normal fallback setup, not a degradation to report.
-  const reason=primary?this.#primaryDown?.reason??null:null,shown=reason==='not_configured'?null:reason
-  try{return {scores:await call(fallback!),fallback:shown}}
-  // The fallback's own failure is the reason now; the degraded primary stays reported beside it.
-  catch(error){if(signal.aborted)throw error;throw new NewsRankError(newsRankFailure(error),shown)}
+  // Asked only now: while the primary ran, the user may have withdrawn the fallback or changed what is ranked.
+  if(!current())return null
+  const fallback=this.options.rankFallback?.()
+  if(!fallback)throw new NewsRankError(reason??'not_configured')
+  try{return await call(fallback)}
+  catch(error){if(signal.aborted)throw error;throw new NewsRankError(moreActionable(reason,newsRankFailure(error)))}
  }
+}
+/** Of two failures, the one the user can act on: a rejected key or an empty balance before a transient outage. */
+const ACTIONABLE=['key_rejected','quota_exhausted','rate_limited','provider_unavailable','not_configured']
+function moreActionable(primary:string|null,fallback:string):string{
+ // An unusable fallback answer only skips its batch, whatever the primary's state.
+ if(primary===null||primary==='not_configured'||primary==='invalid_response'||fallback==='invalid_response')return fallback
+ return ACTIONABLE.indexOf(primary)<=ACTIONABLE.indexOf(fallback)?primary:fallback
 }

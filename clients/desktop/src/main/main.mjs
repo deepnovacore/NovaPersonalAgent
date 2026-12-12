@@ -2011,7 +2011,7 @@ async function launchBackend(smokeChannel, onExit) {
     const credentialsKey = acceptance || !credentialsImported ? null : await accessCredentials(() => spaceCredentialsKey(spaceCredentialsKeyFile(), secretCodec), {startupAttempt: true}).catch(() => null)
     if (credentialsKey) spec.env.NOVA_SPACE_CREDENTIALS_KEY = credentialsKey
     handoffCredentialsKey = credentialsKey
-    handoffInputs = {newsLanguage: preferredLanguage(app.getPreferredSystemLanguages()),
+    handoffInputs = {newsLanguage: currentSettings.language ?? preferredLanguage(app.getPreferredSystemLanguages()),
       nodeEntry: spec.entry, nodeResourcesPath: spec.env.CODEX_RESOURCES_PATH, workspace, searchProxyUrl, codingUnavailable}
     // After the import, so the snapshot carries what the service received while the desktop was closed.
     void refreshHandoff()

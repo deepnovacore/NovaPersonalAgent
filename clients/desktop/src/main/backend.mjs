@@ -244,7 +244,8 @@ export function backendLaunchSpec({
     CODING_PROGRESS_NARRATION: settings?.codingProgressNarration ?? 'smart',
     CODEX_WORKING_INTERVAL: String(codexHeartbeatSeconds),
     PROMPT_LANGUAGE: settings?.language ?? 'zh-CN',
-    NEWS_LANGUAGE: newsLanguage === 'zh-CN' ? 'zh-CN' : 'en',
+    // The app's language decides the news catalog, as on the phone; the system signal only fills in an unsaved one.
+    NEWS_LANGUAGE: (settings?.language ?? newsLanguage) === 'zh-CN' ? 'zh-CN' : 'en',
     PIPELINE_MODE: pipelineMode,
     CODEX_RESOURCES_PATH: nodeResourcesPath,
     ...v4,

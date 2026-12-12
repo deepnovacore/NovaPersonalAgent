@@ -22,7 +22,7 @@ test('without an OpenRouter key news falls back to the support model visibly and
  await assert.rejects(keyless.rankNews([],[],new AbortController().signal),/jev_not_configured/)
  assert.equal(calls.length,before,'Jev path never calls the chat model')
  const keyed=build({openrouter_api_key:'sk-test'})
- assert.equal(keyed.rankNewsFallback,undefined,'a configured key leaves Jev as the only news ranker')
+ assert.notEqual(keyed.rankNewsFallback,undefined,'a configured key still has the chat model behind Jev, for when Jev fails')
  const judged=calls.length
  await assert.rejects(keyless.understand({id:'source',version:1,text:'记下想法',origin:'user'},new AbortController().signal),(e:Error)=>!e.message.includes('jev_not_configured'))
  assert.ok(calls.length>judged+1,'keyless understanding extracts and judges with the support model, never Jev')

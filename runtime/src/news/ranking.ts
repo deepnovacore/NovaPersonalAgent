@@ -1,6 +1,6 @@
 import {z} from 'zod'
 import type {Article} from './feeds.js'
-import type {ModelGateway} from '../model/model-gateway.js'
+import {GatewayError,type ModelGateway} from '../model/model-gateway.js'
 import type {JsonValue} from '../core/events.js'
 export interface Interest {id:string;text:string;weight:number}
 export const scoreSchema=z.object({id:z.string(),matches:z.array(z.object({interest_id:z.string(),score:z.number().min(0).max(1),quote:z.string().min(1).max(250)}).strict()).max(8),reason:z.string().max(240),judgment:z.object({provider:z.literal('jev'),substance:z.enum(['concrete','thin','promotional']),confidence:z.number().min(0).max(1),probabilities:z.record(z.string(),z.number().min(0).max(1))}).strict().optional()}).strict()
@@ -14,15 +14,24 @@ export function validateScores(raw:unknown,interests:Interest[],articles:Article
  }
  return rows
 }
-/** A stable reason code for a ranking failure, shown as the page's `rank_error`; the message itself never leaves the runtime. */
+/**
+ * A stable reason code for a ranking failure, shown as the page's `rank_error`. Only the structured parts of an error
+ * decide it (a Jev status, a gateway classification, the error type), never free text a model may have written.
+ */
 export function newsRankFailure(error:unknown):string{
- const text=error instanceof Error?`${error.name} ${error.message} ${String((error as {classification?:unknown}).classification??'')}`:String(error)
- if(/jev_not_configured|unconfigured/u.test(text))return 'not_configured'
- if(/(?:\b|_|HTTPStatus)40[13]\b|invalid_token|unauthori[sz]ed|expired/iu.test(text))return 'key_rejected'
- if(/(?:\b|_|HTTPStatus)402\b|insufficient|quota|balance|arrear/iu.test(text))return 'quota_exhausted'
- if(/(?:\b|_|HTTPStatus)429\b|rate.?limit/iu.test(text))return 'rate_limited'
- if(/ranking_|invalid_|incomplete_|news_judgment|ZodError|SyntaxError/u.test(text))return 'invalid_response'
- return 'provider_unavailable'
+ const status=(code:number)=>code===401||code===403?'key_rejected':code===402?'quota_exhausted':code===429?'rate_limited':'provider_unavailable'
+ if(error instanceof GatewayError){
+  const http=/^HTTPStatus(\d{3})$/u.exec(error.classification)
+  if(http)return status(Number(http[1]))
+  if(error.classification==='support_model_unconfigured')return 'not_configured'
+  return ['InvalidResponse','EmptyBody','protocol','incomplete'].includes(error.classification)?'invalid_response':'provider_unavailable'
+ }
+ if(error instanceof SyntaxError||error instanceof z.ZodError)return 'invalid_response'
+ if(!(error instanceof Error))return 'provider_unavailable'
+ const jev=/^jev_http_(\d{3})$/u.exec(error.message)
+ if(jev)return status(Number(jev[1]))
+ if(error.message==='jev_not_configured')return 'not_configured'
+ return /^(?:ranking|incomplete|invalid|news_judgment)_[a-z_]+$/u.test(error.message)?'invalid_response':'provider_unavailable'
 }
 export function createNewsRanker(gateway:ModelGateway,model:string):NewsRanker{return async(interests,articles,signal)=>{
  const schema=z.object({scores:z.array(scoreSchema)}).strict()

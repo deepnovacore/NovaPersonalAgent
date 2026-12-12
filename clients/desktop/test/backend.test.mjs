@@ -1420,12 +1420,14 @@ test('OpenRouter secret reaches runtime independently of conversation provider',
   assert.equal(environment.OPENROUTER_API_KEY, 'synthetic-openrouter')
 })
 
-test('RSS language uses the system signal independently of saved UI language',()=>{
- for(const [newsLanguage,language] of [['zh-CN','en'],['en','zh-CN']]){
-  const spec=nodeLaunchSpec({workspace:'/workspace',token:TOKEN,readyEndpoint:'127.0.0.1:12345',parentEnv:{},settings:{...SETTINGS_V2,language},newsLanguage})
-  assert.equal(spec.env.NEWS_LANGUAGE,newsLanguage)
+test('RSS language follows the saved app language, and the system signal only when none is saved',()=>{
+ for(const [system,language] of [['zh-CN','en'],['en','zh-CN']]){
+  const spec=nodeLaunchSpec({workspace:'/workspace',token:TOKEN,readyEndpoint:'127.0.0.1:12345',parentEnv:{},settings:{...SETTINGS_V2,language},newsLanguage:system})
+  assert.equal(spec.env.NEWS_LANGUAGE,language)
   assert.equal(spec.env.PROMPT_LANGUAGE,language)
  }
+ const {language:_language,...unsaved}=SETTINGS_V2
+ assert.equal(nodeLaunchSpec({workspace:'/workspace',token:TOKEN,readyEndpoint:'127.0.0.1:12345',parentEnv:{},settings:unsaved,newsLanguage:'zh-CN'}).env.NEWS_LANGUAGE,'zh-CN')
 })
 
 test('Gemini speech settings reach the runtime without borrowing the Volcengine voice',()=>{
