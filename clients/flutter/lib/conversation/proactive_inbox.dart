@@ -48,13 +48,15 @@ class ScheduledResultsInbox {
     : _now = now ?? DateTime.now;
 
   /// Says a run's answer in the persona's voice for the bubble; given the
-  /// title, answer, goal and the main conversation's last turns. Null (or a
-  /// null result) posts the answer as before.
+  /// title, answer, goal, the main conversation's last turns and whether the
+  /// run read the user's connected messages (whose grants then decide which
+  /// model may voice it). Null (or a null result) posts the answer as before.
   final Future<String?> Function(
     String title,
     String answer,
     String? goal,
     List<(String, String)> recent,
+    bool readsMessages,
   )?
   voice;
 
@@ -188,6 +190,7 @@ class ScheduledResultsInbox {
             answer,
             definition['goal'] as String?,
             _recentTurns(store),
+            (definition['context'] as Map?)?['messages'] == true,
           );
         } catch (_) {}
       }

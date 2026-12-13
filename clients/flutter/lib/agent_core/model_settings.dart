@@ -13,6 +13,11 @@ enum ModelPurpose { conversationText, support, voice }
 
 /// The voice purpose's model when a Gemini key is saved (the runtime's
 /// `RECOMMENDED_VOICE_MODEL`).
+/// Whether [a] and [b] reach the same model at the same address: a fallback
+/// to the same one would only fail again.
+bool sameModel(ModelConfiguration a, ModelConfiguration b) =>
+    a.endpoint == b.endpoint && a.model == b.model;
+
 const geminiOpenAiEndpoint =
     'https://generativelanguage.googleapis.com/v1beta/openai';
 const recommendedVoiceModel = 'gemini-4-hydrogen';

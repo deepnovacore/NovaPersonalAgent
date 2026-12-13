@@ -2090,10 +2090,13 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       final directory = await SpaceStorage.directory();
       final settings = host.settings;
       // A trial code rewrites on the gateway's Gemini 4 Hydrogen while the
-      // phone has no Gemini key of its own and the choice is automatic; any
-      // failure there goes on to the phone's own voice model.
+      // person has no model of their own, the phone has no Gemini
+      // key of its own and the choice is automatic; any failure there goes on
+      // to the phone's own voice model. Once the user picks their own model,
+      // nothing goes to the gateway.
       Future<bool> viaGateway() async =>
           await _experienceSession.active() &&
+          await settings.read() == null &&
           await settings.readVoiceChoice() == VoiceChoice.auto &&
           !await settings.chatsOnDevice() &&
           !await settings.hasGeminiKey();
@@ -2107,10 +2110,32 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
           recent: input.recent,
         );
       }, settingsChatVoiceWriter(settings));
+      // A report built from connected messages (Feishu) is voiced only by a
+      // model their grants name: the one the run read them with, or one this
+      // phone's sources allow. Never the gateway; else it posts as it is.
+      final messagesWriter = settingsChatVoiceWriter(
+        settings,
+        allowed: (model) async {
+          final run = await scheduler.resolveModel();
+          if (run != null && sameModel(run, model)) return true;
+          final sources = feishu?.sources;
+          if (sources == null) return false;
+          try {
+            sources.validateProcessing(
+              '${model.endpoint}|${model.model}',
+              'profile',
+              sources.processingRevision,
+            );
+            return true;
+          } catch (_) {
+            return false;
+          }
+        },
+      );
       final inbox = ScheduledResultsInbox(
         File('${directory.path}/proactive-delivered-v1.json'),
         // The bubble in the persona's voice; the run keeps its full answer.
-        voice: (title, answer, goal, recent) async => chatVoice(
+        voice: (title, answer, goal, recent, readsMessages) async => chatVoice(
           ChatVoiceInput(
             source: 'schedule',
             title: title,
@@ -2124,8 +2149,8 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
             recent: recent,
             language: language == 'zh' ? 'zh' : 'en',
           ),
-          writer,
-          budget: await viaGateway()
+          readsMessages ? messagesWriter : writer,
+          budget: !readsMessages && await viaGateway()
               ? ExperienceSession.chatVoiceTimeout + chatVoiceBudget
               : chatVoiceBudget,
         ),

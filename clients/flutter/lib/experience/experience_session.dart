@@ -9,6 +9,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import '../agent_core/model_client.dart';
 import '../protocol/wire.dart';
+import '../sync/conversation_sync.dart' show clipPoints;
 
 typedef ExperienceRequest =
     Future<Uint8List> Function(
@@ -391,14 +392,12 @@ final class ExperienceSession {
       await _send(
         origin.replace(path: '/nearside/beta/v1/chat-voice'),
         {
-          'report': report.length > 12000 ? report.substring(0, 12000) : report,
+          'report': clipPoints(report, 12000),
           'source': source,
           if (persona != null && persona.isNotEmpty)
-            'persona': persona.length > 4000
-                ? persona.substring(0, 4000)
-                : persona,
+            'persona': clipPoints(persona, 4000),
           if (intent != null && intent.isNotEmpty)
-            'intent': intent.length > 1000 ? intent.substring(0, 1000) : intent,
+            'intent': clipPoints(intent, 1000),
           if (recent.isNotEmpty)
             'recent': [
               for (final (role, text) in recent.skip(

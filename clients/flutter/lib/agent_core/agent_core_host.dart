@@ -19,6 +19,7 @@ import '../persona/stage_directions.dart';
 import 'background_execution.dart';
 import 'model_settings.dart';
 import 'vision_support.dart';
+import '../sync/conversation_sync.dart' show clipPoints;
 import '../telemetry/telemetry.dart';
 
 /// Application-owned, not recreated when the chat tab changes.
@@ -1703,6 +1704,7 @@ bool _fencedTool(String name) =>
 Object? withProactiveReport(Map message, bool withReport) {
   final content = message['content'], report = message['nova_report'];
   if (!withReport || content is! String || report is! String) return content;
-  final cut = report.length > 6000 ? '${report.substring(0, 6000)}…' : report;
+  final clipped = clipPoints(report, 6000);
+  final cut = clipped.length < report.length ? '$clipped…' : report;
   return '$content\n\n[The full report behind this message, for answering follow-up questions only. The user saw only the message above; do not repeat its format.]\n$cut';
 }

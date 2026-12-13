@@ -220,12 +220,49 @@ ChatVoiceWriter fallbackChatVoiceWriter(
 
 /// One completion on the voice purpose: the recommended Gemini model when a
 /// Gemini key is saved, else the support model. Never the on-device model.
+/// A Gemini key that fails (arrears, revoked, rate limited) falls back to the
+/// support model within the same budget, as on the computer. With [allowed],
+/// only a model it accepts reads the report (a report built from connected
+/// messages goes only to a model their grants name); none: `not_authorized`.
 ChatVoiceWriter settingsChatVoiceWriter(
   ModelSettings settings, {
   ModelClient Function(ModelConfiguration model)? client,
+  Future<bool> Function(ModelConfiguration model)? allowed,
 }) => (input, budget) async {
-  final model = await settings.readForPurpose(ModelPurpose.voice);
-  if (model == null || model.isLocal) throw StateError('no_model');
+  final started = DateTime.now();
+  final candidates = <ModelConfiguration>[];
+  for (final purpose in [ModelPurpose.voice, ModelPurpose.support]) {
+    final model = await settings.readForPurpose(purpose);
+    if (model == null ||
+        model.isLocal ||
+        candidates.any((seen) => sameModel(seen, model))) {
+      continue;
+    }
+    if (allowed != null && !await allowed(model)) continue;
+    candidates.add(model);
+  }
+  if (candidates.isEmpty) {
+    throw StateError(allowed == null ? 'no_model' : 'not_authorized');
+  }
+  for (var i = 0; ; i++) {
+    final left = budget - DateTime.now().difference(started);
+    try {
+      return await _voiceCompletion(candidates[i], input, left, client);
+    } catch (_) {
+      if (i + 1 >= candidates.length ||
+          budget - DateTime.now().difference(started) <= Duration.zero) {
+        rethrow;
+      }
+    }
+  }
+};
+
+Future<String> _voiceCompletion(
+  ModelConfiguration model,
+  ChatVoiceInput input,
+  Duration budget,
+  ModelClient Function(ModelConfiguration model)? client,
+) async {
   final (system, prompt) = chatVoicePrompt(input);
   final completion =
       client?.call(model) ??
@@ -249,4 +286,4 @@ ChatVoiceWriter settingsChatVoiceWriter(
   } finally {
     completion.cancel();
   }
-};
+}
