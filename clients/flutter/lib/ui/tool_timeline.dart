@@ -385,9 +385,15 @@ class ToolTimeline extends StatefulWidget {
     this.running = false,
     this.fromLive,
     this.scrolls = false,
+    this.leads,
   });
   final List<ToolStep> steps;
   final bool running;
+
+  /// What the model said before a step, by its place in [steps] (a
+  /// delegated task, board task-narration-1213 B): the rail breaks there and
+  /// the words stand as their own paragraph above the steps that follow.
+  final List<String?>? leads;
 
   /// A delegated task's timeline (board 1212 A+B): runs of one tool merge
   /// into a row, and the rail, live or opened from its line, scrolls inside
@@ -451,14 +457,17 @@ class _ToolTimelineState extends State<ToolTimeline> {
       mergeRuns: widget.scrolls,
     );
     final language = widget.steps.first.language;
+    final leads = widget.leads;
     final Widget rail = widget.scrolls
         ? ScrollingRail(
             language: language,
-            child: StepRail(
-              rows: rows,
-              language: language,
-              claim: live ? _claim : null,
-            ),
+            child: leads != null && leads.any((l) => l != null)
+                ? _ledRail(leads, live, language)
+                : StepRail(
+                    rows: rows,
+                    language: language,
+                    claim: live ? _claim : null,
+                  ),
           )
         : StepRail(
             rows: rows,
@@ -490,6 +499,53 @@ class _ToolTimelineState extends State<ToolTimeline> {
               key: const ValueKey('tool-timeline.done'),
               child: _done(context, rail),
             ),
+    );
+  }
+
+  /// The steps in groups, each after what the model said before it.
+  Widget _ledRail(List<String?> leads, bool live, String language) {
+    final groups = <(String?, List<ToolStep>)>[];
+    for (final (i, step) in widget.steps.indexed) {
+      final lead = i < leads.length ? leads[i]?.trim() : null;
+      if (groups.isEmpty || (lead != null && lead.isNotEmpty)) {
+        groups.add((lead != null && lead.isNotEmpty ? lead : null, [step]));
+      } else {
+        groups.last.$2.add(step);
+      }
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (final (g, (lead, steps)) in groups.indexed) ...[
+          if (lead != null)
+            NovaEnter(
+              key: ValueKey('tool-lead:$g.in'),
+              animate: live && _claim('tool-lead:$g'),
+              child: Padding(
+                padding: EdgeInsets.only(top: g == 0 ? 2 : 10, bottom: 4),
+                child: Text(
+                  lead,
+                  key: ValueKey('tool-lead:$g'),
+                  style: TextStyle(
+                    color: Nova.text,
+                    fontSize: 14,
+                    height: 1.45,
+                  ),
+                ),
+              ),
+            ),
+          StepRail(
+            rows: buildToolSteps(
+              steps,
+              running: live && g == groups.length - 1,
+              mergeRuns: true,
+            ),
+            language: language,
+            keyPrefix: 'tool-step:$g',
+            claim: live ? _claim : null,
+          ),
+        ],
+      ],
     );
   }
 
@@ -774,8 +830,12 @@ class StepRail extends StatelessWidget {
     this.onShowEarlier,
     this.language = 'zh',
     this.claim,
+    this.keyPrefix = 'tool-step',
   });
   final List<ToolTimelineRow> rows;
+
+  /// Sets apart the rows of one rail among several in one timeline.
+  final String keyPrefix;
   final int hiddenCount;
   final VoidCallback? onShowEarlier;
   final String language;
@@ -804,7 +864,7 @@ class StepRail extends StatelessWidget {
           ),
         for (var i = 0; i < shown.length; i++)
           () {
-            final key = 'tool-step:${shown[i].step}:${i + hiddenCount}';
+            final key = '$keyPrefix:${shown[i].step}:${i + hiddenCount}';
             // The timeline's own size follows the new row; the row itself
             // only rises and fades in.
             return NovaEnter(

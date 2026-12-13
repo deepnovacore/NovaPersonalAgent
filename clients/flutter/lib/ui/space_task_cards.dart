@@ -494,6 +494,7 @@ class _TaskTimelineState extends State<TaskTimeline> {
                 ),
                 running: running,
                 scrolls: true,
+                leads: taskStepLeads(shown),
               ),
             if (note != null)
               Padding(

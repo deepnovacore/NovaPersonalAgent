@@ -61,7 +61,7 @@ test('waiting, the long-wait question, unknown and expired; finished tasks and o
 })
 
 test('查看进展 asks the executor when opened, again while open, and stops when closed',async()=>{
- const steps=[{text:'读取文件：package.json',at:'2026-12-04T03:01:00.000Z'},{text:'运行命令：npm install',at:'2026-12-04T03:02:00.000Z'}]
+ const steps=[{text:'读取文件：package.json',at:'2026-12-04T03:01:00.000Z'},{text:'运行命令：npm install',at:'2026-12-04T03:02:00.000Z',narration:'依赖缺了，装一下。'}]
  let answer:any={ok:true,steps}
  const h=await mount([card()],'chat:main',()=>answer);try{
   assert.deepEqual(h.buttons(),['查看进展','换一台','取消'],'offered whenever it runs: the card holds no steps to decide by')
@@ -70,6 +70,8 @@ test('查看进展 asks the executor when opened, again while open, and stops wh
   assert.deepEqual(h.sent,[{task:'t1',action:'progress'}])
   assert.match(h.text(),/读取文件：package\.json.*运行命令：npm install.*来自 MacBook Pro · 刚刚/)
   assert.equal(document.querySelectorAll('.space-task-steps li').length,2)
+  // What the model said before a step reads above it (board task-narration-1213 ②).
+  assert.deepEqual([...document.querySelectorAll('.space-task-said')].map(e=>e.textContent),['依赖缺了，装一下。'])
   await h.press('收起进展')
   assert.equal(document.querySelector('.space-task-progress'),null)
   // Unreachable: said plainly, no retry button.

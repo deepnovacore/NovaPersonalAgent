@@ -93,7 +93,7 @@ function TaskProgress({task,where,unknown,api,connected}:{task:string,where:stri
   const timer=setInterval(()=>{void ask()},PROGRESS_REFRESH_MS)
   return()=>{live=false;clearInterval(timer)}
  },[task,api,connected])
- const steps=(list:any[])=><ol className="space-task-steps" aria-label={t('最近几步')}>{list.map((step:any,i:number)=><li key={i}>{step.at&&<time dateTime={step.at}>{clock(step.at)}</time>}<span>{step.text}</span></li>)}</ol>
+ const steps=(list:any[])=><ol className="space-task-steps" aria-label={t('最近几步')}>{list.map((step:any,i:number)=><li key={i}>{step.at&&<time dateTime={step.at}>{clock(step.at)}</time>}<span>{typeof step.narration==='string'&&step.narration.trim()&&<span className="space-task-said">{step.narration.trim()}</span>}{step.text}</span></li>)}</ol>
  if(!connected){
   const kept=typeof state==='object'&&state.steps.length?state:null
   return <div className="space-task-progress"><p className="space-task-note">{t('和本机服务断开了，暂时看不到进展。连上后自动刷新。')}</p>

@@ -17,7 +17,7 @@ import {localShellTreeState,type LocalShellOptions} from './local-shell.js'
 import {inScratch,shellSandboxAvailable,spaceShellSandbox} from './space-sandbox.js'
 import {approvalClasses,classDenied,commandLine,stepPhrase,workbenchCopy,DENIED_MESSAGE,DENIED_BEFORE_MESSAGE,SKIPPED_MESSAGE,DENIED_RESUME_INSTRUCTION} from './workbench-copy.js'
 import type {JsonValue} from '../core/events.js'
-import type {TaskStepInput,TaskStepReason} from './space-tasks.js'
+import {TASK_STEP_NARRATION_MAX,type TaskStepInput,type TaskStepReason} from './space-tasks.js'
 import type {WorkbenchCall} from './workbench-store.js'
 import {MAX_WORKBENCH_THOUGHTS,MAX_WORKBENCH_THOUGHT_CODEPOINTS} from './workbench-store.js'
 import type {ComputerSession,ComputerSessionOptions} from './computer-use/session.js'
@@ -65,12 +65,12 @@ const spaceStepLabel=(name:string)=>SPACE_STEP[name]??(name.startsWith('mcp__')?
  * `text`, the one line older phones show. `index` is the call's place among this Build's calls, so its later status
  * replaces the running one even after a restart. `detail` is the command, path, search or address it worked on.
  */
-export const spaceStep=(call:Pick<WorkbenchCall,'name'|'arguments'>,status:'running'|'done'|'failed',index:number,reason?:TaskStepReason):TaskStepInput&object=>{
+export const spaceStep=(call:Pick<WorkbenchCall,'name'|'arguments'>&{narration?:string|undefined},status:'running'|'done'|'failed',index:number,reason?:TaskStepReason):TaskStepInput&object=>{
  const args=(call.arguments??{}) as Record<string,unknown>
  const what=spaceStepLabel(call.name)
  const raw=[args.command,args.path,args.query,args.url].find((value):value is string=>typeof value==='string')??''
  const detail=raw.replace(/\s+/gu,' ').trim()
- return {text:(detail?`${what}：${detail}`:what).slice(0,200),tool:call.name,status,index,...(detail?{detail:detail.slice(0,500)}:{}),...(reason?{reason}:{})}
+ return {text:(detail?`${what}：${detail}`:what).slice(0,200),tool:call.name,status,index,...(detail?{detail:detail.slice(0,500)}:{}),...(reason?{reason}:{}),...(call.narration?.trim()?{narration:call.narration.trim().slice(0,TASK_STEP_NARRATION_MAX)}:{})}
 }
 /** Statuses and codes a call reports when it did its work; an empty search found nothing, which is still done. */
 const STEP_DONE=new Set(['completed','ok','success','succeeded','done','finished','committed','empty','accepted'])
