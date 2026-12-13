@@ -125,6 +125,8 @@ import {dueGoalCheckins,goalCheckinJitterMs,localDateEnd,localDateOf} from './go
 import {TodoReminders} from './todo-reminders.js';
 import {goalTopicKey,groundGoalCandidates,type GoalProposer,type GoalProposerInput,type GoalProposerMemory,type GoalProposerMessage} from '../model/goal-writer.js';
 import {distinctNames,mentionGoal,mentionReply,parseDeviceMention,type DeviceMention} from './device-mention.js';
+import {chatVoice,type ChatVoiceSource,type ChatVoiceWriter} from './chat-voice.js';
+import {identityContext} from '../composition/identity-context.js';
 import {handoffArmed,handoffSide,readHandoffRecord,recordInterrupted,requeueUnstarted,takeResumable,writeHandoffRecord} from './handoff-resume.js';
 /** Supplied only by an authenticated transport, never command params. */
 export interface PersonalCommandContext {client_id:string;can_takeover?:boolean;presentation_mode?:'background'|'workbench'|'orb'}
@@ -232,6 +234,8 @@ export interface HostOptions {
     /** Expands a one-line persona idea into a style and a sample line, or only speaks a line for a given style. */
     /** One line in the persona's voice above the neutral profile. */
     writeProfileRemark?: ProfileRemarkWriter;
+    /** Says a report (scheduled result, suggestion, brief) in the persona's voice for the main chat; the report itself is kept. */
+    writeChatVoice?: ChatVoiceWriter;
     draftPersona?: (input:{language:'zh-CN'|'en';assistantName:string;hint?:string;style?:string},signal:AbortSignal)=>Promise<{style:string;sample:string}>;
     summarizeMemory?: (entries: readonly MemoryEntry[], signal: AbortSignal) => Promise<MemoryOverview | null>;
     evidenceRefs?: () => string[];
@@ -644,6 +648,8 @@ export class PersonalAgentHost {
         const summary=run.terminal_summary!
         if(summary.outcome!=='completed'){await this.#announceScheduledOutcome(run);await this.schedules.markPublished(runId);return}
         if(!await this.appContext.validateRefs(summary.evidence_refs,summary.consumer??null,run.task_id!))throw Error('context_authorization_changed')
+        // Said in the persona's voice before the write queue; the report stays in the run for the Tasks page and follow-ups.
+        const voiced=await this.#voiceChat('scheduled-result:'+runId,{source:'schedule',title:run.definition.title,report:summary.text,intent:run.definition.goal});
         await this.#serial(async()=>{
             const next=structuredClone(this.#state),key='scheduled-result:'+runId
             if(next.feed.some(item=>item.id===key))return
@@ -651,7 +657,7 @@ export class PersonalAgentHost {
             const at=this.#now().toISOString(),inbox=next.conversations.items.find(item=>item.id==='chat:main')!
             next.feed.push({...(summary.memory_origin?{memory_origin:summary.memory_origin}:{}),task_id:run.task_id!,schedule_ref:{schedule_id:run.schedule_id,revision:run.definition_revision,run_id:run.run_id,task_id:run.task_id!},id:key,kind:'task_result',title:run.definition.title.slice(0,120),why_now:'定时 Agent 任务已验收',evidence_refs:summary.evidence_refs.slice(0,16),memory_refs:[],source:{type:'task',ref:run.task_id!},task_ref:{work_id:run.task_id!},subject_key:key,suggestion_id:null,priority:40,created_at:at,updated_at:at,expires_at:null,user_state:'new',snooze_until:null,lifecycle:'resolved',delivery:{presented_at:null,notified_at:null,spoken_at:null},prepared:{trust:'untrusted_external',text:summary.text.slice(0,12000),evidence_refs:summary.evidence_refs.slice(0,16)},action_label:'继续讨论'})
             // The one bubble for this run: the feed's notification only mirrors it to other channels (see #presentMessage).
-            this.#deliverProactive(next,inbox,{...(summary.memory_origin?{memory_origin:summary.memory_origin}:{}),task_ids:[run.task_id!],schedule_ref:{schedule_id:run.schedule_id,revision:run.definition_revision,run_id:run.run_id,task_id:run.task_id!},id:key,text:run.definition.title+'\n'+summary.text,turn_id:'task:'+run.task_id!,delivery:'completed',proactive:proactiveEnvelope('task_result',{type:'schedule',id:run.schedule_id,title:run.definition.title},'normal')})
+            this.#deliverProactive(next,inbox,{...(summary.memory_origin?{memory_origin:summary.memory_origin}:{}),task_ids:[run.task_id!],schedule_ref:{schedule_id:run.schedule_id,revision:run.definition_revision,run_id:run.run_id,task_id:run.task_id!},id:key,text:voiced??run.definition.title+'\n'+summary.text,turn_id:'task:'+run.task_id!,delivery:'completed',proactive:proactiveEnvelope('task_result',{type:'schedule',id:run.schedule_id,title:run.definition.title},'normal')})
             await this.#commit(next)
         })
         await this.schedules.markPublished(runId)
@@ -923,11 +929,39 @@ export class PersonalAgentHost {
         const why=feed?.why_now.trim().slice(0,200),refs=feed?.evidence_refs.slice(0,16).map(ref=>ref.slice(0,512));
         return {...e,...(why?{why_now:why}:{}),...(refs?.length?{evidence_refs:refs}:{}),...(message.group!==undefined?{group:message.group.slice(0,128)}:{}),...(feed?.action_label?{actions:[{type:'continue' as const,label:feed.action_label.slice(0,80)}]}:{})};
     }
-    async #presentNotification(message:NotificationInput):Promise<void>{
-        const prepared=await this.#prepareVoice(message),voice=prepared==='text'?undefined:prepared;
-        try{await this.#presentMessage(message,voice,prepared!==undefined)}finally{if(voice)await this.#settleVoice(voice)}
+    /** Rewrites per message id: a retried delivery posts the same words, and a failure is not retried on every attempt. */
+    readonly #voicedChat=new Map<string,string|null>();
+    /**
+     * A report said in the persona's voice for the main chat, or undefined to post the report as it is.
+     * Runs before the write queue, so a slow or failing voice model only delays or degrades the bubble.
+     */
+    async #voiceChat(id:string,input:{source:ChatVoiceSource;title:string;report:string;intent?:string}):Promise<string|undefined>{
+        const writer=this.options.writeChatVoice;if(!writer)return;
+        if(this.#voicedChat.has(id))return this.#voicedChat.get(id)??undefined;
+        const main=this.#state.conversations.items.find(c=>c.id==='chat:main');
+        const recent=(main?.messages??[]).filter(m=>(m.role==='user'||m.role==='assistant')&&m.text.trim()).slice(-6).map(m=>({role:m.role as 'user'|'assistant',text:m.text}));
+        const text=await chatVoice({...input,persona:identityContext(this.modelPersona('chat')),recent,language:/[\u3400-\u9fff]/u.test(input.report)?'zh-CN':'en'},writer,this.#voiceAbort.signal,
+            code=>{try{this.options.onDiagnostic?.(`chat_voice_unavailable code=${code}`)}catch{/* diagnostics are optional */}});
+        this.#voicedChat.set(id,text??null);if(this.#voicedChat.size>256)this.#voicedChat.delete(this.#voicedChat.keys().next().value!);
+        return text;
     }
-    async #presentMessage(message:NotificationInput,voice:PreparedVoice|undefined,attempted:boolean):Promise<void>{
+    /** Suggestions, briefs and delegated results in the chat voice. Cards to act on (goal proposals, check-ins), news and decisions keep their text. */
+    async #voiceNotification(message:NotificationInput):Promise<string|undefined>{
+        if(!this.options.writeChatVoice||!['brief','suggestion','task_result'].includes(message.kind)||message.source.type==='approval'||message.source.type==='confirmation')return;
+        const feedId=feedSourceId(message),feed=feedId===undefined?undefined:this.#state.feed.find(f=>f.id===feedId);
+        // A delegated task's result is already its conversation's final reply; a reworded copy would post it twice.
+        if(!feed||feed.goal_proposal||feed.goal_checkin||feed.schedule_ref||feed.task_ref)return;
+        if(!await this.#productDependencies(feed,this.options.discoveryMemoryConsumer?.()??null))return;
+        const report=message.title===message.body?message.body:message.title+'\n'+message.body;
+        const source:ChatVoiceSource=message.kind==='brief'?'brief':message.kind==='task_result'?'task':'suggestion';
+        return this.#voiceChat('feed:'+feed.id+(message.occurrence==='initial'?'':':'+hash(message.occurrence)),{source,title:feed.title,report});
+    }
+    async #presentNotification(message:NotificationInput):Promise<void>{
+        const voiced=await this.#voiceNotification(message);
+        const prepared=await this.#prepareVoice(message,voiced),voice=prepared==='text'?undefined:prepared;
+        try{await this.#presentMessage(message,voice,prepared!==undefined,voiced)}finally{if(voice)await this.#settleVoice(voice)}
+    }
+    async #presentMessage(message:NotificationInput,voice:PreparedVoice|undefined,attempted:boolean,voiced?:string):Promise<void>{
         await this.#serial(async()=>{if(!this.localNotifications)throw Error('notification_route_changed');const next=structuredClone(this.#state);const feedId=feedSourceId(message),feed=feedId!==undefined?next.feed.find(f=>f.id===feedId):undefined;
         // Speaking a message takes time whether or not it worked: what is no longer presentable by now is left to the service's retry. A message of a digest slot's group
         // is checked here in the write queue as well: a dismissal or purge that landed after the service's last check stops it.
@@ -935,7 +969,7 @@ export class PersonalAgentHost {
         const owner=feed?.task_ref?next.conversations.items.find(c=>c.id===next.conversations.work_owners[feed.task_ref!.work_id]):undefined;
         const durableTask=feed?.task_ref?this.tasks.list().find(t=>t.work_ids.includes(feed.task_ref!.work_id)||feed.task_ref!.work_id==='verified:'+t.id+':'+t.goal_revision):undefined;if(owner&&durableTask&&(durableTask.conversation_generation??0)!==owner.generation)return;
         const conversation=owner??next.conversations.items.find(c=>c.id==='chat:main')!;const taskTurn=feed?.kind==='task_result'&&feed.task_ref?'task:'+feed.task_ref.work_id:undefined;const id=feed?(taskTurn??'feed:'+feed.id)+(message.occurrence==='initial'?'':':'+hash(message.occurrence)):notificationMessageId(message);
-        const text=(message.kind==='task_result'||message.title===message.body?message.body:message.title+'\n'+message.body).slice(0,16000);const alreadyGenerated=durableTask&&message.occurrence==='initial'&&conversation.messages.some(m=>m.role==='assistant'&&m.text===text);
+        const text=(voiced??(message.kind==='task_result'||message.title===message.body?message.body:message.title+'\n'+message.body)).slice(0,16000);const alreadyGenerated=durableTask&&message.occurrence==='initial'&&conversation.messages.some(m=>m.role==='assistant'&&m.text===text);
         // Approval and confirmation requests already have an actionable card at the composer; a
         // duplicate chat bubble would repeat the same request and survive after it is decided.
         const decisionNotice=message.source.type==='approval'||message.source.type==='confirmation';
@@ -963,13 +997,13 @@ export class PersonalAgentHost {
      * Anything short of a clean result leaves plain text. Only host shutdown defers (the delivery retries), and so does a message
      * that stopped being valid or due while it was being spoken: the notification service re-checks it on the retry and drops it.
      */
-    async #prepareVoice(message:NotificationInput):Promise<PreparedVoice|'text'|undefined>{
+    async #prepareVoice(message:NotificationInput,voiced?:string):Promise<PreparedVoice|'text'|undefined>{
         const speech=this.options.speech;
         if(!speech||!this.#opened||!this.localNotifications||!VOICE_KINDS.includes(message.kind)||message.priority>=100||message.source.type==='approval'||message.source.type==='confirmation')return;
         const feedId=feedSourceId(message),feed=feedId===undefined?undefined:this.#state.feed.find(f=>f.id===feedId);
         // Goal proposals and check-ins are cards to act on; no client plays them as a voice bubble.
         if(!feed||feed.task_ref||feed.goal_proposal||feed.goal_checkin)return;
-        const text=message.title===message.body?message.body:message.title+'\n'+message.body;
+        const text=voiced??(message.title===message.body?message.body:message.title+'\n'+message.body);
         if([...text].length>600)return;
         const id='feed:'+feed.id+(message.occurrence==='initial'?'':':'+hash(message.occurrence)),main=this.#state.conversations.items.find(c=>c.id==='chat:main');
         if(!main||main.messages.some(m=>m.id===id)||this.#voiceLive())return;

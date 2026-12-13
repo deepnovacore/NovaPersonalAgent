@@ -75,6 +75,24 @@ void main() {
     expect(_messages(store).where((m) => m['id'] == 'x'), hasLength(1));
   });
 
+  test('a voiced answer replaces the bubble; a failed voice keeps the answer', () async {
+    final seen = <(String, String, String?)>[];
+    final voiced = ScheduledResultsInbox(
+      File('${dir.path}/voiced.json'),
+      voice: (title, answer, goal, recent) async {
+        seen.add((title, answer, goal));
+        return answer.contains('b') ? null : '早呀，今天的晨报来啦';
+      },
+    );
+    Future<String> result(String id) async => '答案 $id';
+    await voiced.sync(store, const [], result);
+    await voiced.sync(store, [_run('a', 'completed'), _run('b', 'completed')], result);
+    final rows = {for (final m in _messages(store)) m['id']: m['content']};
+    expect(rows['scheduled-result:a'], '早呀，今天的晨报来啦');
+    expect(rows['scheduled-result:b'], '晨报\n答案 b');
+    expect(seen.first, ('晨报', '答案 a', null));
+  });
+
   test(
     'the first sync only records history; later runs are imported',
     () async {

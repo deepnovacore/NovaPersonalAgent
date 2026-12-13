@@ -481,7 +481,7 @@ export class RealtimeAssembly {
     this.#spaceHostEnvironment=input.spaceHostEnvironment
     const spaceConfig=this.#spaceHostConfigPath?readHostSpaceConfig(memoryPath(this.#spaceHostConfigPath)):undefined
     if(spaceConfig?.data_mode==='existing'&&!input.sharedPersonal&&spaceConfig.personal_path!==input.core.personalAgentConfig?.path)throw Error('space_existing_data_mismatch')
-    const speech=input.sharedPersonal?undefined:createSpeechPort(speechSettings(input.core.settings,input.speechEnvironment??process.env),{gateway:input.core.supportGateway,model:input.core.settings.support_model,onUsage:input.onUsage})
+    const speech=input.sharedPersonal?undefined:createSpeechPort(speechSettings(input.core.settings,input.speechEnvironment??process.env),{gateway:input.core.voiceGateway,model:input.core.voiceModel,onUsage:input.onUsage})
     this.personalAgent = input.sharedPersonal?.host ?? new PersonalAgentHost({
       ...((spaceConfig?.personal_path??input.core.personalAgentConfig?.path)?{readingCopiesDirectory:dirname(memoryPath(spaceConfig?.personal_path??input.core.personalAgentConfig!.path))}:{}),
       onDiagnostic:code=>this.#diagnose(code),

@@ -238,7 +238,7 @@ export interface OpenAIGatewayOptions {
   readonly clock: Clock
   readonly metrics?: MetricsSink
   readonly fetch?: typeof globalThis.fetch
-  readonly thinkingControl?: 'deepseek' | 'openai' | 'qwen'
+  readonly thinkingControl?: 'deepseek' | 'openai' | 'qwen' | 'gemini'
   readonly requestTimeout?: number
   /** Maximum silence between SSE body chunks, in seconds. */
   readonly streamIdleTimeout?: number
@@ -253,7 +253,7 @@ export class OpenAIModelGateway implements ModelGateway {
   readonly #clock: Clock
   readonly #metrics: MetricsSink
   readonly #fetch: typeof globalThis.fetch
-  readonly #thinkingControl: 'deepseek' | 'openai' | 'qwen' | undefined
+  readonly #thinkingControl: 'deepseek' | 'openai' | 'qwen' | 'gemini' | undefined
   readonly #requestTimeout: number
   readonly #streamIdleTimeout: number
 
@@ -269,7 +269,7 @@ export class OpenAIModelGateway implements ModelGateway {
     this.#metrics = options.metrics ?? new LoggingMetrics()
     this.#fetch = options.fetch ?? globalThis.fetch
     // The official DashScope endpoint has a known protocol, even when selected through DASHSCOPE_MODEL_BASE_URL.
-    this.#thinkingControl = options.thinkingControl ?? (new URL(this.#endpoint).hostname==='dashscope.aliyuncs.com'?'qwen':new URL(this.#endpoint).hostname==='api.deepseek.com'?'deepseek':undefined)
+    this.#thinkingControl = options.thinkingControl ?? (new URL(this.#endpoint).hostname==='dashscope.aliyuncs.com'?'qwen':new URL(this.#endpoint).hostname==='api.deepseek.com'?'deepseek':new URL(this.#endpoint).hostname==='generativelanguage.googleapis.com'?'gemini':undefined)
     this.#requestTimeout = options.requestTimeout ?? 120
     this.#streamIdleTimeout = options.streamIdleTimeout ?? 600
     if (!Number.isFinite(this.#streamIdleTimeout) || this.#streamIdleTimeout <= 0) {
@@ -344,7 +344,9 @@ export class OpenAIModelGateway implements ModelGateway {
     try {
       const body = completeRequestBody(request)
       const pending = await this.#post(this.#thinkingControl === 'deepseek' && request.reasoning === 'disabled'
-        ? {...body, thinking: {type: 'disabled'}} : this.#thinkingControl === 'openai' ? openAIBody(body) : this.#thinkingControl === 'qwen' ? qwenBody(body,request) : body, request.signal, request.timeoutSeconds)
+        ? {...body, thinking: {type: 'disabled'}}
+        // Gemini 4 models think by default and spend max_tokens on it; the lowest effort leaves the budget to the answer.
+        : this.#thinkingControl === 'gemini' && request.reasoning === 'disabled' ? {...body, reasoning_effort: 'low'} : this.#thinkingControl === 'openai' ? openAIBody(body) : this.#thinkingControl === 'qwen' ? qwenBody(body,request) : body, request.signal, request.timeoutSeconds)
       let raw: unknown
       try {
         raw = await pending.response.json()

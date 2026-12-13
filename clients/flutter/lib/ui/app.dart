@@ -19,6 +19,7 @@ import '../generic/shared_ideas.dart';
 import 'shared_idea_suggestions.dart';
 import '../space/space_leave.dart';
 import '../space/space_samples.dart';
+import '../conversation/chat_voice.dart';
 import '../conversation/proactive_inbox.dart';
 import '../space/space_storage.dart';
 import '../space/notice_prefs.dart';
@@ -2086,8 +2087,26 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   ) async {
     try {
       final directory = await SpaceStorage.directory();
+      final writer = settingsChatVoiceWriter(host.settings);
       final inbox = ScheduledResultsInbox(
         File('${directory.path}/proactive-delivered-v1.json'),
+        // The bubble in the persona's voice; the run keeps its full answer.
+        voice: (title, answer, goal, recent) => chatVoice(
+          ChatVoiceInput(
+            source: 'schedule',
+            title: title,
+            report: answer,
+            intent: goal,
+            persona: personaContext(
+              PersonaStore.shared.persona,
+              language: language,
+              userName: UserNameStore.shared.name,
+            ),
+            recent: recent,
+            language: language == 'zh' ? 'zh' : 'en',
+          ),
+          writer,
+        ),
       );
       void sync() => unawaited(
         inbox

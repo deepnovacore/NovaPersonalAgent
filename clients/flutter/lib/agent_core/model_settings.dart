@@ -9,7 +9,13 @@ import 'chatgpt_accounts.dart';
 import 'provider_credentials.dart';
 import 'subscription_accounts.dart';
 
-enum ModelPurpose { conversationText, support }
+enum ModelPurpose { conversationText, support, voice }
+
+/// The voice purpose's model when a Gemini key is saved (the runtime's
+/// `RECOMMENDED_VOICE_MODEL`).
+const geminiOpenAiEndpoint =
+    'https://generativelanguage.googleapis.com/v1beta/openai';
+const recommendedVoiceModel = 'gemini-4-hydrogen';
 
 class ModelSettings {
   ModelSettings({
@@ -83,6 +89,22 @@ class ModelSettings {
   /// there, so that case reads as "no model" and callers report it unconfigured.
   Future<ModelConfiguration?> readForPurpose(ModelPurpose purpose) async {
     if (purpose == ModelPurpose.conversationText) return read();
+    if (purpose == ModelPurpose.voice) {
+      // What NearSide says outside a live turn: the recommended Gemini model
+      // when a Gemini key is saved, else the support route. No other
+      // provider's key is borrowed.
+      final gemini = await credentials.resolve(geminiOpenAiEndpoint);
+      if (gemini != null && !gemini.auth.isAccount) {
+        return ModelConfiguration(
+          endpoint: geminiOpenAiEndpoint,
+          model: recommendedVoiceModel,
+          key: await _freshKey(gemini),
+          protocol: ModelProtocol.chatCompletions,
+          auth: gemini.auth,
+        );
+      }
+      return readForPurpose(ModelPurpose.support);
+    }
     final draft = await readSupportDraft();
     if (draft == null) {
       final conversation = await read();

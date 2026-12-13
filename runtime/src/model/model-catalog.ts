@@ -77,6 +77,7 @@ export const MODEL_CATALOG_MODELS: readonly ModelCatalogModel[] = Object.freeze(
   textModel('deepseek', 'deepseek-chat', 'DeepSeek Chat', TEXT_ONLY),
   textModel('openai', 'gpt-6-luna', 'GPT-6 Luna', TEXT_ONLY, 16384),
   textModel('openai', 'gpt-6-sol', 'GPT-6 Sol', TEXT_ONLY, 16384),
+  textModel('gemini', 'gemini-4-hydrogen', 'Gemini 4 Hydrogen', TEXT_ONLY),
   textModel('gemini', 'gemini-3.5-flash-lite', 'Gemini 3.5 Flash Lite', TEXT_ONLY),
   textModel('stepfun', 'step-3.7-flash', 'Step 3.7 Flash', TEXT_AND_VISION),
   textModel('ark', 'doubao-seed-2-0-pro-260215', 'Doubao Seed 2.0 Pro', TEXT_AND_VISION, 16384),

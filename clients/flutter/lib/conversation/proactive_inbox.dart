@@ -15,6 +15,7 @@ Future<void> deliverProactive(
   required String text,
   required Map envelope,
   String conversation = ConversationStore.mainId,
+  String? report,
 }) async {
   if (conversation == ConversationStore.mainId) await store.ensureMain();
   final row = store.conversations
@@ -28,6 +29,8 @@ Future<void> deliverProactive(
     'role': 'assistant',
     'content': text,
     'proactive': envelope,
+    // The full answer behind a reworded bubble, for follow-up questions.
+    if (report != null && report != text) 'nova_report': report,
   }, external: true);
   Telemetry.instance.count('usage', {'group': 'proactive', 'key': 'delivered'});
 }
@@ -41,8 +44,19 @@ const firstSyncRecentWindow = Duration(hours: 24);
 /// the app's engine uses it: the background engine never opens the
 /// conversation store.
 class ScheduledResultsInbox {
-  ScheduledResultsInbox(this.file, {DateTime Function()? now})
+  ScheduledResultsInbox(this.file, {DateTime Function()? now, this.voice})
     : _now = now ?? DateTime.now;
+
+  /// Says a run's answer in the persona's voice for the bubble; given the
+  /// title, answer, goal and the main conversation's last turns. Null (or a
+  /// null result) posts the answer as before.
+  final Future<String?> Function(
+    String title,
+    String answer,
+    String? goal,
+    List<(String, String)> recent,
+  )?
+  voice;
 
   /// `proactive-delivered-v1.json` in the Space's directory.
   final File file;
@@ -94,9 +108,15 @@ class ScheduledResultsInbox {
       // A run that cannot be told is recorded and skipped, so it does not
       // hold back the runs after it on every pass. A failed write is not
       // recorded: the next pass tries again.
-      final (String, Map) message;
+      final (String, Map, String?) message;
       try {
-        message = await _message(run, run['run_id'], run['status'], result);
+        message = await _message(
+          run,
+          run['run_id'],
+          run['status'],
+          result,
+          store,
+        );
       } catch (_) {
         _delivered.add(id);
         continue;
@@ -106,9 +126,26 @@ class ScheduledResultsInbox {
         id: id,
         text: message.$1,
         envelope: message.$2,
+        report: message.$3,
       );
       _delivered.add(id);
     }
+  }
+
+  /// The main conversation's last turns, oldest first.
+  static List<(String, String)> _recentTurns(ConversationStore store) {
+    final main = store.conversations
+        .where((c) => c['id'] == ConversationStore.mainId)
+        .firstOrNull;
+    final messages = main?['messages'] as List? ?? const [];
+    return [
+      for (final m in messages)
+        if (m is Map &&
+            (m['role'] == 'user' || m['role'] == 'assistant') &&
+            m['content'] is String &&
+            (m['content'] as String).trim().isNotEmpty)
+          (m['role'] as String, m['content'] as String),
+    ].reversed.take(6).toList().reversed.toList();
   }
 
   /// The id of [run]'s message, null when this phone writes none for it: a
@@ -121,11 +158,12 @@ class ScheduledResultsInbox {
   }
 
   /// The text and envelope of [run]'s message.
-  Future<(String, Map)> _message(
+  Future<(String, Map, String?)> _message(
     Map run,
     String runId,
     String status,
     Future<String?> Function(String runId) result,
+    ConversationStore store,
   ) async {
     final definition = run['definition'] as Map;
     final name = scheduleRunName(definition);
@@ -140,7 +178,18 @@ class ScheduledResultsInbox {
     }
     final String text;
     if (answer != null) {
-      text = '$name\n$answer';
+      String? voiced;
+      if (voice case final say?) {
+        try {
+          voiced = await say(
+            name,
+            answer,
+            definition['goal'] as String?,
+            _recentTurns(store),
+          );
+        } catch (_) {}
+      }
+      text = voiced ?? '$name\n$answer';
     } else {
       text = scheduleOutcomeMessage(
         definition,
@@ -164,6 +213,6 @@ class ScheduledResultsInbox {
     if (!validProactiveEnvelope(envelope)) {
       throw const FormatException('invalid envelope');
     }
-    return (text, envelope);
+    return (text, envelope, answer);
   }
 }

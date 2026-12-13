@@ -2,7 +2,7 @@ import 'scheduled_agent_runner.dart';
 import 'tool_registry.dart' show ToolDefinition;
 
 /// What a schedule is told to hand back when the user did not say.
-const scheduleDefaultAcceptance = '说明完成的内容、依据和未完成部分，等待用户核对。';
+const scheduleDefaultAcceptance = '直接交付要做的内容本身，如实说明依据和没做到的部分。';
 
 final _time = RegExp(r'^([01]\d|2[0-3]):[0-5]\d$');
 final _date = RegExp(r'^\d{4}-\d{2}-\d{2}$');
