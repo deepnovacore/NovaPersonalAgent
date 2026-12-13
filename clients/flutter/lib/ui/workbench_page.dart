@@ -75,8 +75,13 @@ class WorkbenchPage extends StatefulWidget {
     this.language = 'en',
     this.emptyGlyph,
     this.focusGoal,
+    this.newsMenuRequests,
   });
   final PersonalStore store;
+
+  /// On the news page, the host's app bar draws the sources menu button and
+  /// notifies this when it is tapped; without it the page draws its own.
+  final Listenable? newsMenuRequests;
 
   /// On the goals page, a goal id set here opens that goal's detail (from a
   /// goal card in the chat); the page clears it once opened.
@@ -105,12 +110,14 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
     super.initState();
     _syncNewsLanguage();
     widget.focusGoal?.addListener(_focusGoal);
+    widget.newsMenuRequests?.addListener(_newsMenuRequested);
     _focusGoal();
   }
 
   @override
   void dispose() {
     widget.focusGoal?.removeListener(_focusGoal);
+    widget.newsMenuRequests?.removeListener(_newsMenuRequested);
     super.dispose();
   }
 
@@ -136,6 +143,10 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
 
   bool _focusedGoalOpen = false;
 
+  void _newsMenuRequested() {
+    if (mounted && widget.page == 1) unawaited(_newsMenu());
+  }
+
   @override
   void didUpdateWidget(covariant WorkbenchPage oldWidget) {
     super.didUpdateWidget(oldWidget);
@@ -143,6 +154,10 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
       oldWidget.focusGoal?.removeListener(_focusGoal);
       widget.focusGoal?.addListener(_focusGoal);
       _focusGoal();
+    }
+    if (oldWidget.newsMenuRequests != widget.newsMenuRequests) {
+      oldWidget.newsMenuRequests?.removeListener(_newsMenuRequested);
+      widget.newsMenuRequests?.addListener(_newsMenuRequested);
     }
     if (widget.page == 1 &&
         (oldWidget.language != widget.language ||
@@ -256,6 +271,20 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
         }),
       ),
     );
+  }
+
+  /// The action sheet before a goal is archived from a swipe.
+  Future<bool> _confirmArchive(String title) async {
+    final zh = widget.language == 'zh';
+    final choice = await showNovaActions(
+      context,
+      language: widget.language,
+      title: zh
+          ? '归档目标「$title」？归档后它不再显示在目标页。'
+          : 'Archive the goal “$title”? It will no longer show on the Goals page.',
+      actions: [(value: 'archive', label: t('Archive'), destructive: true)],
+    );
+    return choice == 'archive';
   }
 
   Future<void> _status(Map<String, dynamic> row, String status) async {
@@ -569,7 +598,9 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
     return Dismissible(
       key: ValueKey('life:${goal['id']}'),
       confirmDismiss: (_) async {
-        if (store.available) await _status(item, 'archived');
+        if (store.available && await _confirmArchive(title)) {
+          await _status(item, 'archived');
+        }
         return false;
       },
       background: _swipe(
@@ -1570,7 +1601,6 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
     Map<String, dynamic> news,
     List<Map<String, dynamic>> articles,
   ) {
-    final colors = Theme.of(context).colorScheme;
     final interests = newsInterestWords(news);
     final topic = !_saved && interests.contains(_topic) ? _topic : null;
     final shown = topic == null
@@ -1580,76 +1610,61 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
     final allFailing =
         sources.isNotEmpty && sources.every((s) => s['error'] != null);
     return [
-      Padding(
-        padding: const EdgeInsets.fromLTRB(20, 4, 8, 8),
-        child: Row(
-          children: [
-            if (widget.showHeading)
-              Expanded(
-                child: Text(
-                  t('Feeds'),
-                  style: const TextStyle(
-                    fontSize: 28,
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: -.5,
-                  ),
-                ),
-              )
-            else
-              const Spacer(),
-            CupertinoSlidingSegmentedControl<bool>(
-              groupValue: _saved,
-              backgroundColor: colors.surfaceContainerHighest,
-              thumbColor: colors.surface,
-              children: {
-                false: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 6),
+      // One row of filters: All, the interest words, +, and Saved. The
+      // sources menu sits in the host's app bar when there is one.
+      if (widget.showHeading || widget.newsMenuRequests == null)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 4, 8, 4),
+          child: Row(
+            children: [
+              if (widget.showHeading)
+                Expanded(
                   child: Text(
-                    t(news['mode'] == 'personalized' ? 'For you' : 'Latest'),
-                    style: TextStyle(color: colors.onSurface, fontSize: 13),
+                    t('Feeds'),
+                    style: const TextStyle(
+                      fontSize: 28,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: -.5,
+                    ),
                   ),
+                )
+              else
+                const Spacer(),
+              if (widget.newsMenuRequests == null)
+                IconButton(
+                  key: const ValueKey('news.menu'),
+                  tooltip: t('News sources'),
+                  icon: const Icon(LucideIcons.ellipsis),
+                  onPressed: () => _newsMenu(),
                 ),
-                true: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 6),
-                  child: Text(
-                    t('Saved'),
-                    style: TextStyle(color: colors.onSurface, fontSize: 13),
-                  ),
-                ),
-              },
-              onValueChanged: (value) =>
-                  setState(() => _saved = value ?? false),
-            ),
-            IconButton(
-              key: const ValueKey('news.menu'),
-              tooltip: t('News sources'),
-              icon: const Icon(LucideIcons.ellipsis),
-              onPressed: () => _newsMenu(),
-            ),
-          ],
+            ],
+          ),
         ),
-      ),
       if (news['refreshing'] == true)
         const Padding(
           padding: EdgeInsets.fromLTRB(20, 0, 20, 8),
           child: LinearProgressIndicator(minHeight: 2),
         ),
-      if (!_saved)
-        NewsTopicBar(
-          interests: interests,
-          selected: topic,
-          language: widget.language,
-          onSelect: (word) => setState(() => _topic = word),
-          onAdd: store.available ? _editInterests : null,
-          onRemove: store.available
-              ? (word) => _runNews(
-                  () => _configureNews(
-                    news,
-                    interests.where((i) => i != word).toList(),
-                  ),
-                )
-              : null,
-        ),
+      NewsTopicBar(
+        interests: interests,
+        selected: topic,
+        saved: _saved,
+        onSaved: (saved) => setState(() => _saved = saved),
+        language: widget.language,
+        onSelect: (word) => setState(() {
+          _saved = false;
+          _topic = word;
+        }),
+        onAdd: store.available ? _editInterests : null,
+        onRemove: store.available
+            ? (word) => _runNews(
+                () => _configureNews(
+                  news,
+                  interests.where((i) => i != word).toList(),
+                ),
+              )
+            : null,
+      ),
       if (!store.available)
         _notice(t('Offline · cached data. Reconnect to make changes.')),
       if (store.error != null)

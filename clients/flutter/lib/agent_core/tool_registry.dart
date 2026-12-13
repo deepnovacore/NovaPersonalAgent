@@ -16,6 +16,7 @@ import '../sync/schedule_reminders.dart' show reminderDelivery, reminderMoment;
 import '../protocol/request_id.dart';
 import 'model_client.dart';
 import 'apple_tools.dart';
+import '../mcp/place_names.dart';
 import 'skills.dart';
 import 'schedule_tools.dart'
     show scheduleToolDefinitions, scheduleToolDescriptions;
@@ -1431,6 +1432,13 @@ class ToolRegistry {
         return readLocation!();
       case 'maps.search':
       case 'maps.geocode':
+        final found = await appleMaps!(tool.name.split('.').last, args);
+        // Map cards name the places their links point at from these.
+        PlaceNames.learn(
+          found,
+          fallback: args['address'] is String ? args['address'] : null,
+        );
+        return found;
       case 'maps.directions':
       case 'maps.open':
         return appleMaps!(tool.name.split('.').last, args);

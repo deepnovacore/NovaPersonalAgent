@@ -243,8 +243,10 @@ void main() {
     await tester.pumpWidget(
       const MaterialApp(home: Scaffold(body: AssistantText(reply))),
     );
-    // The place is the title; a link without a start shows only the mode.
-    expect(find.text('外婆家'), findsOneWidget);
+    // The place is the title and the route's end; a route without a start
+    // starts at the user's location.
+    expect(find.text('外婆家'), findsNWidgets(2));
+    expect(find.text('My location'), findsOneWidget);
     expect(find.text('Driving'), findsOneWidget);
     expect(find.text('x'), findsOneWidget);
     expect(find.textContaining('uri.amap.com'), findsNothing);

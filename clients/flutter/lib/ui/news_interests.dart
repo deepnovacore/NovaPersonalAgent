@@ -258,10 +258,17 @@ class NewsTopicBar extends StatelessWidget {
     required this.onSelect,
     required this.onAdd,
     this.onRemove,
+    this.saved = false,
+    this.onSaved,
     this.language = 'en',
   });
   final List<String> interests;
   final String? selected;
+
+  /// The Saved chip at the end of the row: on, the list shows saved articles
+  /// and the topic chips step back.
+  final bool saved;
+  final ValueChanged<bool>? onSaved;
   final ValueChanged<String?> onSelect;
   final VoidCallback? onAdd;
 
@@ -273,7 +280,7 @@ class NewsTopicBar extends StatelessWidget {
   Widget build(BuildContext context) {
     String t(String text) => tr(language, text);
     Widget chip(String label, String? value) {
-      final on = selected == value;
+      final on = !saved && selected == value;
       Future<void> remove() async {
         final choice = await showNovaActions(
           context,
@@ -303,7 +310,11 @@ class NewsTopicBar extends StatelessWidget {
             selectedColor: Nova.text,
             labelStyle: TextStyle(
               fontSize: 13,
-              color: on ? Nova.page : Nova.text,
+              color: on
+                  ? Nova.page
+                  : saved
+                  ? Nova.tertiary
+                  : Nova.text,
             ),
           ),
         ),
@@ -330,6 +341,39 @@ class NewsTopicBar extends StatelessWidget {
               icon: Icon(LucideIcons.plus, size: 17, color: Nova.text),
             ),
           ),
+          if (onSaved != null) ...[
+            Center(
+              child: Container(
+                width: 1,
+                height: 20,
+                margin: const EdgeInsets.symmetric(horizontal: 10),
+                color: Nova.separator,
+              ),
+            ),
+            Center(
+              child: ChoiceChip(
+                key: const ValueKey('news.saved'),
+                avatar: Icon(
+                  saved ? LucideIcons.bookmarkCheck : LucideIcons.bookmark,
+                  size: 15,
+                  color: saved ? Nova.page : Nova.text,
+                ),
+                label: Text(t('Saved')),
+                selected: saved,
+                showCheckmark: false,
+                onSelected: (on) => onSaved!(on),
+                visualDensity: VisualDensity.compact,
+                shape: const StadiumBorder(),
+                side: BorderSide.none,
+                backgroundColor: Nova.inset,
+                selectedColor: Nova.text,
+                labelStyle: TextStyle(
+                  fontSize: 13,
+                  color: saved ? Nova.page : Nova.text,
+                ),
+              ),
+            ),
+          ],
         ],
       ),
     );

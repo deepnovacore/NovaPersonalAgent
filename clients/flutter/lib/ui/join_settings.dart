@@ -100,9 +100,10 @@ List<JoinSettingRow> joinSettingDifferences(
     Object? outcome(String key, Map<String, Object?> side) =>
         assistant.contains(key) ? side[key] : space[key] ?? phone[key];
     // Unset is the default assistant.
-    String nameOf(Object? v) => v is String && v.isNotEmpty
-        ? assistantNameIn(v, '')
-        : defaultAssistantName;
+    String nameOf(Object? v) => assistantNameIn(
+      v is String && v.isNotEmpty ? v : defaultAssistantName,
+      language,
+    );
     final names = (
       nameOf(outcome('assistant_name', space)),
       nameOf(outcome('assistant_name', phone)),

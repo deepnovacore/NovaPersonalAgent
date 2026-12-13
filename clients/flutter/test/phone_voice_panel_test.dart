@@ -548,7 +548,7 @@ void main() {
     await tester.tap(find.byTooltip('扬声器'));
     await tester.pump();
     expect(session.speaker, isTrue);
-    // Speaking interrupts NearSide; the call screen has no button for it.
+    // Speaking interrupts Nova; the call screen has no button for it.
     expect(find.text('打断播放'), findsNothing);
     session.finishStop = Completer<void>();
     await tester.tap(find.byTooltip('挂断'));
@@ -626,7 +626,7 @@ void main() {
     );
     expect(find.byKey(const ValueKey('voice-clip-idle')), findsOneWidget);
     expect(find.byKey(const ValueKey('home.onDevice')), findsOneWidget);
-    expect(find.text('NearSide'), findsOneWidget);
+    expect(find.text('诺诺'), findsOneWidget);
     session
       ..userSpeaking = true
       ..notifyListeners();
@@ -653,7 +653,7 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('waves follow your voice and the glow follows NearSide', (
+  testWidgets('waves follow your voice and the glow follows Nova', (
     tester,
   ) async {
     final session = PanelSession();

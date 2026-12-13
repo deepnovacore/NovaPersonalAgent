@@ -296,10 +296,10 @@ test('the assistant page offers the four templates with portraits and sets how m
  const p=await mount('assistant#编辑人设',{life,soul:{available:true,role:'',version:3,assistant_name:'NearSide',strength:'light',scopes:['chat']}},async(method:string)=>method==='persona.avatar.get'?{avatar:null}:{version:4})
  try{
   const templates=[...p.host.querySelectorAll('.persona-char:not(.persona-char-own)')]
-  assert.deepEqual(templates.map(node=>node.textContent),['NearSide','芽芽','棉棉','啾啾'])
+  assert.deepEqual(templates.map(node=>node.textContent),['诺诺','芽芽','棉棉','啾啾'])
   assert.ok(templates.every(node=>node.querySelector('img')),'each template shows its portrait')
   assert.equal(templates[0]!.getAttribute('aria-pressed'),'true')
-  assert.equal(p.host.querySelector('.persona-row-value')?.textContent,'NearSide','the default name reads NearSide in Chinese')
+  assert.equal(p.host.querySelector('.persona-row-value')?.textContent,'诺诺','the default name reads 诺诺 in Chinese')
   assert.equal(p.host.querySelector('.persona-bubble')?.textContent,'明天上午 10 点提醒你交报销，记下了。','the preview speaks at the chosen strength')
   assert.equal(p.host.querySelector('.persona-strength [aria-pressed="true"]')?.textContent,'一点点')
   await p.click('满满');assert.deepEqual(p.calls.at(-1),['persona.configure',{strength:'standard',expected_version:3}])

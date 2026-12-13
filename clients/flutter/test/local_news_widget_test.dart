@@ -27,7 +27,7 @@ void main() {
   interestWidgetTests();
   for (final brightness in Brightness.values) {
     testWidgets(
-      'news segmented labels have readable contrast in ${brightness.name} theme',
+      'news filter chips have readable contrast in ${brightness.name} theme',
       (tester) async {
         final life = LocalLife(MemoryLifePersistence());
         await life.open();
@@ -52,18 +52,19 @@ void main() {
         );
         await tester.pumpAndSettle();
         void checkContrast() {
-          final control = tester.widget<CupertinoSlidingSegmentedControl<bool>>(
-            find.byType(CupertinoSlidingSegmentedControl<bool>),
-          );
-          for (final entry in {false: '最新', true: '收藏'}.entries) {
-            final label = find.text(entry.value);
-            final text = tester.widget<Text>(label);
-            final foreground =
-                text.style?.color ??
-                DefaultTextStyle.of(tester.element(label)).style.color!;
-            final background = control.groupValue == entry.key
-                ? control.thumbColor
-                : control.backgroundColor;
+          for (final entry in {
+            'news.topic.*': '全部',
+            'news.saved': '收藏',
+          }.entries) {
+            final chip = tester.widget<ChoiceChip>(
+              find.byKey(ValueKey(entry.key)),
+            );
+            final text = tester.widget<Text>(find.text(entry.value));
+            final foreground = chip.labelStyle!.color!;
+            expect(text.data, entry.value);
+            final background = chip.selected
+                ? chip.selectedColor!
+                : chip.backgroundColor!;
             final a = foreground.computeLuminance(),
                 b = background.computeLuminance();
             final contrast = a > b
@@ -72,8 +73,7 @@ void main() {
             expect(
               contrast,
               greaterThanOrEqualTo(4.5),
-              reason:
-                  '${entry.value}, selected=${control.groupValue == entry.key}',
+              reason: '${entry.value}, selected=${chip.selected}',
             );
           }
         }
@@ -195,7 +195,7 @@ void main() {
         (news.snapshot()['sources'] as List).map((s) => s['id']),
         publicNewsSources.where((s) => s.language == 'zh-CN').map((s) => s.id),
       );
-      expect(find.text('最新'), findsOneWidget);
+      expect(find.text('全部'), findsOneWidget);
     },
   );
 }

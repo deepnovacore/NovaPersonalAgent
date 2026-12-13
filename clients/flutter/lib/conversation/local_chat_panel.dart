@@ -3633,6 +3633,38 @@ class LocalChatPanelState extends State<LocalChatPanel>
     }
   }
 
+  /// The card under a reply for Maps its turn opened (`maps_open` that
+  /// handed over): the place or route, opening it again. Left out when the
+  /// reply already links the same place, which shows its own card.
+  Widget? _mapsOpenCard(Map message, Map? arguments, String reply) {
+    if (message['tool_name'] != 'maps_open') return null;
+    try {
+      final result = jsonDecode(message['content'] as String) as Map;
+      final data = result['data'] is Map ? result['data'] as Map : result;
+      if (data['status'] != 'handoff_requested') return null;
+    } catch (_) {
+      return null;
+    }
+    final link = mapsOpenLink(arguments);
+    final place = link?.place;
+    if (link == null || place == null) return null;
+    for (final other in appLinks(reply)) {
+      final at = other.place;
+      if (at?.lat != null &&
+          (at!.lat! - place.lat!).abs() < .0005 &&
+          (at.lng! - place.lng!).abs() < .0005) {
+        return null;
+      }
+    }
+    return _replyWide(
+      Padding(
+        key: ValueKey('maps-open:${message['tool_call_id']}'),
+        padding: const EdgeInsets.only(top: 8),
+        child: AppLinkCard(link),
+      ),
+    );
+  }
+
   /// The card under a reply for a goal its turn set up (`life_create` with
   /// `kind: goal` that completed): the goal as the Goals tab shows it, read
   /// live, opening its detail there. Gone once the goal is.
@@ -5055,7 +5087,12 @@ class LocalChatPanelState extends State<LocalChatPanel>
             final callId = message['tool_call_id'];
             final card =
                 _reminderCard(message, callArguments[callId]) ??
-                _goalCard(message, callArguments[callId]);
+                _goalCard(message, callArguments[callId]) ??
+                _mapsOpenCard(
+                  message,
+                  callArguments[callId],
+                  '${replyMessage?['content'] ?? ''}',
+                );
             if (card != null && replyMessage != null && replyAt >= 0) {
               final cards = hiddenStepCards[replyAt] ??= [];
               // Walking backwards: older results go first.
@@ -5142,6 +5179,14 @@ class LocalChatPanelState extends State<LocalChatPanel>
             turnReminders.add(card);
           }
           if (_goalCard(message, callArguments[callId]) case final card?) {
+            turnReminders.add(card);
+          }
+          if (_mapsOpenCard(
+                message,
+                callArguments[callId],
+                '${replyMessage?['content'] ?? ''}',
+              )
+              case final card?) {
             turnReminders.add(card);
           }
           firstToolIndex = index;

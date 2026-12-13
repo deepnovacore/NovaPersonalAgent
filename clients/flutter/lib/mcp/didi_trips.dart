@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import 'place_names.dart';
+
 /// What DiDi's ride link leaves out: the place names and the car type. The
 /// link itself carries only coordinates and a product code, so the names
 /// seen in earlier calls (place search, fare estimate) are remembered by
@@ -11,11 +13,11 @@ import 'dart:convert';
 final class DidiTrips {
   final _names = <String, String>{};
   final _cars = <String, String>{};
-  static final _seenNames = <String, String>{};
   static final _seenCars = <String, String>{};
 
   /// The place name seen at this coordinate in this run, if any.
-  static String? nameAt(Object? lat, Object? lng) => _seenNames[_key(lat, lng)];
+  static String? nameAt(Object? lat, Object? lng) =>
+      PlaceNames.nameAt(lat, lng);
 
   /// The car type name for a DiDi product code seen in this run, if any.
   static String? carFor(String code) => _seenCars[code];
@@ -31,7 +33,7 @@ final class DidiTrips {
     final label = name is String ? name.trim() : '';
     if (key != null && label.isNotEmpty && label.length <= 60) {
       _names[key] = label;
-      _seenNames[key] = label;
+      PlaceNames.remember(lat, lng, label);
     }
   }
 

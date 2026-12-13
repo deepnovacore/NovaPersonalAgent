@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:nova_mobile/mcp/place_names.dart';
 import 'package:nova_mobile/ui/app_link_card.dart';
 import 'package:nova_mobile/ui/map_apps.dart';
 
@@ -148,6 +149,50 @@ void main() {
     });
   });
 
+  group('maps_open and place names', () {
+    test('a maps_open call becomes an Apple Maps route', () {
+      final link = mapsOpenLink({
+        'latitude': 22.5531,
+        'longitude': 114.0566,
+        'name': '深圳体育馆',
+        'mode': 'directions',
+        'transport': 'walking',
+      })!;
+      expect(link.kind, AppLinkKind.appleMaps);
+      expect(link.to, '深圳体育馆');
+      expect(link.place!.route, isTrue);
+      expect(link.place!.mode, TravelMode.walk);
+      expect((link.place!.lat, link.place!.lng), (22.5531, 114.0566));
+    });
+
+    test('showing a place is not a route', () {
+      final link = mapsOpenLink({
+        'latitude': 22.5,
+        'longitude': 114.0,
+        'name': 'x',
+      })!;
+      expect(link.place!.route, isFalse);
+      expect(mapsOpenLink({'name': 'no coordinates'}), isNull);
+    });
+
+    test('Apple lookups and nearby coordinates name a place', () {
+      PlaceNames.learn({
+        'items': [
+          {'name': '腾讯滨海大厦', 'latitude': 22.522, 'longitude': 113.935},
+        ],
+      });
+      expect(PlaceNames.nameAt(22.5221, 113.9352), '腾讯滨海大厦');
+      expect(PlaceNames.nameAt(22.53, 113.935), isNull);
+      // A geocoded address names its row.
+      PlaceNames.learn({
+        'items': [
+          {'latitude': 31.2, 'longitude': 121.4},
+        ],
+      }, fallback: '上海站');
+      expect(PlaceNames.nameAt('31.2', '121.4'), '上海站');
+    });
+  });
+
   group('the card', () {
     Future<void> pump(WidgetTester tester, String text) => tester.pumpWidget(
       MaterialApp(
@@ -166,21 +211,56 @@ void main() {
         'https://maps.apple.com/?daddr=30.24,120.13&q=%E8%A5%BF%E6%B9%96'
         '&saddr=30.29,120.21&sname=%E4%B8%9C%E7%AB%99&dirflg=d',
       );
-      expect(find.text('西湖'), findsOneWidget);
-      expect(find.text('东站 → 西湖 · 驾车'), findsOneWidget);
+      // Title, then the route row: start ● - - ● end, then the mode.
+      expect(find.text('西湖'), findsNWidgets(2));
+      expect(find.text('东站'), findsOneWidget);
+      expect(find.text('驾车'), findsOneWidget);
       expect(find.text('打开'), findsNothing);
       debugDefaultTargetPlatformOverride = null;
     });
 
-    testWidgets('an Amap card without a start shows only the mode', (
+    testWidgets('an Amap route without a start starts at my location', (
       tester,
     ) async {
       await pump(
         tester,
         'https://uri.amap.com/navigation?to=120.13,30.24,%E8%A5%BF%E6%B9%96&mode=car',
       );
-      expect(find.text('西湖'), findsOneWidget);
+      expect(find.text('西湖'), findsNWidgets(2));
+      expect(find.text('我的位置'), findsOneWidget);
       expect(find.text('驾车'), findsOneWidget);
+    });
+
+    testWidgets('an Amap navi link is named from this run\'s lookups', (
+      tester,
+    ) async {
+      PlaceNames.learn(
+        '{"pois":[{"name":"深圳湾公园","location":"113.9412,22.5101"}]}',
+      );
+      await pump(
+        tester,
+        'amapuri://navi?sourceApplication=x&lat=22.51012&lon=113.94118&dev=0',
+      );
+      expect(find.text('深圳湾公园'), findsNWidgets(2));
+      expect(find.text('我的位置'), findsOneWidget);
+    });
+
+    testWidgets('coordinates no lookup named say so', (tester) async {
+      await pump(
+        tester,
+        'amapuri://navi?sourceApplication=x&lat=1.234&lon=5.678&dev=0',
+      );
+      expect(find.text('开始导航'), findsOneWidget);
+      expect(find.text('地图上选定的位置'), findsOneWidget);
+    });
+
+    testWidgets('showing a place draws no route row', (tester) async {
+      await pump(
+        tester,
+        'https://uri.amap.com/marker?position=120.13,30.24&name=%E8%A5%BF%E6%B9%96',
+      );
+      expect(find.text('西湖'), findsOneWidget);
+      expect(find.text('我的位置'), findsNothing);
     });
   });
 }

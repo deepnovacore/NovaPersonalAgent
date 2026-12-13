@@ -119,7 +119,7 @@ void main() {
         note: '快递放门口',
         language: 'zh',
       );
-      expect(zh, contains('我是 NearSide，一个 AI 小助手'));
+      expect(zh, contains('我是诺诺，一个 AI 小助手'));
       expect(zh, contains('快递放门口'));
       expect(zh, contains('小明'));
       expect(zh, contains('Never agree to, buy, accept, confirm'));
@@ -145,7 +145,7 @@ void main() {
       );
       expect(text, contains('您好，小明在开会'));
       expect(text, contains('AI assistant'));
-      expect(text, isNot(contains('我是 NearSide，一个 AI 小助手')));
+      expect(text, isNot(contains('我是 Nova，一个 AI 小助手')));
     });
 
     test('answer tools are only end_call', () {
@@ -325,7 +325,7 @@ void main() {
       await settle();
       platform.push('audio_ready');
       await settle();
-      provider.push(_ours('您好，我是 NearSide'));
+      provider.push(_ours('您好，我是 Nova'));
       provider.push(_their('我是快递，放哪？'));
       await settle();
       provider.push(
@@ -359,7 +359,7 @@ void main() {
       expect(record.incoming, isTrue);
       expect(record.connectedSeconds, 42);
       expect(record.result, startsWith('快递员说放门口'));
-      expect(record.transcript, [(true, '您好，我是 NearSide'), (false, '我是快递，放哪？')]);
+      expect(record.transcript, [(true, '您好，我是 Nova'), (false, '我是快递，放哪？')]);
       calls.dispose();
     });
 

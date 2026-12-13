@@ -33,20 +33,23 @@ void main() {
   });
 
   test(
-    'the default is NearSide in every language; an old Nova reads as it',
+    'the default persona reads 诺诺 in Chinese and Nova in English; an old Nova reads as it',
     () {
-      expect(assistantNameIn('NearSide', 'zh'), 'NearSide');
-      expect(assistantNameIn('NearSide', 'en'), 'NearSide');
-      expect(assistantNameIn('Nova', 'zh'), 'NearSide');
-      expect(assistantNameIn('nova', 'en'), 'NearSide');
-      expect(assistantNameIn(' Nova ', 'en'), 'NearSide');
+      expect(assistantNameIn('NearSide', 'zh'), '诺诺');
+      expect(assistantNameIn('NearSide', 'en'), 'Nova');
+      expect(assistantNameIn('NearSide', ''), 'NearSide');
+      expect(assistantNameIn('Nova', 'zh'), '诺诺');
+      expect(assistantNameIn('nova', 'en'), 'Nova');
+      expect(assistantNameIn(' Nova ', ''), 'NearSide');
       expect(assistantNameIn('芽芽', 'en'), '芽芽');
       expect(Persona.fromJson({'name': 'Nova'}).name, 'NearSide');
-      expect(named('和 NearSide 聊聊', 'Nova'), '和 NearSide 聊聊');
-      expect(presetName(publicPersonaPresets.first, 'zh'), 'NearSide');
-      expect(presetName(publicPersonaPresets.first, 'en'), 'NearSide');
-      // The default persona needs no name line in either language.
-      expect(personaContext(Persona.initial, language: 'zh'), isNull);
+      expect(named('和 NearSide 聊聊', '诺诺'), '和诺诺聊聊');
+      expect(named('Talk to NearSide', 'Nova'), 'Talk to Nova');
+      expect(named('{app} 和 NearSide', '诺诺'), 'NearSide 和诺诺');
+      expect(presetName(publicPersonaPresets.first, 'zh'), '诺诺');
+      expect(presetName(publicPersonaPresets.first, 'en'), 'Nova');
+      // The prompts call the default Nova, so only Chinese needs a name line.
+      expect(personaContext(Persona.initial, language: 'zh'), contains('诺诺'));
       expect(personaContext(Persona.initial, language: 'en'), isNull);
     },
   );
@@ -327,7 +330,11 @@ void main() {
       expect(named('和 NearSide 聊聊', 'Pip'), '和 Pip 聊聊');
       expect(named('NearSideCore 显示在上层', '啾啾'), 'NearSideCore 显示在上层');
       expect(named('打开 {app} 查看结果', '啾啾'), '打开 NearSide 查看结果');
+      // No name set yet: the product's name stays.
       expect(named('和 NearSide 聊聊'), '和 NearSide 聊聊');
+      // An emoji is not Chinese: the space after it stays.
+      expect(named('📞 NearSide took a call', 'Nova'), '📞 Nova took a call');
+      expect(named('📞 NearSide 替你接了电话', '诺诺'), '📞 诺诺替你接了电话');
     });
 
     test('shared strings and the chat tab use the active name', () {

@@ -237,7 +237,7 @@ void main() {
     await tester.enterText(field, 'https://example.org/');
     await tester.testTextInput.receiveAction(TextInputAction.done);
     await tester.pump();
-    expect(find.text('连不上，或者这不是 NearSide 的同步服务器'), findsOneWidget);
+    expect(find.text('连不上，或者这不是诺诺的同步服务器'), findsOneWidget);
     expect(host.hubChoice, isNull);
     await tester.enterText(field, 'https://sync.example.org/space');
     await tester.testTextInput.receiveAction(TextInputAction.done);

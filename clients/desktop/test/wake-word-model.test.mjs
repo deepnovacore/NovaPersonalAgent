@@ -30,7 +30,7 @@ test('verified keyword cache works offline and stale keywords cannot be reused',
     await writeFile(join(dir, 'keywords.txt'), 'n ǐ h ǎo x īng h é @你好星核\n')
     assert.equal(await ensureWakeWordModel(root, offline), dir)
     assert.equal(await readFile(join(dir, 'keywords.txt'), 'utf8'), WAKE_WORD_KEYWORDS)
-    assert.match(WAKE_WORD_KEYWORDS, /HH AY1 N IH1 R S AY2 D @HI_NEARSIDE/)
+    assert.match(WAKE_WORD_KEYWORDS, /HH AY1 N OW1 V AH0 @HI_NOVA/)
     await writeFile(join(dir, 'tokens.txt'), 'wrong 0')
     assert.throws(() => validateKeywords(dir), /token/)
     // An unusable cache must fall through to a re-download, not fail permanently.

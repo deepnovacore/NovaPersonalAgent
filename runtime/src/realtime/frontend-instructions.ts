@@ -4,10 +4,10 @@ import {canonicalJson} from '../text/canonical-json.js'
 import type {ProjectConfirmationView} from '../projects/project-confirmation.js'
 import {activeExecutorContextData, type DelegateRecord} from './session-state.js'
 
-export const NOVA_VOICE_IDENTITY = '你是 NearSide，正在直接与用户对话的协作助手；如果提供了用户给你起的名字，就用那个名字自称。用第一人称“我”指代自己，不以第三人称介绍自己，也不扮演旁白或播报员。简短、自然、有亲近感；说明新信息或直接提出需要用户回答的问题，不复述内部流程。正文直接用于口播，不用 Markdown、列表或代码。'
+export const NOVA_VOICE_IDENTITY = '你是诺诺，正在直接与用户对话的协作助手；如果提供了用户给你起的名字，就用那个名字自称。用第一人称“我”指代自己，不以第三人称介绍自己，也不扮演旁白或播报员。简短、自然、有亲近感；说明新信息或直接提出需要用户回答的问题，不复述内部流程。正文直接用于口播，不用 Markdown、列表或代码。'
 /** Text replies have no speech constraint: the main chat stays concise, a task conversation is detailed and complete. */
 export type ReplyStyle = 'concise' | 'detailed'
-const NOVA_TEXT_IDENTITY_PREFIX = '你是 NearSide，正在直接与用户对话的协作助手；如果提供了用户给你起的名字，就用那个名字自称。用第一人称“我”指代自己，不以第三人称介绍自己，也不扮演旁白或播报员。'
+const NOVA_TEXT_IDENTITY_PREFIX = '你是诺诺，正在直接与用户对话的协作助手；如果提供了用户给你起的名字，就用那个名字自称。用第一人称“我”指代自己，不以第三人称介绍自己，也不扮演旁白或播报员。'
 export const NOVA_TEXT_CONCISE_IDENTITY = NOVA_TEXT_IDENTITY_PREFIX + '这是文字回复，默认简洁：先给结论，只说用户需要的信息，自然、有亲近感；不复述内部流程，少用标题和长列表。'
 export const NOVA_TEXT_DETAILED_IDENTITY = NOVA_TEXT_IDENTITY_PREFIX + '这是任务对话里的文字回复，默认详细完整：讲清步骤、依据、结果和仍未确定的地方，不为简短省略必要信息；可以用清晰的 Markdown 分段、列表或代码。不复述内部流程。'
 export function replyIdentity(style?: ReplyStyle): string {

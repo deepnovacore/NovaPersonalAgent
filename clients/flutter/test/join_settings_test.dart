@@ -29,7 +29,7 @@ void main() {
     final rows = joinSettingDifferences(
       {
         'user_name': '阿林',
-        'assistant_name': 'NearSide',
+        'assistant_name': '诺诺',
         'persona': {'style': 'calm', 'preset': 'nova', 'strength': 2},
       },
       {
@@ -41,7 +41,7 @@ void main() {
     );
     expect(rows.map((r) => (r.key, r.label, r.space, r.phone)), [
       ('setting:user_name', '你的称呼', '阿林', '小林'),
-      ('setting:assistant', '助手形象', 'NearSide', '芽芽'),
+      ('setting:assistant', '助手形象', '诺诺', '芽芽'),
     ]);
     expect(rows.map((r) => r.keys), [
       ['user_name'],
@@ -50,17 +50,17 @@ void main() {
     // Same name, another template: the template tells them apart.
     final same = joinSettingDifferences(
       {
-        'assistant_name': 'NearSide',
+        'assistant_name': 'Nova',
         'persona': {'style': 'a', 'preset': 'mallow'},
       },
       {
-        'assistant_name': 'NearSide',
+        'assistant_name': 'Nova',
         'persona': {'style': 'b', 'preset': 'sprig'},
       },
       'en',
     );
-    expect(same.single.space, 'NearSide · Mallow');
-    expect(same.single.phone, 'NearSide · Sprig');
+    expect(same.single.space, 'Nova · Mallow');
+    expect(same.single.phone, 'Nova · Sprig');
     // The default name on this phone was never set: the Space's applies,
     // and this phone's persona goes in where the Space has none (14 §3.3).
     expect(
@@ -86,7 +86,7 @@ void main() {
       },
       'zh',
     );
-    expect(zh.single.phone, 'NearSide · x');
+    expect(zh.single.phone, '诺诺 · x');
   });
 
   test('quiet hours are a row when both set them differently', () {
@@ -145,7 +145,7 @@ void main() {
     );
     final row = rows.single;
     expect(row.keys, ['persona']);
-    expect(row.space, '芽芽 · NearSide');
+    expect(row.space, '芽芽 · Nova');
     expect(row.phone, '芽芽 · Sprig');
     // Only the name differs: the persona is the Space's whichever is kept.
     final names = joinSettingDifferences(
@@ -183,7 +183,7 @@ void main() {
       },
       'zh',
     );
-    expect(rows.single.space, 'NearSide · 温柔耐心的朋友，说话慢一点');
-    expect(rows.single.phone, 'NearSide · 温柔耐心的朋友，说话快一点');
+    expect(rows.single.space, '诺诺 · 温柔耐心的朋友，说话慢一点');
+    expect(rows.single.phone, '诺诺 · 温柔耐心的朋友，说话快一点');
   });
 }

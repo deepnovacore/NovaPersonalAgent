@@ -94,7 +94,7 @@ test('feed presented and read receipts require visible focused expanded content'
 })
 test('feed messages of one proactive group read as one turn; ungrouped feeds keep their own head',async()=>{
  const h=await mount();try{
-  await act(async()=>h.ref.current.identity({profile:{assistantName:'NearSide',avatar:'avatar.png'}}))
+  await act(async()=>h.ref.current.identity({profile:{assistantName:'Nova',avatar:'avatar.png'}}))
   const feed=(id:string)=>({id,kind:'suggestion',title:id,why_now:'',lifecycle:'active',user_state:'new',task_ref:null,delivery:{presented_at:'2026-12-06T08:00:00Z'},prepared:{text:`## ${id}\n- line`,trust:'untrusted_external',evidence_refs:[]}})
   const row=(id:string,minute:number,group?:string)=>({id:`feed:${id}`,conversation_id:'chat:main',role:'assistant',origin:'proactive',text:id,created_at:`2026-12-06T08:0${minute}:00Z`,...(group?{proactive:{v:1,kind:'news',source:{type:'news',id},admission:'gated',urgency:'normal',group}}:{})})
   h.c.snapshot.feed=['a','b','c','d','e','f'].map(feed)
@@ -157,7 +157,7 @@ test('Build displays ordinary model text between collapsible tool groups',async(
 test('Build puts the avatar on the first reply and summarizes real file activity',async()=>{
  const h=await mount()
  try{
-  await act(async()=>h.ref.current.identity({profile:{assistantName:'NearSide',avatar:'avatar.png'}}))
+  await act(async()=>h.ref.current.identity({profile:{assistantName:'Nova',avatar:'avatar.png'}}))
   const item={id:'chat:main',generation:0,kind:'build',build:{status:'running',log_revision:1}}
   h.c.snapshot.conversations.items[0]=item
   h.c.snapshot.conversations.messages=[{id:'user',conversation_id:'chat:main',role:'user',text:'Run'},{id:'reply',conversation_id:'chat:main',role:'assistant',text:'Done'}]
@@ -247,7 +247,7 @@ test('late captions and retractions cannot replace newer text, and short durable
 test('legacy approval notifications do not duplicate the selected approval dock',async()=>{
  const h=await mount();try{
  h.c.snapshot.pending_approvals=[{approval_id:'a',conversation_id:'chat:main',summary:'Actual decision'}];
- h.c.snapshot.conversations.messages=[{id:'notification:decision',conversation_id:'chat:main',role:'assistant',text:'需要你处理\nexecutor_admission_pending\n请在 NearSide 中查看并处理。'},{id:'notification:progress',conversation_id:'chat:main',role:'assistant',text:'任务进展\nStarting task'},{id:'real',conversation_id:'chat:main',role:'assistant',text:'Real reply'}];
+ h.c.snapshot.conversations.messages=[{id:'notification:decision',conversation_id:'chat:main',role:'assistant',text:'需要你处理\nexecutor_admission_pending\n请在 Nova 中查看并处理。'},{id:'notification:progress',conversation_id:'chat:main',role:'assistant',text:'任务进展\nStarting task'},{id:'real',conversation_id:'chat:main',role:'assistant',text:'Real reply'}];
  await h.render();assert.equal(document.querySelectorAll('[role=log] .message').length,1);
  assert.equal(document.querySelectorAll('.approval-dock-card').length,1);
  h.c.snapshot.pending_approvals=[];await h.render();assert.equal(document.querySelectorAll('[role=log] .message').length,2);
@@ -287,7 +287,7 @@ test('Computer Use shows one SVG and configuration failures open Permissions set
 test('the companion form switches the chat header between pet portrait and orb canvas',async()=>{
  const pet=await mount({}, {companionForm:'pet'})
  try{
-  pet.ref.current.identity({profile:{assistantName:'NearSide',avatar:null},defaultAvatar:'data:image/png;base64,PET'})
+  pet.ref.current.identity({profile:{assistantName:'Nova',avatar:null},defaultAvatar:'data:image/png;base64,PET'})
   await pet.render()
   const layer=document.querySelector('.chat-companion') as HTMLElement
   assert.equal(layer.getAttribute('data-form'),'pet')
@@ -296,7 +296,7 @@ test('the companion form switches the chat header between pet portrait and orb c
  } finally { await pet.close() }
  const orb=await mount({}, {companionForm:'orb'})
  try{
-  orb.ref.current.identity({profile:{assistantName:'NearSide',avatar:null},defaultAvatar:'data:image/png;base64,PET'})
+  orb.ref.current.identity({profile:{assistantName:'Nova',avatar:null},defaultAvatar:'data:image/png;base64,PET'})
   await orb.render()
   const layer=document.querySelector('.chat-companion') as HTMLElement
   assert.equal(layer.getAttribute('data-form'),'orb')
@@ -308,7 +308,7 @@ test('the companion form switches the chat header between pet portrait and orb c
 test('the live voice stage follows the companion form',async()=>{
  const pet=await mount({isVoiceConversation:true}, {companionForm:'pet'})
  try{
-  pet.ref.current.identity({profile:{assistantName:'NearSide',avatar:null},defaultAvatar:'data:image/png;base64,PET'})
+  pet.ref.current.identity({profile:{assistantName:'Nova',avatar:null},defaultAvatar:'data:image/png;base64,PET'})
   pet.c.voiceId='chat:main'
   await pet.render()
   const stage=document.querySelector('.voice-stage') as HTMLElement
@@ -318,7 +318,7 @@ test('the live voice stage follows the companion form',async()=>{
  } finally { await pet.close() }
  const orb=await mount({isVoiceConversation:true}, {companionForm:'orb'})
  try{
-  orb.ref.current.identity({profile:{assistantName:'NearSide',avatar:null},defaultAvatar:'data:image/png;base64,PET'})
+  orb.ref.current.identity({profile:{assistantName:'Nova',avatar:null},defaultAvatar:'data:image/png;base64,PET'})
   orb.c.voiceId='chat:main'
   await orb.render()
   const stage=document.querySelector('.voice-stage') as HTMLElement
@@ -331,7 +331,7 @@ test('the live voice stage follows the companion form',async()=>{
 test('the pet voice aura follows the validated orb state',async()=>{
  const pet=await mount({isVoiceConversation:true}, {companionForm:'pet'})
  try{
-  pet.ref.current.identity({profile:{assistantName:'NearSide',avatar:null},defaultAvatar:'data:image/png;base64,PET'})
+  pet.ref.current.identity({profile:{assistantName:'Nova',avatar:null},defaultAvatar:'data:image/png;base64,PET'})
   pet.c.voiceId='chat:main'
   await pet.render()
   const pane=document.querySelector('#chat-pane') as HTMLElement
@@ -347,7 +347,7 @@ test('the pet voice aura follows the validated orb state',async()=>{
  } finally { await pet.close() }
  const orb=await mount({isVoiceConversation:true}, {companionForm:'orb'})
  try{
-  orb.ref.current.identity({profile:{assistantName:'NearSide',avatar:null},defaultAvatar:'data:image/png;base64,PET'})
+  orb.ref.current.identity({profile:{assistantName:'Nova',avatar:null},defaultAvatar:'data:image/png;base64,PET'})
   orb.c.voiceId='chat:main'
   await orb.render()
   assert.equal(document.querySelector('.voice-stage-pet-frame'),null)
@@ -493,7 +493,7 @@ test('generic feed card renders tags and opens the item before snoozing or dismi
 
 test('voice stage shows activation progress instead of a stale disabled label',async()=>{
  const h=await mount({isVoiceConversation:true,mode:'starting'});try{
-  h.ref.current.identity({profile:{assistantName:'NearSide',avatar:null},defaultAvatar:'data:image/png;base64,PET'})
+  h.ref.current.identity({profile:{assistantName:'Nova',avatar:null},defaultAvatar:'data:image/png;base64,PET'})
   await act(async()=>h.ref.current.setOrb({name:'inactive',statusLine:'未启用'}))
   await h.render()
   const stage=document.querySelector('.voice-stage')! as HTMLElement
@@ -509,7 +509,7 @@ test('voice stage shows activation progress instead of a stale disabled label',a
 test('voice stage surfaces the conversation notice while voice is active',async()=>{
  const h=await mount({isVoiceConversation:true,mode:'voice'});try{
   h.c.state().notice='语音连接中断，正在重连…'
-  h.ref.current.identity({profile:{assistantName:'NearSide',avatar:null},defaultAvatar:'data:image/png;base64,PET'})
+  h.ref.current.identity({profile:{assistantName:'Nova',avatar:null},defaultAvatar:'data:image/png;base64,PET'})
   await act(async()=>h.ref.current.setOrb({name:'listening',statusLine:'聆听中'}))
   await h.render()
   const notice=document.querySelector('.voice-stage .voice-stage-notice')! as HTMLElement
@@ -521,7 +521,7 @@ test('voice stage surfaces the conversation notice while voice is active',async(
 test('the pending reply names the assistant and the draft refits when the window resizes',async()=>{
  const h=await mount();try{
   h.c.snapshot.conversations.messages=[{id:'u1',conversation_id:'chat:main',role:'user',text:'hi',generation_status:'pending',created_at:'2026-11-23T08:00:00Z'}]
-  await h.render();assert.equal(document.querySelector('.message-status')?.textContent,'NearSide 正在回复…','the default persona reads NearSide in Chinese')
+  await h.render();assert.equal(document.querySelector('.message-status')?.textContent,'诺诺 正在回复…','the default persona reads 诺诺 in Chinese')
   await act(async()=>h.ref.current.identity({profile:{assistantName:'小星'},defaultAvatar:'data:image/png;base64,'}));assert.equal(document.querySelector('.message-status')?.textContent,'小星 正在回复…')
   const node=h.byLabel('消息草稿') as HTMLTextAreaElement;Object.defineProperty(node,'scrollHeight',{value:200,configurable:true})
   await act(async()=>{window.dispatchEvent(new Event('resize'))});assert.equal(node.style.height,'200px')
@@ -529,7 +529,7 @@ test('the pending reply names the assistant and the draft refits when the window
 })
 test('hiding the pet pauses its idle clip without rebuilding the player',async()=>{
  const h=await mount();try{
-  await act(async()=>h.ref.current.identity({profile:{assistantName:'NearSide'},defaultAvatar:'data:image/png;base64,'}))
+  await act(async()=>h.ref.current.identity({profile:{assistantName:'Nova'},defaultAvatar:'data:image/png;base64,'}))
   const video=document.querySelector('.chat-companion img.idle-avatar-loop') as HTMLImageElement&{play:()=>Promise<void>,pause:()=>void},listen=video.addEventListener.bind(video),events:string[]=[]
   video.addEventListener=((type:string,...rest:[any])=>{events.push(type);listen(type,...rest)}) as any
   video.pause=()=>{events.push('pause')};video.play=()=>{events.push('play');return Promise.resolve()}
