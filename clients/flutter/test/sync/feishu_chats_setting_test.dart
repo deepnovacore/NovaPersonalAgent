@@ -95,6 +95,27 @@ void main() {
       }),
       isFalse,
     );
+    expect(
+      ok({
+        'chats': ['oc_a'],
+        'all_history': true,
+        'all_accessible': true,
+        'excluded': ['oc_b'],
+      }),
+      isTrue,
+    );
+    expect(
+      ok({'chats': [], 'all_history': true, 'all_accessible': 'yes'}),
+      isFalse,
+    );
+    expect(
+      ok({
+        'chats': [],
+        'all_history': true,
+        'excluded': ['bad'],
+      }),
+      isFalse,
+    );
   });
 
   test('a computer that pulls Feishu says so in its device entry', () {
@@ -159,6 +180,54 @@ void main() {
     });
     expect(sources.sources.toSet(), {'oc_kept', 'oc_new'});
   });
+
+  test(
+    'every accessible chat reads as that, with what the user left out',
+    () async {
+      final feishu = await _collection();
+      final binding = await _binding(feishu);
+      final sources = feishu.ingest.sources;
+      expect(sources.allAccessible, isTrue);
+      await sources.select('oc_a', DateTime.utc(1970));
+      await sources.select('oc_b', DateTime.utc(1970));
+      await sources.select('oc_c', DateTime.utc(1970));
+      await sources.remove('oc_b');
+      await sources.pause('oc_c', true);
+      expect(binding.read()[feishuChatsKey], {
+        'chats': ['oc_a'],
+        'all_history': true,
+        'all_accessible': true,
+        'excluded': ['oc_b', 'oc_c'],
+      });
+    },
+  );
+
+  test(
+    'every accessible chat from the Space keeps this phone finding chats',
+    () async {
+      final feishu = await _collection();
+      final binding = await _binding(feishu);
+      final sources = feishu.ingest.sources;
+      await sources.select('oc_mine', DateTime.utc(1970));
+      await sources.select('oc_gone', DateTime.utc(1970));
+      await sources.select('oc_paused', DateTime.utc(1970));
+      await sources.pause('oc_paused', true);
+      await binding.write({
+        feishuChatsKey: {
+          'chats': ['oc_new'],
+          'all_history': true,
+          'all_accessible': true,
+          'excluded': ['oc_gone', 'oc_paused'],
+        },
+      });
+      expect(sources.allAccessible, isTrue);
+      // Found here and not excluded: kept; excluded elsewhere: dropped; one
+      // paused here stays paused, not removed.
+      expect(sources.sources.toSet(), {'oc_mine', 'oc_new', 'oc_paused'});
+      expect(sources.excluded('oc_gone'), isTrue);
+      expect(sources.checkpoint('oc_paused')['paused'], isTrue);
+    },
+  );
 
   test('a value that arrives before Feishu is ready waits, never reads as a '
       'change of this phone\'s', () async {

@@ -134,6 +134,10 @@ class SourceStore extends ChangeNotifier {
   bool get allAccessible => _data['chat_scope'] != 'selected';
   bool excluded(String id) => (_data['tombstones'] as Map).containsKey(id);
 
+  /// The chats the user removed, which selecting every chat leaves out.
+  List<String> get excludedChats =>
+      (_data['tombstones'] as Map).keys.cast<String>().toList();
+
   /// Whether selecting every accessible chat has nothing left to do for [id]:
   /// its whole history is selected already, or the user removed it.
   bool isSelectedAll(String id) =>

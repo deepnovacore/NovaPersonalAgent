@@ -36,7 +36,10 @@ const syncedSettings = {
 };
 
 /// space-source-sync §2.1: which Feishu chats the Space collects,
-/// `{chats: [chat_id…], all_history}`, on whichever device pulls.
+/// `{chats: [chat_id…], all_history}`, on whichever device pulls. With
+/// `all_accessible: true` it is every chat the login reads, `chats` being
+/// those found so far: the device that pulls takes up chats joined later
+/// too, except the `excluded` ones (removed or paused).
 const feishuChatsKey = 'feishu.chats';
 
 /// The chats and history mode of a `feishu.chats` value; null for a shape
@@ -44,16 +47,30 @@ const feishuChatsKey = 'feishu.chats';
 /// A Feishu chat id as the desktop takes it (runtime feishuSyncedChats).
 final feishuChatId = RegExp(r'^oc_[A-Za-z0-9_-]{1,128}$');
 
-({List<String> chats, bool allHistory})? feishuChatsFrom(Object? v) {
+({
+  List<String> chats,
+  bool allHistory,
+  bool allAccessible,
+  List<String> excluded,
+})?
+feishuChatsFrom(Object? v) {
   if (v is! Map || v['chats'] is! List || v['all_history'] is! bool) {
     return null;
   }
-  final chats = v['chats'] as List;
-  if (chats.length > 1000 ||
-      !chats.every((c) => c is String && feishuChatId.hasMatch(c))) {
+  bool ids(Object? list) =>
+      list is List &&
+      list.length <= 1000 &&
+      list.every((c) => c is String && feishuChatId.hasMatch(c));
+  final all = v['all_accessible'], excluded = v['excluded'] ?? const [];
+  if (!ids(v['chats']) || (all != null && all is! bool) || !ids(excluded)) {
     return null;
   }
-  return (chats: chats.cast<String>(), allHistory: v['all_history'] as bool);
+  return (
+    chats: (v['chats'] as List).cast<String>(),
+    allHistory: v['all_history'] as bool,
+    allAccessible: all == true,
+    excluded: (excluded as List).cast<String>(),
+  );
 }
 
 /// S7 owner chooser: `auto` or a member device id. This one covers the
@@ -632,7 +649,23 @@ class PhoneSettingsBinding implements SettingsBinding {
           id,
     ]..sort();
     if (chats.isEmpty) return null;
-    return {'chats': chats, 'all_history': _allHistory(f, chats)};
+    return {
+      'chats': chats,
+      'all_history': _allHistory(f, chats),
+      // Every chat: the computer that pulls finds chats joined later too,
+      // never one removed or paused here.
+      if (sources.allAccessible) ...{
+        'all_accessible': true,
+        'excluded': [
+          for (final id in {
+            ...sources.excludedChats,
+            for (final id in sources.sources)
+              if (sources.checkpoint(id)['paused'] == true) id,
+          })
+            if (feishuChatId.hasMatch(id)) id,
+        ]..sort(),
+      },
+    };
   }
 
   /// Whether every one of [chats] reads its whole history.
@@ -651,6 +684,7 @@ class PhoneSettingsBinding implements SettingsBinding {
     final want = feishuChatsFrom(value);
     if (want == null) return;
     final sources = f.ingest.sources;
+    if (want.allAccessible) return _applyFeishuAll(f, want);
     final active = {
       for (final id in sources.sources)
         if (sources.checkpoint(id)['paused'] != true) id,
@@ -677,6 +711,40 @@ class PhoneSettingsBinding implements SettingsBinding {
       }
       if (_allHistory(f, [id]) != want.allHistory) {
         await sources.select(id, from, updateRange: true);
+      }
+    }
+  }
+
+  /// Every accessible chat: this phone keeps finding chats on its scans,
+  /// takes up the ones named, and drops the ones excluded elsewhere; one it
+  /// paused itself stays paused.
+  static Future<void> _applyFeishuAll(
+    FeishuCollection f,
+    ({
+      List<String> chats,
+      bool allHistory,
+      bool allAccessible,
+      List<String> excluded,
+    })
+    want,
+  ) async {
+    final sources = f.ingest.sources;
+    if (!sources.allAccessible) await sources.setAllAccessible(true);
+    final excluded = want.excluded.toSet();
+    for (final id in excluded) {
+      if (sources.sources.contains(id) &&
+          sources.checkpoint(id)['paused'] != true) {
+        await sources.remove(id);
+      }
+    }
+    final from = want.allHistory
+        ? DateTime.utc(1970)
+        : f.ingest.now().subtract(const Duration(days: 14));
+    for (final id in want.chats) {
+      if (!excluded.contains(id) &&
+          !sources.excluded(id) &&
+          !sources.sources.contains(id)) {
+        await sources.select(id, from);
       }
     }
   }
