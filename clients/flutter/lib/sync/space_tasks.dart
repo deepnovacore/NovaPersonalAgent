@@ -141,6 +141,7 @@ class TaskStep {
     this.index,
     this.detail,
     this.reason,
+    this.narration,
   });
   final String text;
   final String? at, tool, status, detail;
@@ -151,6 +152,10 @@ class TaskStep {
   /// `failed` the cause (`timeout`, `denied`, `cancelled`, `unknown`,
   /// `error`).
   final String? reason;
+
+  /// What the model said before the round this step starts (since 12-13),
+  /// on that round's first step only.
+  final String? narration;
 
   static const statuses = {'running', 'done', 'failed'};
   static const reasons = {
@@ -169,7 +174,8 @@ class TaskStep {
     if (e is! Map || e['text'] is! String) return null;
     final text = e['text'] as String, at = e['at'], tool = e['tool'];
     final status = e['status'], index = e['index'], detail = e['detail'];
-    final reason = e['reason'];
+    final reason = e['reason'], narration = e['narration'];
+    final said = narration is String ? narration.trim() : '';
     return TaskStep(
       text.length > taskStepMax ? text.substring(0, taskStepMax) : text,
       at: at is String ? at : null,
@@ -184,6 +190,11 @@ class TaskStep {
                 : detail)
           : null,
       reason: reason is String && reasons.contains(reason) ? reason : null,
+      narration: said.isEmpty
+          ? null
+          : (said.length > _taskStepNarrationMax
+                ? said.substring(0, _taskStepNarrationMax)
+                : said),
     );
   }
 
@@ -195,16 +206,20 @@ class TaskStep {
     'index': ?index,
     'detail': ?detail,
     'reason': ?reason,
+    'narration': ?narration,
   };
 
-  TaskStep withAt(String? at) => TaskStep(
+  /// This step reported again: it keeps when it started and, when the later
+  /// report says nothing of it, what the model said before it.
+  TaskStep replacing(TaskStep earlier) => TaskStep(
     text,
-    at: at,
+    at: earlier.at,
     tool: tool,
     status: status,
     index: index,
     detail: detail,
     reason: reason,
+    narration: narration ?? earlier.narration,
   );
 
   @override
@@ -212,6 +227,7 @@ class TaskStep {
 }
 
 const _taskStepDetailMax = 500;
+const _taskStepNarrationMax = 2000;
 
 /// A card's "查看进展" from an executor that could be reached (board
 /// space-task-progress-1207 B ④⑤). [unsupported]: it runs a version from
@@ -1011,7 +1027,7 @@ class SpaceTasks extends ChangeNotifier {
           ? -1
           : steps.indexWhere((s) => s.index == step.index);
       if (same >= 0) {
-        steps[same] = step.withAt(steps[same].at);
+        steps[same] = step.replacing(steps[same]);
       } else if (step.index != null ||
           steps.isEmpty ||
           steps.last.index != null ||

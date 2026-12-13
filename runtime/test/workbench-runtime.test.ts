@@ -2096,6 +2096,25 @@ test('a delegated Build escalates out of the sandbox only through a critical car
  }finally{f.host.endSpaceBuild('space-task-escalate');await f.close();await rm(outside,{recursive:true,force:true})}
 })
 
+test('a delegated Build reports what the model said before each round on that round\'s first step',{skip:!supported},async()=>{
+ const script=scripted((_request,step)=>step===0?{calls:[{name:'file_list',arguments:{path:'.'},id:'c1'},{name:'file_list',arguments:{path:'.'},id:'c2'}]}:step===1?{call:{name:'file_list',arguments:{path:'.'}}}:{text:'已完成'})
+ const factory:CascadedLlmFactory={open:()=>{const base=script.factory.open();let round=0;return {...base,async *stream(request){
+  for await(const event of base.stream(request)){yield event;if(event.kind==='response_started'&&round===0)yield {kind:'text_delta' as const,text:'先看一下目录结构。'}}
+  round++
+ }}}}
+ const f=await fixture(()=>({}),'never',factory)
+ const steps:Record<string,unknown>[]=[]
+ try{
+  f.host.setCodingTargets({list:()=>Promise.resolve([]),validate:()=>Promise.reject(Error('unused')),resolve:()=>Promise.reject(Error('unused')),workspaces:{resolve:()=>Promise.resolve(f.root)} as never})
+  await f.host.beginSpaceBuild({id:'space-task-narration',title:'委派',text:'看看目录',readOnly:()=>true,progress:step=>{steps.push(step as Record<string,unknown>)},approve:()=>Promise.resolve(true)})
+  await f.host.waitConversation('space-task-narration')
+  const firstRound=steps.filter(step=>step.index===0)
+  assert.ok(firstRound.length>=2,'running and finished reports of the first call')
+  for(const step of firstRound)assert.equal(step.narration,'先看一下目录结构。')
+  assert.ok(steps.filter(step=>step.index!==0).every(step=>!('narration' in step)),'only the round\'s first call carries it; a silent round carries none')
+ }finally{f.host.endSpaceBuild('space-task-narration');await f.close()}
+})
+
 for(const readOnly of [false,true])test(`a delegated Build's Computer Use connection is critical (read_only=${readOnly}); the steps after it are not`,{skip:!supported},async()=>{
  const app={name:'Fixture Editor',bundleId:'test.fixture.editor',path:'/Applications/Fixture Editor.app'}
  let actions=0

@@ -486,6 +486,52 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  testWidgets('what the model said before a round stands as its own '
+      'paragraph above that round\'s steps (board task-narration-1213 B)', (
+    tester,
+  ) async {
+    final (_, tasks) = await _phone([
+      (_create('t1'), 'phone'),
+      ({'type': 'task.claim', 'task': 't1'}, 'mac'),
+    ]);
+    TaskStep shell(
+      int i,
+      String command, {
+      String? said,
+      String status = 'done',
+    }) => TaskStep(
+      '运行命令：$command',
+      tool: 'shell_execute',
+      status: status,
+      index: i,
+      detail: command,
+      narration: said,
+    );
+    tasks.askProgress = (executor, task) async => [
+      shell(0, 'pip install tweepy', said: '先把依赖装好。'),
+      shell(1, 'python3 -c "print(1)"'),
+      shell(2, 'ls'),
+      shell(
+        3,
+        'python3 run.py',
+        said: '数据库路径写死了，改成读配置后再跑一遍。',
+        status: 'running',
+      ),
+    ];
+    await pumpTimeline(tester, tasks);
+    await tester.pumpAndSettle();
+    expect(find.text('先把依赖装好。'), findsOneWidget);
+    expect(find.text('数据库路径写死了，改成读配置后再跑一遍。'), findsOneWidget);
+    // The paragraphs are not row titles: each step still reads as its tool.
+    expect(find.text('执行命令 · python3'), findsOneWidget);
+    // In order: the first words, its steps, the second words, its step.
+    final first = tester.getTopLeft(find.text('先把依赖装好。')).dy;
+    final second = tester.getTopLeft(find.text('数据库路径写死了，改成读配置后再跑一遍。')).dy;
+    final ls = tester.getTopLeft(find.text('执行命令 ×3 · pip, python3, ls')).dy;
+    expect(first < ls && ls < second, isTrue);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('a task that ends while an ask is under way is asked again, '
       'so its steps do not stay at the running one', (tester) async {
     final (model, tasks) = await _phone([

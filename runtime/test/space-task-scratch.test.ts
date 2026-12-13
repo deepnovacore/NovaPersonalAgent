@@ -52,6 +52,10 @@ test('a delegated step carries its tool, status, index and the raw command as de
   assert.deepEqual(spaceStep({name: 'shell_execute', arguments: {command: 'npm   test\n --watch=false'}}, 'running', 2),
     {text: '运行命令：npm test --watch=false', tool: 'shell_execute', status: 'running', index: 2, detail: 'npm test --watch=false'})
   assert.deepEqual(spaceStep({name: 'finish_build', arguments: {summary: 'x'}}, 'done', 7), {text: '收尾', tool: 'finish_build', status: 'done', index: 7})
+  // What the model said before the round rides on that round's first call, capped; blank narration is dropped.
+  assert.equal((spaceStep({name: 'file_read', arguments: {path: '/a'}, narration: '  先看看配置。 '}, 'running', 0) as {narration?: string}).narration, '先看看配置。')
+  assert.equal((spaceStep({name: 'file_read', arguments: {}, narration: 'x'.repeat(5000)}, 'done', 0) as {narration?: string}).narration?.length, 2000)
+  assert.equal('narration' in spaceStep({name: 'file_read', arguments: {}, narration: '  '}, 'done', 0), false)
   assert.equal(spaceStepFailed({status: 'completed', exit_code: 0}), false)
   assert.equal(spaceStepFailed({content: 'x'}), false)
   assert.equal(spaceStepFailed({exit_code: 1}), true)

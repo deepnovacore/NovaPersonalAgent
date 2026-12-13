@@ -22,6 +22,65 @@ const List<DelegateTarget> _targets = [
 const DelegateTarget _self = (device: 'd-me', name: '本机', kind: 'phone');
 
 void main() {
+  testWidgets('a hand-over clears this chat\'s stale error; another chat\'s '
+      'error never shows here (board task-narration-1213 ③)', (tester) async {
+    final store = ConversationStore(MemoryPersistence());
+    await store.open();
+    final id = await store.create(), other = await store.create();
+    final host = DocumentHost(
+      store,
+      ToolRunner(
+        registry: ToolRegistry(
+          snapshot: () => {},
+          mutate: (_, {required operationId}) async => {},
+          hasConflict: () => false,
+          fetch: (_) async => {},
+          workspace: AgentWorkspace(Directory('/unused')),
+        ),
+        journal: ToolJournal(MemoryPersistence()),
+      ),
+    );
+    Widget panel(String conversation) => MaterialApp(
+      home: Scaffold(
+        body: LocalChatPanel(
+          key: ValueKey(conversation),
+          host: host,
+          conversationId: conversation,
+          mentionTargets: () => _targets,
+          handOffTargets: () => _targets,
+          onMention: (_, text) async => text.startsWith('@'),
+        ),
+      ),
+    );
+    final bar = find.byKey(const ValueKey('chat.error.text'));
+
+    host.activeConversationId = other;
+    host.error = 'tool_rejected';
+    await tester.pumpWidget(panel(id));
+    await tester.pump(NovaMotion.base);
+    expect(bar, findsNothing, reason: 'another chat\'s error');
+
+    host.activeConversationId = id;
+    host.error = 'tool_rejected';
+    await tester.pumpWidget(panel(id));
+    await tester.pump(NovaMotion.base);
+    expect(bar, findsOneWidget, reason: 'this chat\'s own error');
+
+    await tester.enterText(find.byType(TextField), '@MacBook Pro 跑测试');
+    await tester.pump(const Duration(milliseconds: 600));
+    await tester.tap(find.byTooltip('发送'));
+    await tester.pump();
+    await tester.pump(NovaMotion.base);
+    await tester.pump(NovaMotion.base);
+    expect(host.error, isNull);
+    expect(
+      bar,
+      findsNothing,
+      reason: 'handed over, the old error no longer stands',
+    );
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('typing @ shows the devices; a tap fills the name; send hands it '
       'off', (tester) async {
     final store = ConversationStore(MemoryPersistence());
