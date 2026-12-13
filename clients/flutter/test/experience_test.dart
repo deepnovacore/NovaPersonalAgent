@@ -878,4 +878,45 @@ void main() {
       isFalse,
     );
   });
+
+  test('chat voice asks the gateway with only the allowed fields', () async {
+    FlutterSecureStorage.setMockInitialValues({
+      'novacore.experience.installation.v1': 's' * 43,
+      'novacore.experience.tester.v1': 'tester_sample',
+    });
+    final sent = <(String, Map<String, Object>?, String?)>[];
+    final session = ExperienceSession(
+      request: (uri, body, bearer) async {
+        sent.add((uri.path, body, bearer));
+        return Uint8List.fromList(
+          utf8.encode(
+            jsonEncode(
+              uri.path.endsWith('/token')
+                  ? {
+                      'tester_id': 'tester_sample',
+                      'token': 'a' * 43,
+                      'expires_at':
+                          DateTime.now().millisecondsSinceEpoch + 240000,
+                    }
+                  : {'text': '收盘小结好啦。'},
+            ),
+          ),
+        );
+      },
+    );
+    addTearDown(session.dispose);
+    final text = await session.chatVoice(
+      report: '600519 1542.00',
+      source: 'schedule',
+      persona: '诺诺',
+      recent: [for (var i = 0; i < 8; i++) ('user', '$i')],
+    );
+    expect(text, '收盘小结好啦。');
+    expect(sent.first.$2!['scope'], 'chat_voice');
+    final (path, body, bearer) = sent.last;
+    expect(path, '/nearside/beta/v1/chat-voice');
+    expect(bearer, 'a' * 43);
+    expect(body!.keys.toSet(), {'report', 'source', 'persona', 'recent'});
+    expect((body['recent'] as List).length, 6);
+  });
 }

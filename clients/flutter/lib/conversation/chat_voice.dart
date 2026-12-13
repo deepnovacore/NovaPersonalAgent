@@ -144,7 +144,11 @@ String _cut(String text, int max) {
 }
 
 /// The bubble in the chat voice, or null to post the report as it is.
-Future<String?> chatVoice(ChatVoiceInput input, ChatVoiceWriter? writer) async {
+Future<String?> chatVoice(
+  ChatVoiceInput input,
+  ChatVoiceWriter? writer, {
+  Duration budget = chatVoiceBudget,
+}) async {
   void unavailable(String code) => Telemetry.instance.count('usage', {
     'group': 'chat_voice_unavailable',
     'key': code,
@@ -152,7 +156,7 @@ Future<String?> chatVoice(ChatVoiceInput input, ChatVoiceWriter? writer) async {
   if (writer == null || input.report.trim().isEmpty) return null;
   String raw;
   try {
-    raw = await writer(input, chatVoiceBudget).timeout(chatVoiceBudget);
+    raw = await writer(input, budget).timeout(budget);
   } on TimeoutException {
     unavailable('timeout');
     return null;
@@ -172,6 +176,22 @@ Future<String?> chatVoice(ChatVoiceInput input, ChatVoiceWriter? writer) async {
   }
   return text;
 }
+
+/// [first], then [then] when it fails: the trial gateway before the phone's
+/// own keys.
+ChatVoiceWriter fallbackChatVoiceWriter(
+  ChatVoiceWriter first,
+  ChatVoiceWriter then,
+) => (input, budget) async {
+  final started = DateTime.now();
+  try {
+    return await first(input, budget);
+  } catch (_) {
+    final left = budget - DateTime.now().difference(started);
+    if (left <= Duration.zero) rethrow;
+    return then(input, left);
+  }
+};
 
 /// One completion on the voice purpose: the recommended Gemini model when a
 /// Gemini key is saved, else the support model. Never the on-device model.

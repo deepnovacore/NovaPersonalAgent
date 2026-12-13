@@ -11,11 +11,8 @@ const report =
 const good =
     '昨天收盘的数（行情延迟约 15 分钟）：美团涨了 6.13%，收在 71.90；腾讯小跌到 347.20。美团像是要往上走，可以考虑小仓位分批，只是参考，不构成投资建议。完整表格在任务里～';
 
-ChatVoiceInput input() => const ChatVoiceInput(
-  source: 'schedule',
-  title: '港股盯盘',
-  report: report,
-);
+ChatVoiceInput input() =>
+    const ChatVoiceInput(source: 'schedule', title: '港股盯盘', report: report);
 
 void main() {
   test('the guard matches the runtime', () {
@@ -71,4 +68,21 @@ void main() {
     expect(prompt, contains('用户: 早\n你: 早呀'));
     expect(prompt, contains('<report>\n3 个表达'));
   });
+
+  test(
+    'the fallback writer tries the next writer when the first fails',
+    () async {
+      const input = ChatVoiceInput(source: 'schedule', title: 't', report: 'r');
+      final writer = fallbackChatVoiceWriter(
+        (_, _) async => throw StateError('gateway'),
+        (_, budget) async => 'local ${budget > Duration.zero}',
+      );
+      expect(await writer(input, const Duration(seconds: 5)), 'local true');
+      final first = fallbackChatVoiceWriter(
+        (_, _) async => 'gateway',
+        (_, _) async => throw StateError('unused'),
+      );
+      expect(await first(input, const Duration(seconds: 5)), 'gateway');
+    },
+  );
 }
