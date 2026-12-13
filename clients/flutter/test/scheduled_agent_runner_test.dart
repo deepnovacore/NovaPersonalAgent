@@ -40,6 +40,18 @@ class _Gate implements ScheduleSpaceGate {
     if (reported.any((r) => r.$1 == run['run_id'])) return;
     reported.add((run['run_id'] as String, await result()));
   }
+
+  String? refuse;
+  final asked = <String>[], claimed = <String>[];
+  @override
+  Future<String?> beforeManual(String scheduleId) async {
+    asked.add(scheduleId);
+    return refuse;
+  }
+
+  @override
+  void claimManual(Map<String, dynamic> run) =>
+      claimed.add(run['run_id'] as String);
 }
 
 class FixtureSettings extends ModelSettings {
@@ -118,9 +130,14 @@ class BrokenSettings extends ModelSettings {
 
 class RecordingWake extends ScheduleWake {
   int waiting = 0;
+  final waitingReasons = <String?>[];
   final results = <(String, String, String)>[];
   @override
-  Future<void> notifyWaiting() async => waiting++;
+  Future<void> notifyWaiting({String? reason}) async {
+    waiting++;
+    waitingReasons.add(reason);
+  }
+
   @override
   Future<void> notifyResult(
     String id,
@@ -259,6 +276,55 @@ void main() {
       life.dispose();
     },
   );
+  test('"立即执行" in a synced Space reads the log first, is refused when '
+      'paused there, and otherwise claims its slot and reports', () async {
+    BackgroundGate.shared = () => true;
+    addTearDown(BackgroundGate.reset);
+    final life = LifeHost(repository: LocalLife(MemoryLifePersistence()));
+    await life.open();
+    addTearDown(life.dispose);
+    final repo = ScheduleRepository(
+      MemoryLifePersistence(),
+      deviceId: 'phone',
+      clock: ScheduleClock(),
+      now: () => DateTime.utc(2026, 10, 17, 8, 0, 0, 1, 1),
+    );
+    await repo.open();
+    final id =
+        (await repo.create({
+              'title': 'Fixture',
+              'goal': 'Read local tasks',
+              'acceptance': 'Summary',
+              'rule': {'kind': 'daily', 'timezone': 'UTC', 'time': '09:00'},
+              'provider': ScheduleRepository.spaceProvider,
+              'context': {'life': true, 'web': false},
+            }))['id']
+            as String;
+    final model = ScheduleModel(),
+        runner = ScheduledAgentRunner(
+          repo,
+          life,
+          FixtureSettings(),
+          clientFactory: () => model,
+        );
+    addTearDown(runner.dispose);
+    final gate = _Gate()..refuse = 'schedule_paused';
+    runner.space = gate;
+    await expectLater(runner.runNow(id), throwsA(isA<StateError>()));
+    expect(gate.asked, [id]);
+    expect(repo.runs, isEmpty);
+    expect(model.calls, 0);
+    gate.refuse = null;
+    final runId = await runner.runNow(id);
+    expect(gate.claimed, [runId]);
+    final run = repo.runs.single;
+    expect(run['status'], 'completed');
+    // A whole-millisecond slot, as the log's claims name it.
+    expect(run['slot']['scheduled_at'], '2026-10-17T08:00:00.001Z');
+    // Reported by the check that follows the run.
+    await runner.wake();
+    expect(gate.reported.single.$1, runId);
+  });
   test(
     'due task invokes the ordinary model and journal once, then persists its terminal receipt',
     () async {
@@ -589,10 +655,13 @@ void main() {
         'that needs them; the app resumes it', () async {
       await create(null, messages: true);
       final background = ScheduleModel();
+      final wake = RecordingWake();
       now = DateTime.utc(2026, 10, 17, 9);
-      await runner(background, headless: true).wake();
+      await runner(background, headless: true, wake: wake).wake();
       expect(repo.runs.single['status'], 'deferred');
       expect(repo.runs.single['reason'], 'messages_require_foreground');
+      // The notice says to open the app, not that a confirmation waits.
+      expect(wake.waitingReasons, ['messages_require_foreground']);
       expect(background.advertised, isEmpty, reason: 'no request was made');
       final front = ScheduleModel()
         ..tool = 'messages_read'

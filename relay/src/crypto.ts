@@ -33,9 +33,9 @@ export function deviceFingerprint(signing:JWK,encryption:JWK):string {
 export async function signControl(payload:unknown,privateKey:JWK):Promise<string> {
  return new CompactSign(Buffer.from(JSON.stringify(payload))).setProtectedHeader({alg:'EdDSA',typ:'nova-control+jws'}).sign(await importJWK(privateKey,'EdDSA'));
 }
-function verifyJws(compact:string,key:JWK,typ:string):Buffer {
+function verifyJws(compact:string,key:JWK,typ:string,max=262_144):Buffer {
  try {
-  validatePublicKey(key,'signing');if(typeof compact!=='string'||compact.length>262_144)throw 0;
+  validatePublicKey(key,'signing');if(typeof compact!=='string'||compact.length>max)throw 0;
   const parts=compact.split('.');if(parts.length!==3||parts.some(p=> !/^[A-Za-z0-9_-]+$/.test(p)))throw 0;
   const [header,payload,signature]=parts as [string,string,string];
   for(const p of parts)if(Buffer.from(p,'base64url').toString('base64url')!==p)throw 0;
@@ -70,7 +70,9 @@ function verifyDetached(sig: string, payload: string, key: JWK, typ: string): vo
  try {
   if(typeof sig!=='string'||sig.length>1024||Buffer.from(sig,'base64').toString('base64')!==sig)throw 0;
   const parts=Buffer.from(sig,'base64').toString().split('.');if(parts.length!==3||parts[1]!=='')throw 0;
-  verifyJws(`${parts[0]}.${Buffer.from(payload).toString('base64url')}.${parts[2]}`,key,typ);
+  // Callers validate the payload's size first (entry and snapshot limits); the cap only bounds the 1 KiB header and signature.
+  const encoded=Buffer.from(payload).toString('base64url');
+  verifyJws(`${parts[0]}.${encoded}.${parts[2]}`,key,typ,encoded.length+1026);
  }catch{throw new RelayError('invalid_signature');}
 }
 export function envelopePayload(e:Omit<RelayEnvelope,'sig'>):string {

@@ -454,6 +454,19 @@ void main() {
 
     Finder key(HomeTab item) => find.bySemanticsLabel(item.label('zh'));
 
+    testWidgets('hiding says where to turn them back on, and undoes', (
+      tester,
+    ) async {
+      await pumpBar(tester);
+      await tester.longPress(key(HomeTab.chat));
+      await tester.pump();
+      expect(NovaAppearance.tabLabels.value, isFalse);
+      expect(find.text('已隐藏底部文字，可在 设置 › 外观 恢复'), findsOneWidget);
+      await tester.tap(find.text('撤销'));
+      await tester.pumpAndSettle();
+      expect(NovaAppearance.tabLabels.value, isTrue);
+    });
+
     testWidgets('and again shows them, saved, with every key still named', (
       tester,
     ) async {

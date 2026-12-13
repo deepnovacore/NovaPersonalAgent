@@ -2921,6 +2921,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       names: sync.deviceNames,
       owner: sync.schedulePresence?.owner,
       work: logs.work,
+      kinds: {for (final e in sync.seenDevices.entries) e.key: e.value.kind},
     );
   }
 
@@ -5930,6 +5931,15 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                                                     tracker: phoneRun!,
                                                     language: language,
                                                     visible: !fullCall,
+                                                    // Clear of the floating
+                                                    // header, folded at least.
+                                                    topInset: floatingHeader
+                                                        ? MediaQuery.paddingOf(
+                                                                context,
+                                                              ).top +
+                                                              novaHomeHeaderCollapsedHeight +
+                                                              8
+                                                        : 8,
                                                     onStop: _stopPhoneTask,
                                                   ),
                                             host: selectedHost!,
@@ -6171,21 +6181,27 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
             Positioned.fill(
               child: ValueListenableBuilder<double>(
                 valueListenable: ShellJobs.instance.pillExtent,
-                builder: (context, pill, _) => BrowserOverlay(
-                  key: const ValueKey('browser-overlay'),
-                  state: browser!.view,
-                  reserve: _chatReserve,
-                  webView: (_) => browserPlatformView(),
-                  language: language,
-                  topInset: MediaQuery.paddingOf(context).top + 64,
-                  // Clear of the call controls, or the tab bar, the composer
-                  // and the strip of a kept server above it (its × and
-                  // Restart sit where the picture would).
-                  bottomInset: fullCall
-                      ? MediaQuery.paddingOf(context).bottom + 150
-                      : homeTabBarExtent(MediaQuery.paddingOf(context).bottom) +
-                            (chatShown ? 78 + pill : 8),
-                ),
+                builder: (context, pill, _) {
+                  // The keyboard covers the tab bar and lifts the composer:
+                  // whichever reaches higher.
+                  final keyboard = MediaQuery.viewInsetsOf(context).bottom;
+                  final bottom = MediaQuery.paddingOf(context).bottom;
+                  return BrowserOverlay(
+                    key: const ValueKey('browser-overlay'),
+                    state: browser!.view,
+                    reserve: _chatReserve,
+                    webView: (_) => browserPlatformView(),
+                    language: language,
+                    topInset: MediaQuery.paddingOf(context).top + 64,
+                    // Clear of the call controls, or the tab bar, the
+                    // composer and the strip of a kept server above it (its
+                    // × and Restart sit where the picture would).
+                    bottomInset: fullCall
+                        ? math.max(bottom, keyboard) + 150
+                        : math.max(homeTabBarExtent(bottom), keyboard) +
+                              (chatShown ? 78 + pill : 8),
+                  );
+                },
               ),
             ),
         ],

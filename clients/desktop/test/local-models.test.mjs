@@ -10,7 +10,7 @@ import test from 'node:test'
 import tar from 'tar-stream'
 
 import {assessModel, defaultLocalSelection, loadCatalog, loadDesktopCatalog, modelDownloadBytes, validateCatalog} from '../src/main/local-models/catalog.mjs'
-import {LocalModelManager, orderSources, selectArchiveEntry} from '../src/main/local-models/manager.mjs'
+import {LocalModelManager, orderSources, partFileName, selectArchiveEntry} from '../src/main/local-models/manager.mjs'
 
 const GIB = 1024 ** 3
 const sha = bytes => createHash('sha256').update(bytes).digest('hex')
@@ -169,7 +169,7 @@ test('a download resumes from its partial file and installs only after the check
   const partial = resolve(root, '.partial', 'test-llm')
   const {mkdirSync} = await import('node:fs')
   mkdirSync(partial, {recursive: true})
-  writeFileSync(resolve(partial, 'model.gguf.part'), model.subarray(0, 100_000))
+  writeFileSync(resolve(partial, partFileName(catalog.models[0].files[0])), model.subarray(0, 100_000))
   assert.equal((await manager.status('test-llm')).state, 'paused')
 
   const progress = []
@@ -193,7 +193,7 @@ test('a server that ignores Range restarts the file instead of appending a dupli
   const manager = new LocalModelManager({root, catalog, fetchImpl: rewritingFetch(server.base)})
   const {mkdirSync} = await import('node:fs')
   mkdirSync(resolve(root, '.partial', 'test-llm'), {recursive: true})
-  writeFileSync(resolve(root, '.partial', 'test-llm', 'model.gguf.part'), model.subarray(0, 20_000))
+  writeFileSync(resolve(root, '.partial', 'test-llm', partFileName(catalog.models[0].files[0])), model.subarray(0, 20_000))
   const files = await manager.download('test-llm')
   assert.equal(statSync(files.model).size, model.length)
 })
@@ -208,7 +208,7 @@ test('a 200 response that carries Content-Range resumes instead of overwriting t
   const manager = new LocalModelManager({root, catalog, fetchImpl: rewritingFetch(server.base)})
   const {mkdirSync} = await import('node:fs')
   mkdirSync(resolve(root, '.partial', 'test-llm'), {recursive: true})
-  writeFileSync(resolve(root, '.partial', 'test-llm', 'model.gguf.part'), model.subarray(0, 20_000))
+  writeFileSync(resolve(root, '.partial', 'test-llm', partFileName(catalog.models[0].files[0])), model.subarray(0, 20_000))
   const files = await manager.download('test-llm')
   assert.deepEqual(readFileSync(files.model), model)
   assert.equal(server.requests.length, 1)
@@ -281,7 +281,7 @@ test('a resume answered from the wrong offset never appends to the partial file'
   const manager = new LocalModelManager({root, catalog, fetchImpl: rewritingFetch(server.base)})
   const {mkdirSync} = await import('node:fs')
   mkdirSync(resolve(root, '.partial', 'test-llm'), {recursive: true})
-  writeFileSync(resolve(root, '.partial', 'test-llm', 'model.gguf.part'), model.subarray(0, 10_000))
+  writeFileSync(resolve(root, '.partial', 'test-llm', partFileName(catalog.models[0].files[0])), model.subarray(0, 10_000))
   const files = await manager.download('test-llm')
   assert.deepEqual(readFileSync(files.model), model)
 })
@@ -296,7 +296,7 @@ test('a write failure rejects the download instead of escaping as an uncaught st
   const manager = new LocalModelManager({root, catalog, fetchImpl: rewritingFetch(server.base)})
   const {mkdirSync} = await import('node:fs')
   // A directory where the partial file belongs makes every write fail.
-  mkdirSync(resolve(root, '.partial', 'test-llm', 'model.gguf.part'), {recursive: true})
+  mkdirSync(resolve(root, '.partial', 'test-llm', partFileName(catalog.models[0].files[0])), {recursive: true})
   await assert.rejects(manager.download('test-llm'), {code: 'download_failed'})
   assert.equal((await manager.status('test-llm')).state, 'error')
 })
@@ -361,6 +361,85 @@ test('archives extract selected entries and remove deletes everything', async t 
   assert.equal(existsSync(resolve(files.archive, 'test_wavs')), false)
   await manager.remove('test-asr')
   assert.equal((await manager.status('test-asr')).state, 'absent')
+})
+
+test('a part kept for other weights is discarded instead of resumed', async t => {
+  const model = Buffer.alloc(30_000, 5)
+  const server = await serve({'/model.gguf': {body: model}})
+  t.after(server.close)
+  const root = temporary()
+  t.after(() => rmSync(root, {recursive: true, force: true}))
+  const catalog = catalogWith([{role: 'model', name: 'model.gguf', bytes: model.length, sha256: sha(model), sources: ['https://models.test/model.gguf']}])
+  const partial = resolve(root, '.partial', 'test-llm')
+  const {mkdirSync} = await import('node:fs')
+  mkdirSync(partial, {recursive: true})
+  // Bytes of an earlier quant: a legacy unpinned part and one pinned to another digest.
+  writeFileSync(resolve(partial, 'model.gguf.part'), Buffer.alloc(10_000, 1))
+  writeFileSync(resolve(partial, partFileName({name: 'model.gguf', sha256: 'd'.repeat(64)})), Buffer.alloc(10_000, 1))
+  const manager = new LocalModelManager({root, catalog, fetchImpl: rewritingFetch(server.base)})
+  assert.equal((await manager.status('test-llm')).state, 'absent')
+  const files = await manager.download('test-llm')
+  assert.equal(server.requests[0].range, undefined)
+  assert.deepEqual(readFileSync(files.model), model)
+})
+
+test('a download the catalog has re-pinned stays usable and reads as updatable', async t => {
+  const model = Buffer.from('old weights')
+  const server = await serve({'/model.gguf': {body: model}})
+  t.after(server.close)
+  const root = temporary()
+  t.after(() => rmSync(root, {recursive: true, force: true}))
+  const entry = {role: 'model', name: 'model.gguf', bytes: model.length, sha256: sha(model), sources: ['https://models.test/model.gguf']}
+  await new LocalModelManager({root, catalog: catalogWith([entry]), fetchImpl: rewritingFetch(server.base)}).download('test-llm')
+  const manager = new LocalModelManager({root, catalog: catalogWith([{...entry, sha256: 'e'.repeat(64)}]), fetchImpl: () => assert.fail('no request')})
+  assert.equal(manager.installed('test-llm'), false)
+  assert.equal(manager.outdated('test-llm'), true)
+  assert.equal(manager.runnable('test-llm'), true)
+  assert.deepEqual(readFileSync(manager.installedFiles('test-llm').model), model)
+  assert.deepEqual(await manager.status('test-llm'), {id: 'test-llm', state: 'absent', receivedBytes: 0, totalBytes: model.length, outdated: true})
+  assert.ok((await manager.usage()).installedBytes > 0)
+})
+
+test('a model dropped from the catalog is counted and can be deleted', async t => {
+  const root = temporary()
+  t.after(() => rmSync(root, {recursive: true, force: true}))
+  const {mkdirSync} = await import('node:fs')
+  mkdirSync(resolve(root, 'gone-llm'), {recursive: true})
+  writeFileSync(resolve(root, 'gone-llm', '.nova-installed.json'), JSON.stringify({id: 'gone-llm', files: {'model.gguf': 'a'.repeat(64)}}))
+  writeFileSync(resolve(root, 'gone-llm', 'model.gguf'), Buffer.alloc(1000))
+  mkdirSync(resolve(root, '.partial', 'gone-llm'), {recursive: true})
+  writeFileSync(resolve(root, '.partial', 'gone-llm', 'mmproj.gguf.part'), Buffer.alloc(24))
+  // A directory this manager did not write is never offered for deletion.
+  mkdirSync(resolve(root, 'unrelated'), {recursive: true})
+  const catalog = catalogWith([{role: 'model', name: 'model.gguf', bytes: 1, sha256: 'c'.repeat(64), sources: ['https://models.test/m']}])
+  const manager = new LocalModelManager({root, catalog, fetchImpl: () => assert.fail('no request')})
+  const usage = await manager.usage()
+  assert.deepEqual(usage.orphans, [{id: 'gone-llm', bytes: 1024 + JSON.stringify({id: 'gone-llm', files: {'model.gguf': 'a'.repeat(64)}}).length}])
+  assert.equal(usage.installedBytes, usage.orphans[0].bytes)
+  await assert.rejects(manager.remove('unrelated'), {code: 'unknown_model'})
+  await manager.remove('gone-llm')
+  assert.equal(existsSync(resolve(root, 'gone-llm')), false)
+  assert.equal(existsSync(resolve(root, '.partial', 'gone-llm')), false)
+  assert.deepEqual((await manager.usage()).orphans, [])
+})
+
+test('deleting an orphaned partial download leaves an unmarked same-named directory alone', async t => {
+  const root = temporary()
+  t.after(() => rmSync(root, {recursive: true, force: true}))
+  const {mkdirSync} = await import('node:fs')
+  mkdirSync(resolve(root, '.partial', 'keep-me'), {recursive: true})
+  writeFileSync(resolve(root, '.partial', 'keep-me', 'model.gguf.part'), Buffer.alloc(24))
+  // Same name, but no install marker: not this manager's directory.
+  mkdirSync(resolve(root, 'keep-me'), {recursive: true})
+  writeFileSync(resolve(root, 'keep-me', 'notes.txt'), 'user data')
+  const catalog = catalogWith([{role: 'model', name: 'model.gguf', bytes: 1, sha256: 'c'.repeat(64), sources: ['https://models.test/m']}])
+  const manager = new LocalModelManager({root, catalog, fetchImpl: () => assert.fail('no request')})
+  assert.deepEqual((await manager.usage()).orphans, [{id: 'keep-me', bytes: 24}])
+  await manager.remove('keep-me')
+  assert.equal(existsSync(resolve(root, '.partial', 'keep-me')), false)
+  assert.equal(readFileSync(resolve(root, 'keep-me', 'notes.txt'), 'utf8'), 'user data')
+  for (const id of ['..', '.partial', '../x', 'a/b', '']) await assert.rejects(manager.remove(id), {code: 'unknown_model'})
+  assert.ok(existsSync(root))
 })
 
 import {applyLocalModelEnvironment, configureLocalEnvironment, localLlmRequired, localModelConflict, normalizeLocalModels} from '../src/main/local-models/settings.mjs'
@@ -486,10 +565,16 @@ test('the supervisor reuses a ready server and restarts it for a different model
   assert.deepEqual(readdirSync(keyDirectory).filter(name => name.endsWith('.key')), [], 'the key file is removed once the server is ready')
   assert.equal(await supervisor.ensure({modelId: 'a', files}), first)
   assert.equal(spawned.length, 1)
-  const second = await supervisor.ensure({modelId: 'b', files: {model: '/b.gguf'}})
+  // Same id and paths, new bytes (an update installed in place): the old weights must not keep serving.
+  const updated = await supervisor.ensure({modelId: 'a', files, revision: 'new-sha'})
   assert.equal(spawned.length, 2)
   assert.equal(spawned[0].child.signalCode, 'SIGTERM')
-  assert.notEqual(second.apiKey, first.apiKey)
+  assert.equal(await supervisor.ensure({modelId: 'a', files, revision: 'new-sha'}), updated)
+  assert.equal(spawned.length, 2)
+  const second = await supervisor.ensure({modelId: 'b', files: {model: '/b.gguf'}})
+  assert.equal(spawned.length, 3)
+  assert.equal(spawned[1].child.signalCode, 'SIGTERM')
+  assert.notEqual(second.apiKey, updated.apiKey)
   await supervisor.stop()
   assert.equal(supervisor.endpoint, null)
   assert.deepEqual(readdirSync(keyDirectory), [])
@@ -737,6 +822,7 @@ function serviceWith(t, extra = {}) {
   const userData = temporary()
   t.after(() => rmSync(userData, {recursive: true, force: true}))
   const supervisor = new FakeSupervisor(), events = [], logs = [], failures = []
+  supervisor.userData = userData
   const service = createLocalModelService({userData, isPackaged: false, resourcesPath: '/x', packageRoot: '/nonexistent', platform: 'darwin', arch: 'arm64', language: () => 'zh-CN',
     fetchImpl: async () => assert.fail('no download'), notify: event => events.push(event), log: (...entry) => logs.push(entry), onEngineFailure: () => failures.push(1), supervisor, ...extra})
   return {service, supervisor, events, logs, failures}
@@ -771,6 +857,28 @@ test('engine state changes reach an open panel', async t => {
   assert.deepEqual(events.at(-1), {type: 'engine', error: 'self_hosted_conflict'})
   assert.equal(await service.llmEndpoint({modelService: 'cloud'}), null)
   assert.deepEqual(events.at(-1), {type: 'engine', error: null})
+})
+
+test('an outdated download of the configured model keeps the engine running', async t => {
+  const {service, supervisor, events} = serviceWith(t)
+  const directory = resolve(supervisor.userData, 'local-models', 'qwen3.5-4b')
+  const {mkdirSync} = await import('node:fs')
+  mkdirSync(directory, {recursive: true})
+  writeFileSync(resolve(directory, '.nova-installed.json'), JSON.stringify({id: 'qwen3.5-4b', files: {'model.gguf': 'f'.repeat(64), 'mmproj.gguf': 'f'.repeat(64)}}))
+  let started
+  supervisor.ensure = async options => { started = options; return ENDPOINT }
+  assert.equal(await service.llmEndpoint(localSettings), ENDPOINT)
+  assert.deepEqual(started.files, {model: resolve(directory, 'model.gguf'), mmproj: resolve(directory, 'mmproj.gguf')})
+  assert.deepEqual(events.at(-1), {type: 'engine', error: null})
+  const view = await service.view()
+  assert.equal(view.models.find(model => model.id === 'qwen3.5-4b').status.outdated, true)
+  // An update that lands in place (same id, same paths) hands the supervisor a new revision.
+  const before = started.revision
+  assert.ok(before)
+  writeFileSync(resolve(directory, '.nova-installed.json'), JSON.stringify({id: 'qwen3.5-4b', files: {'model.gguf': 'e'.repeat(64), 'mmproj.gguf': 'e'.repeat(64)}}))
+  await service.llmEndpoint(localSettings)
+  assert.deepEqual(started.files, {model: resolve(directory, 'model.gguf'), mmproj: resolve(directory, 'mmproj.gguf')})
+  assert.notEqual(started.revision, before)
 })
 
 test('a model in use is stopped before its files go, and nothing starts on it meanwhile', async t => {

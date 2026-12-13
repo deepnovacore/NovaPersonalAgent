@@ -4,7 +4,7 @@ import { playPcm, stopPcm } from '../pcm-player';
 
 export type PreviewState = 'idle' | 'loading' | 'playing';
 // One short sentence per UI language; the same text goes to whichever voice is being tried.
-export const PREVIEW_SENTENCE = '你好，我是 NearSide。这是当前音色的试听。';
+export const PREVIEW_SENTENCE = '你好，我是{0}。这是当前音色的试听。';
 // Closed error codes from main; the service's own text never reaches the page.
 export const PREVIEW_MESSAGES: Record<string, string> = {
     speech_not_configured: '语音合成还没配置完整，请补全服务地址与密钥。',
@@ -16,7 +16,7 @@ export const PREVIEW_MESSAGES: Record<string, string> = {
 };
 
 /** Tries the voice of the unsaved form: synthesize in main, play here. A second click while busy stops it. */
-export function useVoicePreview(api: any, buildDraft: () => any) {
+export function useVoicePreview(api: any, buildDraft: () => any, assistantName: string) {
     const [state, setState] = useState<PreviewState>('idle'), [message, setMessage] = useState<any>('');
     const run = useRef(0);
     const stop = useCallback(() => { run.current++; stopPcm(); void Promise.resolve(api?.cancelPreviewVoice?.()).catch(() => { }); setState('idle'); }, [api]);
@@ -27,7 +27,7 @@ export function useVoicePreview(api: any, buildDraft: () => any) {
         setMessage('');
         setState('loading');
         let reply: any;
-        try { reply = await api.previewVoice(buildDraft(), t(PREVIEW_SENTENCE)); } catch { reply = { ok: false, code: 'speech_failed' }; }
+        try { reply = await api.previewVoice(buildDraft(), t(PREVIEW_SENTENCE, assistantName)); } catch { reply = { ok: false, code: 'speech_failed' }; }
         if (id !== run.current) return;
         if (reply?.ok !== true) {
             setState('idle');

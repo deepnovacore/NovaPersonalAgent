@@ -800,7 +800,10 @@ class _Bubble extends StatelessWidget {
                   Flexible(
                     child: Text(
                       nova
-                          ? assistantNameIn(activeAssistantName, '')
+                          ? assistantNameIn(
+                              activeAssistantName,
+                              _Lang.of(context) ? 'zh' : 'en',
+                            )
                           : _t(context, '你', 'YOU'),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,

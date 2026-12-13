@@ -11,6 +11,13 @@ export const isDefaultAssistantName = (name: string | undefined): boolean => {
   return value === '' || value === DEFAULT_ASSISTANT_NAME || value.toLowerCase() === LEGACY_ASSISTANT_NAME.toLowerCase()
 }
 
+/** The default persona's names: 诺诺 in Chinese, Nova in English. */
+export const DEFAULT_ASSISTANT_NAME_ZH = '诺诺'
+export const DEFAULT_ASSISTANT_NAME_EN = 'Nova'
+/** The assistant's name as read in `language`: a name the user chose as is, the default localized. Mirrors the clients' assistantNameIn. */
+export const assistantNameIn = (name: string | undefined, language = 'zh-CN'): string =>
+  isDefaultAssistantName(name) ? (/^zh(?:[-_]|$)/iu.test(language) ? DEFAULT_ASSISTANT_NAME_ZH : DEFAULT_ASSISTANT_NAME_EN) : name!.trim()
+
 /** JSON-quoted, so a name can neither end its sentence's quotes nor close the wrapper. */
 const quoted = (value: unknown): string => canonicalJson(value).replace(/</g, '\\u003c')
 

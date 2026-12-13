@@ -4518,27 +4518,25 @@ class LocalChatPanelState extends State<LocalChatPanel>
   GlobalKey _listSlotKey = GlobalKey(debugLabel: 'chat.list');
 
   Widget _floatOver(Widget? floating, Widget child) {
-    final over = KeyedSubtree(
-      key: _listSlot,
-      child: floating == null
-          ? child
-          : Stack(
-              fit: StackFit.expand,
-              children: [
-                child,
-                Positioned.fill(child: floating),
-              ],
-            ),
-    );
-    if (!_floatingHeader) return over;
+    final over = KeyedSubtree(key: _listSlot, child: child);
     // Messages fade out just under the folded header instead of being
     // covered by a block of colour (no blur: iOS keeps stale samples
     // behind a BackdropFilter). At rest the list starts below the full
     // header, so nothing is faded.
     // Read where it is laid out: the shell's padding (header and top cards)
     // as this subtree sees it, not as the panel's own context last did.
-    return LayoutBuilder(
-      builder: (context, _) => _floatingStack(context, over),
+    final list = _floatingHeader
+        ? LayoutBuilder(builder: (context, _) => _floatingStack(context, over))
+        : over;
+    if (floating == null) return list;
+    // What floats (the virtual screen) sits over the fade, never in it: it
+    // stays whole wherever it is dragged.
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        list,
+        Positioned.fill(key: const ValueKey('chat.floating'), child: floating),
+      ],
     );
   }
 

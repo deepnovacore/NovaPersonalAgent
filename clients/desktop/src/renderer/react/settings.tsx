@@ -63,7 +63,7 @@ export default function SettingsApp({ bridge = (window as any).novaPersonalAgent
     const view = snapshot.view ?? {}, stage = (patch: any) => controller.stage(patch), setNote = (id: string, value: any) => setNotes((n: any) => ({ ...n, [id]: value }));
     // The preview tests what is on screen, including a key that was typed but not saved: undefined keeps the saved key, '' means it was cleared.
     const ttsPreviewDraft = () => { const draft: any = {}; for (const field of TTS_DRAFT_FIELDS) if (view[field] !== undefined) draft[field] = view[field]; const name = ttsSecretName(view.cascadedTtsProvider), typed = secretInputs.current[name]?.value?.trim(); if (typed) draft.key = typed; else if (secretClears[name]) draft.key = ''; return draft; };
-    const ttsPreview = useVoicePreview(api, ttsPreviewDraft);
+    const ttsPreview = useVoicePreview(api, ttsPreviewDraft, assistantName);
     useEffect(() => ttsPreview.clear(), TTS_DRAFT_FIELDS.map((field: string) => view[field]));
     const unsavedFields = snapshot.dirty || secretDirty.size > 0 || Object.keys(secretClears).length > 0 || idleText !== null;
     const unsaved = deletePending || snapshot.dirty || secretDirty.size > 0 || Object.keys(secretClears).length > 0 || idleText !== null || briefingDraft !== null || Boolean(newsLocal.interestEdit) || routeDraft.hostDirty;

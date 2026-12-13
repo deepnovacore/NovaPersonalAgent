@@ -135,6 +135,9 @@ export class SpaceSchedules {
         const def = mine ? this.definition(mine) : null
         const hl = def ? hash(def) : 'gone', hr = theirs ? hash(theirs) : 'gone', last = this.#file.synced[id]
         if (hl === hr) {
+          // An edit of ours the hub has not handed back yet stays awaited, as in the branch below. `synced` stays too: a
+          // revert made meanwhile (A→B sent, back to A) must go out again once B reads back, not be undone by it.
+          if (id in this.#file.waiting && work.editPending(definitionKey(id))) continue
           if (last !== hl || id in this.#file.waiting) {this.#file.synced[id] = hl;delete this.#file.waiting[id];changed = true}
           continue
         }

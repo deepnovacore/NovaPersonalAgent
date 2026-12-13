@@ -94,7 +94,7 @@ export class RelayServer {
     const listener = (req: IncomingMessage,res: ServerResponse): void => {void this.route(req,res);};
     this.http = options.tls ? createSecureServer(options.tls,listener) : createServer(listener);
     this.http.maxConnections = this.options.maxConnections;
-    this.http.requestTimeout = 10000;
+    this.http.requestTimeout = 60000;
     this.http.headersTimeout = 10000;
     this.http.keepAliveTimeout = 5000;
     this.http.maxHeadersCount = 32;
@@ -220,7 +220,7 @@ export class RelayServer {
         this.rate(req,true);
         const body = await this.body(req);
         if (route === 'POST /v1/chain/spaces') result = this.security.createChainSpace(String(body.record ?? ''),String(req.headers['x-relay-bootstrap-token'] ?? ''));
-        else if (route === 'POST /v1/chain') {const appended = this.security.appendChain(String(body.record ?? ''));result = appended;this.push?.prune(appended.space);this.sweepLive(appended.space);}
+        else if (route === 'POST /v1/chain') {const appended = this.security.appendChain(String(body.record ?? ''));result = appended;this.push?.prune(appended.space);this.seen.prune(appended.space,device => this.security.isMember(appended.space,device));this.sweepLive(appended.space);}
         else if (route === 'POST /v1/chain/requests') result = this.security.requestPairing(body as unknown as Parameters<SecurityStore['requestPairing']>[0]);
         else if (route === 'POST /v1/auth/challenge') result = this.security.beginLogin(String(body.space ?? ''),String(body.device ?? ''));
         else result = this.security.completeLogin(body as unknown as Parameters<SecurityStore['completeLogin']>[0]);
@@ -289,6 +289,8 @@ export class RelayServer {
     if (code === 'snapshot_not_allowed') return 403;
     if (code === 'unavailable') return 503;
     if (['offline','id_conflict','cursor_expired','capacity_exceeded','history_capacity_exceeded','backpressure','page_too_small','snapshot_stale','chain_conflict','space_exists','device_exists','chain_capacity','last_member'].includes(code)) return 409;
+    // A bad signature is a bad request: a 401 would send the client to log in again and re-upload.
+    if (code === 'invalid_signature') return 400;
     if (/auth|session|token|signature|proof|revoked|epoch|forbidden|host_required|inactive|unknown_device/.test(code)) return 401;
     return 400;
   }

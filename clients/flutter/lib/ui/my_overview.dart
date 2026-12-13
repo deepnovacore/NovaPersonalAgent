@@ -150,7 +150,17 @@ class MyOverview extends StatelessWidget {
             ),
           // Nothing left to connect: the way to every connector closes
           // this group.
-          if (available.isEmpty && more > 0) _allConnectors(connectors.length),
+          if (available.isEmpty && more > 0)
+            _allConnectors(connectors.length)
+          // More connected than fit: the rest wait on the Connectors page.
+          else if (connected.length < allConnected.length)
+            _seeAll(
+              const ValueKey('my-overview.all-connected'),
+              t(
+                '查看全部 ${allConnected.length} 个已连接',
+                'See all ${allConnected.length} connected',
+              ),
+            ),
         ]),
       ],
       if (available.isNotEmpty || (connected.isEmpty && more > 0)) ...[
@@ -183,22 +193,7 @@ class MyOverview extends StatelessWidget {
               key: const ValueKey('my-overview.experience'),
               leading: const NovaIconTile(LucideIcons.ticket),
               title: t('体验码', 'Experience code'),
-              trailing: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (experienceActive && experiencePaused)
-                    Text(
-                      t('已停用', 'Paused'),
-                      style: TextStyle(color: Nova.tertiary, fontSize: 15),
-                    )
-                  else if (experienceActive)
-                    Text(switch (experienceDaysLeft) {
-                      final n? => t('已开通 · 剩 $n 天', 'Active · $n days left'),
-                      null => t('已开通', 'Active'),
-                    }, style: TextStyle(color: Nova.ok, fontSize: 15)),
-                  const CupertinoListTileChevron(),
-                ],
-              ),
+              trailing: const CupertinoListTileChevron(),
               onTap: onExperienceCode,
             ),
         ],
@@ -218,12 +213,12 @@ class MyOverview extends StatelessWidget {
               trailing: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  if (experienceActive && experiencePaused)
+                  if (experiencePaused)
                     Text(
                       t('已停用', 'Paused'),
                       style: TextStyle(color: Nova.tertiary, fontSize: 15),
                     )
-                  else if (experienceActive)
+                  else
                     Text(switch (experienceDaysLeft) {
                       final n? => t('已开通 · 剩 $n 天', 'Active · $n days left'),
                       null => t('已开通', 'Active'),
@@ -255,8 +250,15 @@ class MyOverview extends StatelessWidget {
   static const shownPerGroup = 3;
 
   /// The last row of the last group: every connector, on the Connectors page.
-  Widget _allConnectors(int count) => CupertinoButton(
-    key: const ValueKey('my-overview.all-connectors'),
+  Widget _allConnectors(int count) => _seeAll(
+    const ValueKey('my-overview.all-connectors'),
+    t('查看全部 $count 个连接器', 'See all $count connectors'),
+  );
+
+  /// A row closing a group that shows only its first few, styled as
+  /// [_allConnectors]: the Connectors page holds the rest.
+  Widget _seeAll(Key key, String label) => CupertinoButton(
+    key: key,
     minimumSize: const Size(0, 44),
     padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
     onPressed: onConnectors,
@@ -265,7 +267,7 @@ class MyOverview extends StatelessWidget {
       children: [
         Flexible(
           child: Text(
-            t('查看全部 $count 个连接器', 'See all $count connectors'),
+            label,
             style: TextStyle(
               color: Nova.accent,
               fontSize: 15,

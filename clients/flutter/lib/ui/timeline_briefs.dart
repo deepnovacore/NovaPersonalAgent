@@ -301,7 +301,12 @@ class _TimelineBriefsState extends State<TimelineBriefs> {
     }
     final now = todos?.now ?? DateTime.now();
     _today = DateTime(now.year, now.month, now.day);
-    final revived = timelineRevivedTodos(entries, rows);
+    // Only the cards on screen bring an overdue todo back, the same cards
+    // that take in the todos they cite: one behind the page would move it
+    // under today now and into that card once paging reaches it. Filled
+    // after the window is known; until then an overdue todo is history on
+    // its own day, which sits behind any card that could bring it back.
+    final revived = <String>{};
     Map todoItem(Map<String, dynamic> row) => {
       'key': timelineTodoAppearId(row),
       _todo: row,
@@ -367,6 +372,9 @@ class _TimelineBriefsState extends State<TimelineBriefs> {
       window += visible - count;
     }
     _folded = folded;
+    revived.addAll(
+      timelineRevivedTodos(shown.where((item) => item[_todo] is! Map), rows),
+    );
     final items = _ordered([
       ...shown.where(standalone),
       for (final row in open)

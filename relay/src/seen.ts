@@ -49,6 +49,16 @@ export class SeenDevices {
     } catch {/* Best effort: the next request writes it again. */}
   }
 
+  /** After a chain change: devices no longer members are forgotten. */
+  prune(space:string,isMember:(device:string) => boolean):void {
+    const devices = this.spaces.get(space);
+    for (const device of [...devices?.keys() ?? []]) {
+      if (isMember(device)) continue;
+      devices!.delete(device);this.stored.delete(`${space}\0${device}`);
+      try {this.db?.prepare('DELETE FROM seen_devices WHERE space=? AND device=?').run(space,device);} catch {/* Gone from memory; a restart may list it again. */}
+    }
+  }
+
   /** The hub's clock, which devices compare `at` against. */
   time():number {return this.now();}
 

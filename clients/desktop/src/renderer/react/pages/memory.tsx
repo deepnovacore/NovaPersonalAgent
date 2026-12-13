@@ -8,8 +8,9 @@ import {diaryEmptyText} from '../../diary-view.mjs'
 export function DiarySection(){
  const {snapshot:s,command,identity}=usePage(),memory=s?.memory,removal=usePendingDelete(),entries=(memory?.diaries??[]).filter((entry:any)=>!removal.isHidden(`diary:${entry.id}`))
  if(!s?.capabilities?.memory?.diaries)return null
- return <section className="preference-card diary-section">{removal.notice}<h3>{t('{0} 的日记',assistantNameIn(s?.soul?.assistant_name||identity?.profile?.assistantName,currentLanguage()))}</h3><p className="preference-caption">{t('由模型整理，可能不完整；不会作为新的事实输入模型。')}</p>
-  {!entries.length&&<p>{diaryEmptyText(memory)}</p>}
+ const name=assistantNameIn(s?.soul?.assistant_name||identity?.profile?.assistantName,currentLanguage())
+ return <section className="preference-card diary-section">{removal.notice}<h3>{t('{0}的日记',name)}</h3><p className="preference-caption">{t('由模型整理，可能不完整；不会作为新的事实输入模型。')}</p>
+  {!entries.length&&<p>{diaryEmptyText(memory,name)}</p>}
   {entries.map((entry:any,index:number)=><details key={entry.id} open={index===0||undefined}><summary>{entry.day}</summary><p style={{whiteSpace:'pre-wrap'}}>{entry.text}</p><Action actionKey={`diary:${entry.id}`} action={()=>removal.remove({key:`diary:${entry.id}`,title:entry.day,commit:()=>command('memory.forget',{id:entry.id,expected_version:entry.version})})}>{t('删除日记')}</Action></details>)}
   {entries.length===30&&<Action actionKey="diary:page" action={()=>command('memory.diaries',{before:entries.at(-1).day})}>{t('更早的日记')}</Action>}
   {memory?.diary_before&&<Action actionKey="diary:page" action={()=>command('memory.diaries',{})}>{t('最新日记')}</Action>}

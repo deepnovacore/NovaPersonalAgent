@@ -644,12 +644,15 @@ class _UsagePageState extends State<UsagePage> {
     }
 
     final rows = grouped((m) => _byFeature ? m.features : m.vendors);
+    // One currency, as for the vendors' bar: yuan when any was spent this
+    // month, else dollars. There is no exchange rate to add them by.
+    double money(DeviceUsageLine l) => total.cny > 0 ? l.cny : l.usd;
     final merged =
         [
           for (final e in rows.entries)
             (e.key, _sum(e.key, e.value.map((x) => x.$2)), e.value),
         ]..sort((a, b) {
-          final c = (b.$2.cny + b.$2.usd).compareTo(a.$2.cny + a.$2.usd);
+          final c = money(b.$2).compareTo(money(a.$2));
           return c != 0 ? c : b.$2.calls.compareTo(a.$2.calls);
         });
     return ListView(

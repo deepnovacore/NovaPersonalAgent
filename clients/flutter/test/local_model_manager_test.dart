@@ -13,6 +13,8 @@ const _ms = 'https://modelscope.cn/models/m/resolve/master';
 const _hf = 'https://huggingface.co/m/resolve/abc';
 
 String _sha(List<int> bytes) => crypto.sha256.convert(bytes).toString();
+String _part(String name, List<int> bytes) =>
+    '$name.${_sha(bytes).substring(0, 12)}.part';
 
 class FakeTransport implements LocalModelTransport {
   FakeTransport(this.bodies);
@@ -120,7 +122,11 @@ class FakeTransport implements LocalModelTransport {
       await hold.future;
     }
     final entries =
-        archives[archivePath.split('/').last.replaceAll('.part', '')] ?? {};
+        archives[archivePath
+            .split('/')
+            .last
+            .replaceFirst(RegExp(r'\.[0-9a-f]{12}\.part$'), '')] ??
+        {};
     for (final MapEntry(key: path, value: content) in entries.entries) {
       if (!rules.any(
         (rule) =>
@@ -388,7 +394,7 @@ void main() {
       );
       expect(
         File(
-          '${_temp.path}/models/.partial/$iosLocalLlmId/model.gguf.part',
+          '${_temp.path}/models/.partial/$iosLocalLlmId/${_part('model.gguf', _model)}',
         ).existsSync(),
         isFalse,
       );
@@ -415,7 +421,7 @@ void main() {
       await expectLater(download, _code('cancelled'));
       expect(
         File(
-          '${_temp.path}/models/.partial/$iosLocalLlmId/model.gguf.part',
+          '${_temp.path}/models/.partial/$iosLocalLlmId/${_part('model.gguf', _model)}',
         ).existsSync(),
         isFalse,
       );
@@ -442,7 +448,9 @@ void main() {
       await expectLater(manager.download('test-asr'), _code('archive_invalid'));
       expect(Directory('$partial/staging').existsSync(), isFalse);
       expect(
-        File('$partial/asr.tar.bz2.part').existsSync(),
+        File(
+          '$partial/${_part('asr.tar.bz2', utf8.encode('bzip2'))}',
+        ).existsSync(),
         isTrue,
         reason: 'the verified archive is kept for the retry',
       );
@@ -665,6 +673,81 @@ void main() {
     },
   );
 
+  test('a part kept for other weights is discarded instead of resumed', () async {
+    final transport = FakeTransport({'$_ms/$iosLocalLlmId.gguf': _model});
+    final manager = _manager(transport);
+    final partial = Directory(manager.partialDirectory(iosLocalLlmId))
+      ..createSync(recursive: true);
+    // Bytes of an earlier quant: a legacy unpinned part and one pinned to another digest.
+    final legacy = File('${partial.path}/model.gguf.part')
+      ..writeAsBytesSync(List.filled(10, 1));
+    final other = File('${partial.path}/model.gguf.${'d' * 12}.part')
+      ..writeAsBytesSync(List.filled(10, 1));
+    File('${other.path}.source').writeAsStringSync('$_ms/$iosLocalLlmId.gguf');
+    expect((await manager.status(iosLocalLlmId)).state, LocalModelState.absent);
+    await manager.download(iosLocalLlmId);
+    expect(transport.starts, [0]);
+    expect(legacy.existsSync() || other.existsSync(), isFalse);
+    expect(manager.installed(iosLocalLlmId), isTrue);
+  });
+
+  test(
+    'a model dropped from the catalog is counted and can be deleted',
+    () async {
+      final manager = _manager(FakeTransport({}));
+      final gone = Directory(manager.modelDirectory('gone-llm'))
+        ..createSync(recursive: true);
+      File(
+        '${gone.path}/$localModelMarker',
+      ).writeAsStringSync(jsonEncode({'id': 'gone-llm', 'files': {}}));
+      File('${gone.path}/model.gguf').writeAsBytesSync(List.filled(1000, 0));
+      final partial = Directory(manager.partialDirectory('gone-llm'))
+        ..createSync(recursive: true);
+      File('${partial.path}/x.part').writeAsBytesSync(List.filled(24, 0));
+      // A directory this manager did not write is never offered for deletion.
+      Directory(
+        manager.modelDirectory('unrelated'),
+      ).createSync(recursive: true);
+      final markerBytes = File('${gone.path}/$localModelMarker').lengthSync();
+      final usage = await manager.usage();
+      expect(usage.orphans, [(id: 'gone-llm', bytes: 1024 + markerBytes)]);
+      expect(usage.installedBytes, 1024 + markerBytes);
+      expect(
+        () => manager.remove('unrelated'),
+        throwsA(isA<LocalModelException>()),
+      );
+      await manager.remove('gone-llm');
+      expect(gone.existsSync() || partial.existsSync(), isFalse);
+      expect(await manager.orphans(), isEmpty);
+    },
+  );
+
+  test(
+    'deleting an orphaned partial download leaves an unmarked same-named directory alone',
+    () async {
+      final manager = _manager(FakeTransport({}));
+      final partial = Directory(manager.partialDirectory('keep-me'))
+        ..createSync(recursive: true);
+      File('${partial.path}/x.part').writeAsBytesSync(List.filled(24, 0));
+      // Same name, no install marker: not this manager's directory.
+      final user = Directory(manager.modelDirectory('keep-me'))
+        ..createSync(recursive: true);
+      File('${user.path}/notes.txt').writeAsStringSync('user data');
+      expect(await manager.orphans(), [(id: 'keep-me', bytes: 24)]);
+      await manager.remove('keep-me');
+      expect(partial.existsSync(), isFalse);
+      expect(File('${user.path}/notes.txt').readAsStringSync(), 'user data');
+      for (final id in ['..', '.partial', '../x', 'a/b', '']) {
+        expect(
+          () => manager.remove(id),
+          throwsA(isA<LocalModelException>()),
+          reason: id,
+        );
+      }
+      expect(Directory(manager.root).existsSync(), isTrue);
+    },
+  );
+
   test('removing only the unfinished part keeps the installed files', () async {
     final transport = FakeTransport({'$_ms/asr.tar.bz2': utf8.encode('bzip2')});
     transport.archives['asr.tar.bz2'] = {'model.int8.onnx': 'onnx'};
@@ -677,7 +760,9 @@ void main() {
     final files = await manager.download('test-asr');
     final part = Directory(manager.partialDirectory('test-asr'))
       ..createSync(recursive: true);
-    File('${part.path}/asr.tar.bz2.part').writeAsStringSync('half');
+    File(
+      '${part.path}/${_part('asr.tar.bz2', utf8.encode('bzip2'))}',
+    ).writeAsStringSync('half');
     await manager.remove('test-asr', partialOnly: true);
     expect(part.existsSync(), isFalse);
     expect(manager.installed('test-asr'), isTrue);

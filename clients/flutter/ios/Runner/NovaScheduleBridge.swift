@@ -104,7 +104,12 @@ final class NovaScheduleBridge {
         case "requestNotifications":
           UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in DispatchQueue.main.async { reply(nil) } }
         case "notifyWaiting":
-          post("nova.schedule.waiting", title: NovaInbox.named("NearSide 定时任务需要确认"), body: "回到前台继续：打开应用确认后才会执行，未自动批准操作。")
+          // A run that reads messages waits for the app, not for an answer.
+          if args["reason"] as? String == "messages_require_foreground" {
+            post("nova.schedule.waiting", title: NovaInbox.named("NearSide 定时任务等你打开"), body: "需要打开应用读取消息后才能继续。")
+          } else {
+            post("nova.schedule.waiting", title: NovaInbox.named("NearSide 定时任务需要确认"), body: "回到前台继续：打开应用确认后才会执行，未自动批准操作。")
+          }
           reply(nil)
         case "cancelNotice":
           guard let id = args["id"] as? String, !id.isEmpty else { throw Failure.invalid }

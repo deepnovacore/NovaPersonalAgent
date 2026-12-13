@@ -7,7 +7,7 @@ services:
   caddy:
     image: caddy:2-alpine
     restart: unless-stopped
-    ports: ["80:80", "443:443"]
+    ports: ["80:80", "443:443", "443:443/udp"]
     environment:
       HUB_DOMAIN: ${HUB_DOMAIN:?set HUB_DOMAIN in .env}
     volumes:

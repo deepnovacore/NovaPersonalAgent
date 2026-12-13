@@ -28,6 +28,28 @@ async function sizeOf(path) {
   try { return (await fs.stat(path)).size } catch (error) { if (error.code === 'ENOENT') return 0; throw error }
 }
 
+async function directoryBytes(path) {
+  let total = 0
+  let entries
+  try { entries = await fs.readdir(path, {withFileTypes: true}) } catch { return 0 }
+  for (const entry of entries) {
+    const child = resolve(path, entry.name)
+    if (entry.isDirectory()) total += await directoryBytes(child)
+    else if (entry.isFile()) total += await sizeOf(child)
+  }
+  return total
+}
+
+/** An id names one directory directly under the root: no separators, no `.`/`..`, nothing hidden. */
+function safeModelId(id) {
+  return typeof id === 'string' && id.length > 0 && !id.startsWith('.') && !id.includes('/') && !id.includes('\\') && !id.includes('\0')
+}
+
+/** A partial file is named for the bytes it holds, so a catalog swap to other weights never appends to it. */
+export function partFileName(file) {
+  return `${file.name}.${file.sha256.slice(0, 12)}.part`
+}
+
 /** Maps an archive entry to its installed relative path, or null when it is not selected or unsafe. */
 export function selectArchiveEntry(entryName, extract) {
   const parts = entryName.replace(/^\.\//, '').split('/').filter(Boolean)
@@ -108,49 +130,98 @@ export class LocalModelManager extends EventEmitter {
     return model
   }
 
-  installed(id) {
-    const model = this.model(id)
+  #marker(id) {
     try {
       const marker = JSON.parse(readFileSync(resolve(this.modelDirectory(id), MARKER), 'utf8'))
-      return marker.id === id && model.files.every(file => marker.files?.[file.name] === file.sha256)
-    } catch { return false }
+      return marker?.id === id && marker.files && typeof marker.files === 'object' ? marker : null
+    } catch { return null }
   }
 
-  /** Absolute paths of an installed model's files, keyed by role; archives resolve to the model directory. */
+  installed(id) {
+    const model = this.model(id)
+    const marker = this.#marker(id)
+    return Boolean(marker) && model.files.every(file => marker.files[file.name] === file.sha256)
+  }
+
+  /**
+   * An earlier complete download of `id` whose files the catalog has since re-pinned (a model swapped under
+   * the same id). It no longer counts as installed but stays usable until a download replaces it in place.
+   */
+  outdated(id) {
+    const model = this.model(id)
+    const marker = this.#marker(id)
+    return Boolean(marker) && !this.installed(id) && model.files.every(file => typeof marker.files[file.name] === 'string')
+  }
+
+  /** On disk and usable: installed, or an earlier version not yet replaced by its update. */
+  runnable(id) { return this.installed(id) || this.outdated(id) }
+
+  /** Absolute paths of a runnable model's files, keyed by role; archives resolve to the model directory. */
   installedFiles(id) {
     const model = this.model(id)
-    if (!this.installed(id)) return null
+    if (!this.runnable(id)) return null
     const directory = this.modelDirectory(id)
     return Object.fromEntries(model.files.map(file => [file.role, file.role === 'archive' ? directory : resolve(directory, file.name)]))
+  }
+
+  /** The sha256s of a runnable model's files as installed; changes when an update replaces them in place. */
+  installedRevision(id) {
+    const marker = this.runnable(id) ? this.#marker(id) : null
+    return marker ? this.model(id).files.map(file => marker.files[file.name]).join(',') : null
   }
 
   async status(id) {
     const model = this.model(id)
     const totalBytes = modelDownloadBytes(model)
     if (this.installed(id)) return {id, state: 'installed', receivedBytes: totalBytes, totalBytes}
+    // An earlier version keeps working; the states below describe its update.
+    const outdated = this.outdated(id) ? {outdated: true} : {}
     const active = this.active.get(id)
-    if (active) return {id, state: 'downloading', receivedBytes: active.receivedBytes, totalBytes}
+    if (active) return {id, state: 'downloading', receivedBytes: active.receivedBytes, totalBytes, ...outdated}
     let receivedBytes = 0
-    for (const file of model.files) receivedBytes += Math.min(file.bytes, await sizeOf(resolve(this.partialDirectory(id), `${file.name}.part`)))
+    for (const file of model.files) receivedBytes += Math.min(file.bytes, await sizeOf(resolve(this.partialDirectory(id), partFileName(file))))
     const error = this.errors.get(id)
-    if (error) return {id, state: 'error', receivedBytes, totalBytes, error}
-    return {id, state: receivedBytes > 0 ? 'paused' : 'absent', receivedBytes, totalBytes}
+    if (error) return {id, state: 'error', receivedBytes, totalBytes, error, ...outdated}
+    return {id, state: receivedBytes > 0 ? 'paused' : 'absent', receivedBytes, totalBytes, ...outdated}
   }
 
   async statuses() {
     return Promise.all(this.catalog.models.map(model => this.status(model.id)))
   }
 
+  /** Ids with files under the root that the catalog no longer lists (a model dropped in an update). */
+  async #orphanIds() {
+    const ids = new Set()
+    for (const directory of [this.root, resolve(this.root, PARTIAL)]) {
+      let entries = []
+      try { entries = await fs.readdir(directory, {withFileTypes: true}) } catch { /* Nothing there yet. */ }
+      for (const entry of entries) {
+        if (!entry.isDirectory() || !safeModelId(entry.name) || findModel(this.catalog, entry.name)) continue
+        // A model directory counts only with the marker this manager writes; partial directories are all ours.
+        if (directory === this.root && !existsSync(resolve(directory, entry.name, MARKER))) continue
+        ids.add(entry.name)
+      }
+    }
+    return [...ids].sort()
+  }
+
   async usage() {
     let installedBytes = 0
-    for (const model of this.catalog.models) if (this.installed(model.id)) installedBytes += modelDownloadBytes(model)
+    for (const model of this.catalog.models) if (this.runnable(model.id)) installedBytes += modelDownloadBytes(model)
+    const orphans = []
+    for (const id of await this.#orphanIds()) {
+      const modelBytes = this.#ownsModelDirectory(id) ? await directoryBytes(this.modelDirectory(id)) : 0
+      const bytes = modelBytes + await directoryBytes(this.partialDirectory(id))
+      orphans.push({id, bytes})
+      installedBytes += bytes
+    }
     let freeBytes = null
     try {
       await fs.mkdir(this.root, {recursive: true, mode: 0o700})
       const stats = await this.statfs(this.root)
       freeBytes = Number(stats.bavail) * Number(stats.bsize)
     } catch { /* Free space is advisory in the panel. */ }
-    return {installedBytes, freeBytes}
+    return {installedBytes, freeBytes, orphans}
   }
 
   /** Starts or resumes a download; concurrent calls for the same model share one transfer. */
@@ -186,20 +257,30 @@ export class LocalModelManager extends EventEmitter {
     if (active && !active.committing) active.controller.abort()
   }
 
-  /** Deletes a model and its partial files; downloads of the same model are refused until it finishes. */
+  /** A model directory under the root is ours when the catalog lists it or it carries this manager's marker. */
+  #ownsModelDirectory(id) {
+    return Boolean(findModel(this.catalog, id)) || existsSync(resolve(this.modelDirectory(id), MARKER))
+  }
+
+  /**
+   * Deletes a model and its partial files, including one the catalog no longer lists; downloads of the
+   * same model are refused until it finishes. An unlisted id with only a partial download leaves a
+   * same-named directory under the root alone unless that directory carries the install marker.
+   */
   remove(id) {
-    this.model(id)
     const pending = this.removals.get(id)
     if (pending) return pending
     const removal = (async () => {
+      if (!safeModelId(id) || (!findModel(this.catalog, id) && !(await this.#orphanIds()).includes(id))) throw new LocalModelError('unknown_model', '未知的本地模型')
       const active = this.active.get(id)
       if (active) {
         active.controller.abort()
         await active.promise.catch(() => {})
       }
       this.errors.delete(id)
+      const ownsModelDirectory = this.#ownsModelDirectory(id)
       await fs.rm(this.partialDirectory(id), REMOVE)
-      await fs.rm(this.modelDirectory(id), REMOVE)
+      if (ownsModelDirectory) await fs.rm(this.modelDirectory(id), REMOVE)
       this.emit('state', {id, state: 'absent'})
     })().finally(() => this.removals.delete(id))
     this.removals.set(id, removal)
@@ -209,7 +290,7 @@ export class LocalModelManager extends EventEmitter {
   async #ensureSpace(model, partial) {
     let needed = DISK_MARGIN_BYTES
     for (const file of model.files) {
-      const remaining = file.bytes - Math.min(file.bytes, await sizeOf(resolve(partial, `${file.name}.part`)))
+      const remaining = file.bytes - Math.min(file.bytes, await sizeOf(resolve(partial, partFileName(file))))
       // An archive needs room for itself and its unpacked contents at the same time.
       needed += file.role === 'archive' ? remaining + file.bytes * 2 : remaining
     }
@@ -224,9 +305,12 @@ export class LocalModelManager extends EventEmitter {
   async #run(model, state) {
     const partial = this.partialDirectory(model.id)
     await fs.mkdir(partial, {recursive: true, mode: 0o700})
+    // Parts of other weights (an earlier catalog pin) can never complete this download.
+    const current = new Set(model.files.map(partFileName))
+    for (const name of await fs.readdir(partial)) if (name !== 'staging' && !current.has(name)) await fs.rm(resolve(partial, name), REMOVE)
     await this.#ensureSpace(model, partial)
     const done = new Map()
-    for (const file of model.files) done.set(file.name, Math.min(file.bytes, await sizeOf(resolve(partial, `${file.name}.part`))))
+    for (const file of model.files) done.set(file.name, Math.min(file.bytes, await sizeOf(resolve(partial, partFileName(file)))))
     let reportedAt = -Infinity
     // A chunk arrives every few KB; each report crosses IPC and renders the panel.
     const report = complete => {
@@ -237,7 +321,7 @@ export class LocalModelManager extends EventEmitter {
       this.emit('progress', {id: model.id, receivedBytes: state.receivedBytes, totalBytes: modelDownloadBytes(model)})
     }
     for (const file of model.files) {
-      await this.#fetchFile(file, resolve(partial, `${file.name}.part`), state.controller.signal, bytes => { done.set(file.name, bytes); report(bytes === file.bytes) })
+      await this.#fetchFile(file, resolve(partial, partFileName(file)), state.controller.signal, bytes => { done.set(file.name, bytes); report(bytes === file.bytes) })
     }
     state.controller.signal.throwIfAborted()
     state.committing = true
@@ -245,7 +329,7 @@ export class LocalModelManager extends EventEmitter {
     await fs.rm(staging, REMOVE)
     await fs.mkdir(staging, {recursive: true, mode: 0o700})
     for (const file of model.files) {
-      const source = resolve(partial, `${file.name}.part`)
+      const source = resolve(partial, partFileName(file))
       if (file.role === 'archive') await extractArchive(source, staging, file.extract)
       // A rename keeps peak disk use at one copy of a multi-gigabyte model.
       else await fs.rename(source, resolve(staging, file.name))

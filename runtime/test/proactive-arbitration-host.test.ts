@@ -12,6 +12,7 @@ import {ConversationSyncModel} from '../src/personal-agent/conversation-sync.js'
 import type {Notice} from '../src/ledger-v2/push-notice.js'
 import type {NotificationChannelAdapter} from '../src/notifications/contracts.js'
 import type {FeedItem,PreparedMaterial} from '../src/personal-agent/contracts.js'
+import {scheduledRun} from './support/scheduled-run.js'
 
 // WP3: the host tiers gated feed items once, holds `digest`/`feed` items out of the conversation (on the Days feed),
 // waits for a text conversation to go quiet, and lowers a class after repeated negative feedback.
@@ -204,7 +205,7 @@ test('a scheduled result is exempt from conversation avoidance',async()=>{
  try{
   quickRuntime(f)
   const s=await f.host.schedules.create('create',{title:'Review',goal:'Prioritize',acceptance:['Suggest one action'],rule:{kind:'daily',timezone:'UTC',time:'10:00'},context},{user_scope:'u',source:'ui',origin_ref:'ui:create',source_refs:[],allowed_context:context})
-  const run=await f.host.schedules.runNow('run',s.id,1),task=await f.host.tasks.delegate('scheduled:'+run.run_id,run.input),fence={task_id:task.id,control_revision:0,goal_revision:0}
+  const run=await scheduledRun(f.host,'run',s.id,1),task=await f.host.tasks.delegate('scheduled:'+run.run_id,run.input),fence={task_id:task.id,control_revision:0,goal_revision:0}
   await f.host.schedules.bindTask(run.run_id,task.id);await f.host.schedules.markPrepared(run.run_id,'schedule-run:'+run.run_id)
   await f.host.readAppContext('todos',null,f.host.scheduledRunGrant(run.run_id,new AbortController().signal))
   await f.host.tasks.recordDelivery(fence,'reply','First, draft the proposal.')

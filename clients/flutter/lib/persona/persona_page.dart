@@ -349,21 +349,29 @@ class _PersonaPageState extends State<PersonaPage> {
   Future<void> _editName() async {
     if (_applying) return;
     final current = _current!;
+    // The default reads 诺诺 / Nova, never the stored NearSide.
+    final shown = assistantNameIn(current.name, widget.language);
     final value = await editTextSheet(
       context,
       language: widget.language,
       title: t('名字', 'Name'),
-      value: current.name,
+      value: shown,
       limit: personaNameMax,
     );
-    if (value == null || value == current.name || !mounted) return;
+    if (value == null || value == shown || !mounted) return;
     if (!personaNameValid(value)) {
       _say(t('这个名字用不了，换一个试试。', 'That name can’t be used. Try another.'));
       return;
     }
+    // Back to the default's own name is the default (Nova the store reads
+    // as it already).
+    final name = value.trim() == defaultAssistantNameZh
+        ? defaultAssistantName
+        : value;
+    if (name == current.name) return;
     await _apply(
       Persona(
-        name: value,
+        name: name,
         style: current.style,
         summary: current.summary,
         preset: current.preset,

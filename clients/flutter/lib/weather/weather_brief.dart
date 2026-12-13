@@ -257,11 +257,14 @@ class WeatherBriefPlan {
 
   /// The plan [reply] (a `weather_now` answer read at [now]) gives: today's
   /// forecast before 9:00 while today's brief is still to come, tomorrow's
-  /// otherwise. Null when the reply holds no such day.
+  /// otherwise. Null when the reply holds no such day. A morning re-read
+  /// keeps the day before from the [booked] plan for it: today's reply no
+  /// longer holds yesterday, and the cooling and frost alerts need it.
   static WeatherBriefPlan? from(
     Map<String, dynamic> reply,
     DateTime now, {
     required bool todayDelivered,
+    WeatherBriefPlan? booked,
   }) {
     if (reply['available'] != true) return null;
     final today = reply['today'], tomorrow = reply['tomorrow'];
@@ -276,7 +279,7 @@ class WeatherBriefPlan {
       return WeatherBriefPlan(
         date: date,
         day: Map<String, dynamic>.from(today),
-        previous: null,
+        previous: booked?.date == date ? booked!.previous : null,
         source: source,
         readAt: now,
       );
@@ -509,6 +512,7 @@ class WeatherBrief extends ChangeNotifier implements ExtraReminders {
       reply,
       now,
       todayDelivered: _delivered == weatherBriefDate(now),
+      booked: _plan,
     );
     if (next == null) {
       _fail('weather_forecast_missing');

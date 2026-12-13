@@ -112,7 +112,7 @@ object NovaScheduleBridge {
                             NovaPermissions.request(app, "notifications") { result.success(null) }
                         } else result.success(null)
                     }
-                    "notifyWaiting" -> { notifyWaiting(app); result.success(null) }
+                    "notifyWaiting" -> { notifyWaiting(app, args["reason"] as? String); result.success(null) }
                     "cancelNotice" -> {
                         val id = args["id"] as String
                         (app.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel(id, TASK_NOTIFICATION)
@@ -138,8 +138,9 @@ object NovaScheduleBridge {
             } catch (_: Exception) { result.error("schedule_unavailable", "Schedule operation unavailable", null) }
         }
     }
-    private fun notifyWaiting(app: Context) =
-        post(app, "nova-schedules", app.getString(R.string.channel_schedules), null, JOB, "NearSide 定时任务需要确认", "回到前台继续：打开应用确认后才会执行，未自动批准操作。")
+    private fun notifyWaiting(app: Context, reason: String?) =
+        if (reason == "messages_require_foreground") post(app, "nova-schedules", app.getString(R.string.channel_schedules), null, JOB, "NearSide 定时任务等你打开", "需要打开应用读取消息后才能继续。")
+        else post(app, "nova-schedules", app.getString(R.string.channel_schedules), null, JOB, "NearSide 定时任务需要确认", "回到前台继续：打开应用确认后才会执行，未自动批准操作。")
     /** A booked "time's up" reminder (15 §3.5): opens the app, whose foreground wake runs the task. */
     fun remind(app: Context, tag: String, title: String, body: String, quiet: Boolean) =
         if (quiet) post(app, "nova-schedules-quiet", app.getString(R.string.channel_schedules_quiet), tag, NovaReminders.NOTIFICATION, title, body, task = null, importance = NotificationManager.IMPORTANCE_LOW)

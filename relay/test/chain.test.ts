@@ -67,6 +67,73 @@ test('seen devices keep the last stated kind', () => {
   assert.deepEqual(seen.list(p), {d: {at: 5, kind: 'desktop'}, e: {at: 5, kind: null}});
 });
 
+test('seen devices forget removed members', () => {
+  const seen = new SeenDevices(() => 1);
+  const p = {space: 's', device: 'd', epoch: 1} as RelayPrincipal;
+  seen.touch(p, 'desktop');
+  seen.touch({...p, device: 'e'}, 'phone');
+  seen.prune('s', device => device === 'd');
+  assert.deepEqual(Object.keys(seen.list(p)), ['d']);
+});
+
+test('the security clock ignores rollbacks but thaws after a corrected forward jump', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'nova-clock-'));
+  let now = 1_000_000;
+  const store = new SecurityStore(join(dir, 'security.sqlite'), {bootstrapToken, now: () => now});
+  try {
+    const [a, recovery] = await Promise.all([generateDeviceIdentity(), generateDeviceIdentity()]);
+    const w = new Writer(recovery);
+    const genesis = await w.genesis(a);
+    store.createChainSpace(genesis, bootstrapToken);
+    w.accepted(genesis);
+    // A challenge lives a minute from the hub's clock.
+    const clock = () => store.beginLogin(w.space, a.device).expiresAt - 60_000;
+    now -= 60_000;
+    assert.equal(clock(), 1_000_000);
+    // A day ahead, then corrected: the stored time is held to an hour past the wall clock.
+    now += 86_460_000;
+    clock();
+    now = 1_001_000;
+    assert.equal(clock(), 1_001_000 + 3_600_000);
+  } finally {
+    store.close();
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('pulling the security clock back does not revive an expired session', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'nova-clock-'));
+  let now = 10_000_000;
+  const store = new SecurityStore(join(dir, 'security.sqlite'), {bootstrapToken, now: () => now});
+  try {
+    const [a, recovery] = await Promise.all([generateDeviceIdentity(), generateDeviceIdentity()]);
+    const w = new Writer(recovery);
+    const genesis = await w.genesis(a);
+    store.createChainSpace(genesis, bootstrapToken);
+    w.accepted(genesis);
+    const login = async () => {
+      const ch = store.beginLogin(w.space, a.device);
+      const proof = await signControl(
+        {v: 1, purpose: 'relay-login', challengeId: ch.id, nonce: ch.nonce, space: ch.space, device: ch.device, epoch: ch.epoch, expiresAt: ch.expiresAt},
+        a.signingPrivateKey,
+      );
+      return `Bearer ${store.completeLogin({challengeId: ch.id, proof}).token}`;
+    };
+    const token = await login();
+    assert.equal(store.authenticate(token).device, a.device);
+    // A day ahead: the 15-minute session expires.
+    now += 86_400_000;
+    assert.throws(() => store.authenticate(token), /unauthorized/);
+    // Corrected to two hours before the login: the held clock would land inside the session's lifetime again.
+    now = 10_000_000 - 7_200_000;
+    assert.throws(() => store.authenticate(token), /unauthorized/);
+    assert.equal(store.authenticate(await login()).device, a.device);
+  } finally {
+    store.close();
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
 test('seen devices survive a restart, so the first device back does not look like the only one', () => {
   const dir = mkdtempSync(join(tmpdir(), 'nova-seen-'));
   try {
@@ -402,10 +469,13 @@ test('over HTTP: chain Space, member logs, removal locks the device out, the dat
     const targets = new DatabaseSync(join(dir, 'mailbox.sqlite.log.sqlite'));
     assert.deepEqual(targets.prepare('SELECT device FROM push_targets').all().map(r => r.device), [a!.device]);
     targets.close();
+    // Thirteen 64 KiB parts: the signed payload is past both the compact-JWS cap and the default body limit, within the snapshot limit.
     const part = 'QUFB'.repeat(16_384);
-    const full = await signLogSnapshot({v: 1, space: w.space, snapshotSeq: 1, from: d.device, epoch: 3, parts: [part, part]}, d.signingPrivateKey);
+    const parts = Array.from({length: 13}, () => part);
+    const full = await signLogSnapshot({v: 1, space: w.space, snapshotSeq: 1, from: d.device, epoch: 3, parts}, d.signingPrivateKey);
+    assert.ok(JSON.stringify(full).length > 13 * 65_536);
     assert.equal(await cd.putLogSnapshot('ledger', full, 0), 'ok');
-    assert.deepEqual((await ca.getLogSnapshot('ledger').catch(() => ca.getLogSnapshot('ledger')))?.parts, [part, part]);
+    assert.deepEqual((await ca.getLogSnapshot('ledger').catch(() => ca.getLogSnapshot('ledger')))?.parts, parts);
     // The engine asks for 256 per page; the hub clamps instead of refusing.
     assert.deepEqual((await cd.readLog('ledger', {after: 0, limit: 256})).entries.map(x => x.entry.body), ['ZXBvY2gz']);
     await assert.rejects(() => cb.getLogSnapshot('ledger'), /device_inactive|unauthorized/);

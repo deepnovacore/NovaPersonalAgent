@@ -87,14 +87,15 @@ export function createLocalModelService({userData, isPackaged, resourcesPath, pa
       return null
     }
     const id = settings.localModels.llm
-    const files = manager.installed(id) && !removing.has(id) ? manager.installedFiles(id) : null
+    // An earlier version of the model keeps serving until its update replaces it.
+    const files = manager.runnable(id) && !removing.has(id) ? manager.installedFiles(id) : null
     if (!files) {
       engineState('model_missing')
       await supervisor.stop()
       return null
     }
     try {
-      const endpoint = await supervisor.ensure({modelId: id, files, contextTokens: findModel(catalog, id).runtime?.contextTokens})
+      const endpoint = await supervisor.ensure({modelId: id, files, contextTokens: findModel(catalog, id).runtime?.contextTokens, revision: manager.installedRevision(id)})
       engineState(null)
       return endpoint
     } catch (error) {

@@ -5,6 +5,7 @@ import {renderMarkdown} from './markdown.mjs'
 import {disposeSources} from './source-popover.mjs'
 import {feedPlainText,sendPresented} from './feed-card.mjs'
 import {currentLanguage,t} from './locale.mjs'
+import {assistantNameIn} from './persona-file.mjs'
 import {mountExecutionCard} from './execution-card.mjs'
 import {mountCodingTargetMenu} from './coding-target-menu.mjs'
 import {mountWorkbenchAgent} from './workbench-agent.mjs'
@@ -212,7 +213,7 @@ export function mountChatPane(columns,{c,el,button,run,api,chips,openTask,openSc
   const node=el('article',undefined,`message ${user?'user':'assistant'}${feed?' message-feed':''}${continuation?' message-continuation':''}${toolOnly?' message-tool-trace-live':''}${message.build_narration?' build-narration':''}`);if(message.id)node.dataset.messageId=message.id
   if(!user&&first){const avatar=avatarNode();if(avatar)node.append(avatar)}
   const body=el('div',undefined,'message-body')
-  body.append(el('small',user?identityView?.profile?.userName?.trim()||t('你'):identityView?.profile.assistantName??'NearSide','message-role'))
+  body.append(el('small',user?identityView?.profile?.userName?.trim()||t('你'):assistantNameIn(identityView?.profile?.assistantName,currentLanguage()),'message-role'))
   node.append(body)
   if(user){body.append(el('p',message.text))}
   else if(feed){body.append(renderMarkdown(feedPlainText(feed,message),{openLink}));return node}

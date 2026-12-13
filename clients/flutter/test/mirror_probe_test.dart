@@ -294,7 +294,7 @@ void main() {
         ),
       );
       final part = File(
-        '${manager.partialDirectory(iosLocalLlmId)}/model.gguf.part',
+        '${manager.partialDirectory(iosLocalLlmId)}/model.gguf.${crypto.sha256.convert(weights).toString().substring(0, 12)}.part',
       );
       await part.create(recursive: true);
       await part.writeAsBytes(weights.sublist(0, 4));

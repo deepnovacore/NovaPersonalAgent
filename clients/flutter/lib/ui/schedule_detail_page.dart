@@ -343,6 +343,20 @@ class _ScheduleDetailPageState extends State<ScheduleDetailPage> {
         language: widget.language,
         fallback: later,
       ),
+      // Paused on another device since this page read it.
+      StateError(message: 'schedule_paused') => t(
+        '此任务已暂停',
+        'This task is paused',
+      ),
+      // Changed elsewhere and not taken in here yet: the old one is not run.
+      StateError(message: 'schedule_version_changed') => t(
+        '任务已在其他设备上修改，正在同步最新版本，请稍后重试',
+        'This task was changed on another device. Syncing the new version; try again shortly.',
+      ),
+      StateError(message: 'schedule_unsupported') => t(
+        '此任务由较新版本的应用修改，请更新应用后再执行',
+        'This task was changed by a newer app version. Update the app to run it.',
+      ),
       StateError() => humanReason(
         e.message,
         language: widget.language,
@@ -373,15 +387,22 @@ class _ScheduleDetailPageState extends State<ScheduleDetailPage> {
   }
 
   /// Where "立即执行" runs: another device only when the task is pinned to
-  /// one that is in the Space and this phone can ask it.
-  String? _elsewhere(String executor, ScheduleSpaceView space) =>
-      widget.runElsewhere == null ||
-          executor == 'auto' ||
-          executor == space.self ||
-          !space.shared ||
-          !space.devices.contains(executor)
-      ? null
-      : executor;
+  /// one, or `auto` while another one is the owner, that is in the Space
+  /// and this phone can ask it.
+  String? _elsewhere(String executor, ScheduleSpaceView space) {
+    final target = executor == 'auto' ? space.owner : executor;
+    // An `auto` owner known to be another phone cannot take the call: the
+    // task runs here instead (a pinned one still asks, and says why not).
+    final kind = target == null ? null : space.kinds[target];
+    return widget.runElsewhere == null ||
+            target == null ||
+            (executor == 'auto' && kind != null && kind != 'desktop') ||
+            target == space.self ||
+            !space.shared ||
+            !space.devices.contains(target)
+        ? null
+        : target;
+  }
 
   static const _unsettled = {
     'claimed',
@@ -420,7 +441,14 @@ class _ScheduleDetailPageState extends State<ScheduleDetailPage> {
   /// Why the last "立即执行" did not start, shown under its button.
   String? _runError;
 
-  Future<void> _runNow(String? device, List<ScheduleEntry> recent) async {
+  /// [auto]: the device is the owner of an `auto` task, which need not be a
+  /// computer: one that cannot take "立即执行" (a phone answers
+  /// `unknown_method`) or was not reached leaves it to this phone.
+  Future<void> _runNow(
+    String? device,
+    List<ScheduleEntry> recent, {
+    bool auto = false,
+  }) async {
     setState(() => _runError = null);
     if (device == null) {
       setState(() => _starting = true);
@@ -460,6 +488,13 @@ class _ScheduleDetailPageState extends State<ScheduleDetailPage> {
       _started();
     } catch (e) {
       if (!mounted) return;
+      // Never delivered there (or not served): nobody else runs it.
+      if (auto &&
+          e is DeviceCallError &&
+          const {'unknown_method', 'offline'}.contains(e.code)) {
+        setState(() => _asked = null);
+        return _runNow(null, recent);
+      }
       setState(() {
         _asked = null;
         _runError =
@@ -540,7 +575,9 @@ class _ScheduleDetailPageState extends State<ScheduleDetailPage> {
                 borderRadius: BorderRadius.circular(12),
               ),
             ),
-            onPressed: running ? null : () => _runNow(device, recent),
+            onPressed: running
+                ? null
+                : () => _runNow(device, recent, auto: executor == 'auto'),
             child: Row(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [

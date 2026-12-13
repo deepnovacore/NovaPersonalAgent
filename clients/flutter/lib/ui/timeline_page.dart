@@ -2,7 +2,14 @@ import '../sync/reminder_misses.dart';
 import 'reminder_marks.dart';
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'dart:async';
+
+import 'package:flutter/cupertino.dart';
+import '../personal/commands.dart';
 import '../personal/personal_store.dart';
+import '../sync/schedule_reminders.dart' show reminderMoment;
+import 'date_wheel.dart';
+import 'nova_notice.dart';
 import 'alarm_views.dart';
 import 'components.dart';
 import 'home_tab_icons.dart';
@@ -583,59 +590,269 @@ class TimelinePage extends StatelessWidget {
     );
   }
 
+  /// Whether [row] still waits to be done: only those offer 完成 / 改期.
+  bool _pending(Map<String, dynamic> row) =>
+      !['done', 'cancelled'].contains(row['status']);
+
+  /// Marks [row] done, with an undo on the notice (board todo-actions-1213).
+  Future<void> _complete(BuildContext context, Map<String, dynamic> row) async {
+    final root = Overlay.maybeOf(context, rootOverlay: true);
+    final title = row['title'] as String? ?? '';
+    try {
+      final result = await store.updateItem(row, {'status': 'done'});
+      if (root == null || !root.mounted || result is! Map) return;
+      NovaFloatingNotice.showIn(
+        root,
+        title: t('已完成 · $title', 'Done · $title'),
+        tone: NovaNoticeTone.success,
+        actionLabel: t('撤销', 'Undo'),
+        onAction: () => undoOrSay(
+          root,
+          language,
+          () => store.updateItem(
+            {...row, 'version': result['version']},
+            {'status': row['status']},
+          ),
+        ),
+      );
+    } catch (_) {
+      _sayFailed(root);
+    }
+  }
+
+  /// Moves [row] to [day]; a reminder keeps its time of day on the new day.
+  Future<void> _reschedule(
+    BuildContext context,
+    Map<String, dynamic> row,
+    DateTime day,
+  ) async {
+    final root = Overlay.maybeOf(context, rootOverlay: true);
+    final due = DateTime(day.year, day.month, day.day);
+    final remind = DateTime.tryParse(
+      row['remind_at'] as String? ?? '',
+    )?.toLocal();
+    try {
+      await store.updateItem(row, {
+        'due': due.toIso8601String().substring(0, 10),
+        if (remind != null)
+          'remind_at': reminderMoment(
+            DateTime(due.year, due.month, due.day, remind.hour, remind.minute),
+          ),
+      });
+    } catch (_) {
+      _sayFailed(root);
+    }
+  }
+
+  void _sayFailed(OverlayState? root) {
+    if (root == null || !root.mounted) return;
+    NovaFloatingNotice.showIn(
+      root,
+      title: t('没能保存，请重试。', 'Could not save. Try again.'),
+      tone: NovaNoticeTone.error,
+    );
+  }
+
+  /// 完成 and 改期 side by side, above the other actions.
+  Widget _quickActions(
+    BuildContext sheet,
+    Map<String, dynamic> row,
+    VoidCallback onReschedule,
+  ) {
+    Widget action(Key key, IconData icon, String label, VoidCallback onTap) =>
+        Expanded(
+          child: Material(
+            color: Nova.sheetCell,
+            borderRadius: BorderRadius.circular(NovaRadius.panel),
+            child: InkWell(
+              key: key,
+              borderRadius: BorderRadius.circular(NovaRadius.panel),
+              onTap: onTap,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 12),
+                child: Column(
+                  children: [
+                    Icon(icon, size: 20, color: Nova.accent),
+                    const SizedBox(height: 4),
+                    Text(label, style: const TextStyle(fontSize: 14)),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+    return Padding(
+      padding: const EdgeInsets.only(top: 20),
+      child: Row(
+        children: [
+          action(
+            ValueKey('todo-done-${row['id']}'),
+            LucideIcons.check,
+            t('标记完成', 'Mark done'),
+            () {
+              Navigator.pop(sheet);
+              unawaited(_complete(sheet, row));
+            },
+          ),
+          const SizedBox(width: 10),
+          action(
+            ValueKey('todo-reschedule-${row['id']}'),
+            LucideIcons.calendarClock,
+            t('改期', 'Reschedule'),
+            onReschedule,
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// The 改期 step in the same sheet: a tap on a day moves it at once.
+  Widget _dayChoices(
+    BuildContext sheet,
+    Map<String, dynamic> row,
+    VoidCallback onCancel,
+  ) {
+    final today = DateUtils.dateOnly((now ?? DateTime.now()).toLocal());
+    final monday = today.add(Duration(days: 8 - today.weekday));
+    final due = row['due'] as String?;
+    void pick(DateTime day) {
+      Navigator.pop(sheet);
+      unawaited(_reschedule(sheet, row, day));
+    }
+
+    Widget chip(String key, String label, VoidCallback onTap) => ActionChip(
+      key: ValueKey('todo-day-$key'),
+      label: Text(label),
+      onPressed: onTap,
+    );
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          t('改到哪天？', 'Move to which day?'),
+          style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w600),
+        ),
+        const SizedBox(height: 16),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            chip('today', t('今天', 'Today'), () => pick(today)),
+            chip(
+              'tomorrow',
+              t('明天', 'Tomorrow'),
+              () => pick(today.add(const Duration(days: 1))),
+            ),
+            chip('monday', t('下周一', 'Next Monday'), () => pick(monday)),
+            chip('other', t('选日期…', 'Pick a date…'), () async {
+              final picked = await showNovaDateWheel(
+                sheet,
+                mode: CupertinoDatePickerMode.date,
+                initial: DateTime.tryParse(due ?? '') ?? today,
+                language: language,
+                minimumYear: 2020,
+                maximumYear: 2100,
+                doneKey: const ValueKey('todo-day-done'),
+              );
+              if (picked != null && sheet.mounted) pick(picked);
+            }),
+          ],
+        ),
+        if (due != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 14),
+            child: Text(
+              t('原定 $due', 'Was $due'),
+              style: TextStyle(fontSize: 12, color: Nova.secondary),
+            ),
+          ),
+        Padding(
+          padding: const EdgeInsets.only(top: 14),
+          child: Center(
+            child: TextButton(
+              onPressed: onCancel,
+              child: Text(t('取消', 'Cancel')),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
   Future<void> _openTodo(BuildContext context, Map<String, dynamic> row) =>
       showNovaSheet<void>(
         context,
         useSafeArea: true,
         isScrollControlled: true,
-        builder: (sheet) => ConstrainedBox(
-          constraints: BoxConstraints(
-            maxHeight: MediaQuery.sizeOf(sheet).height * .85,
-          ),
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(24),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  row['title'] as String? ?? '',
-                  style: const TextStyle(
-                    fontSize: 22,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                const SizedBox(height: 12),
-                if ((row['note'] as String? ?? '').isNotEmpty)
-                  SelectableText(row['note'] as String),
-                if (onStartTask != null && _open(row))
-                  Padding(
-                    padding: const EdgeInsets.only(top: 20),
-                    child: FilledButton(
-                      onPressed: () {
-                        Navigator.pop(sheet);
-                        onStartTask!(row);
-                      },
-                      child: Text(t('处理', 'Work on this')),
-                    ),
-                  ),
-                if (onDiscuss != null)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 20),
-                    child: TextButton(
-                      onPressed: () {
-                        Navigator.pop(sheet);
-                        onDiscuss!(
-                          t('请协助处理这项安排：', 'Please help with this plan: ') +
-                              (row['title'] as String? ?? ''),
-                        );
-                      },
-                      child: Text(t('在对话中讨论', 'Discuss in chat')),
-                    ),
-                  ),
-              ],
+        builder: (sheet) {
+          var picking = false;
+          return StatefulBuilder(
+            builder: (sheet, setSheet) => ConstrainedBox(
+              constraints: BoxConstraints(
+                maxHeight: MediaQuery.sizeOf(sheet).height * .85,
+              ),
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.all(24),
+                child: picking
+                    ? _dayChoices(
+                        sheet,
+                        row,
+                        () => setSheet(() => picking = false),
+                      )
+                    : Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            row['title'] as String? ?? '',
+                            style: const TextStyle(
+                              fontSize: 22,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          const SizedBox(height: 12),
+                          if ((row['note'] as String? ?? '').isNotEmpty)
+                            SelectableText(row['note'] as String),
+                          if (_pending(row))
+                            _quickActions(
+                              sheet,
+                              row,
+                              () => setSheet(() => picking = true),
+                            ),
+                          if (onStartTask != null && _open(row))
+                            Padding(
+                              padding: const EdgeInsets.only(top: 20),
+                              child: FilledButton(
+                                onPressed: () {
+                                  Navigator.pop(sheet);
+                                  onStartTask!(row);
+                                },
+                                child: Text(t('处理', 'Work on this')),
+                              ),
+                            ),
+                          if (onDiscuss != null)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 20),
+                              child: TextButton(
+                                onPressed: () {
+                                  Navigator.pop(sheet);
+                                  onDiscuss!(
+                                    t(
+                                          '请协助处理这项安排：',
+                                          'Please help with this plan: ',
+                                        ) +
+                                        (row['title'] as String? ?? ''),
+                                  );
+                                },
+                                child: Text(t('在对话中讨论', 'Discuss in chat')),
+                              ),
+                            ),
+                        ],
+                      ),
+              ),
             ),
-          ),
-        ),
+          );
+        },
       );
 }

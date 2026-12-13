@@ -145,7 +145,7 @@ class SpaceLogs {
     // phone's raw sources go to the computers; opened in the round that
     // first finds a computer among the other members, as a Space of phones
     // has nobody to work them up.
-    OpLog? sources;
+    OpLog? sources, derivedLog;
     bool openSources() {
       // Once records went out, the log stays open without a computer too,
       // even with this phone the last member left: deleting them later must
@@ -172,7 +172,7 @@ class SpaceLogs {
       );
       sources = log;
       // §3.3: what the computer made of them comes back in `derived`.
-      final back = open(
+      final back = derivedLog = open(
         'derived',
         'derived-sync.json',
         (state, _) => DerivedResultsModel(results, state: state),
@@ -202,6 +202,11 @@ class SpaceLogs {
               (sources!.model as SourcesSyncModel).more &&
               !sources!.hasUnsent)) {
         sync.roundNow();
+      }
+      // After the sync: results of a member that left go with it.
+      if (derivedLog case final log?
+          when !sync.removed && results.forget(sync.chain.members.keys)) {
+        unawaited(log.persist());
       }
       if (model == null) return;
       if (!model.pushPending && marker.existsSync()) marker.deleteSync();
