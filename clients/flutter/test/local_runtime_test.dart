@@ -649,6 +649,8 @@ void main() {
     expect(manager.installed(iosDefaultAsrId), isFalse);
     expect(manager.outdated(iosDefaultAsrId), isTrue);
     expect(manager.runnable(iosDefaultAsrId), isTrue);
+    // It still takes space, so the storage panel counts it.
+    expect((await manager.usage()).installedBytes, greaterThan(0));
     final runtime = fakeRuntime(manager);
     addTearDown(runtime.dispose);
     expect(await runtime.installed(iosDefaultAsrId), isTrue);

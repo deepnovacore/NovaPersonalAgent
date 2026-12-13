@@ -473,6 +473,7 @@ export const ENGLISH_MESSAGES = Object.freeze({
   "请选择未来的执行时间。": "Choose a future execution time.",
   "请检查时间、时区和任务内容。": "Check the time, timezone and task details.",
   "上次任务尚未结束，请先查看执行进展。": "The previous run is still active. Check its progress first.",
+  "这个任务由另一台设备执行，请在那台设备上立即执行。": "Another device runs this task. Run it now from that device.",
   "相关资料已变化，请重新运行后查看结果。": "The source data changed. Run the task again for a current result.",
   "尚未确认保存结果，草稿已保留。重试会核对同一请求。": "Save is not yet confirmed. Your draft is kept; retry checks the same request.",
   "编辑定时任务": "Edit schedule",
