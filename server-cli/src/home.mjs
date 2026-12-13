@@ -4,6 +4,7 @@ import {homedir, userInfo} from 'node:os'
 import {randomBytes} from 'node:crypto'
 import {join, resolve} from 'node:path'
 import {parseEnv} from 'node:util'
+import {desktopLanguage, systemLanguage} from './i18n.mjs'
 
 export const DEFAULT_PORT = '19876'
 
@@ -71,9 +72,9 @@ export function readEnvFile(path) {
 
 /**
  * Process environment > handoff.env (shared host only: the desktop's effective settings, written by the desktop app)
- * > server.env > derived defaults. Mutates and returns `environment`.
+ * > server.env > derived defaults. An unset PROMPT_LANGUAGE then follows the desktop app. Mutates and returns `environment`.
  */
-export function composeEnvironment(home, environment = process.env) {
+export function composeEnvironment(home, environment = process.env, {platform = process.platform} = {}) {
   const paths = homePaths(home), file = readEnvFile(paths.env)
   const shared = (environment[SHARED_HOST_KEY] || file[SHARED_HOST_KEY]) === '1'
   const handoff = shared ? readEnvFile(paths.handoff) : {}
@@ -85,7 +86,19 @@ export function composeEnvironment(home, environment = process.env) {
     if (environment[key] !== undefined && environment[key] !== '') continue
     environment[key] = Object.hasOwn(handoff, key) ? handoff[key] : file[key] || derived[key] || file[key]
   }
+  if (!environment.PROMPT_LANGUAGE) {
+    const language = desktopLanguage(userHome(environment), environment, platform)
+    if (language !== undefined) environment.PROMPT_LANGUAGE = language
+  }
   return environment
+}
+
+/** The language this home's terminal output uses; reading it must never stop a command. */
+export function languageOf(home, environment = process.env, {platform = process.platform} = {}) {
+  let composed = environment
+  try { composed = composeEnvironment(home, {...environment}, {platform}) } catch { /* the command reports the file itself */ }
+  const chosen = composed.PROMPT_LANGUAGE?.trim()
+  return chosen === 'zh-CN' || chosen === 'en' ? chosen : systemLanguage(environment)
 }
 
 const KEY = /^[A-Z_][A-Z0-9_]*$/u
@@ -162,7 +175,8 @@ export function updateEnvText(text, changes) {
   const entriesOut = Object.entries(expected)
   const canonical = entriesOut.length === 0 ? '' : `${entriesOut.map(([key, value]) => `${key}=${quoted(value) ?? ''}`).join('\n')}\n`
   if (validEnvKeys(expected) && entriesOut.every(([, value]) => representable(value)) && sameEnv(parseEnv(canonical), expected)) return canonical
-  throw Object.assign(new Error('server.env 有无法安全改写的内容（例如没有闭合的引号），请先手工修正'), {name: 'ServerConfigurationError'})
+  throw Object.assign(new Error('server.env has content that cannot be rewritten safely (an unclosed quote, say); fix it by hand first'),
+    {name: 'ServerConfigurationError', zh: 'server.env 有无法安全改写的内容（例如没有闭合的引号），请先手工修正'})
 }
 
 const validEnvKeys = env => Object.keys(env).every(key => /^[A-Za-z_][A-Za-z0-9_]*$/u.test(key))
@@ -189,14 +203,14 @@ export function mask(key, value) {
 /** The remote host speaks only these two pipelines (runtime validateRemoteAudioSettings). */
 export const PIPELINES = {
   qwen: {
-    label: 'Qwen 实时语音（集成）',
+    label: ['Qwen 实时语音（集成）', 'Qwen realtime voice (integrated)'],
     settings: {PIPELINE_MODE: 'integrated', INTEGRATED_PROVIDER: 'qwen'},
-    keys: [['DASHSCOPE_API_KEY', '阿里云百炼 DashScope API Key']],
+    keys: [['DASHSCOPE_API_KEY', ['阿里云百炼 DashScope API Key', 'Alibaba Cloud Model Studio (DashScope) API key']]],
   },
   volcengine: {
-    label: '火山引擎 ASR/TTS + DeepSeek（级联）',
+    label: ['火山引擎 ASR/TTS + DeepSeek（级联）', 'Volcengine ASR/TTS + DeepSeek (cascaded)'],
     settings: {PIPELINE_MODE: 'cascaded', CASCADE_ASR_PROVIDER: 'volcengine', CASCADE_TTS_PROVIDER: 'volcengine', CASCADE_LLM_PROVIDER: 'deepseek'},
-    keys: [['DOUBAO_BIGMODEL_API_KEY', '火山引擎豆包语音 API Key'], ['DEEPSEEK_API_KEY', 'DeepSeek API Key']],
+    keys: [['DOUBAO_BIGMODEL_API_KEY', ['火山引擎豆包语音 API Key', 'Volcengine Doubao speech API key']], ['DEEPSEEK_API_KEY', ['DeepSeek API Key', 'DeepSeek API key']]],
   },
 }
 
