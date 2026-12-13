@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:nova_mobile/sync/credentials_log.dart'
+    show canonCredential, credentialValueMax;
 import 'package:nova_mobile/connectors/feishu/auth.dart';
 import 'package:nova_mobile/connectors/feishu/api.dart';
 import 'local_life_test.dart' show MemoryLifePersistence;
@@ -311,6 +313,27 @@ void main() {
       final empty = FeishuAuth(MemoryLifePersistence(), FeishuApi());
       await empty.open();
       expect(empty.syncedValue, isNull);
+    });
+
+    test('syncedValue carries only the scopes it reads with, so the family '
+        'fits the credentials log', () async {
+      // A token answer names every scope the app was ever granted.
+      final granted = [
+        for (var i = 0; i < 600; i++) 'contact:user.employee_id:readonly_$i',
+        ...feishuReadScopes,
+      ];
+      final disk = MemoryLifePersistence()
+        ..value = jsonEncode({
+          ...stored(),
+          'credential': {...stored()['credential'] as Map, 'scope': granted},
+        });
+      final auth = FeishuAuth(disk, FeishuApi(), now: () => clock);
+      await auth.open();
+      expect(auth.syncedValue?['scopes'], feishuReadScopes);
+      expect(
+        utf8.encode(canonCredential(auth.syncedValue)).length,
+        lessThan(credentialValueMax),
+      );
     });
 
     test(

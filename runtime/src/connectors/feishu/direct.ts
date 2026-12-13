@@ -1,5 +1,5 @@
 import {object, type FeishuRun} from './cli.js'
-import {messageText} from './index.js'
+import {FEISHU_DIRECT_SCOPES, messageText} from './index.js'
 import type {FeishuSyncedValue} from './synced-credential.js'
 
 // docs/specs/space-source-sync.md Phase 2: the computer pulls Feishu with the phone's synced login. lark-cli cannot take
@@ -88,7 +88,10 @@ export function createFeishuDirectRunner(options: FeishuDirectOptions): FeishuRu
         if (status >= 400 && status < 500 || typeof body.error === 'string') { options.credential.reject(current); throw new FeishuDirectRejected() }
         throw Error('feishu_refresh_unavailable')
       }
-      const scopes = typeof body.scope === 'string' && body.scope.trim() ? body.scope.split(/\s+/u) : current.scopes
+      // Only the scopes this connector reads with: the answer names every scope the app was ever granted, which can push the
+      // family past the credentials log's 16 KiB value limit and keep it from the other devices.
+      const granted = typeof body.scope === 'string' && body.scope.trim() ? body.scope.split(/\s+/u) : current.scopes
+      const scopes = FEISHU_DIRECT_SCOPES.filter(scope => granted.includes(scope))
       const next: FeishuSyncedValue = {...current, access_token: body.access_token, refresh_token: body.refresh_token, scopes,
         expires_at: now() + (body.expires_in as number) * 1000, refresh_expires_at: now() + (body.refresh_token_expires_in as number) * 1000}
       await options.credential.write(next)

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart' show debugPrint;
 
 import '../ledger/replay.dart' show Json;
 import 'op_log.dart';
@@ -159,7 +160,10 @@ class CredentialsModel implements LogModel {
     final ops = <Json>[];
     final adopt = <String, LocalCredential?>{};
     for (final MapEntry(key: id, value: (:kind, :value)) in local.entries) {
-      if (credentialKind(id) != kind || _size(value) > credentialValueMax) {
+      if (credentialKind(id) != kind) continue;
+      if (_size(value) > credentialValueMax) {
+        // Never silent: the other devices would wait for it forever.
+        debugPrint('credentials: $id not sent (value_too_large)');
         continue;
       }
       final now = canonCredential(value);
