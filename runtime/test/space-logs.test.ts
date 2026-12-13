@@ -632,7 +632,7 @@ test('Phase 2: the phone\'s Feishu login and chats reach the desktop; a refresh 
     await logs.round()
     assert.equal(logs.lastError, null)
     assert.equal(slot.value()?.access_token, 'u-1')
-    assert.deepEqual(chats.value(), {chats: ['oc_a'], all_history: false})
+    assert.deepEqual(chats.value(), {chats: ['oc_a'], all_history: false, all_accessible: false, excluded: []})
     assert.ok(main.every(values => !(FEISHU_CREDENTIAL_ID in values)), 'main never sees the phone\'s Feishu login')
     // The device entry says it pulls; the settings log accepts it.
     logs.setSelf({name: 'Mac', model: 'Mac', feishu: true})

@@ -758,6 +758,12 @@ export class FeishuConnector {
     try {
       await this.status();
       if (this.unverified || this.view.state === 'unauthorized' || !this.saved.account) return notReady();
+      // Every chat: a read looks the list over first when none is found yet, or the last look is a few minutes old,
+      // so a chat just joined is read at once.
+      if (this.syncedMode && this.saved.syncedAll && (this.saved.selected.length === 0 || this.now().getTime() - this.discoveredAt >= 5 * 60_000)) {
+        this.discoveredAt = 0;
+        await this.discoverSynced().catch(() => undefined);
+      }
       if (!this.saved.scopeConfigured && this.saved.selected.length === 0) {
         // No chats chosen (a fresh desktop login is connected and paused until then). Only a read the user asked for
         // right now takes the most recently active chats, capped (12-11: connecting Feishu and asking is the consent);

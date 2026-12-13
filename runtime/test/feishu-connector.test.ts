@@ -983,6 +983,35 @@ test('every accessible chat chosen on the phone: the computer that pulls takes u
   }finally{await connector.close();await rm(directory,{recursive:true,force:true});}
 });
 
+test('a login with no chat choice reads every chat: found here, and a background read looks again first', async () => {
+  const directory=await mkdtemp(join(tmpdir(),'nova-feishu-synced-default-'));
+  let chats=['oc_a','oc_b'],clock=Date.parse('2026-12-13T08:00:00Z');
+  const listed=()=>JSON.stringify({code:0,data:{items:chats.map(id=>({chat_id:id,name:id})),has_more:false}});
+  const {connector,direct}=syncedFixture(directory,{owner:()=>true,now:()=>new Date(clock),direct:args=>{
+    if(args[1]==='+chat-list')return listed();
+    if(args[1]==='+chat-messages-list')return JSON.stringify({code:0,data:{items:[],has_more:false}});
+    if(args[1]==='status')return JSON.stringify({code:0,data:{appId:'cli_phone',identities:{user:{openId:'ou_self',tenantKey:'t1',name:'Me',scopes:FEISHU_DIRECT_SCOPES,status:'authenticated',tokenStatus:'valid',verified:true}}}});
+    if(args[0]==='--version')return '1.0.69 (direct)';
+    throw Error('unexpected '+args.join(' '));
+  }});
+  const selected=()=>connector.snapshot().chats.filter(chat=>chat.selected).map(chat=>chat.id).sort();
+  const window={since:new Date(clock-86_400_000).toISOString(),before:new Date(clock).toISOString()};
+  try{
+    await connector.open();
+    // What the composition adopts for a login the phone chose no chats for.
+    await connector.adoptSynced({chats:[],all_history:false,all_accessible:true,excluded:[]});
+    // A scheduled (non-interactive) read finds the chats itself rather than answering no_chats_chosen.
+    assert.notDeepEqual(await connector.fetchWindow(window,10_000),{status:'unavailable',code:'no_chats_chosen'});
+    assert.deepEqual(selected(),['oc_a','oc_b']);
+    // A chat joined since: a read within minutes does not list again; one a few minutes later does.
+    chats=[...chats,'oc_c'];const before=direct.filter(args=>args[1]==='+chat-list').length;
+    clock+=60_000;await connector.fetchWindow(window,10_000);
+    assert.equal(direct.filter(args=>args[1]==='+chat-list').length,before);
+    clock+=5*60_000;await connector.fetchWindow(window,10_000);
+    assert.deepEqual(selected(),['oc_a','oc_b','oc_c']);
+  }finally{await connector.close();await rm(directory,{recursive:true,force:true});}
+});
+
 test('a synced login pulls only while this computer owns background work', async () => {
   const directory=await mkdtemp(join(tmpdir(),'nova-feishu-synced-owner-'));
   let owner=false;
