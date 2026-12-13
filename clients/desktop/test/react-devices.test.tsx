@@ -475,7 +475,7 @@ test('the 设备 category stands alone under 设备与空间 and hides the save 
  const group=v.container.querySelector('#category-devices')!.closest('.nav-group')!
  assert.equal(group.querySelector('.nav-group-label')!.textContent,'设备与空间')
  assert.equal(group.querySelectorAll('.nav-item').length,1)
- await waitFor(()=>ok(v.getByText('NearSide 现在只在这台电脑上')))
+ await waitFor(()=>ok(v.getByText('诺诺现在只在这台电脑上')))
  assert.equal((v.container.querySelector('footer') as HTMLElement).hidden,true)
 })
 

@@ -372,7 +372,7 @@ test('a graph outside the conversation pool answers under its host names; resets
    await graph.service.submitText('二');await graph.service.submitText('三')
    assert.equal(contexts.length,2);assert.match(contexts[1]!.content!,/"assistant_name":"小月"/u)
    await board(host,'reset','identity.configure',{assistant_name:'NearSide'})
-   await graph.service.submitText('四');assert.match(contexts[2]!.content!,/Your name is NearSide\./u)
+   await graph.service.submitText('四');assert.match(contexts[2]!.content!,/Your name is 诺诺 \(Nova in English\)\./u)
    assert.deepEqual(texts,['一','二','三','四'])
   }finally{await graph.stop()}
  }finally{await f.close()}

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import '../../persona/persona.dart' show named;
 import '../../persona/user_name.dart' show activeUserName, tabUserName;
 import '../components.dart';
 import '../skeleton.dart';
@@ -122,7 +123,10 @@ class AboutUserBrief extends StatelessWidget {
               const SizedBox(width: 6),
               Flexible(
                 child: Text(
-                  t('$assistantName 眼中的你', 'You, as $assistantName sees you'),
+                  t(
+                    named('NearSide 眼中的你', assistantName),
+                    'You, as $assistantName sees you',
+                  ),
                   style: TextStyle(color: Nova.secondary, fontSize: 12),
                 ),
               ),

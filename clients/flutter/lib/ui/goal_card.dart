@@ -56,6 +56,7 @@ class GoalCard extends StatelessWidget {
     required this.line,
     this.below,
     this.onTap,
+    this.onLongPress,
     this.onCheck,
     this.trailing,
     this.quiet = false,
@@ -80,6 +81,9 @@ class GoalCard extends StatelessWidget {
   /// The one thing to know now: the next step, when, or that it is paused.
   final String? line;
   final VoidCallback? onTap;
+
+  /// Holding the card, e.g. to delete a scheduled task.
+  final VoidCallback? onLongPress;
 
   /// Ticks off the next step; null shows no circle.
   final VoidCallback? onCheck;
@@ -139,6 +143,7 @@ class GoalCard extends StatelessWidget {
         clipBehavior: Clip.antiAlias,
         child: InkWell(
           onTap: onTap,
+          onLongPress: onLongPress,
           child: Padding(
             padding: EdgeInsets.fromLTRB(20, 18, right == null ? 20 : 8, 18),
             child: Row(

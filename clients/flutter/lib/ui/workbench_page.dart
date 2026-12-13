@@ -258,6 +258,20 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
     );
   }
 
+  /// The action sheet before a goal is archived from a swipe.
+  Future<bool> _confirmArchive(String title) async {
+    final zh = widget.language == 'zh';
+    final choice = await showNovaActions(
+      context,
+      language: widget.language,
+      title: zh
+          ? '归档目标「$title」？归档后它不再显示在目标页。'
+          : 'Archive the goal “$title”? It will no longer show on the Goals page.',
+      actions: [(value: 'archive', label: t('Archive'), destructive: true)],
+    );
+    return choice == 'archive';
+  }
+
   Future<void> _status(Map<String, dynamic> row, String status) async {
     // The undo notice outlives this page; it keeps the store and the root
     // overlay, not this State.
@@ -569,7 +583,9 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
     return Dismissible(
       key: ValueKey('life:${goal['id']}'),
       confirmDismiss: (_) async {
-        if (store.available) await _status(item, 'archived');
+        if (store.available && await _confirmArchive(title)) {
+          await _status(item, 'archived');
+        }
         return false;
       },
       background: _swipe(

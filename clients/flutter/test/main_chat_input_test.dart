@@ -188,7 +188,7 @@ void main() {
           () => find.byType(LocalChatPanel).evaluate().isNotEmpty,
         );
         expect(find.byType(SpaceRoot), findsOneWidget);
-        // The NearSide header names only NearSide; the Space is in the drawer.
+        // The Nova header names only Nova; the Space is in the drawer.
         expect(find.byType(NovaHomeHeader), findsOneWidget);
         expect(find.textContaining(space.name), findsNothing);
         expect(SpaceStorage.active?.id, space.id);
@@ -239,7 +239,7 @@ void main() {
         await tester.tap(
           find.descendant(
             of: find.byType(BottomAppBarTabs),
-            matching: find.text('NearSide'),
+            matching: find.text('Nova'),
           ),
         );
         await tester.pumpAndSettle(

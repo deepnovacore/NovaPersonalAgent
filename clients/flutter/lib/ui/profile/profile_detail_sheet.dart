@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 
 import '../theme.dart';
 import 'profile_view.dart';
-import '../../persona/persona.dart' show defaultAssistantName;
+import '../../persona/persona.dart' show defaultAssistantName, named;
 
 /// One source line under an item: where and when, and what was said.
 typedef ProfileSourceRow = ({String meta, String text});
@@ -70,15 +70,18 @@ class ProfileDetailSheet extends StatelessWidget {
     if (item.section == 'memory') {
       final at = DateTime.tryParse(item.addedAt ?? '')?.toLocal();
       return at == null
-          ? t('$assistantName 记下的', 'Remembered by $assistantName')
+          ? t(
+              named('NearSide 记下的', assistantName),
+              'Remembered by $assistantName',
+            )
           : t(
-              '$assistantName 在 ${at.month} 月 ${at.day} 日记下',
+              named('NearSide 在 ${at.month} 月 ${at.day} 日记下', assistantName),
               'Remembered by $assistantName on ${at.year}-${at.month}-${at.day}',
             );
     }
     return item.author == ProfileAuthor.you
         ? t('你写的', 'Written by you')
-        : t('$assistantName 整理', 'Organized by $assistantName');
+        : t(named('NearSide 整理', assistantName), 'Organized by $assistantName');
   }
 
   @override
@@ -117,7 +120,7 @@ class ProfileDetailSheet extends StatelessWidget {
             child: SelectableText(
               body.isEmpty
                   ? t(
-                      '还没有介绍。写一段，$assistantName 会照着认识你。',
+                      named('还没有介绍。写一段，NearSide 会照着认识你。', assistantName),
                       'No introduction yet. Write one and $assistantName will go by it.',
                     )
                   : body,

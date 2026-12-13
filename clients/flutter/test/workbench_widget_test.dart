@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/cupertino.dart' show CupertinoActionSheetAction;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -440,6 +441,71 @@ void main() {
     await tester.pump();
   });
 
+  testWidgets('a swipe archives a goal only after the user confirms', (
+    tester,
+  ) async {
+    final sent = <Map<String, dynamic>>[];
+    final store = PersonalStore(
+      send: (v) {
+        sent.add(v);
+        return true;
+      },
+    );
+    addTearDown(store.dispose);
+    store.setConnected(true, instance: 'one');
+    store.receive({
+      'type': 'personal.state',
+      'revision': 1,
+      'life': {
+        'todos': [],
+        'ideas': [],
+        'goals': [
+          {
+            'kind': 'goal',
+            'id': 'g',
+            'title': 'Run a half marathon',
+            'status': 'active',
+            'version': 2,
+          },
+        ],
+        'profile': {'about': '', 'version': 0},
+      },
+    });
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: WorkbenchPage(store: store, page: 4, onSettings: () {}),
+        ),
+      ),
+    );
+    final before = sent.length;
+    await tester.drag(find.text('Run a half marathon'), const Offset(-600, 0));
+    await tester.pumpAndSettle();
+    expect(
+      find.text(
+        'Archive the goal “Run a half marathon”? It will no longer show on '
+        'the Goals page.',
+      ),
+      findsOneWidget,
+    );
+    // Cancel sends nothing.
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(sent.length, before);
+    await tester.drag(find.text('Run a half marathon'), const Offset(-600, 0));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.widgetWithText(CupertinoActionSheetAction, 'Archive'),
+    );
+    await tester.pump();
+    expect(sent.length, before + 1);
+    expect(sent.last['params'], containsPair('id', 'g'));
+    expect(jsonEncode(sent.last['params']), contains('"archived"'));
+    await tester.pumpWidget(const SizedBox());
+    store.setConnected(false);
+    await tester.pump();
+  });
+
   testWidgets('a goal card opens the whole goal: criteria, progress, every '
       'step, and its actions', (tester) async {
     final sent = <Map<String, dynamic>>[];
@@ -553,52 +619,54 @@ void main() {
     await tester.pump();
   });
 
-  testWidgets(
-    'an empty Goals page offers five directions and one of your own',
-    (tester) async {
-      final store = PersonalStore(send: (_) => true);
-      addTearDown(store.dispose);
-      store.setConnected(true);
-      final delegated = <String>[];
-      await tester.pumpWidget(
-        MaterialApp(
-          home: WorkbenchPage(
-            store: store,
-            page: 4,
-            onSettings: () {},
-            onDelegate: delegated.add,
-          ),
+  testWidgets('an empty Goals page offers five directions and one of your own', (
+    tester,
+  ) async {
+    final store = PersonalStore(send: (_) => true);
+    addTearDown(store.dispose);
+    store.setConnected(true);
+    final delegated = <String>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: WorkbenchPage(
+          store: store,
+          page: 4,
+          onSettings: () {},
+          onDelegate: delegated.add,
         ),
-      );
-      await tester.pump();
-      for (final area in [
-        'Health',
-        'Relationships',
-        'Money',
-        'Work and study',
-        'Hobbies',
-      ]) {
-        final card = find.byKey(ValueKey('goals.starter.$area'));
-        expect(card, findsOneWidget, reason: area);
-        expect(tester.widget(card), isA<GoalCard>());
-      }
-      expect(find.byKey(const ValueKey('goals.starter.own')), findsOneWidget);
-      expect(
-        find.byWidgetPredicate(
-          (w) =>
-              w is GoalCard &&
-              w.key is ValueKey<String> &&
-              (w.key! as ValueKey<String>).value.startsWith('goals.starter.'),
-        ),
-        findsNWidgets(6),
-      );
-      await tester.tap(find.byKey(const ValueKey('goals.starter.Money')));
-      expect(delegated.single, 'I want to set a money goal: save 20,000 within six months. Every Sunday go over what I spent that week with me');
-      await tester.pumpWidget(const SizedBox());
-      store.setConnected(false);
-      await tester.pump();
-    },
-  );
+      ),
+    );
+    await tester.pump();
+    for (final area in [
+      'Health',
+      'Relationships',
+      'Money',
+      'Work and study',
+      'Hobbies',
+    ]) {
+      final card = find.byKey(ValueKey('goals.starter.$area'));
+      expect(card, findsOneWidget, reason: area);
+      expect(tester.widget(card), isA<GoalCard>());
+    }
+    expect(find.byKey(const ValueKey('goals.starter.own')), findsOneWidget);
+    expect(
+      find.byWidgetPredicate(
+        (w) =>
+            w is GoalCard &&
+            w.key is ValueKey<String> &&
+            (w.key! as ValueKey<String>).value.startsWith('goals.starter.'),
+      ),
+      findsNWidgets(6),
+    );
+    await tester.tap(find.byKey(const ValueKey('goals.starter.Money')));
+    expect(
+      delegated.single,
+      'I want to set a money goal: save 20,000 within six months. Every Sunday go over what I spent that week with me',
+    );
+    await tester.pumpWidget(const SizedBox());
+    store.setConnected(false);
+    await tester.pump();
+  });
 
   testWidgets('with goals set, the directions stay a swipe away', (
     tester,
@@ -673,7 +741,10 @@ void main() {
       .5,
     );
     await tester.tap(find.byKey(const ValueKey('goals.more.Relationships')));
-    expect(delegated.single, 'I want to set a relationships goal: call my parents every week. Remind me on Saturday evening and ask afterwards how they are');
+    expect(
+      delegated.single,
+      'I want to set a relationships goal: call my parents every week. Remind me on Saturday evening and ask afterwards how they are',
+    );
     // The screen reader can start one too.
     final semantics = tester.ensureSemantics();
     await tester.pump();
@@ -688,7 +759,10 @@ void main() {
     tester.semantics.tap(
       find.semantics.byLabel(RegExp('Add another direction.*Money')),
     );
-    expect(delegated.last, 'I want to set a money goal: save 20,000 within six months. Every Sunday go over what I spent that week with me');
+    expect(
+      delegated.last,
+      'I want to set a money goal: save 20,000 within six months. Every Sunday go over what I spent that week with me',
+    );
     semantics.dispose();
     await tester.pumpWidget(const SizedBox());
     store.setConnected(false);

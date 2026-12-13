@@ -131,7 +131,8 @@ struct NovaOpening: Decodable, Hashable {
 
 struct NovaSnapshot: Decodable {
   var lang: String = Locale.preferredLanguages.first?.hasPrefix("zh") == true ? "zh" : "en"
-  var assistant: String = "NearSide"
+  /// The name as the app's interface reads it; before the app wrote one, the default persona.
+  var assistant: String = Locale.preferredLanguages.first?.hasPrefix("zh") == true ? "诺诺" : "Nova"
   var todos: [NovaTodo] = []
   var opening: NovaOpening?
   var briefs: [NovaBrief] = []
@@ -143,8 +144,8 @@ struct NovaSnapshot: Decodable {
   init(from decoder: Decoder) throws {
     let c = try decoder.container(keyedBy: CodingKeys.self)
     if let lang = try? c.decode(String.self, forKey: .lang) { self.lang = lang }
-    // A snapshot from before the rename may still carry the old default name.
-    if let name = try? c.decode(String.self, forKey: .assistant), !name.isEmpty { assistant = name.lowercased() == "nova" ? "NearSide" : name }
+    // The stored default reads as the default persona in the widget's language.
+    if let name = try? c.decode(String.self, forKey: .assistant), !name.isEmpty { assistant = name == "NearSide" ? (lang == "zh" ? "诺诺" : "Nova") : name }
     todos = (try? c.decode([NovaTodo].self, forKey: .todos)) ?? []
     opening = try? c.decode(NovaOpening.self, forKey: .opening)
     briefs = (try? c.decode([NovaBrief].self, forKey: .briefs)) ?? []

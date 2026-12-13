@@ -17,7 +17,7 @@ import '../ui/profile/recency_group.dart';
 import '../ui/theme.dart';
 import 'local_memory_store.dart';
 import '../ui/date_words.dart';
-import '../persona/persona.dart' show defaultAssistantName;
+import '../persona/persona.dart' show defaultAssistantName, named;
 
 /// Opens the list of what the assistant remembers. Returns once a forget
 /// still inside its undo window is written too, so a count read right after
@@ -203,7 +203,10 @@ class _MemoryPageState extends State<MemoryPage> {
             padding: const EdgeInsets.fromLTRB(20, 4, 20, 0),
             child: Text(
               t(
-                '${widget.assistantName} 记得的 ${entries.length} 件事，聊天时会参考。',
+                named(
+                  'NearSide 记得的 ${entries.length} 件事，聊天时会参考。',
+                  widget.assistantName,
+                ),
                 '${entries.length == 1 ? '1 thing' : '${entries.length} things'} ${widget.assistantName} remembers and uses in chats.',
               ),
               style: TextStyle(color: Nova.secondary, fontSize: 14),
@@ -693,7 +696,9 @@ String memoryMarkdown(
 }) {
   final zh = language == 'zh';
   final out = StringBuffer(
-    zh ? '# $assistantName 的记忆\n' : '# What $assistantName remembers\n',
+    zh
+        ? named('# NearSide 的记忆\n', assistantName)
+        : '# What $assistantName remembers\n',
   );
   for (final (kind, zhTitle, enTitle) in const [
     ('preference', '偏好', 'Preferences'),

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {assistantNameIn,exportPersona,parsePersonaFile,PERSONA_PRESETS,presetName,presetStoredName,presetStyle} from '../src/renderer/persona-file.mjs'
+import {assistantNameIn,isDefaultAssistantName,exportPersona,parsePersonaFile,PERSONA_PRESETS,presetName,presetStoredName,presetStyle} from '../src/renderer/persona-file.mjs'
 import {readFile} from 'node:fs/promises'
 import {createHash} from 'node:crypto'
 import {avatarDigest,createAvatarMirror} from '../src/renderer/persona-avatar.mjs'
@@ -13,17 +13,19 @@ const PNG='data:image/png;base64,iVBORw0KGgo='
 
 test('the templates are the four reviewed public ones, word for word as on mobile',async()=>{
  assert.deepEqual(PERSONA_PRESETS.map(preset=>preset.id),['nova','sprig','mallow','pip'])
- assert.deepEqual(PERSONA_PRESETS.map(preset=>presetName(preset,'zh-CN')),['NearSide','芽芽','棉棉','啾啾'])
- assert.deepEqual(PERSONA_PRESETS.map(preset=>presetName(preset,'en')),['NearSide','Sprig','Mallow','Pip'])
+ assert.deepEqual(PERSONA_PRESETS.map(preset=>presetName(preset,'zh-CN')),['诺诺','芽芽','棉棉','啾啾'])
+ assert.deepEqual(PERSONA_PRESETS.map(preset=>presetName(preset,'en')),['Nova','Sprig','Mallow','Pip'])
  assert.deepEqual(PERSONA_PRESETS.map(preset=>presetStoredName(preset,'zh-CN')),['NearSide','芽芽','棉棉','啾啾'],'NearSide stays stored as the default')
  const dart=await readFile(new URL('../../flutter/lib/persona/persona.dart',import.meta.url),'utf8')
  for(const preset of PERSONA_PRESETS.slice(1))for(const language of ['zh-CN','en'])assert.ok(dart.includes(`'${presetStyle(preset,language).replaceAll("'","\\'")}'`),`${preset.id} ${language} style matches mobile`)
 })
 
-test('the default name is NearSide in every language; an old Nova reads as it; a chosen name reads the same everywhere',()=>{
- assert.equal(assistantNameIn('NearSide','zh-CN'),'NearSide');assert.equal(assistantNameIn('NearSide','en'),'NearSide')
- assert.equal(assistantNameIn('Nova','zh-CN'),'NearSide');assert.equal(assistantNameIn(' Nova ','en'),'NearSide');assert.equal(assistantNameIn('NOVA','en'),'NearSide')
- assert.equal(assistantNameIn('','zh-CN'),'NearSide');assert.equal(assistantNameIn(undefined,'en'),'NearSide')
+test('the default persona reads 诺诺 in Chinese and Nova in English; an old Nova reads as it; a chosen name reads the same everywhere',()=>{
+ assert.equal(assistantNameIn('NearSide','zh-CN'),'诺诺');assert.equal(assistantNameIn('NearSide','en'),'Nova')
+ assert.equal(assistantNameIn('Nova','zh-CN'),'诺诺');assert.equal(assistantNameIn(' Nova ','en'),'Nova');assert.equal(assistantNameIn('NOVA','en'),'Nova')
+ assert.equal(assistantNameIn('','zh-CN'),'诺诺');assert.equal(assistantNameIn(undefined,'en'),'Nova')
+ // With no language it stays the stored default.
+ assert.equal(assistantNameIn('Nova'),'NearSide');assert.equal(isDefaultAssistantName('Nova'),true)
  assert.equal(assistantNameIn('芽芽','en'),'芽芽')
 })
 

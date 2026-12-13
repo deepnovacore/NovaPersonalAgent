@@ -13,12 +13,12 @@ test('default names add nothing; each chosen name adds only its own line', () =>
 
 test('only a name set back to its default ends the use of an earlier one', () => {
   const text = identityContext({assistant_name: 'NearSide', user_name: '', assistant_reset: true, user_reset: true})!
-  assert.match(text, /Your name is NearSide\./u); assert.match(text, /removed the form of address/u)
+  assert.match(text, /Your name is 诺诺 \(Nova in English\)\./u); assert.match(text, /removed the form of address/u)
   assert.doesNotMatch(text, /user_selected_names/u)
   const mixed = identityContext({assistant_name: '小星', user_name: '', user_reset: true})!
   assert.match(mixed, /"assistant_name":"小星"/u); assert.match(mixed, /removed the form of address/u)
   const stale = identityContext({assistant_name: '小星', user_name: '小林', assistant_reset: true, user_reset: true})!
-  assert.doesNotMatch(stale, /Your name is NearSide|removed/u)
+  assert.doesNotMatch(stale, /Your name is 诺诺|removed/u)
 })
 
 test('names stay labels: they cannot close the wrapper and are declared to carry no authority', () => {

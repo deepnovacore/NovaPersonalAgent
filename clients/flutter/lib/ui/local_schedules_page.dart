@@ -2,6 +2,7 @@ import 'dart:async';
 import '../ui/motion.dart';
 import 'package:flutter/cupertino.dart'
     show CupertinoDatePickerMode, CupertinoSlidingSegmentedControl;
+import 'package:flutter/semantics.dart' show CustomSemanticsAction;
 import 'package:flutter/services.dart';
 import 'package:flutter/material.dart';
 import 'home_header.dart' show novaPageBar, novaPageBody;
@@ -490,6 +491,16 @@ class _LocalSchedulesPageState extends State<LocalSchedulesPage> {
     );
   }
 
+  Future<void> _confirmDelete(Map<String, dynamic> item) async {
+    unawaited(HapticFeedback.selectionClick());
+    await confirmScheduleDelete(
+      context,
+      runner: widget.runner,
+      item: item,
+      language: widget.language,
+    );
+  }
+
   Future<void> _open(Map<String, dynamic> item) =>
       Navigator.of(context).push<void>(
         novaRoute(
@@ -629,21 +640,60 @@ class _LocalSchedulesPageState extends State<LocalSchedulesPage> {
                 icon: LucideIcons.clock,
               ),
             for (final item in shown)
-              GoalCard(
-                key: ValueKey('schedule.item:${item['id']}'),
-                icon: LucideIcons.clock,
-                title: '${item['title']}',
-                line: scheduleNext(item, now, widget.language),
-                below: _itemProblem(item, runs, space, now),
-                trailing: SizedBox.square(
-                  dimension: 44,
-                  child: Icon(
-                    LucideIcons.chevronRight,
-                    size: 20,
-                    color: Nova.tertiary,
+              Dismissible(
+                key: ValueKey('schedule.swipe:${item['id']}'),
+                direction: DismissDirection.endToStart,
+                // Asks first; the list hides the item once the delete is
+                // pending, so the card itself never slides away.
+                confirmDismiss: (_) async {
+                  await _confirmDelete(item);
+                  return false;
+                },
+                background: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: Nova.red,
+                      borderRadius: BorderRadius.circular(24),
+                    ),
+                    child: Align(
+                      alignment: Alignment.centerRight,
+                      child: Padding(
+                        padding: const EdgeInsets.only(right: 24),
+                        child: Text(
+                          t('删除', 'Delete'),
+                          style: TextStyle(
+                            color: Nova.onAccent,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    ),
                   ),
                 ),
-                onTap: () => _open(item),
+                child: Semantics(
+                  customSemanticsActions: {
+                    CustomSemanticsAction(label: t('删除', 'Delete')): () =>
+                        unawaited(_confirmDelete(item)),
+                  },
+                  child: GoalCard(
+                    key: ValueKey('schedule.item:${item['id']}'),
+                    icon: LucideIcons.clock,
+                    title: '${item['title']}',
+                    line: scheduleNext(item, now, widget.language),
+                    below: _itemProblem(item, runs, space, now),
+                    trailing: SizedBox.square(
+                      dimension: 44,
+                      child: Icon(
+                        LucideIcons.chevronRight,
+                        size: 20,
+                        color: Nova.tertiary,
+                      ),
+                    ),
+                    onTap: () => _open(item),
+                    onLongPress: () => unawaited(_confirmDelete(item)),
+                  ),
+                ),
               ),
             if (!space.shared)
               Padding(

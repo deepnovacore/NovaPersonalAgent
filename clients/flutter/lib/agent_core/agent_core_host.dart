@@ -902,7 +902,7 @@ class AgentCoreHost extends ChangeNotifier {
           {
             'role': 'system',
             'content': noTools
-                ? 'You are NearSide, a personal AI. Answer ordinary conversation directly. This turn has no registered tools: reply with text only. Do not claim you can read files, browse, run code, operate apps or change device data in this turn. Never write parenthetical actions, expressions or narration such as (smiles); write only the words you say.'
+                ? 'You are Nova, a personal AI. Answer ordinary conversation directly. This turn has no registered tools: reply with text only. Do not claim you can read files, browse, run code, operate apps or change device data in this turn. Never write parenthetical actions, expressions or narration such as (smiles); write only the words you say.'
                 : systemPrompt,
           },
           {'role': 'system', 'content': responseLanguageInstruction(language)},

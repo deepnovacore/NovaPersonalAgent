@@ -527,6 +527,6 @@ Source: the `AppIcon` 1024x1024 `UIAppearanceAny` rendition in `Assets.car` of `
 | `clients/flutter/assets/apple_icons/calendar.png` | `6bb1c48c5ae84f4c7c0eadee58b14be5bb9dfcf0a47a92306338218db162c368` |
 | `clients/flutter/assets/apple_icons/photos.png` | `90a967fc7f8d3648c5395dac0a12185ec35ddce67453a761f8b9b677d5b17f38` |
 
-## Default persona renamed NearSide (2026-12-12)
+## Default persona name: 诺诺 / Nova (2026-12-12)
 
-On 2026-12-12 the owner retired the names Nova and 诺诺 for the default persona: it is now called NearSide, the product name, in every language. The character and its files (the soft-clay bear with a honey jar of 2026-12-05) are unchanged, and the file names keep `nova`. Earlier entries keep the names in use when they were written.
+On 2026-12-12 the product became NearSide, and for a few hours the default persona was called NearSide too. The owner corrected that the same day: NearSide is the product, and the default persona keeps its own name, 诺诺 in Chinese and Nova in English. The character and its files (the soft-clay bear with a honey jar of 2026-12-05) are unchanged, and the file names keep `nova`. Earlier entries keep the names in use when they were written.

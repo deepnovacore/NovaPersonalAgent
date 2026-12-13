@@ -155,7 +155,7 @@ void main() {
     await tester.tap(find.text('New Space'));
     await tester.pumpAndSettle();
     // A new Space on this phone starts by meeting its assistant.
-    expect(find.text('NearSide'), findsWidgets);
+    expect(find.text('Nova'), findsWidgets);
     expect(find.text('Start'), findsOneWidget);
     expect(find.text('Scan to join'), findsOneWidget);
     // No Spaces yet: nothing to warn about carrying over.
@@ -236,7 +236,7 @@ void main() {
           }
           expect(experienceStarts, 0);
           expect(ExperiencePersona.choices, isEmpty);
-          // Samples are reached from 「NearSide 的样子」, never from here.
+          // Samples are reached from 「Nova 的样子」, never from here.
           expect(find.textContaining('体验空间'), findsNothing);
           expect(find.text('My Space'), findsOneWidget);
           expect(catalog.spaces, hasLength(2));

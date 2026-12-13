@@ -24,8 +24,8 @@ enum NovaInbox {
     get {
       let name = group.flatMap { UserDefaults(suiteName: $0) }?.string(forKey: "assistant_name")?
         .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-      // Saved before the rename, the old default name still reads as NearSide.
-      return name.isEmpty || name.lowercased() == "nova" ? "NearSide" : name
+      // The app saves the name as the interface reads it: 诺诺 or Nova for the default persona.
+      return name.isEmpty ? "NearSide" : name
     }
     set { group.flatMap { UserDefaults(suiteName: $0) }?.set(String(newValue.prefix(40)), forKey: "assistant_name") }
   }

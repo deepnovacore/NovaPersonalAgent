@@ -10,7 +10,7 @@ import 'nova_progress_line.dart';
 import 'theme.dart';
 import 'pending_delete.dart';
 import 'profile/recency_group.dart';
-import '../persona/persona.dart' show defaultAssistantName;
+import '../persona/persona.dart' show defaultAssistantName, named;
 
 export '../personal/local_diary.dart' show DiaryEntry;
 
@@ -46,7 +46,7 @@ String diaryEmptyText(
   return switch (state) {
     'no_model' =>
       zh
-          ? '配置对话模型后，$assistantName 将开始生成日记'
+          ? named('配置对话模型后，NearSide 将开始生成日记', assistantName)
           : 'Once a chat model is set up, $assistantName starts the diary',
     'timeout' || 'model_unavailable' =>
       zh
@@ -109,7 +109,9 @@ class DiaryPage extends StatelessWidget {
           backgroundColor: Colors.transparent,
           surfaceTintColor: Colors.transparent,
           scrolledUnderElevation: 0,
-          title: Text(t('$assistantName 的日记', '$assistantName’s diary')),
+          title: Text(
+            t(named('NearSide 的日记', assistantName), '$assistantName’s diary'),
+          ),
         ),
       ),
       body: novaPageBody(

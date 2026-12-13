@@ -92,6 +92,35 @@ final scheduleDeletes = PendingDelete();
 String scheduleDeleteKey(ScheduledAgentRunner runner, String id) =>
     '${identityHashCode(runner)}:$id';
 
+/// The action sheet before a scheduled task is deleted, then the delete with
+/// its undo window. True when the user chose 删除.
+Future<bool> confirmScheduleDelete(
+  BuildContext context, {
+  required ScheduledAgentRunner runner,
+  required Map<String, dynamic> item,
+  required String language,
+}) async {
+  String t(String zh, String en) => language == 'zh' ? zh : en;
+  final title = '${item['title']}';
+  final choice = await showNovaActions(
+    context,
+    language: language,
+    title: t('删除定时任务「$title」？', 'Delete the scheduled task “$title”?'),
+    actions: [(value: 'delete', label: t('删除', 'Delete'), destructive: true)],
+    cancelLabel: t('取消', 'Cancel'),
+  );
+  if (choice != 'delete' || !context.mounted) return false;
+  final id = item['id'] as String, revision = item['revision'];
+  scheduleDeletes.deleteWithUndo(
+    context,
+    key: scheduleDeleteKey(runner, id),
+    commit: () => runner.deleteSchedule(id, revision),
+    title: t('已删除定时任务「$title」', 'Deleted “$title”'),
+    language: language,
+  );
+  return true;
+}
+
 class ScheduleDetailPage extends StatefulWidget {
   const ScheduleDetailPage({
     super.key,
@@ -562,18 +591,19 @@ class _ScheduleDetailPageState extends State<ScheduleDetailPage> {
     ];
   }
 
-  /// Leaves at once; the list no longer shows it, and the delete is written
-  /// after the undo window.
-  void _delete(Map<String, dynamic> item) {
+  /// Asks first; then leaves, the list no longer shows it, and the delete is
+  /// written after the undo window.
+  Future<void> _delete(Map<String, dynamic> item) async {
     final runner = widget.runner;
-    final id = item['id'] as String, revision = item['revision'];
-    scheduleDeletes.deleteWithUndo(
+    if (!await confirmScheduleDelete(
       context,
-      key: scheduleDeleteKey(runner, id),
-      commit: () => runner.deleteSchedule(id, revision),
-      title: t('已删除定时任务「${item['title']}」', 'Deleted “${item['title']}”'),
+      runner: runner,
+      item: item,
       language: widget.language,
-    );
+    )) {
+      return;
+    }
+    if (!mounted) return;
     if (ModalRoute.of(context)?.isCurrent ?? false) Navigator.of(context).pop();
   }
 
@@ -810,7 +840,7 @@ class _ScheduleDetailPageState extends State<ScheduleDetailPage> {
                     foregroundColor: Nova.red,
                     minimumSize: const Size(44, 44),
                   ),
-                  onPressed: busy ? null : () => _delete(item),
+                  onPressed: busy ? null : () => unawaited(_delete(item)),
                   icon: const Icon(LucideIcons.trash2, size: 20),
                 ),
               ),

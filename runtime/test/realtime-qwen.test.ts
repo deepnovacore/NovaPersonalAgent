@@ -1536,14 +1536,14 @@ test('language switches only system instructions, serializes updates, and restor
   const adapter = adapterFor(scripted, {language: 'en'})
   await adapter.connect({tools: [{name: 'dispatch'}], signal: new AbortController().signal})
   const initial = scripted.sent[0]?.session as Record<string, unknown>
-  assert.match(String(initial.instructions), /^You are NearSide/)
+  assert.match(String(initial.instructions), /^You are Nova/)
   await Promise.all([adapter.setLanguage('zh-CN'), adapter.setLanguage('en')])
   await adapter.setLanguage('zh-CN')
   await adapter.setLanguage()
   const updates = scripted.sent.slice(1).map(frame => frame.session as Record<string, unknown>)
   assert.equal(updates.length, 4)
   assert.ok(updates.every(update => Object.keys(update).join() === 'instructions'))
-  assert.match(String(updates.at(-1)?.instructions), /^You are NearSide/)
+  assert.match(String(updates.at(-1)?.instructions), /^You are Nova/)
   await adapter.close()
 })
 
@@ -1557,7 +1557,7 @@ test('language selected during provider handshake reaches the connected session'
   scripted.push(handshake[1]!)
   await connecting
   assert.equal(scripted.sent.length, 2)
-  assert.match(String((scripted.sent[1]?.session as Record<string, unknown>).instructions), /^You are NearSide/)
+  assert.match(String((scripted.sent[1]?.session as Record<string, unknown>).instructions), /^You are Nova/)
   await adapter.close()
 })
 

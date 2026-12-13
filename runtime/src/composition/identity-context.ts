@@ -42,7 +42,7 @@ function namesContext(identity: PersonalIdentity): string | null {
     ...(user === '' ? {} : {user_name: user}),
   }
   const resets = [
-    ...(identity.assistant_reset && names.assistant_name === undefined ? ['Your name is NearSide. Any other assistant name from earlier in the conversation no longer applies.'] : []),
+    ...(identity.assistant_reset && names.assistant_name === undefined ? ['Your name is 诺诺 (Nova in English). Any other assistant name from earlier in the conversation no longer applies.'] : []),
     ...(identity.user_reset && names.user_name === undefined ? ['The user removed the form of address they had set. Stop using the ones from earlier in the conversation until they give you a new one.'] : []),
   ]
   if (Object.keys(names).length === 0) return resets.length === 0 ? null : resets.join('\n')

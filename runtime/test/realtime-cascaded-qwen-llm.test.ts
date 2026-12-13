@@ -814,7 +814,7 @@ test('cascaded English translates conversation and narration prompts but preserv
   const signal = new AbortController().signal
   await collect(llm.stream({language: 'en', inputs: [{kind: 'user_text', text: '用户原话不翻译'}], tools: [], signal}))
   await collect(llm.stream({language: 'en', inputs: [{kind: 'host_activation', content: '任务已完成'}], tools: [], signal}))
-  assert.match(requests[0]!.messages[0]!.content, /^You are NearSide/)
+  assert.match(requests[0]!.messages[0]!.content, /^You are Nova/)
   assert.equal(requests[0]!.messages[1]!.content, '用户原话不翻译')
   assert.match(requests[1]!.messages[0]!.content, /text_to_say/)
   assert.doesNotMatch(requests[1]!.messages[0]!.content, /[\u3400-\u9fff]/u)

@@ -15,9 +15,9 @@ test('both prompt languages cover every capability branch without changing proto
     for (const marker of ['memory__recall', '<active_executor_context>', 'recorded_at_ms', HOST_ACTIVATION_PREFIX]) assert.ok(en.includes(marker), marker)
     if (enabled && !chatToolPolicy) for (const marker of ['dispatch', 'confirm', 'accepted=true', 'accepted=false', 'acceptForSession', 'source_refs']) assert.ok(en.includes(marker), marker)
     if (chatToolPolicy) assert.match(en, /You are in Chat/u)
-    assert.match(en, /^You are NearSide/)
+    assert.match(en, /^You are Nova/)
   }
-  assert.match(cascadedNarrationInstructions('en'), /^You are NearSide/)
+  assert.match(cascadedNarrationInstructions('en'), /^You are Nova/)
   assert.match(cascadedNarrationInstructions('en'), /do not agree on the user's behalf/i)
   assert.doesNotMatch(cascadedResponseGuidance(true, 'en'), /[\u3400-\u9fff]/u)
   assert.doesNotMatch(cascadedResponseGuidance(false, 'en'), /[\u3400-\u9fff]/u)

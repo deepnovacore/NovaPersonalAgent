@@ -237,8 +237,8 @@ internal class WidgetState(context: Context, val settings: WidgetSettings = Widg
         ?: JSONObject()
     val content = settings.content
     val zh = json.optString("lang").ifEmpty { if (Locale.getDefault().language == "zh") "zh" else "en" } == "zh"
-    // A snapshot from before the rename may still carry the old default name.
-    val assistant = json.optString("assistant").let { if (it.isEmpty() || it.equals("Nova", ignoreCase = true)) "NearSide" else it }
+    // The app writes the name as the interface reads it; with none yet, the default persona.
+    val assistant = json.optString("assistant").let { if (it.isEmpty() || it == "NearSide") (if (zh) "诺诺" else "Nova") else it }
     val today = day(now)
     val todos = json.optJSONArray("todos").let { array ->
         (0 until (array?.length() ?: 0)).mapNotNull { i ->

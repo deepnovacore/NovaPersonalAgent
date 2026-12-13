@@ -221,7 +221,7 @@ class _ProfilePageState extends State<ProfilePage> {
 
   String _title(ProfileItem item) => switch (item.section) {
     'about' => t(
-      '${widget.assistantName} 眼中的你',
+      named('NearSide 眼中的你', widget.assistantName),
       'You, as ${widget.assistantName} sees you',
     ),
     'work' => t('工作', 'Work'),
@@ -407,7 +407,7 @@ class _ProfilePageState extends State<ProfilePage> {
           'sources',
           LucideIcons.database,
           t(
-            '${widget.assistantName} 读过的数据源',
+            named('NearSide 读过的数据源', widget.assistantName),
             'Sources ${widget.assistantName} reads',
           ),
         ),
@@ -511,7 +511,7 @@ class _ProfilePageState extends State<ProfilePage> {
       if (widget.onChat != null)
         (
           label: t(
-            '和 ${widget.assistantName} 聊聊',
+            named('和 NearSide 聊聊', widget.assistantName),
             'Chat with ${widget.assistantName}',
           ),
           onPressed: widget.onChat,
@@ -788,7 +788,7 @@ class _ProfilePageState extends State<ProfilePage> {
       margin: const EdgeInsets.fromLTRB(16, 0, 16, 18),
       radius: 16,
       label: t(
-        '${widget.assistantName} 眼中的你',
+        named('NearSide 眼中的你', widget.assistantName),
         'You, as ${widget.assistantName} sees you',
       ),
       onTap: opens ? () => _open(about) : null,
@@ -818,7 +818,7 @@ class _ProfilePageState extends State<ProfilePage> {
                 Expanded(
                   child: Text(
                     t(
-                      '${widget.assistantName} 眼中的你',
+                      named('NearSide 眼中的你', widget.assistantName),
                       'You, as ${widget.assistantName} sees you',
                     ),
                     style: TextStyle(color: Nova.secondary, fontSize: 13),
@@ -869,7 +869,7 @@ class _ProfilePageState extends State<ProfilePage> {
                       children: [
                         NovaGettingToKnow(
                           label: t(
-                            '${widget.assistantName} 正在了解你…',
+                            named('NearSide 正在了解你…', widget.assistantName),
                             '${widget.assistantName} is getting to know you…',
                           ),
                         ),

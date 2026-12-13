@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart' show CupertinoActionSheetAction;
 import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -357,6 +358,10 @@ void main() {
     expect(runner.repository.items.single['enabled'], isFalse);
     await tester.tap(find.byKey(const ValueKey('schedule.delete')));
     await settle(tester);
+    // Asks first, in the app's action sheet.
+    expect(find.text('删除定时任务「Dawn」？'), findsOneWidget);
+    await tester.tap(find.widgetWithText(CupertinoActionSheetAction, '删除'));
+    await settle(tester);
     // Off the list at once; deleted after the undo window.
     expect(find.text('已删除定时任务「Dawn」'), findsOneWidget);
     expect(runner.repository.items, hasLength(1));
@@ -366,6 +371,40 @@ void main() {
     expect(runner.repository.items, isEmpty);
     // Back on the list.
     expect(await manual(tester), findsOneWidget);
+  });
+
+  testWidgets('a rule on the list is deleted by a swipe or a hold, after '
+      'the user confirms', (tester) async {
+    final runner = await open(
+      tester,
+      seed: {
+        'title': 'Morning',
+        'goal': 'Read',
+        'acceptance': 'Summary',
+        'rule': {'kind': 'daily', 'timezone': 'UTC', 'time': '09:00'},
+        'provider': 'https://model.invalid|fixture',
+        'context': {'life': true, 'web': false},
+      },
+    );
+    await settle(tester);
+    // A swipe asks; cancel keeps it.
+    await tester.drag(find.text('Morning'), const Offset(-500, 0));
+    await settle(tester);
+    expect(find.text('删除定时任务「Morning」？'), findsOneWidget);
+    await tester.tap(find.widgetWithText(CupertinoActionSheetAction, '取消'));
+    await settle(tester);
+    expect(find.text('Morning'), findsOneWidget);
+    expect(runner.repository.items, hasLength(1));
+    // A hold asks too; delete hides it, and it is gone after the undo window.
+    await tester.longPress(find.text('Morning'));
+    await settle(tester);
+    await tester.tap(find.widgetWithText(CupertinoActionSheetAction, '删除'));
+    await settle(tester);
+    expect(find.text('已删除定时任务「Morning」'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 7));
+    await settle(tester);
+    await settle(tester);
+    expect(runner.repository.items, isEmpty);
   });
 
   testWidgets('with a computer: who ran it only in the detail, a missed run '

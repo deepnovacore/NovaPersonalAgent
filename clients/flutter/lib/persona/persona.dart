@@ -6,8 +6,17 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../context/profile_text.dart';
 
-/// The product name; also the assistant's name until the user picks another.
+/// The default persona's stored name until the user picks another. It is also
+/// the product's name; the persona itself reads [defaultAssistantNameZh] or
+/// [defaultAssistantNameEn] (see [assistantNameIn]).
 const defaultAssistantName = 'NearSide';
+
+/// The default persona's Chinese name (approved 2026-11-28,
+/// docs/ASSET_PUBLICATION.md).
+const defaultAssistantNameZh = '诺诺';
+
+/// The default persona's English name.
+const defaultAssistantNameEn = 'Nova';
 
 /// What copy calls the assistant right now. The shell in front sets it (the
 /// standalone persona); copy that is not handed a name reads it through
@@ -18,13 +27,24 @@ String activeAssistantName = defaultAssistantName;
 /// back as the default, so a device set up earlier needs no migration.
 const legacyAssistantName = 'Nova';
 
+bool _isDefaultName(String name) {
+  final value = name.trim().toLowerCase();
+  return value == defaultAssistantName.toLowerCase() ||
+      value == legacyAssistantName.toLowerCase();
+}
+
 /// What the assistant named [name] is called in [language]: the default
-/// persona is NearSide in every language (an old `Nova` reads as NearSide); any
-/// other name is the user's own and reads the same everywhere.
-String assistantNameIn(String name, String language) =>
-    name.trim().toLowerCase() == legacyAssistantName.toLowerCase()
-    ? defaultAssistantName
-    : name;
+/// persona reads 诺诺 in Chinese and Nova in English; with no language it
+/// stays the stored default, so a stored `Nova` reads back as it. Any other
+/// name is the user's own and reads the same everywhere.
+String assistantNameIn(String name, String language) {
+  if (!_isDefaultName(name)) return name;
+  return switch (language) {
+    'zh' => defaultAssistantNameZh,
+    '' => defaultAssistantName,
+    _ => defaultAssistantNameEn,
+  };
+}
 
 final _nameWord = RegExp(r'( ?)NearSide(?![A-Za-z])( ?)');
 
@@ -32,14 +52,25 @@ final _nameWord = RegExp(r'( ?)NearSide(?![A-Za-z])( ?)');
 /// stays NearSide whatever the assistant is called.
 const appNameMark = '{app}';
 
-bool _cjk(String char) => char.isNotEmpty && char.codeUnitAt(0) >= 0x2E80;
+/// Chinese, Japanese or Korean script or punctuation; an emoji is not.
+bool _cjk(String char) {
+  if (char.isEmpty) return false;
+  final c = char.codeUnitAt(0);
+  return (c >= 0x2E80 && c <= 0x9FFF) ||
+      (c >= 0xAC00 && c <= 0xD7AF) ||
+      (c >= 0xF900 && c <= 0xFAFF) ||
+      (c >= 0xFE30 && c <= 0xFE4F) ||
+      (c >= 0xFF00 && c <= 0xFFEF);
+}
 
 /// [text] with the assistant's name, `NearSide`, changed to [name]
 /// or [activeAssistantName]. A CJK name drops the spaces that only set a Latin
-/// word apart from Chinese: 「和 NearSide 聊聊」 becomes 「和啾啾聊聊」. [appNameMark]
+/// word apart from Chinese: 「和 NearSide 聊聊」 becomes 「和诺诺聊聊」. [appNameMark]
 /// becomes the app's name, NearSide, either way.
 String named(String text, [String? name]) {
-  final to = assistantNameIn((name ?? activeAssistantName).trim(), '');
+  final to = (name ?? activeAssistantName).trim();
+  // Before the shell names the assistant (诺诺 / Nova by language), copy
+  // keeps the product's name.
   if (to.isEmpty || to == defaultAssistantName) {
     return text.replaceAll(appNameMark, defaultAssistantName);
   }
@@ -192,7 +223,7 @@ bool personaSummaryValid(String summary) {
 }
 
 /// One line on how [persona] comes across: its written gist, else the first
-/// clause of its style, else how the default NearSide talks.
+/// clause of its style, else how the default 诺诺 / Nova talks.
 String personaSummary(Persona persona, String language) {
   if (persona.summary case final summary? when summary.isNotEmpty) {
     return summary;
@@ -250,11 +281,11 @@ String presetName(PersonaPreset preset, String language) =>
     language == 'zh' ? preset.name : preset.nameEn;
 
 const publicPersonaPresets = <PersonaPreset>[
-  // NearSide keeps the built-in voice; choosing it brings back its portrait.
+  // 诺诺 / Nova keeps the built-in voice; choosing it brings back its portrait.
   (
     id: 'nova',
-    name: defaultAssistantName,
-    nameEn: defaultAssistantName,
+    name: defaultAssistantNameZh,
+    nameEn: defaultAssistantNameEn,
     styleZh: '',
     styleEn: '',
     avatar: 'assets/pets/nova.webp',
@@ -509,6 +540,11 @@ String? personaStyleFor(Persona persona, PersonaScope scope) =>
     ? personaStyleContext(persona.style, strength: persona.strength)
     : null;
 
+/// Whether the prompt must name the assistant: a name of the user's own, or
+/// the default persona in Chinese (the prompts call it Nova).
+bool _namesAssistant(Persona persona, String assistant, String language) =>
+    assistant.isNotEmpty && (!_isDefaultName(persona.name) || language == 'zh');
+
 /// Port of the runtime's `identityContext` for a persona: the chosen name,
 /// then the style. Nothing for the default persona.
 String? personaContext(
@@ -520,7 +556,7 @@ String? personaContext(
   final assistant = assistantNameIn(persona.name, language).trim(),
       user = userName.trim();
   final names = <String, String>{
-    if (assistant.isNotEmpty && assistant != defaultAssistantName)
+    if (_namesAssistant(persona, assistant, language))
       'assistant_name': assistant,
     if (user.isNotEmpty) 'user_name': user,
   };
@@ -559,7 +595,7 @@ String? personaLocalContext(
   final safe = profileSafeText(raw);
   final style = (safe == raw ? raw : '').trim().replaceAll(RegExp(r'\s+'), ' ');
   final lines = [
-    if (assistant.isNotEmpty && assistant != defaultAssistantName)
+    if (_namesAssistant(persona, assistant, language))
       zh
           ? '你的名字是「$assistant」，自称时用它，不要说自己叫 NearSide。'
           : 'Your name is "$assistant"; call yourself by it, not NearSide.',

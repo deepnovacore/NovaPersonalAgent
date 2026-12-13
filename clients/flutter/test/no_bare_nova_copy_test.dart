@@ -42,7 +42,7 @@ const _allowedLiterals = <String, List<String>>{
   // Model-facing: prompts, tool descriptions and tool results.
   'lib/agent_core/skills.dart': ["drive NearSide\\'s own browser"],
   'lib/agent_core/agent_core_host.dart': [
-    'You are NearSide, a personal AI.',
+    'You are Nova, a personal AI.',
     'A plain reminder is a NearSide',
     'Every reminder the user asks for',
   ],
@@ -347,20 +347,5 @@ void main() {
           'assistant reads its own name, or allowlist model-facing text in '
           'test/no_bare_nova_copy_test.dart.\n${offenders.join('\n')}',
     );
-  });
-
-  test('no copy hard-codes the retired Chinese name 诺诺', () {
-    final offenders = <String>[];
-    for (final file in Directory('lib').listSync(recursive: true)) {
-      if (file is! File || !file.path.endsWith('.dart')) continue;
-      final path = file.path.replaceAll(r'\', '/');
-      if (path == 'lib/persona/persona.dart') continue;
-      final lines = file.readAsLinesSync();
-      for (var i = 0; i < lines.length; i++) {
-        final code = lines[i].split('//').first;
-        if (code.contains('诺诺')) offenders.add('$path:${i + 1}');
-      }
-    }
-    expect(offenders, isEmpty, reason: offenders.join('\n'));
   });
 }
