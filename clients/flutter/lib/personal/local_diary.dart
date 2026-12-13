@@ -130,24 +130,42 @@ Future<String> _settingsDiaryRequest(
   final model = await settings.readForPurpose(ModelPurpose.voice);
   if (withdrawn) throw StateError('stale');
   if (model == null || model.isLocal) throw StateError('no_model');
-  final completion =
-      client?.call(model) ??
-      ModelClient(
-        usageFeature: UsageFeature.diary,
-        disableThinking: true,
-        jsonObject: onText == null && model.supportsJsonObject,
-      );
-  unawaited(cancelled.then((_) => completion.cancel()));
-  try {
-    var text = '';
-    await for (final delta in completion.stream(model, messages)) {
-      if (delta['_nova_replace'] == true) text = '';
-      text += delta['content'] as String? ?? '';
-      onText?.call(text);
+  Future<String> run(ModelConfiguration model) async {
+    final completion =
+        client?.call(model) ??
+        ModelClient(
+          usageFeature: UsageFeature.diary,
+          disableThinking: true,
+          jsonObject: onText == null && model.supportsJsonObject,
+        );
+    unawaited(cancelled.then((_) => completion.cancel()));
+    try {
+      var text = '';
+      await for (final delta in completion.stream(model, messages)) {
+        if (delta['_nova_replace'] == true) text = '';
+        text += delta['content'] as String? ?? '';
+        onText?.call(text);
+      }
+      return text;
+    } finally {
+      completion.cancel();
     }
-    return text;
-  } finally {
-    completion.cancel();
+  }
+
+  try {
+    return await run(model);
+  } catch (_) {
+    // A Gemini key that fails (arrears, revoked, rate limited) falls back to
+    // the support model, as on the computer.
+    if (withdrawn) rethrow;
+    final support = await settings.readForPurpose(ModelPurpose.support);
+    if (withdrawn ||
+        support == null ||
+        support.isLocal ||
+        sameModel(support, model)) {
+      rethrow;
+    }
+    return run(support);
   }
 }
 

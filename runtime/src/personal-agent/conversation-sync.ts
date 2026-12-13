@@ -28,7 +28,8 @@ interface SessionState {title: string | null, m: Record<string, Known>, o: strin
 interface ModelState {sessions: Record<string, SessionState>, deleted: string[], feedback_adopted?: true}
 
 const hash = (text: string): string => createHash('sha256').update(text, 'utf8').digest('hex').slice(0, 16)
-const clip = (text: string, limit: number): string => {
+/** Cuts to [limit] code points, never inside a surrogate pair (14 §2.1). */
+export const clipPoints = (text: string, limit: number): string => {
   const points = [...text]
   return points.length > limit ? points.slice(0, limit).join('') : text
 }
@@ -91,11 +92,11 @@ function desktopMessage(conversation: string, synced: Obj): Message {
   const envelope = proactiveEnvelopeSchema.safeParse(synced.proactive)
   return {
     id: synced.id, conversation_id: conversation, role: synced.role as 'user' | 'assistant',
-    text: clip(synced.text as string, DESKTOP_TEXT_LIMIT), created_at: isoOrNow(synced.at as string),
+    text: clipPoints(synced.text as string, DESKTOP_TEXT_LIMIT), created_at: isoOrNow(synced.at as string),
     ...(synced.interrupted === true ? {delivery: 'interrupted' as const} : {}),
     ...(desktopFeedback(synced.feedback) ? {feedback: desktopFeedback(synced.feedback)!} : {}),
     ...(envelope.success ? {origin: 'proactive' as const, proactive: envelope.data} : {}),
-    ...(typeof synced.report === 'string' && synced.report ? {report: clip(synced.report, 6000)} : {}),
+    ...(typeof synced.report === 'string' && synced.report ? {report: clipPoints(synced.report, 6000)} : {}),
   }
 }
 
@@ -128,7 +129,7 @@ export class ConversationSyncModel implements LogModel {
       if (!this.#state.sessions[item.id]) {
         ops.push({type: 'session.create', session: item.id, title})
         this.#session(item.id).title = title
-      } else if (title !== null && title !== clip(this.#session(item.id).title ?? '', 120) &&
+      } else if (title !== null && title !== clipPoints(this.#session(item.id).title ?? '', 120) &&
         !(this.#session(item.id).title === null && title === this.#session(item.id).p)) {
         ops.push({type: 'session.rename', session: item.id, title})
         this.#session(item.id).title = title
@@ -308,7 +309,7 @@ export class ConversationSyncModel implements LogModel {
         if (!existing || id === MAIN) return
         const session = this.#session(id)
         // A local rename not sent yet is sent next and wins; the model keeps the formal title.
-        if (existing.title === clip(session.title ?? '', 120) || (session.title === null && existing.title === session.p)) existing.title = clip(op.title as string, 120) || existing.title
+        if (existing.title === clipPoints(session.title ?? '', 120) || (session.title === null && existing.title === session.p)) existing.title = clipPoints(op.title as string, 120) || existing.title
         session.title = op.title as string
         return
       }
@@ -336,7 +337,7 @@ export class ConversationSyncModel implements LogModel {
           return
         }
         if (own) return // removed here since it was sent
-        session.m[mid] = [hash(clip(synced.text as string, DESKTOP_TEXT_LIMIT)), synced.interrupted === true, (synced.feedback as string | undefined) ?? null, true]
+        session.m[mid] = [hash(clipPoints(synced.text as string, DESKTOP_TEXT_LIMIT)), synced.interrupted === true, (synced.feedback as string | undefined) ?? null, true]
         if (!representable(synced)) session.x[mid] = synced
         if (visible(synced)) item.messages.push(desktopMessage(id, synced))
         this.#place(item, session, synced)
@@ -352,11 +353,11 @@ export class ConversationSyncModel implements LogModel {
         // A local edit not sent yet is sent next and wins.
         if (message && hash(message.text) !== known[0]) return
         const full = `${session.x[mid]?.text ?? message?.text ?? ''}${op.text as string}`
-        if (message) message.text = clip(full, DESKTOP_TEXT_LIMIT)
+        if (message) message.text = clipPoints(full, DESKTOP_TEXT_LIMIT)
         if (session.x[mid] || [...full].length > DESKTOP_TEXT_LIMIT) {
           session.x[mid] = {...(session.x[mid] ?? (message ? syncedMessage(message) : {})), text: full}
         }
-        known[0] = hash(clip(full, DESKTOP_TEXT_LIMIT))
+        known[0] = hash(clipPoints(full, DESKTOP_TEXT_LIMIT))
         return
       }
       case 'message.mark': {
@@ -372,8 +373,8 @@ export class ConversationSyncModel implements LogModel {
         }
         if (!known) return
         if (typeof set.text === 'string') {
-          if (message && hash(message.text) === known[0]) message.text = clip(set.text, DESKTOP_TEXT_LIMIT)
-          known[0] = hash(clip(set.text, DESKTOP_TEXT_LIMIT))
+          if (message && hash(message.text) === known[0]) message.text = clipPoints(set.text, DESKTOP_TEXT_LIMIT)
+          known[0] = hash(clipPoints(set.text, DESKTOP_TEXT_LIMIT))
           // The full body stays for snapshots when the desktop shows only part of it.
           if (!session.x[mid] && message && [...set.text].length > DESKTOP_TEXT_LIMIT) session.x[mid] = syncedMessage(message)
         }
@@ -430,7 +431,7 @@ export class ConversationSyncModel implements LogModel {
         if (existing && !SYNCED_KINDS.has(existing.kind)) continue
         const item = this.#conversation(state, id, id === MAIN ? null : (s.title as string | null) ?? null)
         const session = this.#session(id)
-        if (id !== MAIN && typeof s.title === 'string' && (item.title === clip(session.title ?? '', 120) || (session.title === null && item.title === session.p))) item.title = clip(s.title, 120) || item.title
+        if (id !== MAIN && typeof s.title === 'string' && (item.title === clipPoints(session.title ?? '', 120) || (session.title === null && item.title === session.p))) item.title = clipPoints(s.title, 120) || item.title
         const fresh = existing === undefined
         session.title = id === MAIN ? null : (s.title as string | null) ?? null
         if (id !== MAIN && session.title === null && fresh) session.p = item.title
@@ -449,7 +450,7 @@ export class ConversationSyncModel implements LogModel {
           const local = item.messages.find(m => m.id === mid), known = session.m[mid]
           if (local) {
             // Local edits not sent yet are sent next and win.
-            if (!known || hash(local.text) === known[0]) local.text = clip(synced.text as string, DESKTOP_TEXT_LIMIT)
+            if (!known || hash(local.text) === known[0]) local.text = clipPoints(synced.text as string, DESKTOP_TEXT_LIMIT)
             if (synced.interrupted === true && (!known || (local.delivery === 'interrupted') === known[1])) local.delivery = 'interrupted'
             if (!known || (local.feedback ?? null) === desktopFeedback(known[2])) {
               const next = desktopFeedback(synced.feedback)
@@ -461,7 +462,7 @@ export class ConversationSyncModel implements LogModel {
           }
           if (!representable(synced)) session.x[mid] = synced
           else delete session.x[mid]
-          session.m[mid] = [hash(clip(synced.text as string, DESKTOP_TEXT_LIMIT)), synced.interrupted === true, (synced.feedback as string | undefined) ?? null, true]
+          session.m[mid] = [hash(clipPoints(synced.text as string, DESKTOP_TEXT_LIMIT)), synced.interrupted === true, (synced.feedback as string | undefined) ?? null, true]
           session.o.push(mid)
         }
         this.#order(item, session)

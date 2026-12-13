@@ -198,6 +198,9 @@ import AlarmKit
   /// Settles moves cut short (NearSide killed between scheduling the new alarm
   /// and recording it): the new one is ringing, so finish the move; it is
   /// not, so drop it and the old alarm stands.
+  /// A new alarm missing here may have rung already, or never been made (the
+  /// move is recorded before it is scheduled); the two look alike. Keeping
+  /// the old one may ring twice, never loses an alarm (12-13: rather twice).
   @available(iOS 26.0, *)
   private func settleMoves() {
     let pending = ledger.operations.filter { $0.value.kind == "move" }

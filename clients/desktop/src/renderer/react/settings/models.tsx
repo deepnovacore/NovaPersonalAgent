@@ -32,9 +32,11 @@ export const RECOMMENDED_VOICE = { provider: 'gemini', model: 'gemini-4-hydrogen
  * model when a Gemini key is saved, otherwise the support lane (itself following the conversation model).
  */
 export function autoVoiceModel(routes: any, hasGeminiKey: boolean, conversation: { provider: string; model: string }) {
-    if (hasGeminiKey) return RECOMMENDED_VOICE;
     const support = routes?.support;
-    return support?.provider ? { provider: support.provider, model: support.model } : conversation;
+    const following = support?.provider ? { provider: support.provider, model: support.model } : conversation;
+    // As the runtime's resolveVoiceRoute: a self-hosted support lane keeps background text off the cloud, so Gemini is not picked.
+    if (hasGeminiKey && following.provider !== 'self-hosted') return RECOMMENDED_VOICE;
+    return following;
 }
 export function ModelRoutesPanel({ view, stage, api, onSaved, onDraftState, saveRef, hidden, active = !hidden, pendingSecrets, clearedSecrets, drafts, assistantName = 'NearSide' }: any) {
     const [custom, setCustom] = useState<Record<string, boolean>>({});

@@ -1,6 +1,7 @@
 import type {OwnerGatePort} from './owner-gate.js'
 import type {PeerToolAccess} from './peer-tools.js'
 import type {DesktopConversations} from './conversation-sync.js';
+import {clipPoints} from './conversation-sync.js';
 import {applyPersonalSettings,personalSettingsView,withSettings,type SettingsBinding} from './settings-sync.js';
 import type {BackgroundWork} from '../ledger-v2/background-owner.js'
 import type {ContextReply} from '../orchestration/context-worker.js'
@@ -662,7 +663,7 @@ export class PersonalAgentHost {
             next.feed.push({...(summary.memory_origin?{memory_origin:summary.memory_origin}:{}),task_id:run.task_id!,schedule_ref:{schedule_id:run.schedule_id,revision:run.definition_revision,run_id:run.run_id,task_id:run.task_id!},id:key,kind:'task_result',title:run.definition.title.slice(0,120),why_now:'定时 Agent 任务已验收',evidence_refs:summary.evidence_refs.slice(0,16),memory_refs:[],source:{type:'task',ref:run.task_id!},task_ref:{work_id:run.task_id!},subject_key:key,suggestion_id:null,priority:40,created_at:at,updated_at:at,expires_at:null,user_state:'new',snooze_until:null,lifecycle:'resolved',delivery:{presented_at:null,notified_at:null,spoken_at:null},prepared:{trust:'untrusted_external',text:summary.text.slice(0,12000),evidence_refs:summary.evidence_refs.slice(0,16)},action_label:'继续讨论'})
             // The one bubble for this run: the feed's notification only mirrors it to other channels (see #presentMessage).
             // A run asked for with "run now" keeps its result on the task's page, not in the main conversation.
-            if(run.trigger!=='manual')this.#deliverProactive(next,inbox,{...(summary.memory_origin?{memory_origin:summary.memory_origin}:{}),task_ids:[run.task_id!],schedule_ref:{schedule_id:run.schedule_id,revision:run.definition_revision,run_id:run.run_id,task_id:run.task_id!},id:key,text:voiced??run.definition.title+'\n'+summary.text,...(voiced?{report:(run.definition.title+'\n'+summary.text).slice(0,6000)}:{}),turn_id:'task:'+run.task_id!,delivery:'completed',proactive:proactiveEnvelope('task_result',{type:'schedule',id:run.schedule_id,title:run.definition.title},'normal')})
+            if(run.trigger!=='manual')this.#deliverProactive(next,inbox,{...(summary.memory_origin?{memory_origin:summary.memory_origin}:{}),task_ids:[run.task_id!],schedule_ref:{schedule_id:run.schedule_id,revision:run.definition_revision,run_id:run.run_id,task_id:run.task_id!},id:key,text:voiced??run.definition.title+'\n'+summary.text,...(voiced?{report:clipPoints(run.definition.title+'\n'+summary.text,6000)}:{}),turn_id:'task:'+run.task_id!,delivery:'completed',proactive:proactiveEnvelope('task_result',{type:'schedule',id:run.schedule_id,title:run.definition.title},'normal')})
             await this.#commit(next)
         })
         await this.schedules.markPublished(runId)
@@ -988,7 +989,7 @@ export class PersonalAgentHost {
         const progressDuringDecision=message.kind==='task_progress'&&this.#pendingDecisions().pending_approvals.some(row=>row.task_id!==undefined&&row.task_id===message.guard?.task_id);
         // A scheduled run's result is already in the conversation (publishScheduledResult); its feed only mirrors it to other channels.
         const scheduledReceipt=!!feed?.schedule_ref?.run_id;
-        const delivered=!alreadyGenerated&&!decisionNotice&&!progressDuringDecision&&!scheduledReceipt?this.#deliverProactive(next,conversation,{...(feed?.memory_origin?{memory_origin:feed.memory_origin}:{}),...(feed?.task_id?{task_ids:[feed.task_id]}:{}),id,text,...(voiced?{report:original.slice(0,6000)}:{}),proactive:this.#notificationEnvelope(message,feed),...(voice?.key===voiceKey(conversation.id,id)&&this.#opened&&!this.#voiceLive()?{voice:{script:voice.draft.script,duration_ms:voice.draft.duration_ms}}:{}),...(taskTurn?{turn_id:taskTurn,delivery:'completed' as const}:{})}):'unchanged';
+        const delivered=!alreadyGenerated&&!decisionNotice&&!progressDuringDecision&&!scheduledReceipt?this.#deliverProactive(next,conversation,{...(feed?.memory_origin?{memory_origin:feed.memory_origin}:{}),...(feed?.task_id?{task_ids:[feed.task_id]}:{}),id,text,...(voiced?{report:clipPoints(original,6000)}:{}),proactive:this.#notificationEnvelope(message,feed),...(voice?.key===voiceKey(conversation.id,id)&&this.#opened&&!this.#voiceLive()?{voice:{script:voice.draft.script,duration_ms:voice.draft.duration_ms}}:{}),...(taskTurn?{turn_id:taskTurn,delivery:'completed' as const}:{})}):'unchanged';
         // Said: what entered the conversation now covers overlapping matters (the item, and the members of its group it covers); a message already there (its said state lost) was said when it was written.
         const written=delivered==='unchanged'&&feed?.arbitration&&!feed.arbitration.said_at?conversation.messages.find(m=>m.id===id&&m.role==='assistant'):undefined;
         const at=written?.created_at??this.#now().toISOString();let said=false;if((delivered==='inserted'||written)&&feed)for(const item of next.feed)if(item.arbitration&&!item.arbitration.said_at&&(item.id===feed.id||item.arbitration.covered_by===feed.id)){item.arbitration.said_at=at;said=true}
