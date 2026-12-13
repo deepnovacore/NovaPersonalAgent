@@ -43,7 +43,8 @@ export function feishuSyncedValue(v: unknown): FeishuSyncedValue | null {
   const o = v as Record<string, unknown>
   if (o.brand !== 'feishu' && o.brand !== 'lark') return null
   if (typeof o.app_id !== 'string' || !/^cli_[A-Za-z0-9_-]{1,196}$/u.test(o.app_id)) return null
-  if (!text(o.app_secret) || !text(o.access_token) || !text(o.refresh_token)) return null
+  // Feishu user tokens are long JWTs (about 8 KB each).
+  if (!text(o.app_secret) || !text(o.access_token, 16384) || !text(o.refresh_token, 16384)) return null
   if (typeof o.open_id !== 'string' || !/^ou_[A-Za-z0-9_-]{1,128}$/u.test(o.open_id)) return null
   if (o.tenant_key !== undefined && o.tenant_key !== null && !text(o.tenant_key, 256)) return null
   if (o.name !== undefined && o.name !== null && typeof o.name !== 'string') return null

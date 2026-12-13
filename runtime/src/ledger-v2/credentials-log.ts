@@ -7,8 +7,8 @@ import {credentialKey, type WorkModel} from './work-log.js'
 // a per-credential baseline as the settings log does (14 §3). Mirrors clients/flutter/lib/sync/credentials_log.dart.
 
 const ID = /^([a-z_]{1,32})\.[A-Za-z0-9_-]{1,64}$/u
-/** Largest value, as sorted UTF-8 JSON (17 §3). */
-export const CREDENTIAL_VALUE_MAX = 16 * 1024
+/** Largest value, as sorted UTF-8 JSON (17 §3). A Feishu login is about 18 KB (its JWT tokens are long); one value still fits one hub entry. */
+export const CREDENTIAL_VALUE_MAX = 32 * 1024
 
 export interface CredentialEntry {kind: string, generation: number, value?: Obj, deleted?: true}
 /** What this device holds: credential id → its kind and value. */

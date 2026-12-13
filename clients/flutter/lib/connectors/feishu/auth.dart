@@ -509,8 +509,8 @@ class FeishuAuth extends ChangeNotifier {
       'refresh_token': credential['refresh_token'],
       'refresh_expires_at': credential['refresh_expires_at'],
       // Only the scopes this connector reads with: a token answer names every
-      // scope the app was ever granted, which can push the family past the
-      // credentials log's 16 KiB value limit and keep it from the computer.
+      // scope the app was ever granted, and the family must stay within the
+      // credentials log's value limit to reach the computer.
       'scopes': [
         for (final scope in feishuReadScopes)
           if ((credential['scope'] as List? ?? const []).contains(scope)) scope,

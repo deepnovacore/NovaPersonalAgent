@@ -88,8 +88,8 @@ export function createFeishuDirectRunner(options: FeishuDirectOptions): FeishuRu
         if (status >= 400 && status < 500 || typeof body.error === 'string') { options.credential.reject(current); throw new FeishuDirectRejected() }
         throw Error('feishu_refresh_unavailable')
       }
-      // Only the scopes this connector reads with: the answer names every scope the app was ever granted, which can push the
-      // family past the credentials log's 16 KiB value limit and keep it from the other devices.
+      // Only the scopes this connector reads with: the answer names every scope the app was ever granted, and the family must
+      // stay within the credentials log's value limit to reach the other devices.
       const granted = typeof body.scope === 'string' && body.scope.trim() ? body.scope.split(/\s+/u) : current.scopes
       const scopes = FEISHU_DIRECT_SCOPES.filter(scope => granted.includes(scope))
       const next: FeishuSyncedValue = {...current, access_token: body.access_token, refresh_token: body.refresh_token, scopes,

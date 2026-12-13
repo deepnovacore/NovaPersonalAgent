@@ -16,8 +16,9 @@ import 'work_log.dart';
 
 final _id = RegExp(r'^([a-z_]{1,32})\.[A-Za-z0-9_-]{1,64}$');
 
-/// Largest value, as sorted UTF-8 JSON (17 §3).
-const credentialValueMax = 16 * 1024;
+/// Largest value, as sorted UTF-8 JSON (17 §3). A Feishu login is about
+/// 18 KB (its JWT tokens are long); one value still fits one hub entry.
+const credentialValueMax = 32 * 1024;
 
 /// What this device holds: credential id → its kind and value.
 typedef LocalCredential = ({String kind, Json value});
