@@ -73,3 +73,22 @@ test('the voice lane: explicit route, then the recommended Gemini model, else th
   assert.equal(routed?.provider, 'deepseek')
   assert.equal(routed?.model, 'deepseek-flash')
 })
+
+test('a lesson may quiz; only the closing paragraph is held to one question', () => {
+  const lesson = '今天的 3 个表达：call it a day、touch base、on the same page。'
+  const quiz = '早～今天学三个表达。\n\n小测：1. “收工吧”怎么说？2. “保持联系”怎么说？\n\n明天还是 7:30 吗？'
+  assert.deepEqual(checkChatVoice(lesson + '7:30', quiz), {ok: true})
+  assert.deepEqual(checkChatVoice(lesson, '学完了。\n\n要不要加难度？还是换主题？'), {ok: false, code: 'too_many_questions'})
+})
+
+test('English gets room, plain words about coverage pass, and full-width digits match', () => {
+  const report = 'Your travel insurance coverage starts on 2026-12-20 and costs 128.50 USD.'
+  assert.deepEqual(checkChatVoice(report, 'Good news: your insurance coverage starts on 2026-12-20, for 128.50 USD. ' + 'Enjoy the trip. '.repeat(50)), {ok: true})
+  assert.deepEqual(checkChatVoice(report, 'Coverage note: starts on 2026-12-20.'), {ok: false, code: 'report_language'})
+  assert.deepEqual(checkChatVoice('定金 １２８.５０ 元', '定金 128.50 元，记得带上。'), {ok: true})
+})
+
+test('the voice lane follows a self-hosted support lane instead of picking Gemini', () => {
+  const local = resolveVoiceRoute(loadSettings({GEMINI_API_KEY: 'test-key', SELF_HOSTED_LLM_BASE_URL: 'http://127.0.0.1:8080/v1', MODEL_ROUTES: JSON.stringify({support: {provider: 'self-hosted', model: 'qwen3'}})}))
+  assert.equal(local, null)
+})

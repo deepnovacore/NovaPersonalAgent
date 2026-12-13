@@ -63,6 +63,10 @@ Json? syncedMessage(Map message) {
     if (message['interrupted'] == true) 'interrupted': true,
     if (message['voice_item'] != null) 'voice': true,
     if (message['feedback'] is String) 'feedback': message['feedback'],
+    // The report a bubble in the persona's voice was said from: follow-up
+    // questions on the other device read it too.
+    if (message['nova_report'] is String)
+      'report': clipPoints(message['nova_report'] as String, 6000),
     if (validProactiveEnvelope(message['proactive']))
       'proactive': message['proactive'],
   };
@@ -86,6 +90,8 @@ Json localMessage(Map synced) => {
   if (synced['tool_call_id'] is String) 'tool_call_id': synced['tool_call_id'],
   if (synced['interrupted'] == true) 'interrupted': true,
   if (synced['feedback'] is String) 'feedback': synced['feedback'],
+  if (synced['report'] is String && (synced['report'] as String).isNotEmpty)
+    'nova_report': clipPoints(synced['report'] as String, 6000),
   if (validProactiveEnvelope(synced['proactive']))
     'proactive': synced['proactive'],
 };
@@ -119,6 +125,7 @@ bool _validMessage(Object? m) {
                     c['arguments'] is String,
               )) &&
       (m['tool_call_id'] == null || m['tool_call_id'] is String) &&
+      (m['report'] == null || m['report'] is String) &&
       (m['feedback'] == null || m['feedback'] is String);
 }
 

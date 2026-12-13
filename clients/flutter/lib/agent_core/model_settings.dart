@@ -101,7 +101,9 @@ class ModelSettings {
       // What NearSide says outside a live turn: the recommended Gemini model
       // when a Gemini key is saved, else the support route. No other
       // provider's key is borrowed.
-      if (await readVoiceChoice() == VoiceChoice.conversation) {
+      final choice = await readVoiceChoice();
+      if (choice == VoiceChoice.conversation ||
+          (choice == VoiceChoice.auto && await chatsOnDevice())) {
         return readForPurpose(ModelPurpose.support);
       }
       final gemini = await credentials.resolve(geminiOpenAiEndpoint);
@@ -165,6 +167,17 @@ class ModelSettings {
       await storage.write(key: _voiceKey, value: choice.name);
     }
     _changed();
+  }
+
+  /// Whether the conversation runs on the on-device model: the user kept
+  /// their text on the phone, so automatic choices do not reach for a cloud
+  /// model on their own.
+  Future<bool> chatsOnDevice() async {
+    try {
+      return (await read())?.isLocal == true;
+    } catch (_) {
+      return false;
+    }
   }
 
   /// Whether a Gemini key is saved, so the recommended voice model can run.

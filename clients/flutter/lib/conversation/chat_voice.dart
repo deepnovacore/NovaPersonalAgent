@@ -2,6 +2,7 @@ import 'dart:async';
 
 import '../agent_core/model_client.dart';
 import '../agent_core/model_settings.dart';
+import '../personal/fact_fidelity.dart';
 import '../telemetry/telemetry.dart';
 
 /// Port of the runtime's `chat-voice.ts`: a scheduled run's report said in the
@@ -30,10 +31,26 @@ typedef ChatVoiceWriter =
     Future<String> Function(ChatVoiceInput input, Duration budget);
 
 const chatVoiceMaxChars = 900;
+
+/// English takes about 2.5 characters for what Chinese says in one.
+const chatVoiceMaxCharsLatin = 2400;
+
+/// Questions a lesson's quiz may ask; only the closing paragraph is held to
+/// one question for the user.
+const _maxQuestions = 6;
+int _questions(String text) => RegExp(r'[?？]').allMatches(text).length;
+
+/// Full-width digits and punctuation read as their ASCII forms, so ２０２６
+/// and 2026 are the same fact.
+String _halfWidth(String text) => String.fromCharCodes(
+  text.runes.map(
+    (r) => r >= 0xFF01 && r <= 0xFF5E ? r - 0xFEE0 : (r == 0x3000 ? 0x20 : r),
+  ),
+);
 const chatVoiceBudget = Duration(seconds: 20);
 
 final _reportLanguage = RegExp(
-  r'覆盖说明|覆盖范围|能确证|不能确证|无法确证|供你决定|需要你定的|检索状态|降级|traded_today|报告写入|已写入|写入文件|\.md\b|宿主|验收|evidence|coverage|I am (?:Nova|NearSide)|^我是[^，。,\n]{1,8}[。，,]',
+  r'覆盖说明|覆盖范围|能确证|不能确证|无法确证|供你决定|需要你定的|检索状态|降级|traded_today|报告写入|已写入|写入文件|\.md\b|宿主|验收|\bcoverage (?:note|notes|status|summary)\b|\bevidence(?:_refs|[ _]refs?)\b|\b(?:evidence|coverage):|I am (?:Nova|NearSide)|^我是[^，。,\n]{1,8}[。，,]',
   caseSensitive: false,
   multiLine: true,
 );
@@ -76,15 +93,23 @@ Set<String> _numbersIn(String text) => {
 
 /// Null when [candidate] may be posted, else why it may not.
 String? checkChatVoice(String report, String candidate) {
-  final text = candidate.trim();
+  final text = _halfWidth(candidate.trim());
+  report = _halfWidth(report);
   if (text.isEmpty) return 'empty';
-  if (text.runes.length > chatVoiceMaxChars) return 'too_long';
+  final cjk = RegExp(r'\p{Script=Han}', unicode: true).allMatches(text).length;
+  final chars = text.runes.length;
+  if (chars > (cjk * 3 >= chars ? chatVoiceMaxChars : chatVoiceMaxCharsLatin)) {
+    return 'too_long';
+  }
   if (_reportLanguage.hasMatch(text)) return 'report_language';
-  if (RegExp(r'[?？]').allMatches(text).length > 1) {
+  if (_questions(text.split(RegExp(r'\n\s*\n')).last) > 1 ||
+      _questions(text) > _maxQuestions) {
     return 'too_many_questions';
   }
   final known = _numbersIn(report);
   if (!_numbersIn(text).every(known.contains)) return 'number_not_in_report';
+  // Dates and measured amounts (units, currencies) as the runtime checks them.
+  if (!factsMatchSources(text, [report])) return 'fact_not_in_report';
   if (_staleSource.hasMatch(report) && !_staleSaid.hasMatch(text)) {
     return 'staleness_dropped';
   }

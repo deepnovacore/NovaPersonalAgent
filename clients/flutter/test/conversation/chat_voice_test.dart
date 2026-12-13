@@ -85,4 +85,40 @@ void main() {
       expect(await first(input, const Duration(seconds: 5)), 'gateway');
     },
   );
+
+  test('a lesson may quiz; only the closing paragraph holds one question', () {
+    const lesson = '今天的表达：call it a day、touch base。7:30';
+    expect(
+      checkChatVoice(
+        lesson,
+        '早～今天学两个表达。\n\n小测：1. “收工吧”怎么说？2. “保持联系”怎么说？\n\n明天还是 7:30 吗？',
+      ),
+      isNull,
+    );
+    expect(
+      checkChatVoice(lesson, '学完了。\n\n要不要加难度？还是换主题？'),
+      'too_many_questions',
+    );
+  });
+
+  test('English gets room; plain coverage words pass; facts are checked', () {
+    const report =
+        'Your travel insurance coverage starts on 2026-12-20 and costs 128.50 USD.';
+    expect(
+      checkChatVoice(
+        report,
+        'Good news: your insurance coverage starts on 2026-12-20, for 128.50 USD. ${'Enjoy the trip. ' * 50}',
+      ),
+      isNull,
+    );
+    expect(
+      checkChatVoice(report, 'Coverage note: starts on 2026-12-20.'),
+      'report_language',
+    );
+    expect(checkChatVoice('定金 １２８.５０ 元', '定金 128.50 元，记得带上。'), isNull);
+    expect(
+      checkChatVoice('12 月 20 日出发', '12 月 21 日出发，别忘了。'),
+      'fact_not_in_report',
+    );
+  });
 }

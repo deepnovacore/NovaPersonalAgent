@@ -89,6 +89,42 @@ export interface ModelGateway {
   complete(request: CompleteRequest): Promise<GatewayCompletion>
 }
 
+/**
+ * Calls [primary] and, when it fails at call time, the same request on [secondary] with its own model:
+ * the voice lane keeps working on the support model while Gemini is out. A stream switches only before
+ * its first delta; a cancelled request is never retried.
+ */
+export function fallbackModelGateway(primary: ModelGateway, primaryModel: string, secondary: ModelGateway, secondaryModel: string): ModelGateway {
+  const next = <T extends {model: string}>(request: T): T => ({...request, model: request.model === primaryModel ? secondaryModel : request.model})
+  return {
+    async complete(request) {
+      try { return await primary.complete(request) } catch (error) {
+        if (request.signal?.aborted) throw error
+        return secondary.complete(next(request))
+      }
+    },
+    async *stream(request) {
+      let started = false
+      try {
+        for await (const delta of primary.stream(request)) { started = true; yield delta }
+        return
+      } catch (error) {
+        if (started || request.signal?.aborted) throw error
+      }
+      yield* secondary.stream(next(request))
+    },
+  }
+}
+
+/**
+ * The least thinking a Gemini model takes, as the mobile client sends it: 2.5 Flash turns it off,
+ * 2.5 Pro and 3.x go to minimal, and Gemini 4 refuses minimal and none (checked 2026-12-13), so low.
+ */
+export function geminiLeastEffort(model: string): 'none' | 'minimal' | 'low' {
+  if (model.startsWith('gemini-2.5-flash')) return 'none'
+  return /^gemini-(2\.5|3)/.test(model) ? 'minimal' : 'low'
+}
+
 /** Pure voice can run without a support LLM; auxiliary work fails locally until explicitly configured. */
 export const unconfiguredModelGateway: ModelGateway = {
   async *stream() { yield await Promise.reject(new GatewayError('support_model_unconfigured')) },
@@ -346,7 +382,7 @@ export class OpenAIModelGateway implements ModelGateway {
       const pending = await this.#post(this.#thinkingControl === 'deepseek' && request.reasoning === 'disabled'
         ? {...body, thinking: {type: 'disabled'}}
         // Gemini 4 models think by default and spend max_tokens on it; the lowest effort leaves the budget to the answer.
-        : this.#thinkingControl === 'gemini' && request.reasoning === 'disabled' ? {...body, reasoning_effort: 'low'} : this.#thinkingControl === 'openai' ? openAIBody(body) : this.#thinkingControl === 'qwen' ? qwenBody(body,request) : body, request.signal, request.timeoutSeconds)
+        : this.#thinkingControl === 'gemini' && request.reasoning === 'disabled' ? {...body, reasoning_effort: geminiLeastEffort(request.model)} : this.#thinkingControl === 'openai' ? openAIBody(body) : this.#thinkingControl === 'qwen' ? qwenBody(body,request) : body, request.signal, request.timeoutSeconds)
       let raw: unknown
       try {
         raw = await pending.response.json()

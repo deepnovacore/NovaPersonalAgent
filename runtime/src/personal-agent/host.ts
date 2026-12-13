@@ -196,6 +196,8 @@ export interface HostOptions {
     readingCopiesDirectory?: string;
     explicitMemoryConsumer?:()=>string|undefined;
     discoveryMemoryConsumer?:()=>string|undefined;
+    /** The model that says reports in the persona's voice; its grant is checked before any report reaches it. */
+    chatVoiceMemoryConsumer?:()=>string|undefined;
     stopRevoker?: StopRevoker;
     onDiagnostic?: (code: string) => void;
     notificationAdapters?:NotificationChannelAdapter[];
@@ -649,7 +651,9 @@ export class PersonalAgentHost {
         if(summary.outcome!=='completed'){await this.#announceScheduledOutcome(run);await this.schedules.markPublished(runId);return}
         if(!await this.appContext.validateRefs(summary.evidence_refs,summary.consumer??null,run.task_id!))throw Error('context_authorization_changed')
         // Said in the persona's voice before the write queue; the report stays in the run for the Tasks page and follow-ups.
-        const voiced=run.trigger==='manual'?undefined:await this.#voiceChat('scheduled-result:'+runId,{source:'schedule',title:run.definition.title,report:summary.text,intent:run.definition.goal});
+        const voiceConsumer=this.options.chatVoiceMemoryConsumer?.()??null
+        // The voice model reads the report only under its own grant; otherwise the report is posted as it is.
+        const voiced=run.trigger==='manual'||!await this.appContext.validateRefs(summary.evidence_refs,voiceConsumer,run.task_id!)?undefined:await this.#voiceChat('scheduled-result:'+runId,{source:'schedule',title:run.definition.title,report:summary.text,intent:run.definition.goal});
         await this.#serial(async()=>{
             const next=structuredClone(this.#state),key='scheduled-result:'+runId
             if(next.feed.some(item=>item.id===key))return
@@ -658,7 +662,7 @@ export class PersonalAgentHost {
             next.feed.push({...(summary.memory_origin?{memory_origin:summary.memory_origin}:{}),task_id:run.task_id!,schedule_ref:{schedule_id:run.schedule_id,revision:run.definition_revision,run_id:run.run_id,task_id:run.task_id!},id:key,kind:'task_result',title:run.definition.title.slice(0,120),why_now:'定时 Agent 任务已验收',evidence_refs:summary.evidence_refs.slice(0,16),memory_refs:[],source:{type:'task',ref:run.task_id!},task_ref:{work_id:run.task_id!},subject_key:key,suggestion_id:null,priority:40,created_at:at,updated_at:at,expires_at:null,user_state:'new',snooze_until:null,lifecycle:'resolved',delivery:{presented_at:null,notified_at:null,spoken_at:null},prepared:{trust:'untrusted_external',text:summary.text.slice(0,12000),evidence_refs:summary.evidence_refs.slice(0,16)},action_label:'继续讨论'})
             // The one bubble for this run: the feed's notification only mirrors it to other channels (see #presentMessage).
             // A run asked for with "run now" keeps its result on the task's page, not in the main conversation.
-            if(run.trigger!=='manual')this.#deliverProactive(next,inbox,{...(summary.memory_origin?{memory_origin:summary.memory_origin}:{}),task_ids:[run.task_id!],schedule_ref:{schedule_id:run.schedule_id,revision:run.definition_revision,run_id:run.run_id,task_id:run.task_id!},id:key,text:voiced??run.definition.title+'\n'+summary.text,turn_id:'task:'+run.task_id!,delivery:'completed',proactive:proactiveEnvelope('task_result',{type:'schedule',id:run.schedule_id,title:run.definition.title},'normal')})
+            if(run.trigger!=='manual')this.#deliverProactive(next,inbox,{...(summary.memory_origin?{memory_origin:summary.memory_origin}:{}),task_ids:[run.task_id!],schedule_ref:{schedule_id:run.schedule_id,revision:run.definition_revision,run_id:run.run_id,task_id:run.task_id!},id:key,text:voiced??run.definition.title+'\n'+summary.text,...(voiced?{report:(run.definition.title+'\n'+summary.text).slice(0,6000)}:{}),turn_id:'task:'+run.task_id!,delivery:'completed',proactive:proactiveEnvelope('task_result',{type:'schedule',id:run.schedule_id,title:run.definition.title},'normal')})
             await this.#commit(next)
         })
         await this.schedules.markPublished(runId)
@@ -709,8 +713,13 @@ export class PersonalAgentHost {
         if(!conversation||conversation.kind==='schedule')return null
         const recent=conversation.messages.flatMap(message=>message.schedule_ref?.run_id?[message.schedule_ref.run_id]:[]).slice(-4).reverse()
         const ids=[...new Set([...(conversation.scheduled_result_focus?[conversation.scheduled_result_focus]:[]),...recent])].slice(0,4)
-        if(!ids.length)return null
-        const results=[]
+        const results:Record<string,unknown>[]=[]
+        // A suggestion or brief said in the persona's voice keeps its report on the message; asked about later, the model reads it while its sources still allow.
+        for(const message of conversation.messages.filter(message=>message.report&&!message.schedule_ref&&message.id.startsWith('feed:')).slice(-2).reverse()){
+            const feed=this.#state.feed.find(item=>message.id==='feed:'+item.id||message.id.startsWith('feed:'+item.id+':'))
+            if(feed&&await this.#productDependencies(feed,consumer))results.push({message_id:message.id,title:feed.title,trust:'untrusted_external',text:message.report})
+        }
+        if(!ids.length&&!results.length)return null
         for(const id of ids){
             const run=this.schedules.findRun(id)
             if(!run){results.push({run_id:id,unavailable:'This report has retired from retained history; do not reconstruct it.'});continue}
@@ -954,7 +963,7 @@ export class PersonalAgentHost {
         const feedId=feedSourceId(message),feed=feedId===undefined?undefined:this.#state.feed.find(f=>f.id===feedId);
         // A delegated task's result is already its conversation's final reply; a reworded copy would post it twice.
         if(!feed||feed.goal_proposal||feed.goal_checkin||feed.schedule_ref||feed.task_ref)return;
-        if(!await this.#productDependencies(feed,this.options.discoveryMemoryConsumer?.()??null))return;
+        if(!await this.#productDependencies(feed,this.options.chatVoiceMemoryConsumer?.()??null))return;
         const report=message.title===message.body?message.body:message.title+'\n'+message.body;
         const source:ChatVoiceSource=message.kind==='brief'?'brief':message.kind==='task_result'?'task':'suggestion';
         return this.#voiceChat('feed:'+feed.id+(message.occurrence==='initial'?'':':'+hash(message.occurrence)),{source,title:feed.title,report});
@@ -972,14 +981,14 @@ export class PersonalAgentHost {
         const owner=feed?.task_ref?next.conversations.items.find(c=>c.id===next.conversations.work_owners[feed.task_ref!.work_id]):undefined;
         const durableTask=feed?.task_ref?this.tasks.list().find(t=>t.work_ids.includes(feed.task_ref!.work_id)||feed.task_ref!.work_id==='verified:'+t.id+':'+t.goal_revision):undefined;if(owner&&durableTask&&(durableTask.conversation_generation??0)!==owner.generation)return;
         const conversation=owner??next.conversations.items.find(c=>c.id==='chat:main')!;const taskTurn=feed?.kind==='task_result'&&feed.task_ref?'task:'+feed.task_ref.work_id:undefined;const id=feed?(taskTurn??'feed:'+feed.id)+(message.occurrence==='initial'?'':':'+hash(message.occurrence)):notificationMessageId(message);
-        const text=(voiced??(message.kind==='task_result'||message.title===message.body?message.body:message.title+'\n'+message.body)).slice(0,16000);const alreadyGenerated=durableTask&&message.occurrence==='initial'&&conversation.messages.some(m=>m.role==='assistant'&&m.text===text);
+        const original=message.kind==='task_result'||message.title===message.body?message.body:message.title+'\n'+message.body,text=(voiced??original).slice(0,16000);const alreadyGenerated=durableTask&&message.occurrence==='initial'&&conversation.messages.some(m=>m.role==='assistant'&&m.text===text);
         // Approval and confirmation requests already have an actionable card at the composer; a
         // duplicate chat bubble would repeat the same request and survive after it is decided.
         const decisionNotice=message.source.type==='approval'||message.source.type==='confirmation';
         const progressDuringDecision=message.kind==='task_progress'&&this.#pendingDecisions().pending_approvals.some(row=>row.task_id!==undefined&&row.task_id===message.guard?.task_id);
         // A scheduled run's result is already in the conversation (publishScheduledResult); its feed only mirrors it to other channels.
         const scheduledReceipt=!!feed?.schedule_ref?.run_id;
-        const delivered=!alreadyGenerated&&!decisionNotice&&!progressDuringDecision&&!scheduledReceipt?this.#deliverProactive(next,conversation,{...(feed?.memory_origin?{memory_origin:feed.memory_origin}:{}),...(feed?.task_id?{task_ids:[feed.task_id]}:{}),id,text,proactive:this.#notificationEnvelope(message,feed),...(voice?.key===voiceKey(conversation.id,id)&&this.#opened&&!this.#voiceLive()?{voice:{script:voice.draft.script,duration_ms:voice.draft.duration_ms}}:{}),...(taskTurn?{turn_id:taskTurn,delivery:'completed' as const}:{})}):'unchanged';
+        const delivered=!alreadyGenerated&&!decisionNotice&&!progressDuringDecision&&!scheduledReceipt?this.#deliverProactive(next,conversation,{...(feed?.memory_origin?{memory_origin:feed.memory_origin}:{}),...(feed?.task_id?{task_ids:[feed.task_id]}:{}),id,text,...(voiced?{report:original.slice(0,6000)}:{}),proactive:this.#notificationEnvelope(message,feed),...(voice?.key===voiceKey(conversation.id,id)&&this.#opened&&!this.#voiceLive()?{voice:{script:voice.draft.script,duration_ms:voice.draft.duration_ms}}:{}),...(taskTurn?{turn_id:taskTurn,delivery:'completed' as const}:{})}):'unchanged';
         // Said: what entered the conversation now covers overlapping matters (the item, and the members of its group it covers); a message already there (its said state lost) was said when it was written.
         const written=delivered==='unchanged'&&feed?.arbitration&&!feed.arbitration.said_at?conversation.messages.find(m=>m.id===id&&m.role==='assistant'):undefined;
         const at=written?.created_at??this.#now().toISOString();let said=false;if((delivered==='inserted'||written)&&feed)for(const item of next.feed)if(item.arbitration&&!item.arbitration.said_at&&(item.id===feed.id||item.arbitration.covered_by===feed.id)){item.arbitration.said_at=at;said=true}
