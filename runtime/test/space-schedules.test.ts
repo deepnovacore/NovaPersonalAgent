@@ -274,6 +274,19 @@ test('schedule.run_now from a phone: checks its params, knows the schedule, star
   assert.equal(await code({schedule: other.id, def_hash: defHash(def)}), 'not_executor')
 }))
 
+test('立即执行 here of a task pinned to another device in the Space is refused, not run here', () => fixture(async f => {
+  const created = await f.schedules.create('c1', input, authority)
+  await f.space.sync()
+  await f.readBack()
+  const def = f.work.item(definitionKey(created.id))!.def as SharedDefinition
+  await f.remote('iphone', {type: 'schedule.define', schedule: created.id, def: {...def, executor: 'iphone'}})
+  await f.space.sync()
+  const host = {schedules: f.schedules, spaceSchedules: f.space, scheduledTaskTick: () => Promise.resolve(), snapshot: () => ({settings: {}})} as unknown as PersonalAgentHost
+  const revision = f.schedules.get(created.id).revision
+  await assert.rejects(executeScheduleCommand(host, 'schedules.run_now', {id: created.id, expected_revision: revision}, 'r2', {user_scope: 'local', source: 'ui', origin_ref: 'ui:r2', source_refs: []}), /schedule_not_executor/u)
+  assert.deepEqual(f.schedules.history(created.id, null, 10).items, [])
+}))
+
 test('schedule.run_now runs only the version the phone saw: changed, paused or removed is refused', () => fixture(async f => {
   const created = await f.schedules.create('c1', input, authority)
   await f.space.sync()

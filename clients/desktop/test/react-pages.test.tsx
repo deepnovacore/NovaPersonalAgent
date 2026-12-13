@@ -160,6 +160,14 @@ test('both names save through the runtime, keep a failed draft and let the user 
  const q=await mount('assistant',{life,settings:{user_name:'小林'},soul:{available:true,role:'Helpful',assistant_name:'NearSide'}});await q.click('改称呼');await q.input('你的称呼','');await q.click('保存称呼');assert.deepEqual(q.calls.at(-1),['identity.configure',{user_name:''}]);await q.close()
 })
 
+test('renaming the default persona starts from the name shown and saving it unchanged writes nothing',async()=>{
+ const p=await mount('assistant#编辑人设',{life,settings:{},soul:{available:true,role:'Helpful',assistant_name:'NearSide'}})
+ await p.click('改名字');const input=p.host.querySelector('[aria-label="助手名字"]') as HTMLInputElement
+ assert.notEqual(input.value,'NearSide');assert.ok(['诺诺','Nova'].includes(input.value))
+ await p.click('保存名字');assert.equal(p.host.querySelector('[aria-label="助手名字"]'),null);assert.deepEqual(p.calls,[])
+ await p.close()
+})
+
 test('assistant page shows runtime names over the desktop copy, and stays read-only outside the ordinary Space',async()=>{
  const p=await mount('assistant#编辑人设',{life,settings:{},soul:{available:true,role:'Helpful',assistant_name:'小星'}});p.props.identity={profile:{assistantName:'Old copy'}};p.props.c.ordinarySpace=false;await p.render()
  assert.ok(p.host.querySelector('.persona-row-value')?.textContent?.includes('小星'));assert.equal(p.host.textContent?.includes('Old copy'),false)
