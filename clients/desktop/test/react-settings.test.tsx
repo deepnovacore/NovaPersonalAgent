@@ -420,3 +420,18 @@ test('changing a compatible endpoint away and back before leaving the field keep
  act(()=>url.focus());fireEvent.change(url,{target:{value:'https://b.example/v1'}});await leaveField();
  await waitFor(()=>assert.equal(b.calls.length,2),SAVED);assert.deepEqual(b.calls[1].settingsPatch,{openaiCompatibleBaseUrl:'https://b.example/v1',secrets:{openaiCompatibleApiKey:''}});
 })
+test('the chat voice lane is automatic by default and shows the model it runs on',async()=>{
+ const catalog={...routeCatalog,providers:[...routeCatalog.providers,{id:'gemini',label:'Gemini',keyName:'GEMINI_API_KEY',capabilities:['text']}],models:[...routeCatalog.models,{id:'gemini-4-hydrogen',label:'Gemini 4 Hydrogen',provider:'gemini',capabilities:['text']}]};
+ const status=(v:any)=>(v.container.querySelector('[data-lane="voice"] .model-route-auto') as HTMLElement|null)?.textContent??'';
+ const plain=render(<SettingsApp bridge={bridge(base({focusCategory:'models',modelCatalog:catalog,secretsPresent:{dashscopeApiKey:true},modelRoutes:{support:{provider:'qwen',model:'catalog-model'}}})).bridge}/>);
+ await waitFor(()=>assert.ok(plain.container.querySelector('[data-lane-provider="voice"]')));
+ assert.equal((plain.container.querySelector('[data-lane-provider="voice"]') as HTMLSelectElement).value,'');
+ assert.equal((plain.container.querySelector('[data-lane-provider="voice"]') as HTMLSelectElement).options[0]!.textContent,'自动（推荐）');
+ assert.equal((plain.container.querySelector('[data-lane-model="voice"]') as HTMLSelectElement).disabled,true);
+ assert.match(status(plain),/正在用 Catalog model，有 Gemini 密钥时自动改用 Gemini 4 Hydrogen/);
+ plain.unmount();
+ const gemini=render(<SettingsApp bridge={bridge(base({focusCategory:'models',modelCatalog:catalog,secretsPresent:{dashscopeApiKey:true,geminiApiKey:true}})).bridge}/>);
+ await waitFor(()=>assert.ok(gemini.container.querySelector('[data-lane-provider="voice"]')));
+ assert.equal(status(gemini),'正在用 Gemini 4 Hydrogen');
+ assert.ok([...(gemini.container.querySelector('[data-lane-provider="voice"]') as HTMLSelectElement).options].some(o=>o.textContent==='Gemini（推荐）'));
+})

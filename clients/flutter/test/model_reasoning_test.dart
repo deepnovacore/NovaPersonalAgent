@@ -457,6 +457,8 @@ void main() {
     expect(off(gemini, 'gemini-2.5-flash-lite'), {'reasoning_effort': 'none'});
     expect(off(gemini, 'gemini-2.5-pro'), {'reasoning_effort': 'minimal'});
     expect(off(gemini, 'gemini-3.5-flash'), {'reasoning_effort': 'minimal'});
+    // Gemini 4 refuses MINIMAL; low is the floor.
+    expect(off(gemini, 'gemini-4-hydrogen'), {'reasoning_effort': 'low'});
     expect(off('https://openrouter.ai/api/v1', 'z-ai/glm-4.6'), {
       'reasoning': {'effort': 'low'},
     });

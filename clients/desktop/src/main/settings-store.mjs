@@ -17,7 +17,7 @@ export {CODING_BACKENDS} from './coding-settings.mjs'
 export const SETTINGS_VERSION = 5
 
 /** Lanes the runtime can route independently; null means "keep the legacy derivation". */
-export const MODEL_ROUTE_LANES = Object.freeze(['conversationText', 'support', 'fast', 'compressor', 'watch', 'embedding'])
+export const MODEL_ROUTE_LANES = Object.freeze(['conversationText', 'support', 'fast', 'compressor', 'watch', 'embedding', 'voice'])
 const TEXT_ROUTE_PROVIDERS = Object.freeze(['qwen', 'deepseek', 'openai', 'gemini', 'stepfun', 'ark', 'openai-compatible', 'self-hosted'])
 // StepFun is realtime-only and has no cascaded text factory, so it cannot route conversationText.
 const CONVERSATION_ROUTE_PROVIDERS = Object.freeze(['qwen', 'ark', 'deepseek', 'openai', 'gemini', 'self-hosted', 'openai-compatible'])
@@ -31,6 +31,7 @@ const ROUTE_PROVIDERS = Object.freeze({
   compressor: TEXT_ROUTE_PROVIDERS,
   watch: WATCH_ROUTE_PROVIDERS,
   embedding: EMBEDDING_ROUTE_PROVIDERS,
+  voice: TEXT_ROUTE_PROVIDERS,
 })
 
 export const SECRET_KEYS = Object.freeze([

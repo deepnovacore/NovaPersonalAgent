@@ -81,7 +81,7 @@ async function withTempDirectory(run) {
 test('the default settings are the documented schema', () => {
   assert.deepEqual(DEFAULT_SETTINGS, {
     version: 5,
-    modelRoutes: {conversationText: null, support: null, fast: null, compressor: null, watch: null, embedding: null},
+    modelRoutes: {conversationText: null, support: null, fast: null, compressor: null, watch: null, embedding: null, voice: null},
     modelService: 'cloud',
     localModels: {llm: '', asr: '', tts: '', stages: {task: 'local', support: 'local'}},
     skinId: 'nova', importedSkins: [],
@@ -271,7 +271,7 @@ test('normalizeSettings keeps valid fields and defaults each invalid one on its 
 
   assert.deepEqual(normalized, {
     version: 5,
-    modelRoutes: {conversationText: null, support: null, fast: null, compressor: null, watch: null, embedding: null},
+    modelRoutes: {conversationText: null, support: null, fast: null, compressor: null, watch: null, embedding: null, voice: null},
     modelService: 'cloud',
     localModels: {llm: '', asr: '', tts: '', stages: {task: 'local', support: 'local'}},
     skinId: 'nova', importedSkins: [],

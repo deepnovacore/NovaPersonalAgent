@@ -267,7 +267,7 @@ export default function SettingsApp({ bridge = (window as any).novaPersonalAgent
         // 设备 has its own left-rail category and renders from a standalone section.
         if (id === 'capabilities-problems') { const problems=view.capabilities?.problems??[]; return <p key={key} id={id} className="warning" hidden={!problems.length||!['capabilities','mcp'].includes(category)} role="alert">{problems.map((problem:string)=>t(problem)).join(' · ')}</p>; }
         if (id === 'local-models') return <LocalModelsPanel key={key} view={view} stage={stage} api={api} hidden={categoryHidden || modelPane !== 'local'}/>;
-        if (id === 'model-routes') return <ModelRoutesPanel key={key} view={view} stage={stage} api={api} onSaved={(next: any) => controller.syncView(next, {trackRestart: false})} hidden={modelPane !== 'routes'} active={category === 'models' && modelPane === 'routes'} drafts={snapshot.drafts} pendingSecrets={secretDirty} clearedSecrets={new Set(Object.keys(secretClears).filter(k => !secretDirty.has(k)))} onDraftState={setRouteDraft} saveRef={saveRoutes}/>;
+        if (id === 'model-routes') return <ModelRoutesPanel key={key} view={view} stage={stage} api={api} onSaved={(next: any) => controller.syncView(next, {trackRestart: false})} hidden={modelPane !== 'routes'} active={category === 'models' && modelPane === 'routes'} drafts={snapshot.drafts} assistantName={assistantName} pendingSecrets={secretDirty} clearedSecrets={new Set(Object.keys(secretClears).filter(k => !secretDirty.has(k)))} onDraftState={setRouteDraft} saveRef={saveRoutes}/>;
         if (id === 'visor-section')
             return category === 'themes' ? <VisorPanel key={key} api={bridge?.visor}/> : null;
         if (id === 'orb-skin-section')

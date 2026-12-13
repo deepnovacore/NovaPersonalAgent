@@ -822,7 +822,11 @@ Map<String, dynamic> backgroundThinkingOff(ModelConfiguration config) {
     if (model.startsWith('gemini-2.5-flash')) {
       return const {'reasoning_effort': 'none'};
     }
-    return RegExp(r'^gemini-(2\.5|[3-9])').hasMatch(model)
+    // Gemini 4 refuses MINIMAL (checked 2026-12-13); low is its floor.
+    if (RegExp(r'^gemini-([4-9]|\d{2})').hasMatch(model)) {
+      return const {'reasoning_effort': 'low'};
+    }
+    return RegExp(r'^gemini-(2\.5|3)').hasMatch(model)
         ? const {'reasoning_effort': 'minimal'}
         : const {};
   }
@@ -1049,7 +1053,8 @@ Map<String, dynamic> modelRequestBody(
               {
                 'type': 'namespace',
                 'name': 'nova',
-                'description': 'Tools executed locally under NearSide authority.',
+                'description':
+                    'Tools executed locally under NearSide authority.',
                 'tools': [
                   for (final t in tools)
                     {

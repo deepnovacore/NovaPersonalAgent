@@ -100,6 +100,7 @@ import '../settings/model_settings_backend.dart'
 import '../agent_core/workspace_shell.dart';
 import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb;
 import 'conversation_home.dart';
+import 'model_settings_editor.dart' show showChoiceSheet;
 import 'timeline_page.dart';
 import '../agent_core/model_client.dart';
 import '../personal/diary_material.dart';
