@@ -223,48 +223,57 @@ class _ConversationHomeState extends State<ConversationHome> {
                     .contains(query.toLowerCase()),
           )
           .toList();
-      return Column(
-        children: [
-          if (widget.showSchedules && widget.segment == null)
-            Padding(
-              padding: EdgeInsets.fromLTRB(
-                20,
-                6 + MediaQuery.paddingOf(context).top,
-                20,
-                2,
+      final body = switch (_segment) {
+        HomeSegment.all => _tasksBody(rows, visible),
+        HomeSegment.schedules => _schedulesBody(),
+      };
+      // Only the layout below reads the top inset, which glides on every
+      // frame of the header changing height: the rows are not sorted and
+      // built again for it.
+      return Builder(
+        builder: (context) => Column(
+          children: [
+            if (widget.showSchedules && widget.segment == null)
+              Padding(
+                padding: EdgeInsets.fromLTRB(
+                  20,
+                  6 + MediaQuery.paddingOf(context).top,
+                  20,
+                  2,
+                ),
+                child: CupertinoSlidingSegmentedControl<HomeSegment>(
+                  groupValue: segment,
+                  backgroundColor: Nova.cell,
+                  // Dark sheetCell equals cell, which would hide the selection.
+                  thumbColor: Nova.dark ? Nova.separator : Nova.sheetCell,
+                  children: {
+                    for (final (value, label) in [
+                      (HomeSegment.all, t('全部', 'All')),
+                      (HomeSegment.schedules, t('定时', 'Scheduled')),
+                    ])
+                      value: Text(
+                        label,
+                        style: TextStyle(color: Nova.text, fontSize: 13),
+                      ),
+                  },
+                  onValueChanged: (value) =>
+                      _selectSegment(value ?? HomeSegment.all),
+                ),
               ),
-              child: CupertinoSlidingSegmentedControl<HomeSegment>(
-                groupValue: segment,
-                backgroundColor: Nova.cell,
-                // Dark sheetCell equals cell, which would hide the selection.
-                thumbColor: Nova.dark ? Nova.separator : Nova.sheetCell,
-                children: {
-                  for (final (value, label) in [
-                    (HomeSegment.all, t('全部', 'All')),
-                    (HomeSegment.schedules, t('定时', 'Scheduled')),
-                  ])
-                    value: Text(
-                      label,
-                      style: TextStyle(color: Nova.text, fontSize: 13),
-                    ),
-                },
-                onValueChanged: (value) =>
-                    _selectSegment(value ?? HomeSegment.all),
+            Expanded(
+              // Below the header floating over the page, unless the segments
+              // above already keep the lists clear of it.
+              child: _PageMedia(
+                data: MediaQuery.of(context),
+                child: MediaQuery.removePadding(
+                  context: context,
+                  removeTop: widget.showSchedules && widget.segment == null,
+                  child: body,
+                ),
               ),
             ),
-          Expanded(
-            // Below the header floating over the page, unless the segments
-            // above already keep the lists clear of it.
-            child: MediaQuery.removePadding(
-              context: context,
-              removeTop: widget.showSchedules && widget.segment == null,
-              child: switch (_segment) {
-                HomeSegment.all => _tasksBody(rows, visible),
-                HomeSegment.schedules => _schedulesBody(),
-              },
-            ),
-          ),
-        ],
+          ],
+        ),
       );
     },
   );
@@ -329,134 +338,148 @@ class _ConversationHomeState extends State<ConversationHome> {
       final latest = _latestTime(row);
       (latest.isEmpty || _isToday(latest) ? today : earlier).add(row);
     }
-    return Column(
-      children: [
-        if (searching)
-          Padding(
-            padding: EdgeInsets.fromLTRB(
-              22,
-              8 + MediaQuery.paddingOf(context).top,
-              22,
-              12,
-            ),
-            child: TextField(
-              autofocus: true,
-              // A tap anywhere else puts the keyboard away.
-              onTapOutside: (_) =>
-                  FocusManager.instance.primaryFocus?.unfocus(),
-              onChanged: (value) => setState(() => query = value),
-              decoration: InputDecoration(
-                hintText: t('搜索任务', 'Search tasks'),
-                prefixIcon: const Icon(LucideIcons.search, size: 19),
-              ),
-            ),
-          ),
-        Expanded(
-          child: MediaQuery.removePadding(
-            context: context,
-            removeTop: searching,
-            child: Builder(
-              builder: (context) => rows.isEmpty
-                  // Scrolls rather than overflows in a short landscape window.
-                  ? LayoutBuilder(
-                      builder: (context, box) => SingleChildScrollView(
-                        child: ConstrainedBox(
-                          constraints: BoxConstraints(minHeight: box.maxHeight),
-                          child: Center(
-                            child: Padding(
-                              padding: const EdgeInsets.all(36).add(
-                                EdgeInsets.only(
-                                  top: MediaQuery.paddingOf(context).top,
+    final groups = <Widget>[
+      if (today.isNotEmpty) _taskGroup(t('今天', 'Today'), today),
+      if (earlier.isNotEmpty) _taskGroup(t('更早', 'Earlier'), earlier),
+    ];
+    // The insets are read below, in this Builder's context: the rows above
+    // are built once per change of the list, not per frame of the header.
+    return Builder(
+      // The task list keeps the page's own insets, as it always has, also
+      // under the segments that took the top inset from their neighbour.
+      builder: (context) => MediaQuery(
+        data: _PageMedia.of(context) ?? MediaQuery.of(context),
+        child: Builder(
+          builder: (context) => Column(
+            children: [
+              if (searching)
+                Padding(
+                  padding: EdgeInsets.fromLTRB(
+                    22,
+                    8 + MediaQuery.paddingOf(context).top,
+                    22,
+                    12,
+                  ),
+                  child: TextField(
+                    autofocus: true,
+                    // A tap anywhere else puts the keyboard away.
+                    onTapOutside: (_) =>
+                        FocusManager.instance.primaryFocus?.unfocus(),
+                    onChanged: (value) => setState(() => query = value),
+                    decoration: InputDecoration(
+                      hintText: t('搜索任务', 'Search tasks'),
+                      prefixIcon: const Icon(LucideIcons.search, size: 19),
+                    ),
+                  ),
+                ),
+              Expanded(
+                child: MediaQuery.removePadding(
+                  context: context,
+                  removeTop: searching,
+                  child: Builder(
+                    builder: (context) => rows.isEmpty
+                        // Scrolls rather than overflows in a short landscape window.
+                        ? LayoutBuilder(
+                            builder: (context, box) => SingleChildScrollView(
+                              child: ConstrainedBox(
+                                constraints: BoxConstraints(
+                                  minHeight: box.maxHeight,
+                                ),
+                                child: Center(
+                                  child: Padding(
+                                    padding: const EdgeInsets.all(36).add(
+                                      EdgeInsets.only(
+                                        top: MediaQuery.paddingOf(context).top,
+                                      ),
+                                    ),
+                                    child: Column(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Text(
+                                          t(
+                                            '想专门办的事，放这儿',
+                                            'Things to get done, one at a time',
+                                          ),
+                                          textAlign: TextAlign.center,
+                                          style: const TextStyle(
+                                            fontSize: 25,
+                                            fontWeight: FontWeight.w500,
+                                            letterSpacing: -.5,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 12),
+                                        Text(
+                                          t(
+                                            '从待办中选择一项，或新建任务。',
+                                            'Pick a to-do or start a new task.',
+                                          ),
+                                          textAlign: TextAlign.center,
+                                          style: TextStyle(
+                                            fontSize: 15,
+                                            color: Nova.secondary,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
                                 ),
                               ),
-                              child: Column(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Text(
-                                    t(
-                                      '想专门办的事，放这儿',
-                                      'Things to get done, one at a time',
-                                    ),
-                                    textAlign: TextAlign.center,
-                                    style: const TextStyle(
-                                      fontSize: 25,
-                                      fontWeight: FontWeight.w500,
-                                      letterSpacing: -.5,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 12),
-                                  Text(
-                                    t(
-                                      '从待办中选择一项，或新建任务。',
-                                      'Pick a to-do or start a new task.',
-                                    ),
-                                    textAlign: TextAlign.center,
-                                    style: TextStyle(
-                                      fontSize: 15,
-                                      color: Nova.secondary,
-                                    ),
-                                  ),
-                                ],
+                            ),
+                          )
+                        : visible.isEmpty
+                        ? Padding(
+                            padding: EdgeInsets.only(
+                              top: MediaQuery.paddingOf(context).top,
+                            ),
+                            child: Center(
+                              child: Text(
+                                t('没有找到任务', 'No tasks found'),
+                                style: TextStyle(color: Nova.secondary),
                               ),
                             ),
+                          )
+                        : ListView(
+                            padding: EdgeInsets.fromLTRB(
+                              0,
+                              8 + MediaQuery.paddingOf(context).top,
+                              0,
+                              24,
+                            ),
+                            children: groups,
                           ),
+                  ),
+                ),
+              ),
+              SafeArea(
+                top: false,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
+                  child: Row(
+                    children: [
+                      IconButton(
+                        tooltip: t('搜索任务', 'Search tasks'),
+                        onPressed: () => setState(() {
+                          searching = !searching;
+                          query = '';
+                        }),
+                        icon: Icon(
+                          searching ? LucideIcons.x : LucideIcons.search,
                         ),
                       ),
-                    )
-                  : visible.isEmpty
-                  ? Padding(
-                      padding: EdgeInsets.only(
-                        top: MediaQuery.paddingOf(context).top,
+                      const Spacer(),
+                      FilledButton.icon(
+                        onPressed: widget.onNew,
+                        icon: const Icon(LucideIcons.squarePen, size: 19),
+                        label: Text(t('新建任务', 'New task')),
                       ),
-                      child: Center(
-                        child: Text(
-                          t('没有找到任务', 'No tasks found'),
-                          style: TextStyle(color: Nova.secondary),
-                        ),
-                      ),
-                    )
-                  : ListView(
-                      padding: EdgeInsets.fromLTRB(
-                        0,
-                        8 + MediaQuery.paddingOf(context).top,
-                        0,
-                        24,
-                      ),
-                      children: [
-                        if (today.isNotEmpty)
-                          _taskGroup(t('今天', 'Today'), today),
-                        if (earlier.isNotEmpty)
-                          _taskGroup(t('更早', 'Earlier'), earlier),
-                      ],
-                    ),
-            ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
           ),
         ),
-        SafeArea(
-          top: false,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
-            child: Row(
-              children: [
-                IconButton(
-                  tooltip: t('搜索任务', 'Search tasks'),
-                  onPressed: () => setState(() {
-                    searching = !searching;
-                    query = '';
-                  }),
-                  icon: Icon(searching ? LucideIcons.x : LucideIcons.search),
-                ),
-                const Spacer(),
-                FilledButton.icon(
-                  onPressed: widget.onNew,
-                  icon: const Icon(LucideIcons.squarePen, size: 19),
-                  label: Text(t('新建任务', 'New task')),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ],
+      ),
     );
   }
 
@@ -589,4 +612,17 @@ String compactUpdatedTime(DateTime at, DateTime now, String language) {
   }
   if (local.year == now.year) return '${local.month}/${local.day}';
   return '${local.year}/${local.month}/${local.day}';
+}
+
+/// The page's [MediaQuery] as it stood above the segments, for the task list
+/// to keep its own insets under them.
+class _PageMedia extends InheritedWidget {
+  const _PageMedia({required this.data, required super.child});
+  final MediaQueryData data;
+
+  static MediaQueryData? of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<_PageMedia>()?.data;
+
+  @override
+  bool updateShouldNotify(_PageMedia old) => data != old.data;
 }

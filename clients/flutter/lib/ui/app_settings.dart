@@ -23,8 +23,14 @@ extension _SettingsRoutes on _WorkbenchShellState {
     // Opened here once, so 「模型服务」 does not wait on it.
     unawaited(LocalRuntime.instance.manager());
     // Read before the push, so the model line is there on the first frame.
-    await _readConversationLabel();
-    _usageDetail = await usageSettingsDetail(language);
+    // Once read they are kept, and Settings opens on them at once: the
+    // keychain and the month's usage file are read again behind it, and a
+    // row that changed follows a frame later.
+    if (_settingsRowsRead) {
+      unawaited(_readSettingsRows());
+    } else {
+      await _readSettingsRows();
+    }
     if (!mounted) return;
     await showSettingsPage(
       context,
@@ -60,8 +66,33 @@ extension _SettingsRoutes on _WorkbenchShellState {
     );
   }
 
+  /// The rows of Settings read from storage: the model in use and this
+  /// month's usage. Both reads run at once. A failed read leaves the rows
+  /// as they were.
+  Future<void> _readSettingsRows() async {
+    try {
+      await (_readConversationLabel(), _readUsageDetail()).wait;
+    } catch (_) {
+      return;
+    }
+    if (mounted) _settingsRowsRead = true;
+  }
+
+  /// Reads [_usageDetail] again. Only the latest read lands: one started
+  /// before usage was cleared never puts the old amount back.
+  Future<void> _readUsageDetail() async {
+    final read = ++_usageReads;
+    final usage = await usageSettingsDetail(language);
+    if (!mounted || read != _usageReads) return;
+    if (usage != _usageDetail) {
+      _usageDetail = usage;
+      _settingsChanges.changed();
+    }
+  }
+
   List<SettingsSection> _settingsSections() {
     final busy = agentCore?.busy == true;
+    final skillsOn = enabledSkillCount(SkillStore.shared, _skillSources);
     final locked = {
       if (busy) ...{'chat_model', 'experience_code', 'credentials', 'skills'},
     };
@@ -127,12 +158,7 @@ extension _SettingsRoutes on _WorkbenchShellState {
       SettingsSection(
         _t('能力', 'Capabilities'),
         capabilities,
-        details: {
-          'skills': _t(
-            '${enabledSkillCount(SkillStore.shared, _skillSources)} 个已启用',
-            '${enabledSkillCount(SkillStore.shared, _skillSources)} on',
-          ),
-        },
+        details: {'skills': _t('$skillsOn 个已启用', '$skillsOn on')},
         subtitles: {
           if (callController case final calls?)
             'calls': callsStandingLabel(calls, language),
@@ -315,12 +341,10 @@ extension _SettingsRoutes on _WorkbenchShellState {
       case 'privacy_data':
         await openPrivacyData(context, language: language);
         // Usage may have been cleared there.
-        _usageDetail = await usageSettingsDetail(language);
-        _settingsChanges.changed();
+        await _readUsageDetail();
       case 'usage':
         await openUsagePage(context, language: language);
-        _usageDetail = await usageSettingsDetail(language);
-        _settingsChanges.changed();
+        await _readUsageDetail();
       case 'calls':
         final calls = callController;
         if (calls != null) await _openCalls(calls);

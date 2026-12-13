@@ -1,4 +1,5 @@
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'home_header.dart' show novaPageBar, novaPageBody;
 
@@ -36,6 +37,27 @@ class SettingsSection {
   final Map<String, String> details;
   final Set<String> attention;
   final Set<String> disabled;
+
+  /// Whether [other] shows the same: [SettingsPage] skips a rebuild when a
+  /// change behind it leaves every group as it was.
+  bool sameAs(SettingsSection other) =>
+      title == other.title &&
+      footer == other.footer &&
+      hue == other.hue &&
+      listEquals(rows, other.rows) &&
+      mapEquals(subtitles, other.subtitles) &&
+      mapEquals(details, other.details) &&
+      setEquals(attention, other.attention) &&
+      setEquals(disabled, other.disabled) &&
+      setEquals(destructive, other.destructive);
+}
+
+bool _sameSections(List<SettingsSection> a, List<SettingsSection> b) {
+  if (a.length != b.length) return false;
+  for (var i = 0; i < a.length; i++) {
+    if (!a[i].sameAs(b[i])) return false;
+  }
+  return true;
 }
 
 /// Pushes the full-screen Settings. A row opens its page on top of Settings,
@@ -101,6 +123,40 @@ class SettingsPage extends StatefulWidget {
 class _SettingsPageState extends State<SettingsPage> {
   bool _opening = false;
 
+  /// The groups as last shown. [SettingsPage.changes] fires for much that
+  /// Settings never shows (a streamed reply notifies its host every few
+  /// frames); only a change to the groups themselves rebuilds the list.
+  late List<SettingsSection> _sections = widget.sections();
+
+  @override
+  void initState() {
+    super.initState();
+    widget.changes?.addListener(_changed);
+  }
+
+  @override
+  void didUpdateWidget(covariant SettingsPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.changes != widget.changes) {
+      oldWidget.changes?.removeListener(_changed);
+      widget.changes?.addListener(_changed);
+    }
+    _sections = widget.sections();
+  }
+
+  @override
+  void dispose() {
+    widget.changes?.removeListener(_changed);
+    super.dispose();
+  }
+
+  void _changed() {
+    if (!mounted) return;
+    final next = widget.sections();
+    if (_sameSections(next, _sections)) return;
+    setState(() => _sections = next);
+  }
+
   Future<void> _open(String id) async {
     // One page at a time: a double tap must not open the same page twice.
     if (_opening) return;
@@ -109,14 +165,15 @@ class _SettingsPageState extends State<SettingsPage> {
       await widget.onOpen(id);
     } finally {
       _opening = false;
-      if (mounted) setState(() {});
+      if (mounted) setState(() => _sections = widget.sections());
     }
   }
 
   @override
   Widget build(BuildContext context) {
     final zh = widget.language() == 'zh';
-    Widget list() => ListView(
+    final changes = widget.changes;
+    final list = ListView(
       key: const ValueKey('settings.list'),
       padding: EdgeInsets.fromLTRB(
         4,
@@ -128,9 +185,16 @@ class _SettingsPageState extends State<SettingsPage> {
         if (widget.header case final header?)
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 4, 16, 6),
-            child: header(),
+            // The card reads state of its own (the name, where NearSide
+            // runs): it follows every change, and alone.
+            child: changes == null
+                ? header()
+                : ListenableBuilder(
+                    listenable: changes,
+                    builder: (_, _) => header(),
+                  ),
           ),
-        for (final section in widget.sections())
+        for (final section in _sections)
           if (section.rows.isNotEmpty)
             SettingsGroup(
               title: section.title,
@@ -167,14 +231,7 @@ class _SettingsPageState extends State<SettingsPage> {
             actions: [...?widget.actions?.call(), const SizedBox(width: 12)],
           ),
         ),
-        body: novaPageBody(
-          widget.changes == null
-              ? list()
-              : ListenableBuilder(
-                  listenable: widget.changes!,
-                  builder: (_, _) => list(),
-                ),
-        ),
+        body: novaPageBody(list),
       ),
     );
   }

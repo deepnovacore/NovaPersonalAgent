@@ -104,6 +104,8 @@ final class NovaGlassSurface: UIView {
   func apply(_ args: [String: Any], animated: Bool) {
     let oldTint = tint
     let oldSelected = selected
+    let oldRadius = radius
+    let oldDark = dark
     if let value = args["radius"] as? Double { radius = CGFloat(value) }
     if args.keys.contains("tint") { tint = (args["tint"] as? Int).map { UIColor(argb: $0) } }
     if let value = args["count"] as? Int { count = max(value, 0) }
@@ -116,7 +118,13 @@ final class NovaGlassSurface: UIView {
     }
     overrideUserInterfaceStyle = dark ? .dark : .light
     let still = !animated || window == nil || UIAccessibility.isReduceMotionEnabled
-    if still || tint == oldTint {
+    // A new key alone (a tab switch) leaves the material as it is: building
+    // a fresh glass effect would cost a frame just as the droplet moves.
+    let materialChanged =
+      !materialApplied || tint != oldTint || radius != oldRadius || dark != oldDark
+    if !materialChanged {
+      // Nothing to redo.
+    } else if still || tint == oldTint {
       applyMaterial()
     } else {
       // A tint change (the composer going red while recording) fades.
@@ -160,7 +168,11 @@ final class NovaGlassSurface: UIView {
     }
   }
 
+  /// Whether [applyMaterial] has run once.
+  private var materialApplied = false
+
   private func applyMaterial() {
+    materialApplied = true
     // Built with an SDK that has Liquid Glass (Xcode 26, Swift 6.2); older
     // toolchains keep the blur below.
     #if compiler(>=6.2)
