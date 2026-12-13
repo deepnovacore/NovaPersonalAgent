@@ -55,6 +55,8 @@ interface Saved {
   account?: string; openId?: string; name?: string; paused: boolean; connected: boolean;
   scopeConfigured?: boolean;
   allHistory?: boolean;
+  /** The phone chose every accessible chat: chats found later are taken up here too, except these the user removed or paused. */
+  syncedAll?: {excluded: string[]};
   chatDiscovery?: {page: string; chats: FeishuChat[]};
   backfills?: Record<string, Cursor>;
   unsupportedMessageKeys?: Record<string, UnsupportedReason>;
@@ -112,7 +114,8 @@ export interface FeishuOptions {
   /** Whether this computer pulls now (it owns background work); a synced login is only used by the owner. */
   pullsHere?: () => boolean;
 }
-export interface FeishuSyncedSelection {chats: string[]; all_history: boolean}
+/** The phone's choice; with `all_accessible` the computer that pulls also takes up chats joined later, except `excluded`. */
+export interface FeishuSyncedSelection {chats: string[]; all_history: boolean; all_accessible?: boolean; excluded?: string[]}
 const fresh = (): Saved => ({ paused: true, connected: false, bot: false, selected: [], cursors: {}, deliveries: {}, actions: [], generation: 0, sources: [] });
 const str = (value: unknown): string => typeof value === 'string' ? value : '';
 const hash = (value: string): string => createHash('sha256').update(value).digest('hex');
@@ -200,6 +203,7 @@ function readSaved(value: unknown): Saved {
   }
   if (data.scopeConfigured !== undefined && typeof data.scopeConfigured !== 'boolean') throw new Error('Invalid Feishu scope state');
   if (data.allHistory !== undefined && typeof data.allHistory !== 'boolean') throw new Error('Invalid Feishu history mode');
+  if (data.syncedAll !== undefined && (!Array.isArray(object(data.syncedAll).excluded) || (object(data.syncedAll).excluded as unknown[]).some(id => !str(id)))) throw new Error('Invalid Feishu chat scope');
   for(const [key,reason] of Object.entries(object(data.unsupportedMessageKeys ?? {})))if(!/^[a-f0-9]{64}$/.test(key)||!unsupportedReasons.has(reason as UnsupportedReason))throw new Error('Invalid Feishu unsupported message');
   if (data.chatDiscovery !== undefined) {
     const discovery=object(data.chatDiscovery);
@@ -349,18 +353,55 @@ export class FeishuConnector {
     await this.status();
     if (this.view.state === 'unauthorized' || this.unverified) { this.publish(); return; }
     // A login with no chats chosen (and none configured here): held for on-demand reads, nothing configured.
-    if (selection.chats.length === 0 && !this.saved.scopeConfigured) { this.syncedPending = undefined; this.publish(); return; }
+    const all = selection.all_accessible === true, excluded = new Set(selection.excluded ?? []);
+    if (selection.chats.length === 0 && !all && !this.saved.scopeConfigured) { this.syncedPending = undefined; this.publish(); return; }
+    // Every accessible chat: the phone's list is what it found so far; chats found here since stay unless now excluded.
+    const wanted = all ? [...new Set([...selection.chats, ...this.saved.selected])].filter(id => !excluded.has(id)) : selection.chats;
+    const scope = all ? {excluded: [...excluded].sort()} : undefined;
+    if (JSON.stringify(scope) !== JSON.stringify(this.saved.syncedAll)) {
+      if (scope) this.saved.syncedAll = scope; else delete this.saved.syncedAll;
+      // A newly widened scope is looked over on the next tick.
+      this.discoveredAt = 0; await this.save();
+    }
     const selected = new Set(this.saved.selected);
     const same = this.saved.connected && !this.saved.paused && this.saved.scopeConfigured === true && (this.saved.allHistory === true) === selection.all_history
-      && selected.size === selection.chats.length && selection.chats.every(id => selected.has(id)) && !this.snapshot().processing_consent_required;
+      && selected.size === wanted.length && wanted.every(id => selected.has(id)) && !this.snapshot().processing_consent_required;
     if (!same) {
       // Names only: the phone already chose among the chats this login can read.
       await this.listChats().catch(() => undefined);
-      await this.applyConfiguration(selection.chats, selection.all_history);
+      await this.applyConfiguration(wanted, selection.all_history);
       // Sync is the consent (the phone's 「同步消息」): processed with this computer's own models.
       await this.setProcessingConsent(true);
     }
     this.syncedPending = undefined;
+    this.publish();
+  }
+  /**
+   * The phone chose every accessible chat and this computer pulls: chats joined since are found here, as the phone
+   * finds them on each of its scans, and read like the rest. Feishu sends a user login no event for a new chat, so the
+   * list is looked over at most every 15 minutes, on the pull tick. Serialized with adoption.
+   */
+  private discoveredAt = 0;
+  discoverSynced(): Promise<void> {
+    const run = this.adoption.then(() => this.discoverSyncedNow());
+    this.adoption = run.catch(() => { /* Tried again on a later tick. */ });
+    return run;
+  }
+  private async discoverSyncedNow(): Promise<void> {
+    const all = this.saved.syncedAll;
+    if (this.closed || !this.syncedMode || !all || this.options.pullsHere?.() === false) return;
+    if (!this.saved.connected || this.saved.paused || this.saved.autoScope || this.unverified || this.view.state !== 'ready') return;
+    if (this.now().getTime() - this.discoveredAt < 15 * 60_000) return;
+    await this.listChats();
+    // A long list pages over several ticks.
+    if (this.saved.chatDiscovery) return;
+    this.discoveredAt = this.now().getTime();
+    const excluded = new Set(all.excluded), selected = new Set(this.saved.selected);
+    const found = this.view.chats.filter(chat => !selected.has(chat.id) && !excluded.has(chat.id)).map(chat => chat.id);
+    if (found.length === 0) return;
+    await this.applyConfiguration([...this.saved.selected, ...found], this.saved.allHistory === true);
+    // The phone's 「同步消息」 for every chat is the consent, as for the chats it listed.
+    await this.setProcessingConsent(true);
     this.publish();
   }
   snapshot(): FeishuSnapshot { const view = structuredClone(this.view);view.signed_in=this.saved.connected===true;if(this.unverified)view.unverified=true;else delete view.unverified;if(this.saved.account)view.account_id=this.saved.account;else delete view.account_id;const expected=this.options.processingGrant?.(true,1,0); view.processing_consent_required=this.saved.processingConsentPending===true||!this.saved.processingConsent?.extraction_provider||this.saved.processingConsent.extraction_provider!==expected?.extraction_provider||this.saved.processingConsent.embedding_provider!==expected?.embedding_provider||JSON.stringify([...(this.saved.processingConsent.conversation_providers??[])].sort())!==JSON.stringify([...(expected?.conversation_providers??[])].sort()); view.scope_configured = this.saved.scopeConfigured ?? this.saved.selected.length > 0; view.all_history=this.saved.allHistory===true; view.chat_discovery_complete=!this.saved.chatDiscovery; view.history_complete=this.saved.selected.every(id=>!this.saved.backfills?.[id]); const counts:Partial<Record<UnsupportedReason,number>>={}; for(const reason of Object.values(this.saved.unsupportedMessageKeys??{}))counts[reason]=(counts[reason]??0)+1; view.unsupported_messages=counts; if (view.app_setup) delete view.app_setup.verification_url; return view; }
@@ -430,7 +471,7 @@ export class FeishuConnector {
     if (this.timer) clearTimeout(this.timer);
     this.timer = setTimeout(() => {
       const pending = this.syncedMode ? this.syncedPending : undefined;
-      void (pending ? this.adoptSynced(pending).catch(() => undefined) : Promise.resolve()).then(() => this.sync()).catch(() => { this.view.error = '飞书同步失败，请重试或重新登录'; this.publish(); }).finally(() => this.schedule());
+      void (pending ? this.adoptSynced(pending).catch(() => undefined) : Promise.resolve()).then(() => this.syncedMode ? this.discoverSynced().catch(() => undefined) : undefined).then(() => this.sync()).catch(() => { this.view.error = '飞书同步失败，请重试或重新登录'; this.publish(); }).finally(() => this.schedule());
     }, 60_000);
     this.timer.unref();
   }

@@ -27,7 +27,12 @@ export interface FeishuSyncedValue {
   refresh_expires_at: number
   scopes: string[]
 }
-export interface FeishuSyncedChats {chats: string[], all_history: boolean}
+/**
+ * The phone's chat choice. `all_accessible` (default false) means every chat the login can read, `chats` being those
+ * found so far: whichever device pulls also takes up chats joined later, except the `excluded` ones the user removed
+ * or paused.
+ */
+export interface FeishuSyncedChats {chats: string[], all_history: boolean, all_accessible: boolean, excluded: string[]}
 
 const text = (v: unknown, max = 4096): v is string => typeof v === 'string' && v.length > 0 && v.length <= max && !/[\0\r\n]/u.test(v)
 const epoch = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) > 0
@@ -52,7 +57,10 @@ export function feishuSyncedChats(v: unknown): FeishuSyncedChats | null {
   const o = v as Record<string, unknown>
   if (!Array.isArray(o.chats) || o.chats.length > 1000 || !o.chats.every(id => typeof id === 'string' && /^oc_[A-Za-z0-9_-]{1,128}$/u.test(id))) return null
   if (typeof o.all_history !== 'boolean') return null
-  return {chats: [...new Set(o.chats as string[])], all_history: o.all_history}
+  if (o.all_accessible !== undefined && typeof o.all_accessible !== 'boolean') return null
+  const excluded = o.excluded ?? []
+  if (!Array.isArray(excluded) || excluded.length > 1000 || !excluded.every(id => typeof id === 'string' && /^oc_[A-Za-z0-9_-]{1,128}$/u.test(id))) return null
+  return {chats: [...new Set(o.chats as string[])], all_history: o.all_history, all_accessible: o.all_accessible === true, excluded: [...new Set(excluded as string[])]}
 }
 
 function writeAtomic(path: string, contents: string): void {

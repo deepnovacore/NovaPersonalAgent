@@ -18,6 +18,7 @@ test('unsupported CLI stays unavailable on subsequent status requests without ac
   } finally {await connector.close();await rm(directory,{recursive:true,force:true});}
 });
 import {abortable} from '../src/core/camera-session.js';
+import {feishuSyncedChats} from '../src/connectors/feishu/synced-credential.js';
 import { structuredMention, FEISHU_DIRECT_SCOPES, FEISHU_SCOPES, FeishuConnector, type FeishuMessage } from '../src/connectors/feishu/index.js';
 
 test('saved account identity is restored without CLI or network initialization',async()=>{
@@ -892,12 +893,12 @@ test('verified Feishu status is bounded and a failed check without a login retur
 });
 
 // docs/specs/space-source-sync.md Phase 2: the phone's synced login.
-function syncedFixture(directory:string,options:{owner?:()=>boolean,direct?:(args:string[])=>Promise<string>|string}={}){
+function syncedFixture(directory:string,options:{owner?:()=>boolean,direct?:(args:string[])=>Promise<string>|string,now?:()=>Date}={}){
   const cli:string[][]=[],direct:string[][]=[],ingested:FeishuMessage[]=[];
   const connector=new FeishuConnector({executable:'unused',credentialRoot:directory,statePath:join(directory,'state.json'),
     ingestBatch:async messages=>{ingested.push(...messages)},deleteSource:()=>Promise.resolve(),onAction:()=>Promise.resolve(),
     processingGrant:(allowed,revision,scope_revision)=>({revision,scope_revision,extraction_provider:allowed?'mac-model':null,embedding_provider:null,conversation_providers:[]}),
-    pullsHere:options.owner??(()=>true),
+    pullsHere:options.owner??(()=>true),...(options.now?{now:options.now}:{}),
     // This computer's own CLI has no Feishu login.
     run:async args=>{cli.push(args);if(args[0]==='--version')return '1.0.97';if(args[1]==='status')return JSON.stringify({appId:'cli_mac',identities:{}});if(args[1]==='logout')return '{}';throw Error('cli must not be used: '+args.join(' '))},
     directRun:async args=>{direct.push(args);if(options.direct)return options.direct(args);
@@ -931,6 +932,54 @@ test('adoptSynced switches to the direct runner with its scopes and configures t
     // The same selection again (a refreshed token) changes nothing.
     const before=direct.length;await connector.adoptSynced({chats:['oc_a'],all_history:false});
     assert.ok(direct.slice(before).every(args=>args[1]==='status'));
+  }finally{await connector.close();await rm(directory,{recursive:true,force:true});}
+});
+
+test('feishu.chats reads every-chat mode and its exclusions, and an older value as an explicit list', () => {
+  assert.deepEqual(feishuSyncedChats({chats:['oc_a'],all_history:true}),{chats:['oc_a'],all_history:true,all_accessible:false,excluded:[]});
+  assert.deepEqual(feishuSyncedChats({chats:['oc_a','oc_a'],all_history:false,all_accessible:true,excluded:['oc_b']}),{chats:['oc_a'],all_history:false,all_accessible:true,excluded:['oc_b']});
+  assert.equal(feishuSyncedChats({chats:[],all_history:false,all_accessible:'yes'}),null);
+  assert.equal(feishuSyncedChats({chats:[],all_history:false,excluded:['bad']}),null);
+});
+
+test('every accessible chat chosen on the phone: the computer that pulls takes up chats joined later, never excluded ones', async () => {
+  const directory=await mkdtemp(join(tmpdir(),'nova-feishu-synced-all-'));
+  let chats=['oc_a','oc_b','oc_c'],clock=Date.parse('2026-12-13T08:00:00Z'),owner=true;
+  const listed=()=>JSON.stringify({code:0,data:{items:chats.map(id=>({chat_id:id,name:id})),has_more:false}});
+  const {connector,direct}=syncedFixture(directory,{owner:()=>owner,now:()=>new Date(clock),direct:args=>{
+    if(args[1]==='+chat-list')return listed();
+    if(args[1]==='+chat-messages-list')return JSON.stringify({code:0,data:{items:[],has_more:false}});
+    if(args[1]==='status')return JSON.stringify({code:0,data:{appId:'cli_phone',identities:{user:{openId:'ou_self',tenantKey:'t1',name:'Me',scopes:FEISHU_DIRECT_SCOPES,status:'authenticated',tokenStatus:'valid',verified:true}}}});
+    if(args[0]==='--version')return '1.0.69 (direct)';
+    throw Error('unexpected '+args.join(' '));
+  }});
+  const selected=()=>connector.snapshot().chats.filter(chat=>chat.selected).map(chat=>chat.id).sort();
+  try{
+    await connector.open();
+    const choice={chats:['oc_a'],all_history:true,all_accessible:true,excluded:['oc_b']};
+    await connector.adoptSynced(choice);
+    assert.deepEqual(selected(),['oc_a']);
+    await connector.discoverSynced();
+    assert.deepEqual(selected(),['oc_a','oc_c'],'found here, the removed one stays out');
+    assert.equal(connector.snapshot().processing_consent_required,false);
+    // A chat joined since: looked for at most every 15 minutes.
+    chats=[...chats,'oc_d'];const before=direct.filter(args=>args[1]==='+chat-list').length;
+    await connector.discoverSynced();
+    assert.equal(direct.filter(args=>args[1]==='+chat-list').length,before);
+    clock+=15*60_000;await connector.discoverSynced();
+    assert.deepEqual(selected(),['oc_a','oc_c','oc_d']);
+    // The phone sends its older list again: what was found here stays; what it now excludes goes.
+    await connector.adoptSynced(choice);
+    assert.deepEqual(selected(),['oc_a','oc_c','oc_d']);
+    await connector.adoptSynced({...choice,excluded:['oc_b','oc_c']});
+    assert.deepEqual(selected(),['oc_a','oc_d']);
+    // Another device pulls: nothing is looked for here.
+    owner=false;chats=[...chats,'oc_e'];clock+=15*60_000;await connector.discoverSynced();
+    assert.deepEqual(selected(),['oc_a','oc_d']);
+    // An explicit list (not every chat) is taken as it is.
+    owner=true;await connector.adoptSynced({chats:['oc_a'],all_history:true});
+    clock+=15*60_000;await connector.discoverSynced();
+    assert.deepEqual(selected(),['oc_a']);
   }finally{await connector.close();await rm(directory,{recursive:true,force:true});}
 });
 
