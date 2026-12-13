@@ -39,6 +39,8 @@ export async function executeScheduleCommand(host:PersonalAgentHost,method:strin
  // is adopted first, so the revision asked for is checked against it (stale_schedule). An edit made here and not sent
  // out yet goes out, and stays what runs.
  if(method==='schedules.run_now'&&host.spaceSchedules?.known(q.id))await host.spaceSchedules.sync()
+ // Pinned to another member of the Space: that device runs it (the phone asks the desktop the same way); not run here.
+ if(method==='schedules.run_now'&&host.spaceSchedules?.known(q.id)&&!host.spaceSchedules.runsHere(q.id))throw Error('schedule_not_executor')
  if(method==='schedules.run_now'){const run=await service.runNow(requestId,q.id,q.expected_revision);void host.scheduledTaskTick().catch(()=>{/* pending run remains recoverable */});return scheduleRunView(run)}
  const operation=method.slice('schedules.'.length)
  if(operation!=='pause'&&operation!=='resume'&&operation!=='delete')throw Error('unsupported')

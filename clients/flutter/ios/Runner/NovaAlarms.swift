@@ -36,6 +36,12 @@ import AlarmKit
     guard file != url else { return }
     file = url
     ledger = (try? JSONDecoder().decode(Ledger.self, from: Data(contentsOf: url))) ?? Ledger()
+    // A move cut short by a crash leaves the old and new alarms both set;
+    // settle it now rather than at the next alarm request, so the old one
+    // does not ring as well.
+    #if canImport(AlarmKit)
+    if #available(iOS 26.0, *), status == "granted" { settleMoves() }
+    #endif
   }
 
   private func save() throws {

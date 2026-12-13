@@ -513,7 +513,7 @@ class LocalModelManager {
   usage() async {
     var installedBytes = 0;
     for (final model in catalog.models) {
-      if (installed(model.id)) installedBytes += _downloadBytes(model);
+      if (runnable(model.id)) installedBytes += _downloadBytes(model);
     }
     final orphans = await this.orphans();
     for (final orphan in orphans) {
