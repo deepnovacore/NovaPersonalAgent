@@ -14,12 +14,13 @@ import {buildCascadedTextProvider} from '../src/cascaded-text-provider.js'
 import {cascadedProviderRegistries} from '../src/composition/cascaded-realtime-assembly.js'
 import {SubstrateMemoryResource} from '../src/memory-substrate/resource.js'
 import {MemoryLedgerClient} from '../src/memory-ledger/store-client.js'
+import {scheduledRun} from './support/scheduled-run.js'
 const context={todos:true,goals:false,tasks:false,memory:false,knowledge:false,messages:false,search:false}
 const input={title:'Review',goal:'Prioritize',acceptance:['One action'],rule:{kind:'daily' as const,timezone:'UTC',time:'10:00'},context}
 const authority={user_scope:'test',source:'ui' as const,origin_ref:'ui:create',source_refs:[],allowed_context:context}
 const create=(host:PersonalAgentHost,key:string)=>host.schedules.create(key,input,authority)
 async function complete(host:PersonalAgentHost,external=false,key=''){
- const scope={...context,memory:external},schedule=await host.schedules.create('rule'+key,{...input,context:scope},{...authority,allowed_context:scope}),run=await host.schedules.runNow('run'+key,schedule.id,1),task=await host.tasks.delegate('scheduled:'+run.run_id,run.input),fence={task_id:task.id,control_revision:0,goal_revision:0}
+ const scope={...context,memory:external},schedule=await host.schedules.create('rule'+key,{...input,context:scope},{...authority,allowed_context:scope}),run=await scheduledRun(host,'run'+key,schedule.id,1),task=await host.tasks.delegate('scheduled:'+run.run_id,run.input),fence={task_id:task.id,control_revision:0,goal_revision:0}
  await host.schedules.bindTask(run.run_id,task.id);await host.schedules.markPrepared(run.run_id,'schedule-run:'+run.run_id)
  const page=await host.readAppContext('todos',null,host.scheduledRunGrant(run.run_id,new AbortController().signal,external?'provider':null))
  if(external)await host.tasks.recordContextEvidence(fence,'source',JSON.stringify({consumer:'provider'}),['external:secret'])
@@ -37,7 +38,7 @@ for(const phase of ['before_summary','after_summary'] as const)test('changed sou
  try{await host.open();await host.scheduledTaskTick();const {run,page}=await complete(host)
   if(phase==='after_summary')await host.schedules.markFinished(run.run_id,{outcome:'completed',text:'Original source report',evidence_refs:page.evidence_refs,consumer:null,published:false})
   await host.life.mutate({op:'create',kind:'todo',title:'Changed after verification'},'change')
-  const another=await create(host,'another'),second=await host.schedules.runNow('another-run',another.id,1);bind(host)
+  const another=await create(host,'another'),second=await scheduledRun(host,'another-run',another.id,1);bind(host)
   await host.scheduledTaskTick()
   assert.equal(host.schedules.getRun(run.run_id).terminal_summary?.outcome,'failed')
   assert.equal(host.schedules.getRun(run.run_id).terminal_summary?.published,true)
@@ -51,7 +52,7 @@ for(const phase of ['before_summary','after_summary'] as const)test('changed sou
 })
 test('transient publication failure does not prevent another run preparing and retries later',async()=>{
  const dir=await mkdtemp(join(await realpath(tmpdir()),'nova-result-retry-')),host=new PersonalAgentHost({path:join(dir,'p.json'),userScope:'test',memory:()=>undefined,pool:new SuggestionPool(),evidence:()=>null})
- try{await host.open();await host.scheduledTaskTick();const {run}=await complete(host);await complete(host,false,'-two');const another=await create(host,'another'),second=await host.schedules.runNow('another-run',another.id,1);bind(host)
+ try{await host.open();await host.scheduledTaskTick();const {run}=await complete(host);await complete(host,false,'-two');const another=await create(host,'another'),second=await scheduledRun(host,'another-run',another.id,1);bind(host)
   const publish=host.publishScheduledResult.bind(host);host.publishScheduledResult=()=>Promise.reject(Error('temporary_store_unavailable'))
   await host.scheduledTaskTick();assert.equal(host.schedules.getRun(second.run_id).stage,'prepared');assert.equal(host.schedules.getRun(run.run_id).terminal_summary,null)
   host.publishScheduledResult=publish;await host.scheduledTaskTick();assert.equal(host.schedules.getRun(run.run_id).terminal_summary?.published,true)

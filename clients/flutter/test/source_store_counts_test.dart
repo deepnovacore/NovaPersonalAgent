@@ -5,6 +5,47 @@ import 'package:nova_mobile/context/source_store.dart';
 import 'local_life_test.dart' show MemoryLifePersistence;
 
 void main() {
+  test('messages our own Feishu app sent are not stored', () async {
+    final clock = DateTime.utc(2026, 10, 29);
+    final store = SourceStore(MemoryLifePersistence(), now: () => clock);
+    addTearDown(store.dispose);
+    await store.bind('feishu:cli_fixture:tenant:ou_person', 1);
+    await store.select('a', DateTime.utc(1970));
+    Map<String, dynamic> message(String id, Map<String, dynamic> sender) => {
+      'message_id': id,
+      'create_time': '${clock.millisecondsSinceEpoch}',
+      'msg_type': 'text',
+      'body': {'content': '{"text":"$id"}'},
+      'sender': sender,
+    };
+    await store.ingestPage(
+      store.fence('a'),
+      [
+        message('ours', {
+          'id': 'cli_fixture',
+          'id_type': 'app_id',
+          'sender_type': 'app',
+        }),
+        message('bot', {
+          'id': 'cli_other',
+          'id_type': 'app_id',
+          'sender_type': 'app',
+        }),
+        message('me', {
+          'id': 'ou_person',
+          'id_type': 'open_id',
+          'sender_type': 'user',
+        }),
+      ],
+      nextPage: null,
+      windowEnd: clock,
+    );
+    final stored = {
+      for (final m in store.messages('a')) m['message_id']: m['relation'],
+    };
+    expect(stored, {'bot': 'app', 'me': 'self'});
+  });
+
   test(
     'async worker evidence rejects access that expires while it is preparing',
     () async {

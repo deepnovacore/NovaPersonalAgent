@@ -1,3 +1,4 @@
+import 'dart:async';
 import '../ui/motion.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
@@ -11,6 +12,7 @@ import 'nova_notice.dart';
 import 'components.dart';
 import 'package:flutter/cupertino.dart' show CupertinoListTileChevron;
 import 'theme.dart';
+import 'home_tab_bar.dart' show toggleHomeTabLabels;
 
 /// How big the agent browser's picture-in-picture is: its width folded and
 /// open, and the most of the available height its picture may take.
@@ -108,6 +110,7 @@ class AppearancePage extends StatelessWidget {
       listenable: Listenable.merge([
         NovaAppearance.theme,
         NovaAppearance.accent,
+        NovaAppearance.tabLabels,
       ]),
       builder: (context, _) => ListView(
         padding: const EdgeInsets.only(top: 8, bottom: 32),
@@ -159,6 +162,23 @@ class AppearancePage extends StatelessWidget {
                   language: language,
                   preferences: preferences,
                 ),
+              ),
+            ],
+          ),
+          NovaSection(
+            footer: _t(
+              language,
+              '关闭后底部只显示图标。也可以长按底部中间的图标切换。',
+              'With this off the tab bar shows only icons. Long-press the middle key to switch too.',
+            ),
+            children: [
+              NovaSwitchRow(
+                key: const ValueKey('appearance.tabLabels'),
+                leading: const NovaIconTile(LucideIcons.type),
+                title: _t(language, '底部标签显示文字', 'Show tab names'),
+                value: NovaAppearance.tabLabels.value,
+                onChanged: (_) =>
+                    unawaited(toggleHomeTabLabels(preferences: preferences)),
               ),
             ],
           ),

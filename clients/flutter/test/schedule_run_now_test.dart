@@ -199,6 +199,90 @@ void main() {
     await drain(tester);
   });
 
+  testWidgets('an automatic task asks the current owner, not this phone', (
+    tester,
+  ) async {
+    final (runner, id) = await open(tester);
+    final asked = <(String, String)>[];
+    await tester.pumpWidget(
+      page(
+        runner,
+        id,
+        space: const ScheduleSpaceView(
+          self: 'phone',
+          members: {'phone', 'mac'},
+          names: {'mac': 'MacBook'},
+          owner: 'mac',
+        ),
+        runElsewhere: (device, schedule) async => asked.add((device, schedule)),
+      ),
+    );
+    await settle(tester);
+    expect(find.text('自动（当前：MacBook）'), findsOneWidget);
+    expect(find.text('在 MacBook 上立即执行一次，结果将同步到本机'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('schedule.runNow')));
+    await settle(tester);
+    expect(asked, [('mac', id)]);
+    expect(runner.ran, isEmpty);
+    await tester.pump(const Duration(minutes: 2));
+    await drain(tester);
+  });
+
+  testWidgets('an automatic task whose owner is a phone (no "立即执行" '
+      'there) runs here instead', (tester) async {
+    final (runner, id) = await open(tester);
+    final asked = <String>[];
+    await tester.pumpWidget(
+      page(
+        runner,
+        id,
+        space: const ScheduleSpaceView(
+          self: 'phone',
+          members: {'phone', 'pixel'},
+          names: {'pixel': 'Pixel'},
+          owner: 'pixel',
+        ),
+        runElsewhere: (device, _) async {
+          asked.add(device);
+          throw const DeviceCallError('unknown_method');
+        },
+      ),
+    );
+    await settle(tester);
+    await tester.tap(find.byKey(const ValueKey('schedule.runNow')));
+    await settle(tester);
+    expect(asked, ['pixel']);
+    expect(runner.ran, [id]);
+    expect(find.textContaining('不支持立即执行'), findsNothing);
+    await drain(tester);
+  });
+
+  testWidgets('an automatic task whose owner is known to be a phone runs '
+      'here without asking it', (tester) async {
+    final (runner, id) = await open(tester);
+    final asked = <String>[];
+    await tester.pumpWidget(
+      page(
+        runner,
+        id,
+        space: const ScheduleSpaceView(
+          self: 'phone',
+          members: {'phone', 'pixel'},
+          names: {'pixel': 'Pixel'},
+          owner: 'pixel',
+          kinds: {'pixel': 'phone'},
+        ),
+        runElsewhere: (device, _) async => asked.add(device),
+      ),
+    );
+    await settle(tester);
+    await tester.tap(find.byKey(const ValueKey('schedule.runNow')));
+    await settle(tester);
+    expect(asked, isEmpty);
+    expect(runner.ran, [id]);
+    await drain(tester);
+  });
+
   testWidgets('the computer offline: says so and the button comes back', (
     tester,
   ) async {

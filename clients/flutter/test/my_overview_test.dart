@@ -288,6 +288,37 @@ void main() {
       );
     });
 
+    testWidgets('more than three connected: a row to see every one', (
+      tester,
+    ) async {
+      var all = 0;
+      await tester.pumpWidget(
+        _app(
+          SingleChildScrollView(
+            child: SizedBox(
+              height: 1400,
+              child: MyOverview(
+                language: 'zh',
+                onOpen: (_) {},
+                onConnectors: () => all++,
+                connectors: [
+                  for (final id in ['calendar', 'photos', 'weather', 'maps'])
+                    item(id, ConnectorAccess.connected),
+                  item('github', ConnectorAccess.notRequested),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(find.byKey(const ValueKey('connector.maps')), findsNothing);
+      expect(find.text('查看全部 4 个已连接'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('my-overview.all-connected')));
+      expect(all, 1);
+      // The available group still closes on every connector.
+      expect(find.text('查看全部 5 个连接器'), findsOneWidget);
+    });
+
     testWidgets('nothing left to connect: no 可连接 title, still every one', (
       tester,
     ) async {

@@ -22,6 +22,7 @@ import {SubstrateMemoryResource} from '../src/memory-substrate/resource.js'
 import {MemoryLedgerClient} from '../src/memory-ledger/store-client.js'
 import {UnifiedRetrieval} from '../src/memory/retrieval.js'
 import {provider,eventually,turn} from './helpers/mem0-fixture.js'
+import {scheduledRun} from './support/scheduled-run.js'
 // Quiet hours (default 22:00-08:00) follow the machine's zone unless a test sets one. These fixtures use fixed clocks
 // (or the real clock) and expect delivery, so pin the zone instead of depending on where and when the suite runs.
 process.env.TZ = 'UTC'
@@ -61,7 +62,7 @@ for(const backend of ['none','mem0','ledger'] as const)test(`scheduled product c
  const followUps:string[]=[],scheduledInputs:string[]=[],histories:string[]=[]
  try{
   const schedule=await host.schedules.create('create',{title:'Review',goal:'Review current todos',acceptance:['Report'],rule:{kind:'daily',timezone:'UTC',time:'09:00'},context},{user_scope:'test',source:'ui',origin_ref:'ui:create',source_refs:[],allowed_context:context})
-  const run=await host.schedules.runNow('first',schedule.id,1),task=await host.tasks.delegate('scheduled:'+run.run_id,run.input),fence={task_id:task.id,control_revision:task.control_revision,goal_revision:task.goal_revision}
+  const run=await scheduledRun(host,'first',schedule.id,1),task=await host.tasks.delegate('scheduled:'+run.run_id,run.input),fence={task_id:task.id,control_revision:task.control_revision,goal_revision:task.goal_revision}
   await host.schedules.bindTask(run.run_id,task.id);await host.schedules.markPrepared(run.run_id,'schedule-run:'+run.run_id)
   await host.readAppContext('todos',null,host.scheduledRunGrant(run.run_id,new AbortController().signal,null))
   await host.tasks.recordDelivery(fence,'prior-answer',report)
@@ -85,7 +86,7 @@ for(const backend of ['none','mem0','ledger'] as const)test(`scheduled product c
   assert.equal(followUps.length,1,'capture actual cascaded LLM request, not factory arguments')
   assert.equal(followUps.some(input=>input.includes(report)),eligible,'scheduled follow-up adaptation respects provenance')
   assert.ok(host.conversationSnapshot().messages.some(message=>message.text.includes(report)),'local scheduled bubble remains visible')
-  const next=await host.schedules.runNow('second',schedule.id,1);await host.scheduledTaskTick()
+  const next=await scheduledRun(host,'second',schedule.id,1);await host.scheduledTaskTick()
   const deadline=Date.now()+10000
   while(Date.now()<deadline&&!host.schedules.getRun(next.run_id).terminal_summary?.published)await new Promise(resolve=>setTimeout(resolve,20))
   assert.equal(host.schedules.getRun(next.run_id).terminal_summary?.published,true,JSON.stringify({stage:host.schedules.getRun(next.run_id).stage,tasks:host.tasks.list().map(task=>({phase:task.phase,waiting_reason:task.waiting_reason})),requests:scheduledInputs.length}))

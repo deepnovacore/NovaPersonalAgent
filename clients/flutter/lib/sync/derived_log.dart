@@ -145,6 +145,17 @@ class DerivedResults extends ChangeNotifier {
 
   void clear() => load(null);
 
+  /// Publishers that are no longer members of the Space: their results go
+  /// with them. Whether any went.
+  bool forget(Iterable<String> members) {
+    final keep = members.toSet();
+    final before = _publishers.length;
+    _publishers.removeWhere((device, _) => !keep.contains(device));
+    if (_publishers.length == before) return false;
+    notifyListeners();
+    return true;
+  }
+
   /// Applies confirmed ops in hub order.
   void apply(List<LoggedOp> ops) {
     var changed = false;
@@ -173,8 +184,9 @@ class DerivedResults extends ChangeNotifier {
   }
 }
 
-/// The `derived` log on a phone: read only.
-class DerivedResultsModel implements LogModel {
+/// The `derived` log on a phone: read only, so it writes no snapshot either
+/// (only the publishers compact their log).
+class DerivedResultsModel implements LogModel, WritesNoSnapshot {
   DerivedResultsModel(this.results, {Json? state}) {
     results.load(state);
   }

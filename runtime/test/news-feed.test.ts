@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import {mkdtemp,readFile,rm,realpath,writeFile} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
-import {NEWS_SOURCES,parseFeed} from '../src/news/feeds.js'
+import {NEWS_SOURCES,articleUrl,parseFeed} from '../src/news/feeds.js'
 import {NewsService} from '../src/news/service.js'
 const now=()=>new Date('2026-09-20T11:00:00Z')
 const source={id:'bbc',name:'BBC',url:'https://feeds.bbci.co.uk/news/rss.xml'}
@@ -307,4 +307,9 @@ test('a cache that lowered its version before the cleanup existed drops the scor
   service=new NewsService(options);await service.open();await service.seedInterests(['AI'])
   assert.equal(service.snapshot().items[0]!.ranking,null)
  }finally{await service.close();await rm(dir,{recursive:true,force:true})}
+})
+
+test('article links never point at the local machine or network',()=>{
+ for(const url of ['http://localhost/a','http://app.localhost/a','https://printer.local/a','http://127.0.0.1/a','http://[::1]/a','https://news.localhost./a','http://localhost./a','https://printer.local./a','https://printer.local../a','http://127.0.0.1./a'])assert.equal(articleUrl(url),null,url)
+ assert.equal(articleUrl('https://example.com/localhost?utm_source=x'),'https://example.com/localhost')
 })

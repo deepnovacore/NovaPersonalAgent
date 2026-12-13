@@ -24,6 +24,8 @@ function businessVersions(input:unknown):number[] {
  return [...input] as number[];
 }
 const supportedBusinessVersions=[1];
+/** Rows timed by the hub's clock: sessions, login challenges and pairing state, all short-lived and re-creatable. */
+const expiring=['security_challenges','security_sessions','security_invitations','security_requests','security_pairing_claims'];
 /** Durable public membership only. No endpoint private keys or content keys belong here. */
 export class SecurityStore implements SpaceLogAuthority {
  private readonly db:DatabaseSync;private readonly clock:()=>number;
@@ -48,10 +50,16 @@ export class SecurityStore implements SpaceLogAuthority {
  private transaction<T>(fn:()=>T):T{this.now();this.db.exec('BEGIN IMMEDIATE');try{const result=fn();this.db.exec('COMMIT');return result;}catch(error){this.db.exec('ROLLBACK');throw error;}}
  private now():number {
   const value=this.clock();if(!Number.isSafeInteger(value)||value<0)throw new RelayError('invalid_clock');
-  this.db.prepare('UPDATE security_clock SET value=max(value,?) WHERE id=1').run(value);
+  // Never behind a stored time (rollback), but at most an hour ahead of the wall clock, so a corrected forward jump thaws.
+  // Pulling the stored time back would revive what already expired: everything timed by the bad clock goes, and devices log in again.
+  this.db.exec('SAVEPOINT clock');
+  try{
+   if(Number(this.db.prepare('SELECT value FROM security_clock WHERE id=1').get()!.value)>value+3_600_000)for(const table of expiring)this.db.prepare(`DELETE FROM ${table}`).run();
+   this.db.prepare('UPDATE security_clock SET value=min(max(value,?),?) WHERE id=1').run(value,value+3_600_000);this.db.exec('RELEASE clock');
+  }catch(error){this.db.exec('ROLLBACK TO clock');this.db.exec('RELEASE clock');throw error;}
   return Number(this.db.prepare('SELECT value FROM security_clock WHERE id=1').get()!.value);
  }
- private cleanup():void{const now=this.now();for(const table of ['security_challenges','security_sessions','security_invitations','security_requests','security_pairing_claims'])this.db.prepare(`DELETE FROM ${table} WHERE expires<=?`).run(now);
+ private cleanup():void{const now=this.now();for(const table of expiring)this.db.prepare(`DELETE FROM ${table} WHERE expires<=?`).run(now);
  }
  private capacity(table:string,space:string,limit:number):void {if(Number(this.db.prepare(`SELECT count(*) AS n FROM ${table} WHERE space=?`).get(space)!.n)>=limit)throw new RelayError('security_capacity_exceeded');}
  private device(space:string,device:string):DeviceRecord {
@@ -166,8 +174,8 @@ export class SecurityStore implements SpaceLogAuthority {
  }
  authenticate(header:string|undefined):RelayPrincipal {
   if(typeof header!=='string'||!/^Bearer [A-Za-z0-9_-]{43}$/.test(header))throw new RelayError('unauthorized');
-  const row=this.db.prepare('SELECT * FROM security_sessions WHERE hash=?').get(hash(header.slice(7)));
-  if(!row||Number(row.expires)<=this.now())throw new RelayError('unauthorized');
+  const now=this.now();const row=this.db.prepare('SELECT * FROM security_sessions WHERE hash=?').get(hash(header.slice(7)));
+  if(!row||Number(row.expires)<=now)throw new RelayError('unauthorized');
   const p={space:String(row.space),device:String(row.device),epoch:Number(row.epoch)};try{this.assertActive(p);}catch{throw new RelayError('unauthorized');}return p;
  }
  createInvitation(p:RelayPrincipal,options:{ttlMs?:number;business_versions?:number[]}={}):Invitation {

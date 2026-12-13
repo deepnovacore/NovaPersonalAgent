@@ -11,6 +11,7 @@ import '../persona/user_name.dart' show activeUserName, tabUserName;
 import '../services/preferences.dart';
 import 'appearance.dart' show NovaAppearance;
 import 'glass.dart';
+import 'nova_notice.dart';
 import 'home_tab_icons.dart';
 import 'pet_avatar.dart';
 import 'theme.dart';
@@ -300,6 +301,22 @@ class BottomAppBarTabs extends StatelessWidget {
     );
   }
 
+  /// The long-press toggle, saying where to turn the names back on when it
+  /// hides them (board todo-actions-1213).
+  Future<void> _toggleLabels(BuildContext context) async {
+    await toggleHomeTabLabels();
+    if (NovaAppearance.tabLabels.value || !context.mounted) return;
+    final zh = language == 'zh';
+    NovaFloatingNotice.show(
+      context,
+      title: zh
+          ? '已隐藏底部文字，可在 设置 › 外观 恢复'
+          : 'Tab names hidden. Turn them back on in Settings › Appearance.',
+      actionLabel: zh ? '撤销' : 'Undo',
+      onAction: () => unawaited(toggleHomeTabLabels()),
+    );
+  }
+
   Widget _destination(BuildContext context, HomeTab item, double labels) {
     final selected = item == tab;
     return Semantics(
@@ -309,7 +326,9 @@ class BottomAppBarTabs extends StatelessWidget {
       label: item.label(language),
       child: _TabKey(
         onTap: () => onTap(item),
-        onLongPress: item == HomeTab.chat ? toggleHomeTabLabels : null,
+        onLongPress: item == HomeTab.chat
+            ? () => unawaited(_toggleLabels(context))
+            : null,
         child: ExcludeSemantics(
           child: TweenAnimationBuilder<double>(
             tween: Tween(end: selected ? 1 : 0),

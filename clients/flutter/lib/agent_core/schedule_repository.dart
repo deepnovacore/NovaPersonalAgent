@@ -174,10 +174,19 @@ class ScheduleRepository extends ChangeNotifier {
     }).isNotEmpty) {
       throw StateError('invalid_schedule');
     }
-    for (final field in ['title', 'goal', 'acceptance', 'provider']) {
+    // As long as the shared definition allows (desktop `scheduleInputSchema`:
+    // goal 16,000; up to 64 acceptance lines of 2,000, joined here), so an
+    // edit from a computer always imports.
+    const limits = {
+      'title': 8000,
+      'goal': 16000,
+      'acceptance': 64 * 2000 + 63,
+      'provider': 8000,
+    };
+    for (final MapEntry(key: field, value: max) in limits.entries) {
       if (input[field] is! String ||
           (input[field] as String).trim().isEmpty ||
-          (input[field] as String).length > 8000) {
+          (input[field] as String).length > max) {
         throw StateError('invalid_schedule');
       }
     }
@@ -517,7 +526,11 @@ class ScheduleRepository extends ChangeNotifier {
         )) {
           throw StateError('schedule_running');
         }
-        final instant = now().toUtc().toIso8601String();
+        // Whole milliseconds: the Space's claim names this moment as its slot.
+        final instant = DateTime.fromMillisecondsSinceEpoch(
+          now().millisecondsSinceEpoch,
+          isUtc: true,
+        ).toIso8601String();
         final slot = {
           'scheduled_at': instant,
           'local_date': instant.substring(0, 10),

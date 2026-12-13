@@ -29,6 +29,19 @@ List<LoggedOp> confirmed({String? from, String at = '2026-12-10T07:10:00Z'}) {
 }
 
 void main() {
+  test('a publisher that left the Space takes its results along; the phone '
+      'writes no snapshot', () async {
+    final model = DerivedResultsModel(DerivedResults());
+    expect(model, isA<WritesNoSnapshot>());
+    await model.apply(confirmed());
+    expect(model.results.forget([publisher, 'phone']), isFalse);
+    expect(model.results.timelineOf(publisher), isNotNull);
+    expect(model.results.forget(['phone']), isTrue);
+    expect(model.results.timelineOf(publisher), isNull);
+    expect(model.results.profileOf(publisher), isNull);
+    expect(model.state['publishers'], isEmpty);
+  });
+
   test(
     'reads the shared fixture into the owner\'s Timeline and profile',
     () async {

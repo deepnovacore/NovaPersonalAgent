@@ -8,13 +8,14 @@ import {SuggestionPool} from '../src/core/suggestions.js'
 import {GatewayTaskVerifier} from '../src/model/task-verifier.js'
 import type {ModelGateway} from '../src/model/model-gateway.js'
 import {TaskService} from '../src/personal-agent/tasks.js'
+import {scheduledRun} from './support/scheduled-run.js'
 test('verified scheduled delivery is idempotent, continues in the main chat, and user adoption writes once',async()=>{
  const dir=await mkdtemp(join(await realpath(tmpdir()),'nova-schedule-delivery-')),path=join(dir,'personal.json')
  const make=()=>new PersonalAgentHost({path,userScope:'test',memory:()=>undefined,pool:new SuggestionPool(),evidence:()=>null})
  let host=make()
  try{await host.open()
   const context={todos:true,goals:false,tasks:false,memory:false,search:false,knowledge:false,messages:false}
-  const s=await host.schedules.create('create',{title:'Review',goal:'Prioritize',acceptance:['Suggest one action'],rule:{kind:'daily',timezone:'UTC',time:'10:00'},context},{user_scope:'test',source:'ui',origin_ref:'ui:create',source_refs:[],allowed_context:context}),run=await host.schedules.runNow('run',s.id,1),task=await host.tasks.delegate('scheduled:'+run.run_id,run.input),fence={task_id:task.id,control_revision:0,goal_revision:0}
+  const s=await host.schedules.create('create',{title:'Review',goal:'Prioritize',acceptance:['Suggest one action'],rule:{kind:'daily',timezone:'UTC',time:'10:00'},context},{user_scope:'test',source:'ui',origin_ref:'ui:create',source_refs:[],allowed_context:context}),run=await scheduledRun(host,'run',s.id,1),task=await host.tasks.delegate('scheduled:'+run.run_id,run.input),fence={task_id:task.id,control_revision:0,goal_revision:0}
   await host.schedules.bindTask(run.run_id,task.id);await host.schedules.markPrepared(run.run_id,'schedule-run:'+run.run_id)
   const page=await host.readAppContext('todos',null,host.scheduledRunGrant(run.run_id,new AbortController().signal))
   await host.tasks.recordDelivery(fence,'reply','First, draft the proposal.')
@@ -28,7 +29,7 @@ test('verified scheduled delivery is idempotent, continues in the main chat, and
   assert.equal(host.snapshot().feed.filter(item=>item.id==='scheduled-result:'+run.run_id).length,1)
   assert.equal(host.conversationSnapshot().unread_count,1)
   assert.equal(host.conversationSnapshot().messages.filter(item=>item.id==='scheduled-result:'+run.run_id&&item.text.includes('First, draft the proposal.')).length,1,'result body is delivered to main chat')
-  const nextRun=await host.schedules.runNow('next',s.id,1),nextTask=await host.tasks.delegate('scheduled:'+nextRun.run_id,nextRun.input)
+  const nextRun=await scheduledRun(host,'next',s.id,1),nextTask=await host.tasks.delegate('scheduled:'+nextRun.run_id,nextRun.input)
   await host.schedules.bindTask(nextRun.run_id,nextTask.id);await host.schedules.markPrepared(nextRun.run_id,'schedule-run:'+nextRun.run_id)
   const recent=()=>Reflect.apply(Reflect.get(host,'recentScheduledSummaries'),host,[host.scheduledRunGrant(nextRun.run_id,new AbortController().signal)]) as Promise<unknown[]>
   assert.equal((await recent()).length,1)

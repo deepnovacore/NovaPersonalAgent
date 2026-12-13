@@ -756,8 +756,25 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
   Map<String, int> _seenLocal = const {};
 
   /// What kind of device each member told the hub it is (`desktop`,
-  /// `phone`), from the same read as [_seenLocal].
-  Map<String, String?> _seenKinds = const {};
+  /// `phone`), from the same read as [_seenLocal]. Kept in the owner file:
+  /// the logs sync before this round's read, so after a cold start or a push
+  /// wake the phone's sources still go to a computer in the first round.
+  late Map<String, String?> _seenKinds = _cachedKinds();
+
+  Map<String, String?> _cachedKinds() {
+    try {
+      if (!_ownerFile.existsSync()) return const {};
+      final v = jsonDecode(_ownerFile.readAsStringSync()) as Map;
+      if (v['kinds'] case final Map kinds) {
+        return {
+          for (final e in kinds.entries)
+            if (e.key is String && (e.value == null || e.value is String))
+              e.key as String: e.value as String?,
+        };
+      }
+    } catch (_) {}
+    return const {};
+  }
 
   /// When the hub last heard from each member (any request or an open live
   /// channel), on this phone's clock, and its kind: the 我的 tab's device
@@ -803,6 +820,7 @@ class SpaceSync extends ChangeNotifier implements LedgerSyncSetup {
         ...owns,
         'sole': chain.members.length <= 1,
         'at': DateTime.now().millisecondsSinceEpoch,
+        'kinds': _seenKinds,
       }),
       flush: true,
     );

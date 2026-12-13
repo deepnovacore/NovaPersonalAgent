@@ -246,6 +246,14 @@ bool _readsMessages(Object? def, Map? item) {
   return context is Map && context['messages'] == true;
 }
 
+/// How long after it was asked a manual run's result still goes to the log
+/// without a claim seen there (desktop `MANUAL_REPORT_MS`).
+const _manualReport = Duration(hours: 24);
+
+/// How long a queued result stays remembered across restarts: well past
+/// its read-back, after which the log's own state answers.
+const _reportedKeep = Duration(days: 7);
+
 class PhoneSpaceSchedules implements ScheduleSpaceGate {
   PhoneSpaceSchedules({
     required this.repository,
@@ -262,6 +270,14 @@ class PhoneSpaceSchedules implements ScheduleSpaceGate {
       final v = jsonDecode(File(_path).readAsStringSync()) as Map;
       _synced = Map<String, String>.from(v['synced'] as Map? ?? const {});
       _waiting = Map<String, String>.from(v['waiting'] as Map? ?? const {});
+      // Results queued before a restart: not queued (nor noticed) again
+      // before the log reads them back. Old ones go; the log holds those.
+      final cutoff = _now() - _reportedKeep.inMilliseconds;
+      _reported = {
+        for (final e in ((v['reported'] as Map?) ?? const {}).entries)
+          if (e.key is String && e.value is int && (e.value as int) > cutoff)
+            e.key as String: e.value as int,
+      };
     } catch (_) {}
   }
 
@@ -286,7 +302,10 @@ class PhoneSpaceSchedules implements ScheduleSpaceGate {
   /// when this phone sent its own version (the op is on its way while the log
   /// still shows that).
   var _synced = <String, String>{}, _waiting = <String, String>{};
-  final _reported = <String>{};
+
+  /// Slots whose result this phone queued, and when: kept in the file, so a
+  /// restart before the read-back neither queues nor notices it again.
+  var _reported = <String, int>{};
   Future<void> _tail = Future.value();
 
   /// Detached: a pass still running writes nothing more.
@@ -360,7 +379,11 @@ class PhoneSpaceSchedules implements ScheduleSpaceGate {
   Future<void> _save() async {
     final temporary = File('$_path.${b64u(randomBytes(6))}');
     await temporary.writeAsString(
-      jsonEncode({'synced': _synced, 'waiting': _waiting}),
+      jsonEncode({
+        'synced': _synced,
+        'waiting': _waiting,
+        'reported': _reported,
+      }),
       flush: true,
     );
     // Detached meanwhile: the attachment after it owns the file now.
@@ -434,6 +457,14 @@ class PhoneSpaceSchedules implements ScheduleSpaceGate {
               hr = theirs == null ? 'gone' : _hash(theirs),
               last = _synced[id];
           if (hl == hr) {
+            // Ours still on its way: the log agrees with this copy only for
+            // now. Nothing is recorded until it is read back, so an edit made
+            // here since it went out (changed back, say) is sent after it
+            // rather than lost to it.
+            if (_waiting.containsKey(id) &&
+                work.editPending(definitionKey(id))) {
+              continue;
+            }
             if (last != hl || _waiting.containsKey(id)) {
               _synced[id] = hl;
               _waiting.remove(id);
@@ -497,6 +528,7 @@ class PhoneSpaceSchedules implements ScheduleSpaceGate {
           // Retried next pass.
         }
       }
+      if (_settleOrphans(work)) changed = true;
       if (changed && !_closed) await _save();
     } catch (_) {
       // Unreadable log state: the next round tries again.
@@ -563,6 +595,9 @@ class PhoneSpaceSchedules implements ScheduleSpaceGate {
     );
     switch (decision) {
       case PlanDecision.claim:
+        // This phone's copy lags the log's (an import it failed): the old
+        // version is not claimed, the next pass tries the import again.
+        if (_lag(work, schedule) != null) return 'wait';
         // Remembered before the claim goes out, for "补做" (board B ④): not
         // pinned here (a pin to a device gone from the Space counts as
         // `auto`, as the planner reads it) and not the owner.
@@ -587,6 +622,100 @@ class PhoneSpaceSchedules implements ScheduleSpaceGate {
   }
 
   @override
+  Future<String?> beforeManual(String scheduleId) async {
+    await sync();
+    final work = this.work();
+    final shared = _workId.hasMatch(scheduleId)
+        ? work?.item(definitionKey(scheduleId))
+        : null;
+    if (work == null || shared == null) return null;
+    if (shared['state'] != 'active') return 'schedule_not_found';
+    final def = shared['def'];
+    if (def is Map && def['enabled'] == false) return 'schedule_paused';
+    return _lag(work, scheduleId);
+  }
+
+  /// Why this phone's copy of [id] may not run for the log's definition, or
+  /// null: one it cannot read (another device's newer shape), or one it did
+  /// not take in (an import it refused leaves the old copy, with the old
+  /// scopes and permission). An edit of ours still on its way is the newer.
+  String? _lag(WorkModel work, String id) {
+    final shared = work.item(definitionKey(id));
+    if (shared == null || shared['state'] != 'active') return null;
+    final def = shared['def'];
+    if (!validSharedDefinition(def)) return 'schedule_unsupported';
+    final mine = _local(id);
+    if (mine != null &&
+        _hash(sharedDefinition(mine)) ==
+            _hash(_current(Map<String, dynamic>.from(def as Map)))) {
+      return null;
+    }
+    return mine != null && work.editPending(definitionKey(id))
+        ? null
+        : 'schedule_version_changed';
+  }
+
+  /// Claims of this phone still running in the log with no run here any more
+  /// (the process ended before the run was bound, then the task was removed
+  /// and its runs with it): settled as failed, or they would read "running"
+  /// for good. True when one was.
+  bool _settleOrphans(WorkModel work) {
+    final self = device();
+    if (self == null) return false;
+    var any = false;
+    for (final e in work.items.entries) {
+      final item = e.value;
+      if (item['kind'] != 'schedule' ||
+          item['state'] != 'running' ||
+          item['claimer'] != self ||
+          _reported.containsKey(e.key) ||
+          !e.key.startsWith('schedule:')) {
+        continue;
+      }
+      final rest = e.key.substring('schedule:'.length), bar = rest.indexOf('|');
+      if (bar <= 0) continue;
+      final schedule = rest.substring(0, bar), slotAt = rest.substring(bar + 1);
+      if (repository.runs.any(
+        (r) =>
+            r['schedule_id'] == schedule &&
+            (r['slot'] as Map?)?['scheduled_at'] == slotAt,
+      )) {
+        continue;
+      }
+      if (work.write({
+        'type': 'schedule.result',
+        'schedule': schedule,
+        'slot': slotAt,
+        'status': 'failed',
+        'result': {'outcome': 'failed', 'text': '本次执行已中断，未完成。'},
+      })) {
+        _reported[e.key] = _now();
+        any = true;
+      }
+    }
+    return any;
+  }
+
+  @override
+  void claimManual(Map<String, dynamic> run) {
+    final slotAt = (run['slot'] as Map?)?['scheduled_at'];
+    final schedule = run['schedule_id'] as String;
+    final work = this.work();
+    if (slotAt is! String ||
+        work == null ||
+        device() == null ||
+        !_workId.hasMatch(schedule) ||
+        work.item(scheduleKey(schedule, slotAt)) != null) {
+      return;
+    }
+    work.write({
+      'type': 'schedule.claim',
+      'schedule': schedule,
+      'slot': slotAt,
+    });
+  }
+
+  @override
   Future<void> finished(
     Map<String, dynamic> run,
     Future<String?> Function() result,
@@ -601,9 +730,26 @@ class PhoneSpaceSchedules implements ScheduleSpaceGate {
       return;
     }
     final key = scheduleKey(schedule, slotAt), item = work.item(key);
-    if (_reported.contains(key) ||
-        item?['state'] != 'running' ||
-        item?['claimer'] != self) {
+    if (_reported.containsKey(key)) return;
+    if (run['trigger'] == 'manual' && item == null) {
+      // "立即执行": its claim may not be read back yet; the result queued
+      // after it applies in order. One whose claim never went out (no logs
+      // attached when it ran) claims now, recent ones only, as the desktop.
+      final standing = work.claim(key).standing;
+      if (standing == null) {
+        final asked = DateTime.parse(slotAt).millisecondsSinceEpoch;
+        if (_now() - asked > _manualReport.inMilliseconds ||
+            !work.write({
+              'type': 'schedule.claim',
+              'schedule': schedule,
+              'slot': slotAt,
+            })) {
+          return;
+        }
+      } else if (standing != ClaimStanding.pending) {
+        return;
+      }
+    } else if (item?['state'] != 'running' || item?['claimer'] != self) {
       return;
     }
     // Reported once the result is read: a failed read is tried next wake.
@@ -611,7 +757,6 @@ class PhoneSpaceSchedules implements ScheduleSpaceGate {
     final text = run['status'] == 'missed'
         ? '计划时间后 2 小时内未执行，本次已错过。'
         : await result() ?? '';
-    _reported.add(key);
     final status = switch (run['status']) {
       'completed' => 'done',
       'outcome_unknown' => 'unknown',
@@ -627,6 +772,8 @@ class PhoneSpaceSchedules implements ScheduleSpaceGate {
         'text': text.length > 2000 ? text.substring(0, 2000) : text,
       },
     });
+    _reported[key] = _now();
+    if (!_closed) await _save();
     final title = (run['definition'] as Map)['title'] as String;
     await notifyPhones(
       Notice(
@@ -636,6 +783,7 @@ class PhoneSpaceSchedules implements ScheduleSpaceGate {
         message: scheduleNoticeMessage(
           run['run_id'] as String,
           run['status'] as String,
+          manual: scheduleRunManual(run),
         ),
       ),
       noticeTag(schedule),

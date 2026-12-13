@@ -521,6 +521,31 @@ void main() {
     );
   });
 
+  test('a snapshot from before this device changed its own entry is '
+      'corrected', () async {
+    final settings = _Settings();
+    final model = SettingsSyncModel(
+      settings,
+      device: 'a',
+      self: DeviceInfo(name: 'a phone', model: 'iPhone'),
+    );
+    final first = await model.changes();
+    expect(first.map((op) => op['key']), contains('device.a'));
+    expect(await model.changes(), isEmpty);
+    // The Space's snapshot still holds an older name for this device.
+    await model.restore({
+      'settings': {
+        'device.a': {'name': 'old phone', 'model': 'iPhone'},
+      },
+    });
+    final again = await model.changes();
+    expect(again.where((op) => op['key'] == 'device.a').single['value'], {
+      'name': 'a phone',
+      'model': 'iPhone',
+    });
+    expect(await model.changes(), isEmpty);
+  });
+
   test('the task mode travels in settings; a value outside the three does '
       'not', () async {
     final (_, a, b) = await _pair();

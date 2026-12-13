@@ -148,10 +148,14 @@ export class LlamaServerSupervisor extends EventEmitter {
     return this.pending?.modelId === id || [...this.live].some(entry => entry.modelId === id)
   }
 
-  /** Starts the model, or returns the running endpoint when the same model and files are already loaded. */
-  async ensure({modelId, files, contextTokens = 16384}, reuse = null) {
+  /**
+   * Starts the model, or returns the running endpoint when the same model and files are already loaded.
+   * `revision` identifies the bytes behind the paths (the installed sha256s), so a model updated in place
+   * under the same id and paths restarts the server instead of serving the old weights.
+   */
+  async ensure({modelId, files, contextTokens = 16384, revision = null}, reuse = null) {
     if (!this.binary) throw Object.assign(new Error('本地推理引擎缺失，请重新安装应用'), {code: 'engine_missing'})
-    const key = JSON.stringify([modelId, files.model, files.mmproj ?? null, contextTokens])
+    const key = JSON.stringify([modelId, files.model, files.mmproj ?? null, contextTokens, revision])
     if (this.current?.key === key && this.current.ready) return this.current.endpoint
     if (this.pending?.key === key) return this.pending.promise
     // Each new request or stop() supersedes older starts; they give up at their next checkpoint.
@@ -160,7 +164,7 @@ export class LlamaServerSupervisor extends EventEmitter {
       await this.#teardown()
       this.swept ??= Promise.resolve(this.sweepImpl(this.keyDirectory)).catch(() => {})
       await this.swept
-      this.last = {modelId, files, contextTokens}
+      this.last = {modelId, files, contextTokens, revision}
       return this.#start({key, modelId, files, contextTokens, generation, reuse})
     })()
     this.pending = {key, modelId, promise}

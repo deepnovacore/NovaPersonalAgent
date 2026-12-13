@@ -461,8 +461,9 @@ void main() {
       ),
     );
     await settle(tester);
-    // No reminder footer with another device.
-    expect(find.text('计划时间到达时发送提醒，点按即可执行。'), findsNothing);
+    // Automatic: this phone takes over while the computer is away, and a
+    // phone runs only once the user taps its reminder.
+    expect(find.text('计划时间到达时发送提醒，点按即可执行。'), findsOneWidget);
     expect(find.textContaining('未执行：MacBook Pro 不在线'), findsOneWidget);
     await tester.tap(find.text('Morning'));
     await settle(tester);

@@ -57,6 +57,8 @@ const runNowCall=z.object({schedule:id,def_hash:id}).strict()
 export async function serveScheduleRunNow(host:PersonalAgentHost,params:unknown):Promise<{status:'started',run_id:string}|{status:'running'}>{
  const q=runNowCall.safeParse(params)
  if(!q.success)throw new DeviceCallError('invalid_params')
+ // A shared task first takes up the Space's news, so an edit made on the phone a moment ago is the version compared.
+ if(host.spaceSchedules?.known(q.data.schedule))await host.spaceSchedules.sync()
  let revision:number
  // One the Space has but this desktop has not taken up yet: the phone saw a version this desktop cannot run yet.
  try{revision=host.schedules.get(q.data.schedule).revision}catch{throw new DeviceCallError(host.spaceSchedules?.known(q.data.schedule)?'schedule_version_changed':'unknown_schedule')}

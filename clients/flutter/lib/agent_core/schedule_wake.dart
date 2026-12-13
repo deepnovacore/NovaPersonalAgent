@@ -106,8 +106,12 @@ class ScheduleWake {
     }
   }
 
-  Future<void> notifyWaiting() async {
-    if (available) await channel.invokeMethod<void>('notifyWaiting');
+  /// A run parked for the foreground; [reason] is its checkpoint reason
+  /// (`approval_requires_foreground` unless given), which picks the copy.
+  Future<void> notifyWaiting({String? reason}) async {
+    if (available) {
+      await channel.invokeMethod<void>('notifyWaiting', {'reason': ?reason});
+    }
   }
 
   /// Scheduled run outcome; same native call as [notify]. [remind] is the

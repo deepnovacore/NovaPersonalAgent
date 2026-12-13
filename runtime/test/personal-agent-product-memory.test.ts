@@ -22,6 +22,7 @@ import {GatewayPersonalWriter} from '../src/model/personal-writer.js'
 import {GatewayProactivity} from '../src/model/proactivity.js'
 import type {ModelGateway} from '../src/model/model-gateway.js'
 import {provider,eventually,turn} from './helpers/mem0-fixture.js'
+import {scheduledRun} from './support/scheduled-run.js'
 
 const privateText='Synthetic orchid report'
 const now=new Date('2026-11-02T12:00:00Z')
@@ -131,7 +132,7 @@ for(const backend of ['mem0','ledger'] as const)test(`host product memory: ${bac
  await host.taskResult(task.id,'Verified task',verified)
  const scope={todos:false,goals:false,tasks:false,memory:true,knowledge:false,messages:false,search:false}
  const schedule=await host.schedules.create('product-schedule',{title:'Scheduled report',goal:'Report',acceptance:['Report delivered'],rule:{kind:'daily',timezone:'UTC',time:'10:00'},context:scope},{user_scope:'test',source:'ui',origin_ref:'ui:product-schedule',source_refs:[],allowed_context:scope})
- const run=await host.schedules.runNow('product-run',schedule.id,1),scheduled=await host.tasks.delegate('scheduled:'+run.run_id,run.input)
+ const run=await scheduledRun(host,'product-run',schedule.id,1),scheduled=await host.tasks.delegate('scheduled:'+run.run_id,run.input)
  const scheduledFence={task_id:scheduled.id,control_revision:scheduled.control_revision,goal_revision:scheduled.goal_revision}
  await host.schedules.bindTask(run.run_id,scheduled.id)
  await host.schedules.markPrepared(run.run_id,'schedule-run:'+run.run_id)

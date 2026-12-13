@@ -10,8 +10,9 @@ const reasons={
  store_failed:'日记没能保存，稍后会再试。'
 }
 /** Why the diary list is empty, from the host's content-free status. */
-export function diaryEmptyText(memory){
- return t(reasons[memory?.diary_status?.state]??'还没有日记。聊过天或有新的记忆之后，NearSide 第二天会写下来。')
+export function diaryEmptyText(memory,name='NearSide'){
+ const reason=reasons[memory?.diary_status?.state]
+ return reason?t(reason):t('还没有日记。聊过天或有新的记忆之后，{0}第二天会写下来。',name)
 }
 export function renderDiarySection(parent,{memory,caps,el,button,command,connected}){
  if(!caps.memory?.diaries)return

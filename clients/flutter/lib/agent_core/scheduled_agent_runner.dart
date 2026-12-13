@@ -37,6 +37,15 @@ abstract interface class ScheduleSpaceGate {
     Map<String, dynamic> run,
     Future<String?> Function() result,
   );
+
+  /// "立即执行" (board schedule-run-now-1212), before its run is claimed:
+  /// the log is read first, so a pause or removal on another device counts.
+  /// The reason it may not run, or null.
+  Future<String?> beforeManual(String scheduleId);
+
+  /// A manual run this phone claimed: its claim goes to the log under the
+  /// moment it was asked, so the others see it and [finished] reports it.
+  void claimManual(Map<String, dynamic> run);
 }
 
 /// Deletes one run's task conversation and tool journal from secure storage.
@@ -61,8 +70,17 @@ bool scheduleRunMessaged(String status) => switch (status) {
 };
 
 /// The message id a notice about this run may point at, or null.
-String? scheduleNoticeMessage(String runId, String status) =>
-    scheduleRunMessaged(status) ? scheduleMessageId(runId, status) : null;
+String? scheduleNoticeMessage(
+  String runId,
+  String status, {
+  bool manual = false,
+}) => !manual && scheduleRunMessaged(status)
+    ? scheduleMessageId(runId, status)
+    : null;
+
+/// A run asked for with 「立即执行」: its result stays with the task (its
+/// detail page) and is not posted to the main conversation.
+bool scheduleRunManual(Map run) => run['trigger'] == 'manual';
 
 /// A run's display name: its title, or a generic one.
 String scheduleRunName(Map definition) {
@@ -466,15 +484,18 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> _announce(String runId, Map definition, String outcome) async {
     if (foreground || _nativeWake == null) return;
     final (title, body) = scheduleOutcomeCopy(definition, outcome);
-    final schedule = repository.runs
-        .where((r) => r['run_id'] == runId)
-        .firstOrNull?['schedule_id'];
+    final run = repository.runs.where((r) => r['run_id'] == runId).firstOrNull;
+    final schedule = run?['schedule_id'];
     try {
       await _nativeWake.notifyResult(
         'schedule.$runId',
         title,
         body,
-        message: scheduleNoticeMessage(runId, outcome),
+        message: scheduleNoticeMessage(
+          runId,
+          outcome,
+          manual: run != null && scheduleRunManual(run),
+        ),
         // The result stands in for the "time's up" reminder (15 §3.5).
         remind: schedule is String ? noticeTag(schedule) : null,
       );
@@ -484,8 +505,10 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   /// Runs [scheduleId] once now on this phone, outside its rule and the
-  /// Space's choice of device (developer tests). Returns the run id; the
-  /// outcome lands in the run like any other.
+  /// Space's choice of device. Returns the run id; the outcome lands in the
+  /// run like any other. In a synced Space the log is read first (paused or
+  /// removed there, it does not run) and the run is claimed there, so the
+  /// others see it and its result.
   Future<String> runNow(String scheduleId) async {
     if (_disposed) throw StateError('schedule_disposed');
     // One run at a time: a wake or another manual run finishes first, and
@@ -497,7 +520,12 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
     final done = Completer<void>();
     _wakeInFlight = done.future;
     try {
+      final shared = BackgroundGate.shared() ? space : null;
+      final refused = await shared?.beforeManual(scheduleId);
+      if (refused != null) throw StateError(refused);
+      if (_disposed) throw StateError('schedule_disposed');
       final run = await repository.claimManual(scheduleId);
+      shared?.claimManual(run);
       await _execute(run);
       return run['run_id'] as String;
     } finally {
@@ -692,7 +720,9 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
           reason: 'messages_require_foreground',
         );
         try {
-          await _nativeWake?.notifyWaiting();
+          await _nativeWake?.notifyWaiting(
+            reason: 'messages_require_foreground',
+          );
         } catch (_) {
           // Picked up on the next foreground wake.
         }

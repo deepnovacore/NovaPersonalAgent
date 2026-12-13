@@ -449,6 +449,8 @@ class _LocalSchedulesPageState extends State<LocalSchedulesPage> {
         preset: preset,
         language: widget.language,
         shared: _space.shared,
+        // New tasks are automatic: the owner runs them, this phone without one.
+        remindsHere: (_space.owner ?? _space.self) == _space.self,
         cloud: model != null && !model.isLocal,
         save: (time) async {
           final model = await widget.runner.resolveModel();
@@ -478,15 +480,21 @@ class _LocalSchedulesPageState extends State<LocalSchedulesPage> {
     final at = DateTime.tryParse(
       '${(item['next_slot'] as Map?)?['scheduled_at']}',
     );
+    final when = at == null
+        ? null
+        : scheduleWhen(at, DateTime.now(), widget.language);
     NovaFloatingNotice.show(
       context,
       title: t('定时任务已创建', 'Scheduled task created'),
-      detail: at == null
+      detail: when == null
           ? null
-          : t(
-              '${scheduleWhen(at, DateTime.now(), widget.language)} 将按计划自动执行',
-              'First run ${scheduleWhen(at, DateTime.now(), widget.language)}',
-            ),
+          // A phone runs it only once the user opens the reminder.
+          : scheduleRunsOn(item, _space) == ''
+          ? t(
+              '$when 到点会提醒你执行',
+              'First run $when. You get a reminder to run it.',
+            )
+          : t('$when 将按计划自动执行', 'First run $when'),
       tone: NovaNoticeTone.success,
     );
   }
@@ -695,7 +703,8 @@ class _LocalSchedulesPageState extends State<LocalSchedulesPage> {
                   ),
                 ),
               ),
-            if (!space.shared)
+            // A phone runs a task only once the user opens it, in a Space too.
+            if (shown.any((item) => _phoneMayRun(item, space)))
               Padding(
                 padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
                 child: Text(
@@ -1171,11 +1180,21 @@ class _ScheduleFormState extends State<_ScheduleForm> {
 
 /// Confirms a preset: its time (changeable here), what it does, and the
 /// narrowest permission. [save] creates it at the time shown and returns it.
+/// Whether this phone may run [item]: pinned here, or automatic (it takes
+/// over while the owner is away).
+bool _phoneMayRun(Map<String, dynamic> item, ScheduleSpaceView space) {
+  final executor = (item['space'] as Map?)?['executor'];
+  return executor == null ||
+      executor == 'auto' ||
+      scheduleRunsOn(item, space) == '';
+}
+
 class _PresetSheet extends StatefulWidget {
   const _PresetSheet({
     required this.preset,
     required this.language,
     required this.shared,
+    required this.remindsHere,
     required this.cloud,
     required this.save,
   });
@@ -1184,6 +1203,9 @@ class _PresetSheet extends StatefulWidget {
 
   /// More than one device in the Space: who runs it is shown.
   final bool shared;
+
+  /// This phone would run it: it reminds the user rather than running alone.
+  final bool remindsHere;
 
   /// A cloud model is in use; a schedule cannot run on the on-device one.
   final bool cloud;
@@ -1262,10 +1284,15 @@ class _PresetSheetState extends State<_PresetSheet> {
           Padding(
             padding: const EdgeInsets.fromLTRB(24, 4, 24, 12),
             child: Text(
-              t(
-                '按计划自动执行，每次结果保存在此任务中',
-                'Runs on schedule. Each result is saved with this task.',
-              ),
+              widget.remindsHere
+                  ? t(
+                      '到点会提醒你执行，每次结果保存在此任务中',
+                      'You get a reminder to run it. Each result is saved with this task.',
+                    )
+                  : t(
+                      '按计划自动执行，每次结果保存在此任务中',
+                      'Runs on schedule. Each result is saved with this task.',
+                    ),
               textAlign: TextAlign.center,
               style: TextStyle(color: Nova.tertiary, fontSize: 14),
             ),

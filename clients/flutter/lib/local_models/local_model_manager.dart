@@ -9,6 +9,11 @@ export 'mirror_probe_policy.dart' show orderSources;
 
 const localModelMarker = '.nova-installed.json';
 const _partial = '.partial';
+
+/// A part file is named for the bytes it holds, so a catalog swap to other weights never appends
+/// to it (or to its `.source` / `.resume` sidecars).
+String localModelPartName(LocalModelFile file) =>
+    '${file.name}.${file.sha256.substring(0, 12)}.part';
 const _progressInterval = Duration(milliseconds: 200);
 const _diskMarginBytes = 512 * 1024 * 1024;
 
@@ -192,7 +197,7 @@ class LocalModelManager {
   String modelDirectory(String id) => '$root/$id';
   String partialDirectory(String id) => '$root/$_partial/$id';
   String _partPath(String id, LocalModelFile file) =>
-      '${partialDirectory(id)}/${file.name}.part';
+      '${partialDirectory(id)}/${localModelPartName(file)}';
 
   LocalModel model(String id) =>
       catalog.find(id) ??
@@ -433,10 +438,86 @@ class LocalModelManager {
       if (runsHere(model)) status(model.id),
   ]);
 
-  Future<({int installedBytes, int? freeBytes})> usage() async {
+  /// Whether [id] names files under [root] that the catalog no longer lists (a model dropped in
+  /// an update): a directory carrying this manager's marker, or an unfinished download.
+  bool _orphan(String id) =>
+      catalog.find(id) == null &&
+      _safeId(id) &&
+      (_marked(id) || Directory(partialDirectory(id)).existsSync());
+
+  /// An id names one directory directly under [root]: no separators, no `.`/`..`, nothing hidden.
+  static bool _safeId(String id) =>
+      id.isNotEmpty &&
+      !id.startsWith('.') &&
+      !id.contains('/') &&
+      !id.contains('\\') &&
+      !id.contains('\u0000');
+
+  /// Whether `root/<id>` carries the marker this manager writes on install.
+  bool _marked(String id) =>
+      File('${modelDirectory(id)}/$localModelMarker').existsSync();
+
+  /// A model directory is ours when the catalog lists it or it carries the install marker; an
+  /// unlisted id known only from an unfinished download never reaches a same-named directory.
+  bool _ownsModelDirectory(String id) =>
+      catalog.find(id) != null || _marked(id);
+
+  /// Models the catalog no longer lists that still take space, with the bytes deleting them frees.
+  Future<List<({String id, int bytes})>> orphans() async {
+    final ids = <String>{};
+    for (final path in [root, '$root/$_partial']) {
+      final directory = Directory(path);
+      if (!await directory.exists()) continue;
+      await for (final entry in directory.list(followLinks: false)) {
+        final id = entry.path.split('/').last;
+        if (entry is Directory && _orphan(id)) ids.add(id);
+      }
+    }
+    return [
+      for (final id in ids.toList()..sort())
+        (
+          id: id,
+          bytes:
+              (_ownsModelDirectory(id)
+                  ? await _directoryBytes(modelDirectory(id))
+                  : 0) +
+              await _directoryBytes(partialDirectory(id)),
+        ),
+    ];
+  }
+
+  static Future<int> _directoryBytes(String path) async {
+    var total = 0;
+    try {
+      final directory = Directory(path);
+      if (!await directory.exists()) return 0;
+      await for (final entry in directory.list(
+        recursive: true,
+        followLinks: false,
+      )) {
+        if (entry is File) total += await entry.length();
+      }
+    } catch (_) {
+      // Advisory: what cannot be measured counts as nothing.
+    }
+    return total;
+  }
+
+  Future<
+    ({
+      int installedBytes,
+      int? freeBytes,
+      List<({String id, int bytes})> orphans,
+    })
+  >
+  usage() async {
     var installedBytes = 0;
     for (final model in catalog.models) {
       if (installed(model.id)) installedBytes += _downloadBytes(model);
+    }
+    final orphans = await this.orphans();
+    for (final orphan in orphans) {
+      installedBytes += orphan.bytes;
     }
     int? freeBytes;
     try {
@@ -445,7 +526,11 @@ class LocalModelManager {
     } catch (_) {
       // Free space is advisory in the panel.
     }
-    return (installedBytes: installedBytes, freeBytes: freeBytes);
+    return (
+      installedBytes: installedBytes,
+      freeBytes: freeBytes,
+      orphans: orphans,
+    );
   }
 
   /// Starts or resumes a download; concurrent calls for the same model share one transfer, under
@@ -517,9 +602,9 @@ class LocalModelManager {
 
   /// Deletes a model and its partial files; downloads of the same model are refused until it finishes.
   /// With [partialOnly] the installed (or [outdated]) files are kept and only the unfinished download
-  /// goes.
+  /// goes. A model the catalog no longer lists ([orphans]) can be removed too.
   Future<void> remove(String id, {bool partialOnly = false}) {
-    model(id);
+    if (!_orphan(id)) model(id);
     final pending = _removals[id];
     if (pending != null) {
       // A full removal asked during a partial one runs once that is done.
@@ -540,9 +625,10 @@ class LocalModelManager {
             await active.future.then((_) {}, onError: (_) {});
           }
           _errors.remove(id);
+          final ownsModelDirectory = _ownsModelDirectory(id);
           for (final path in [
             partialDirectory(id),
-            if (!partialOnly) modelDirectory(id),
+            if (!partialOnly && ownsModelDirectory) modelDirectory(id),
           ]) {
             final directory = Directory(path);
             if (await directory.exists()) {
@@ -552,7 +638,7 @@ class LocalModelManager {
           _emit(
             LocalModelStateEvent(
               id,
-              partialOnly && installed(id)
+              partialOnly && catalog.find(id) != null && installed(id)
                   ? LocalModelState.installed
                   : LocalModelState.absent,
             ),
@@ -626,6 +712,16 @@ class LocalModelManager {
     final partial = partialDirectory(model.id);
     await _ensureRoot();
     await Directory(partial).create(recursive: true);
+    // Parts of other weights (an earlier catalog pin) can never complete this download.
+    final current = [for (final file in files) localModelPartName(file)];
+    await for (final entry in Directory(partial).list(followLinks: false)) {
+      final name = entry.path.split('/').last;
+      if (name == 'staging' ||
+          current.any((part) => name == part || name.startsWith('$part.'))) {
+        continue;
+      }
+      await entry.delete(recursive: true);
+    }
     final staging = Directory('$partial/staging');
     // Before the space check: a failed unpack must not block its own retry.
     await _discardStaging(model, staging);

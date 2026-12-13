@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart' show debugPrint;
@@ -9,9 +10,11 @@ import 'package:nova_mobile/personal/local_life.dart';
 import 'package:nova_mobile/sync/background_owner.dart';
 import 'package:nova_mobile/sync/device_calls.dart';
 import 'package:nova_mobile/sync/hub_client.dart';
+import 'package:nova_mobile/sync/member_chain.dart';
 import 'package:nova_mobile/sync/op_log.dart';
 import 'package:nova_mobile/sync/sources_log.dart';
 import 'package:nova_mobile/sync/space_sync.dart';
+import 'package:nova_mobile/sync/sync_crypto.dart' hide Json;
 
 import '../support/offline_space_sync.dart';
 import '../support/sync_fake_hub.dart';
@@ -112,6 +115,53 @@ void main() {
       SpaceSync.credentialsStorageKey('hub-1', 'd2'),
       SpaceSync.credentialsStorageKey('hub-2', 'd1'),
     ]);
+  });
+
+  test('the members\' kinds outlive the process: a computer is known before '
+      'the first round reads them again', () async {
+    final keys = KeyPairs.generate(), mac = KeyPairs.generate();
+    final contentKey = randomBytes(32);
+    final genesis = MemberChain.genesis(
+      creator: ChainMember('me', keys.signingPublic, keys.encryptionPublic),
+      creatorKeys: keys,
+      recovery: recoveryKeys(newRecoveryCode()),
+      contentKey: contentKey,
+    );
+    final added = MemberChain.replay([genesis]).add(
+      signer: 'me',
+      signerKeys: keys,
+      device: ChainMember('mac', mac.signingPublic, mac.encryptionPublic),
+      keys: {1: contentKey},
+    );
+    final store = _MemoryBindings()
+      ..values['nova.sync.binding.s'] = jsonEncode({
+        'v': 1,
+        'hub': 'https://hub.invalid',
+        'space': MemberChain.replay([genesis]).space,
+        'device': 'me',
+        'keys': {'signing': keys.signing, 'encryption': keys.encryption},
+        'content_keys': {'1': b64u(contentKey)},
+        'chain': [genesis, added],
+      });
+    final dir = Directory.systemTemp.createTempSync('nova-kinds-');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    Future<SpaceSync> load() async {
+      final sync = (await SpaceSync.load('s', store: store, directory: dir))!;
+      addTearDown(sync.dispose);
+      return sync;
+    }
+
+    expect((await load()).hasComputer, isFalse);
+    File('${dir.path}/sync-owner.json').writeAsStringSync(
+      jsonEncode({
+        'all': false,
+        'extraction': false,
+        'sole': false,
+        'at': DateTime.now().millisecondsSinceEpoch,
+        'kinds': {'me': 'phone', 'mac': 'desktop'},
+      }),
+    );
+    expect((await load()).hasComputer, isTrue);
   });
 
   test('the hub keeps the source and derived logs', () {
