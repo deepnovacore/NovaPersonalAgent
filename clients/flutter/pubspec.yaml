@@ -113,8 +113,8 @@ flutter:
     - assets/connectors/qqdocs.png
     - assets/connectors/didi.png
     - assets/connectors/amap.png
-    # Model and speech providers' own marks, pending owner publication review;
-    # see docs/ASSET_PUBLICATION.md.
+    # Model and speech providers' own marks, approved by the owner on
+    # 2026-12-13; see docs/ASSET_PUBLICATION.md.
     - assets/providers/anthropic.png
     - assets/providers/ark.png
     - assets/providers/commandcode.png
@@ -137,7 +137,7 @@ flutter:
     - assets/providers/xai.png
     - assets/providers/zhipu.png
     # Apple's own app icons for the Maps, Calendar and Photos rows. Apple-owned
-    # artwork, pending owner publication review; see docs/ASSET_PUBLICATION.md.
+    # artwork, approved by the owner on 2026-12-13; see docs/ASSET_PUBLICATION.md.
     - assets/apple_icons/maps.png
     - assets/apple_icons/calendar.png
     - assets/apple_icons/photos.png
