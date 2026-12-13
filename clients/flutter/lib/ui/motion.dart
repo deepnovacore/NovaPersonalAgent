@@ -289,10 +289,37 @@ class _NovaFadeIndexedStackState extends State<NovaFadeIndexedStack>
       index: widget.index,
       children: [
         for (final (i, child) in widget.children.indexed)
-          TickerMode(enabled: i == widget.index, child: child),
+          TickerMode(
+            enabled: i == widget.index,
+            child: NovaHeldMedia(held: i != widget.index, child: child),
+          ),
       ],
     ),
   );
+}
+
+/// Passes the [MediaQuery] on while shown and holds the last one while
+/// [held]. A page out of sight then sits out what changes on every frame of
+/// an animation elsewhere (the header gliding to a new height moves the top
+/// inset), and catches up in the build that shows it again.
+class NovaHeldMedia extends StatefulWidget {
+  const NovaHeldMedia({super.key, required this.held, required this.child});
+  final bool held;
+  final Widget child;
+
+  @override
+  State<NovaHeldMedia> createState() => _NovaHeldMediaState();
+}
+
+class _NovaHeldMediaState extends State<NovaHeldMedia> {
+  MediaQueryData? _data;
+
+  @override
+  Widget build(BuildContext context) {
+    final live = MediaQuery.of(context);
+    final data = widget.held ? (_data ??= live) : (_data = live);
+    return MediaQuery(data: data, child: widget.child);
+  }
 }
 
 /// Arrives once: rises [NovaMotionScope.rise] and fades in over
@@ -1033,10 +1060,7 @@ Future<void> novaScrollTo(
 
 /// [Scrollable.ensureVisible] on the app's scroll timing: [NovaMotion.base]
 /// on [NovaMotion.standard], at once under Reduce Motion.
-Future<void> novaEnsureVisible(
-  BuildContext target, {
-  double alignment = 0,
-}) {
+Future<void> novaEnsureVisible(BuildContext target, {double alignment = 0}) {
   final reduced = NovaMotion.of(target).reduced;
   return Scrollable.ensureVisible(
     target,
@@ -1169,9 +1193,7 @@ class NovaChevron extends StatelessWidget {
   @override
   Widget build(BuildContext context) => AnimatedRotation(
     turns: open ? openTurns : closedTurns,
-    duration: NovaMotion.of(context).reduced
-        ? Duration.zero
-        : NovaMotion.quick,
+    duration: NovaMotion.of(context).reduced ? Duration.zero : NovaMotion.quick,
     curve: NovaMotion.standard,
     child: Icon(LucideIcons.chevronDown, size: size, color: color),
   );
@@ -1243,8 +1265,9 @@ class _NovaReduceMotionState extends State<NovaReduceMotion>
   @override
   Widget build(BuildContext context) {
     final data = MediaQuery.of(context);
-    final reduce =
-        View.of(context).platformDispatcher.accessibilityFeatures.reduceMotion;
+    final reduce = View.of(
+      context,
+    ).platformDispatcher.accessibilityFeatures.reduceMotion;
     return MediaQuery(
       data: data.copyWith(disableAnimations: data.disableAnimations || reduce),
       child: widget.child,

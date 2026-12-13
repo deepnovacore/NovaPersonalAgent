@@ -8,3 +8,6 @@ tags:
   # Pixel goldens. The PNGs are intentionally untracked (docs/ASSET_PUBLICATION.md), so they cannot pass on a clean checkout.
   golden:
     skip: "golden captures; run with --run-skipped --tags golden"
+  # Frame and rebuild benchmarks (test/perf): slow, and they report rather than assert.
+  perf:
+    skip: "benchmark; run with --run-skipped --tags perf"

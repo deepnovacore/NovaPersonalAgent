@@ -111,139 +111,143 @@ class MyOverview extends StatelessWidget {
     final more = onConnectors == null
         ? 0
         : connectors.length - connected.length - available.length;
-    return ListView(
-      padding: EdgeInsets.fromLTRB(
-        16,
-        6 + MediaQuery.paddingOf(context).top,
-        16,
-        28 + MediaQuery.paddingOf(context).bottom,
-      ),
-      children: [
-        if (device case final device?) ...[
-          _header(
-            t('我的设备', 'My devices'),
-            key: const ValueKey('my-overview.devices'),
-            action: onDevices == null ? null : t('全部', 'All'),
-            onAction: onDevices,
-          ),
-          MyDeviceCard(
-            status: device,
-            language: language,
-            assistantName: assistantName,
-            onTap: onDevices,
-            onConnect: onConnectComputer ?? onDevices,
-          ),
-          const SizedBox(height: 18),
-        ],
-        knowledge ?? KnowledgeCard(language: language, onOpen: () => onOpen(5)),
-        if (connected.isNotEmpty) ...[
-          const SizedBox(height: 8),
-          _header(
-            t('已连接', 'Connected'),
-            key: const ValueKey('my-overview.connected'),
-            action: onConnectors == null ? null : t('管理', 'Manage'),
-            onAction: onConnectors,
-          ),
-          _section([
-            for (final item in connected)
-              ConnectorRow(
-                id: item.id,
-                icon: item.icon,
-                title: item.title,
-                language: language,
-                subtitle: item.detail ?? item.glance ?? item.purpose,
-                chevron: true,
-                onTap: item.onTap ?? onConnectors,
-              ),
-            // Nothing left to connect: the way to every connector closes
-            // this group.
-            if (available.isEmpty && more > 0)
-              _allConnectors(connectors.length),
-          ]),
-        ],
-        if (available.isNotEmpty || (connected.isEmpty && more > 0)) ...[
-          const SizedBox(height: 8),
-          if (available.isNotEmpty)
-            _header(
-              t('可连接', 'Available'),
-              key: const ValueKey('my-overview.available'),
-            ),
-          _section([
-            for (final item in available)
-              ConnectorRow(
-                id: item.id,
-                icon: item.icon,
-                title: item.title,
-                language: language,
-                subtitle: item.detail ?? item.purpose,
-                end: item.end,
-              ),
-            if (more > 0) _allConnectors(connectors.length),
-          ]),
-        ],
+    final children = <Widget>[
+      if (device case final device?) ...[
+        _header(
+          t('我的设备', 'My devices'),
+          key: const ValueKey('my-overview.devices'),
+          action: onDevices == null ? null : t('全部', 'All'),
+          onAction: onDevices,
+        ),
+        MyDeviceCard(
+          status: device,
+          language: language,
+          assistantName: assistantName,
+          onTap: onDevices,
+          onConnect: onConnectComputer ?? onDevices,
+        ),
         const SizedBox(height: 18),
-        // Same rule as Settings: before a code is redeemed it is the way in
-        // and leads; once redeemed it goes last.
+      ],
+      knowledge ?? KnowledgeCard(language: language, onOpen: () => onOpen(5)),
+      if (connected.isNotEmpty) ...[
+        const SizedBox(height: 8),
+        _header(
+          t('已连接', 'Connected'),
+          key: const ValueKey('my-overview.connected'),
+          action: onConnectors == null ? null : t('管理', 'Manage'),
+          onAction: onConnectors,
+        ),
         _section([
-          if (!experienceActive) ...[
-            if (onExperienceCode != null)
-              NovaTile(
-                key: const ValueKey('my-overview.experience'),
-                leading: const NovaIconTile(LucideIcons.ticket),
-                title: t('体验码', 'Experience code'),
-                trailing: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (experienceActive && experiencePaused)
-                      Text(
-                        t('已停用', 'Paused'),
-                        style: TextStyle(color: Nova.tertiary, fontSize: 15),
-                      )
-                    else if (experienceActive)
-                      Text(switch (experienceDaysLeft) {
-                        final n? => t('已开通 · 剩 $n 天', 'Active · $n days left'),
-                        null => t('已开通', 'Active'),
-                      }, style: TextStyle(color: Nova.ok, fontSize: 15)),
-                    const CupertinoListTileChevron(),
-                  ],
-                ),
-                onTap: onExperienceCode,
-              ),
-          ],
-          NovaTile(
-            key: const ValueKey('my-overview.news'),
-            leading: const NovaIconTile(LucideIcons.newspaper),
-            title: t('资讯', 'News'),
-            trailing: const CupertinoListTileChevron(),
-            onTap: () => onOpen(1),
-          ),
-          if (experienceActive) ...[
-            if (onExperienceCode != null)
-              NovaTile(
-                key: const ValueKey('my-overview.experience'),
-                leading: const NovaIconTile(LucideIcons.ticket),
-                title: t('体验码', 'Experience code'),
-                trailing: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (experienceActive && experiencePaused)
-                      Text(
-                        t('已停用', 'Paused'),
-                        style: TextStyle(color: Nova.tertiary, fontSize: 15),
-                      )
-                    else if (experienceActive)
-                      Text(switch (experienceDaysLeft) {
-                        final n? => t('已开通 · 剩 $n 天', 'Active · $n days left'),
-                        null => t('已开通', 'Active'),
-                      }, style: TextStyle(color: Nova.ok, fontSize: 15)),
-                    const CupertinoListTileChevron(),
-                  ],
-                ),
-                onTap: onExperienceCode,
-              ),
-          ],
+          for (final item in connected)
+            ConnectorRow(
+              id: item.id,
+              icon: item.icon,
+              title: item.title,
+              language: language,
+              subtitle: item.detail ?? item.glance ?? item.purpose,
+              chevron: true,
+              onTap: item.onTap ?? onConnectors,
+            ),
+          // Nothing left to connect: the way to every connector closes
+          // this group.
+          if (available.isEmpty && more > 0) _allConnectors(connectors.length),
         ]),
       ],
+      if (available.isNotEmpty || (connected.isEmpty && more > 0)) ...[
+        const SizedBox(height: 8),
+        if (available.isNotEmpty)
+          _header(
+            t('可连接', 'Available'),
+            key: const ValueKey('my-overview.available'),
+          ),
+        _section([
+          for (final item in available)
+            ConnectorRow(
+              id: item.id,
+              icon: item.icon,
+              title: item.title,
+              language: language,
+              subtitle: item.detail ?? item.purpose,
+              end: item.end,
+            ),
+          if (more > 0) _allConnectors(connectors.length),
+        ]),
+      ],
+      const SizedBox(height: 18),
+      // Same rule as Settings: before a code is redeemed it is the way in
+      // and leads; once redeemed it goes last.
+      _section([
+        if (!experienceActive) ...[
+          if (onExperienceCode != null)
+            NovaTile(
+              key: const ValueKey('my-overview.experience'),
+              leading: const NovaIconTile(LucideIcons.ticket),
+              title: t('体验码', 'Experience code'),
+              trailing: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (experienceActive && experiencePaused)
+                    Text(
+                      t('已停用', 'Paused'),
+                      style: TextStyle(color: Nova.tertiary, fontSize: 15),
+                    )
+                  else if (experienceActive)
+                    Text(switch (experienceDaysLeft) {
+                      final n? => t('已开通 · 剩 $n 天', 'Active · $n days left'),
+                      null => t('已开通', 'Active'),
+                    }, style: TextStyle(color: Nova.ok, fontSize: 15)),
+                  const CupertinoListTileChevron(),
+                ],
+              ),
+              onTap: onExperienceCode,
+            ),
+        ],
+        NovaTile(
+          key: const ValueKey('my-overview.news'),
+          leading: const NovaIconTile(LucideIcons.newspaper),
+          title: t('资讯', 'News'),
+          trailing: const CupertinoListTileChevron(),
+          onTap: () => onOpen(1),
+        ),
+        if (experienceActive) ...[
+          if (onExperienceCode != null)
+            NovaTile(
+              key: const ValueKey('my-overview.experience'),
+              leading: const NovaIconTile(LucideIcons.ticket),
+              title: t('体验码', 'Experience code'),
+              trailing: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (experienceActive && experiencePaused)
+                    Text(
+                      t('已停用', 'Paused'),
+                      style: TextStyle(color: Nova.tertiary, fontSize: 15),
+                    )
+                  else if (experienceActive)
+                    Text(switch (experienceDaysLeft) {
+                      final n? => t('已开通 · 剩 $n 天', 'Active · $n days left'),
+                      null => t('已开通', 'Active'),
+                    }, style: TextStyle(color: Nova.ok, fontSize: 15)),
+                  const CupertinoListTileChevron(),
+                ],
+              ),
+              onTap: onExperienceCode,
+            ),
+        ],
+      ]),
+    ];
+    // Only this reads the inset, which glides on every frame of the header
+    // changing height: the rows above are not built again for it.
+    return Builder(
+      builder: (context) => ListView(
+        padding: EdgeInsets.fromLTRB(
+          16,
+          6 + MediaQuery.paddingOf(context).top,
+          16,
+          28 + MediaQuery.paddingOf(context).bottom,
+        ),
+        children: children,
+      ),
     );
   }
 
