@@ -6,6 +6,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../agent_core/schedule_tools.dart' show scheduleWhen;
 import '../connectors/notion/notion_connector.dart' show notionPageId;
 import 'approval_card.dart';
+import 'map_apps.dart' show DefaultMap, mapAppName;
 import 'tool_step.dart' show toolLabel;
 import '../persona/persona.dart' show named;
 
@@ -38,6 +39,10 @@ ConnectorApproval? connectorApproval(
   Map<String, dynamic>? schedule,
 }) {
   String t(String zh, String en) => language == 'zh' ? zh : en;
+  final mapApp = mapAppName(
+    DefaultMap.effective,
+    language == 'zh' ? 'zh' : 'en',
+  );
   String s(String key) {
     final value = args[key];
     return value is String ? value.trim() : '';
@@ -253,13 +258,14 @@ ConnectorApproval? connectorApproval(
       t('打开音乐', 'Open Music'),
       t('音乐', 'Music'),
     ),
+    // The map app the hand-off will open (the one the cards open), by name.
     'maps.open' => card(
       args['mode'] == 'directions'
           ? t('导航到「${s('name')}」？', 'Navigate to “${s('name')}”?')
           : t('在地图中查看「${s('name')}」？', 'Show “${s('name')}” in Maps?'),
-      [named(t('会离开 NearSide，打开地图 App', 'Leaves NearSide and opens the Maps app'))],
+      [named(t('会离开 NearSide，打开$mapApp', 'Leaves NearSide and opens $mapApp'))],
       '',
-      t('打开地图', 'Open Maps'),
+      t('打开$mapApp', 'Open $mapApp'),
       t('地图', 'Maps'),
     ),
     // Runs later without the user, so the card says when, what it may

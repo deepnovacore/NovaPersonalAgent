@@ -208,7 +208,7 @@ final appleToolDescriptions = {
   'maps.directions':
       'Work out driving or walking routes (up to 3, with distance in metres, time in seconds and turn-by-turn steps) between two coordinates through Apple Maps. Public transit is not calculated here: use maps_open with transport transit instead. ${_tail('maps')}',
   'maps.open':
-      'Show a place, or start directions to it, in the Apple Maps app. Use only when the user asks to open Maps right now; to offer a place or a route, end the reply with the maps.apple.com link the Map skill describes, which the chat shows as a card. This leaves NearSide for the Maps app, and the user confirms on screen first, so do not ask in chat. The result says the hand-off was requested, not that Maps is showing. mode defaults to show; with directions, transport defaults to driving. ${_tail('maps')}',
+      'Show a place, or start directions to it, in the user\'s map app: Apple Maps, or Amap or Baidu Maps when the user picked one in Connectors. The result\'s app field (apple, amap or baidu) says which app was opened; name that app in the reply. Use only when the user asks to open Maps right now; to offer a place or a route, end the reply with the maps.apple.com link the Map skill describes, which the chat shows as a card. This leaves NearSide for that app, and the user confirms on screen first, so do not ask in chat. The result says the hand-off was requested, not that the map is showing. mode defaults to show; with directions, transport defaults to driving. ${_tail('maps')}',
   'music.library':
       'List or search the music in the user\'s own library (songs, albums or playlists; kind defaults to songs). Returns ids like library:song:123 for music_play. ${_tail('music')}',
   'music.catalog_search':

@@ -60,6 +60,7 @@ import 'package:nova_audio/nova_audio.dart';
 import '../voice/voice_settings.dart';
 import '../voice/voice_settings_sheet.dart';
 import '../ui/app_link_card.dart';
+import '../ui/map_apps.dart' show DefaultMap;
 import '../ui/doc_link_card.dart';
 import '../ui/assistant_text.dart';
 import '../ui/reply_bubble.dart';
@@ -1483,6 +1484,8 @@ class LocalChatPanelState extends State<LocalChatPanel>
     final pageTitle = target is String && target.trim().isNotEmpty
         ? await widget.notionPageTitle?.call(target)
         : null;
+    // The card names the map app the hand-off opens.
+    if (offer.tool == 'maps.open') await DefaultMap.ensureLoaded();
     if (!mounted) return false;
     final described = connectorApproval(
       offer.tool,

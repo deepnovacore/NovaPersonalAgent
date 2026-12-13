@@ -42,6 +42,7 @@ import '../connectors/account_connector.dart';
 import '../connectors/github/github_connector.dart';
 import '../connectors/notion/notion_connector.dart';
 import 'account_connect.dart';
+import 'app_link_card.dart' show runMapsOpen;
 import '../context/profile_agent.dart';
 import '../context/profile_acceptance_diagnostics.dart';
 import '../context/profile_generation_coordinator.dart';
