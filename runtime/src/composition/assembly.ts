@@ -4,6 +4,7 @@ import {createWorkbenchGenerator} from '../model/workbench-writer.js'
 import {observeOperation} from '../usage/context.js'
 import {draftPersona} from '../persona/persona.js'
 import {writeProfileRemark} from '../persona/profile-remark.js'
+import {createChatVoiceWriter} from '../personal-agent/chat-voice.js'
 import {proposeGoals,type GoalProposerInput} from '../model/goal-writer.js'
 import {writeGoalCheckins,writeGoalProgress,type GoalCheckinInput,type GoalProgressUpdateInput} from '../model/goal-checkin-writer.js'
 import type {UsageReporter} from '../realtime/usage.js'
@@ -39,7 +40,7 @@ import {
   type ModelPort,
 } from '../core/causal-runtime.js'
 import { RealClock, type Clock } from '../core/clock.js'
-import { capabilitiesFromSettings, resolveSelectedModelConnection, resolveModelRoute, resolveProactivity, resolveToleratingMissingCredentials, resolveWatchModelConnection, type ProviderModelConnection, type ResolvedModelRoute, type Settings } from '../config/config.js'
+import { capabilitiesFromSettings, resolveSelectedModelConnection, resolveModelRoute, resolveVoiceRoute, resolveProactivity, resolveToleratingMissingCredentials, resolveWatchModelConnection, type ProviderModelConnection, type ResolvedModelRoute, type Settings } from '../config/config.js'
 import { MonotonicIdFactory, type IdFactory } from '../core/ids.js'
 import { GatewayCompressor } from '../model/model-adapters.js'
 import { unconfiguredModelGateway, OpenAIModelGateway, type MetricsSink, type ModelGateway } from '../model/model-gateway.js'
@@ -126,7 +127,7 @@ export interface Assembly {
     profileParticipantMessages?: boolean
     models: Required<Pick<HostOptions,
       'generateProfile' | 'generateDigests' | 'generateContext' | 'generateWorkbench' | 'generateTimeline' | 'rankNews' | 'understand'
-      | 'prepareBrief' | 'prepareProposal' | 'summarizeMemory' | 'discover' | 'proposeGoals' | 'prepareGoalCheckin' | 'updateGoalProgress'>> & Pick<HostOptions, 'rankNewsFallback' | 'discoveryMemoryConsumer' | 'draftPersona' | 'writeProfileRemark' | 'replyToFeishuCard'>
+      | 'prepareBrief' | 'prepareProposal' | 'summarizeMemory' | 'discover' | 'proposeGoals' | 'prepareGoalCheckin' | 'updateGoalProgress'>> & Pick<HostOptions, 'rankNewsFallback' | 'discoveryMemoryConsumer' | 'draftPersona' | 'writeProfileRemark' | 'writeChatVoice' | 'replyToFeishuCard'>
     taskVerifier: Pick<GatewayTaskVerifier, 'evaluateTask'>
   }
 
@@ -136,6 +137,9 @@ export interface Assembly {
   /** Shell/schedule/intake fallback gateway; the routed support lane when one is configured. */
   readonly gateway: ModelGateway
   readonly supportGateway: ModelGateway
+  /** What the assistant says outside a live turn: the routed voice lane, the recommended Gemini model, or the support lane. */
+  readonly voiceGateway: ModelGateway
+  readonly voiceModel: string
   readonly compressorGateway: ModelGateway
   readonly watchGateway: ModelGateway
   readonly tools: CompiledTools
@@ -331,6 +335,9 @@ export function buildAssembly(options: AssemblyOptions): Assembly {
   })
   const supportGateway = supportRoute === null ? legacyBaseGateway() : routeGateway(supportRoute)
   const compressorGateway = compressorRoute === null ? supportGateway : routeGateway(compressorRoute)
+  const voiceRoute = resolveVoiceRoute(settings)
+  const voiceGateway = voiceRoute === null || voiceRoute.missing !== null ? supportGateway : routeGateway(voiceRoute)
+  const voiceModel = voiceRoute === null || voiceRoute.missing !== null ? routedSettings.support_model : voiceRoute.model
   const searchTransport: SearchTransport | undefined = !capabilities.modules.search.enabled ? undefined : options.searchTransport
     ?? (capabilities.modules.search.provider === 'mcp'
       ? new McpSearchTransport(capabilities.modules.search.mcp!)
@@ -528,7 +535,8 @@ export function buildAssembly(options: AssemblyOptions): Assembly {
       proposeGoals: observeOperation('proactivity',(input:GoalProposerInput,signal:AbortSignal)=>proposeGoals(supportGateway,routedSettings.support_model,input,signal)),
       prepareGoalCheckin: observeOperation('proactivity',(input:GoalCheckinInput,signal:AbortSignal)=>writeGoalCheckins(supportGateway,routedSettings.support_model,input,signal)),
       updateGoalProgress: observeOperation('proactivity',(input:GoalProgressUpdateInput,signal:AbortSignal)=>writeGoalProgress(supportGateway,routedSettings.support_model,input,signal)),
-      writeProfileRemark: observeOperation('profile',(input,signal)=>writeProfileRemark(supportGateway,routedSettings.support_model,input,signal)),
+      writeProfileRemark: observeOperation('profile',(input,signal)=>writeProfileRemark(voiceGateway,voiceModel,input,signal)),
+      writeChatVoice: observeOperation('proactivity',createChatVoiceWriter(voiceGateway,voiceModel)),
       draftPersona: observeOperation('other',(input,signal)=>draftPersona({gateway:supportGateway,model:routedSettings.support_model,signal,...input})),
     }}}),
     capabilities,
@@ -536,6 +544,8 @@ export function buildAssembly(options: AssemblyOptions): Assembly {
     runtime,
     gateway: supportGateway,
     supportGateway,
+    voiceGateway,
+    voiceModel,
     compressorGateway,
     watchGateway,
     tools,

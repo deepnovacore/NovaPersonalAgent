@@ -241,7 +241,7 @@ test('read-only preparation makes one completion and rejects invented or stale s
  assert.match(proposalSystem,/No headings, no bracketed or bold section labels/);assert.match(proposalSystem,/no statement that you will not act/)
  assert.match(proposalSystem,/little to add, keep it to one sentence/)
  assert.doesNotMatch(briefSystem,/NearSide talking to the user/,'a brief keeps its own voice rules')
- assert.match(briefSystem,/Acknowledge limited coverage in a brief/)
+ assert.match(briefSystem,/mention limited coverage only when it changes what the user should do/)
 })
 
 

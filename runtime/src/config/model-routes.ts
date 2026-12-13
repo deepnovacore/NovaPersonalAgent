@@ -28,6 +28,7 @@ export const MODEL_ROUTE_LANE_IDS = [
   'compressor',
   'watch',
   'embedding',
+  'voice',
 ] as const
 
 export type ModelRouteLane = (typeof MODEL_ROUTE_LANE_IDS)[number]
@@ -77,6 +78,7 @@ export const MODEL_ROUTE_LANE_PROVIDERS: Readonly<Record<ModelRouteLane, Provide
   compressor: TEXT_PROVIDERS,
   watch: WATCH_PROVIDERS,
   embedding: EMBEDDING_PROVIDERS,
+  voice: TEXT_PROVIDERS,
 })
 
 export interface ModelRouteProviderMetadata {
@@ -133,6 +135,7 @@ export const modelRoutesSchema = z.object({
   compressor: laneRouteSchema(TEXT_PROVIDERS).nullish(),
   watch: laneRouteSchema(WATCH_PROVIDERS).nullish(),
   embedding: laneRouteSchema(EMBEDDING_PROVIDERS).nullish(),
+  voice: laneRouteSchema(TEXT_PROVIDERS).nullish(),
 }).strict().default({})
 
 export const EMPTY_MODEL_ROUTES: ModelRoutes = Object.freeze({})

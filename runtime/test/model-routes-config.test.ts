@@ -266,7 +266,7 @@ test('watch routes resolve their own endpoint and reject cleartext remote compat
 
 test('model catalog exposes lane ids, provider key names, capabilities and token ceilings', () => {
   assert.deepEqual([...MODEL_LANE_IDS],
-    ['conversationText', 'support', 'fast', 'compressor', 'watch', 'embedding'])
+    ['conversationText', 'support', 'fast', 'compressor', 'watch', 'embedding', 'voice'])
   assert.deepEqual(MODEL_CATALOG.lanes, MODEL_LANE_IDS)
   assert.equal(MODEL_CATALOG.providers, MODEL_CATALOG_PROVIDERS)
   assert.equal(MODEL_CATALOG.models, MODEL_CATALOG_MODELS)

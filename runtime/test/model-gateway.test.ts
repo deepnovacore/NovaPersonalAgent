@@ -354,3 +354,12 @@ test('official DashScope hybrid models receive explicit thinking controls while 
   }else assert.equal(Object.hasOwn(bodies[0]!,'enable_thinking'),false)
  }
 })
+
+test('official Gemini endpoint gets the lowest reasoning effort when reasoning is disabled', async () => {
+ const bodies:Record<string,unknown>[]=[]
+ const gateway=new OpenAIModelGateway({baseUrl:'https://generativelanguage.googleapis.com/v1beta/openai',apiKey:'test',clock:new VirtualClock(),metrics:{record:()=>undefined},fetch:(_url,init)=>{bodies.push(JSON.parse(init!.body as string) as Record<string,unknown>);return Promise.resolve(Response.json({choices:[{message:{content:'hi'}}]}))}})
+ await gateway.complete({model:'gemini-4-hydrogen',system:'s',prompt:'p',reasoning:'disabled'})
+ await gateway.complete({model:'gemini-4-hydrogen',system:'s',prompt:'p'})
+ assert.equal(bodies[0]!.reasoning_effort,'low')
+ assert.equal(Object.hasOwn(bodies[1]!,'reasoning_effort'),false)
+})

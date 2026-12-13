@@ -126,7 +126,8 @@ Future<String> _settingsDiaryRequest(
 ) async {
   var withdrawn = false;
   unawaited(cancelled.then((_) => withdrawn = true));
-  final model = await settings.readForPurpose(ModelPurpose.support);
+  // The diary is said in NearSide's own voice: the voice purpose.
+  final model = await settings.readForPurpose(ModelPurpose.voice);
   if (withdrawn) throw StateError('stale');
   if (model == null || model.isLocal) throw StateError('no_model');
   final completion =

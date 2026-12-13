@@ -364,7 +364,11 @@ const modelPresets = <ModelPreset>[
     id: 'gemini',
     name: 'Google Gemini',
     endpoint: 'https://generativelanguage.googleapis.com/v1beta/openai',
-    recommendedModels: ['gemini-3.5-flash', 'gemini-3.5-flash-lite'],
+    recommendedModels: [
+      'gemini-4-hydrogen',
+      'gemini-3.5-flash',
+      'gemini-3.5-flash-lite',
+    ],
     keyUrl: 'https://aistudio.google.com/apikey',
     providerKind: ProviderKind.gemini,
     capabilities: ProviderCapabilities(vision: true, contextTokens: 128000),

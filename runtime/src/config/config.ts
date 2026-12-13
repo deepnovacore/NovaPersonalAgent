@@ -848,6 +848,29 @@ export function resolveModelRoute(settings: Settings, lane: ModelRouteLane): Res
   })
 }
 
+/** The model the voice lane uses when the user did not route it and a Gemini key is configured. */
+export const RECOMMENDED_VOICE_MODEL = Object.freeze({provider: 'gemini' as const, model: 'gemini-4-hydrogen'})
+
+/**
+ * The voice lane: the model that writes what the assistant says to the user outside a live turn
+ * (scheduled results and proactive messages in the main chat, diary, profile remark, briefs).
+ * An explicit route wins; otherwise a configured Gemini key selects the recommended model. Null
+ * means the caller falls back to the support lane. No other provider's key is ever borrowed.
+ */
+export function resolveVoiceRoute(settings: Settings): ResolvedModelRoute | null {
+  const routed = resolveModelRoute(settings, 'voice')
+  if (routed !== null) return routed
+  const connection = resolveProviderModelConnection(settings, RECOMMENDED_VOICE_MODEL.provider)
+  if (connection === null || connection.missing !== null) return null
+  return Object.freeze({
+    provider: connection.provider,
+    model: RECOMMENDED_VOICE_MODEL.model,
+    baseUrl: connection.baseUrl,
+    apiKey: connection.apiKey,
+    missing: null,
+  })
+}
+
 interface MemoryExtractionConnection {
   readonly baseUrl: string
   readonly apiKey: string

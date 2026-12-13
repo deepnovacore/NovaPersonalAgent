@@ -898,6 +898,14 @@ class AgentCoreHost extends ChangeNotifier {
             ? const <Object, _InlinedImages>{}
             : await _inlineImages(visibleMessages, imageCache);
         sentImages = inlined.values.any((v) => v.parts.isNotEmpty);
+        // Only the last few reworded proactive messages carry their full
+        // report, so a follow-up can be answered without flooding the context.
+        final recentReports = visibleMessages
+            .where((e) => e['nova_report'] is String)
+            .toList()
+            .reversed
+            .take(3)
+            .toSet();
         final messages = <Map<String, dynamic>>[
           {
             'role': 'system',
@@ -962,7 +970,7 @@ class AgentCoreHost extends ChangeNotifier {
               'role': e['role'],
               'content': inlined.containsKey(e)
                   ? _withImageNote(e['content'], inlined[e]!.omitted)
-                  : e['content'],
+                  : withProactiveReport(e, recentReports.contains(e)),
               if (inlined[e]?.parts case final parts? when parts.isNotEmpty)
                 '_nova_images': parts,
               if (e['_nova_response_items'] != null)
@@ -1689,3 +1697,12 @@ bool _fencedTool(String name) =>
     name.startsWith('github_') ||
     name.startsWith('notion_') ||
     name.startsWith('peer_');
+
+/// [message]'s content for the model; a reworded proactive message among the
+/// latest ones carries the full report the user can ask about.
+Object? withProactiveReport(Map message, bool withReport) {
+  final content = message['content'], report = message['nova_report'];
+  if (!withReport || content is! String || report is! String) return content;
+  final cut = report.length > 6000 ? '${report.substring(0, 6000)}…' : report;
+  return '$content\n\n[The full report behind this message, for answering follow-up questions only. The user saw only the message above; do not repeat its format.]\n$cut';
+}
