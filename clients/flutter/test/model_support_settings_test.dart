@@ -224,4 +224,42 @@ void main() {
       expect(await anotherA.readSupportDraft(), isNull);
     },
   );
+
+  test(
+    'voice uses Gemini automatically and follows the chat model when asked',
+    () async {
+      final models = ModelSettings(native: RecordingNative());
+      await models.save(
+        endpoint: 'https://chat.example/v1',
+        model: 'chat',
+        key: 'chat-key',
+      );
+      expect(await models.readVoiceChoice(), VoiceChoice.auto);
+      expect((await models.readForPurpose(ModelPurpose.voice))!.model, 'chat');
+      expect(await models.hasGeminiKey(), isFalse);
+      await models.credentials.save(
+        endpoint: geminiOpenAiEndpoint,
+        key: 'gemini-key',
+      );
+      expect(await models.hasGeminiKey(), isTrue);
+      expect(
+        (await models.readForPurpose(ModelPurpose.voice))!.model,
+        recommendedVoiceModel,
+      );
+      await models.saveVoiceChoice(VoiceChoice.conversation);
+      expect(await models.readVoiceChoice(), VoiceChoice.conversation);
+      expect((await models.readForPurpose(ModelPurpose.voice))!.model, 'chat');
+      await models.saveVoiceChoice(VoiceChoice.auto);
+      expect(
+        await models.storage.read(
+          key: SpaceStorage.secureKey(ModelSettings.voiceStorageKey),
+        ),
+        isNull,
+      );
+      expect(
+        (await models.readForPurpose(ModelPurpose.voice))!.model,
+        recommendedVoiceModel,
+      );
+    },
+  );
 }

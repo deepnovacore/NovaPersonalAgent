@@ -1199,6 +1199,7 @@ Future<T?> showChoiceSheet<T>(
   required T? current,
   String language = 'en',
   List<(T, String)> recommended = const [],
+  String? footnote,
 }) {
   String t(String zh, String en) => language == 'zh' ? zh : en;
   return showNovaSheet<T>(
@@ -1214,6 +1215,7 @@ Future<T?> showChoiceSheet<T>(
       current: current,
       filterHint: t('搜索', 'Search'),
       emptyText: t('没有匹配的项', 'Nothing matches'),
+      footnote: footnote,
     ),
   );
 }
@@ -1227,8 +1229,10 @@ class _ChoiceSheet<T> extends StatefulWidget {
     required this.emptyText,
     this.recommended = const [],
     this.recommendedTitle = '',
+    this.footnote,
   });
   final String title, filterHint, emptyText, recommendedTitle;
+  final String? footnote;
   final List<(T, String)> options, recommended;
   final T? current;
 
@@ -1323,6 +1327,11 @@ class _ChoiceSheetState<T> extends State<_ChoiceSheet<T>> {
                             for (final (value, label) in shown)
                               _option(value, label),
                           ],
+                        ),
+                      if (widget.footnote case final note?)
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(32, 0, 32, 16),
+                          child: Text(note, style: NovaText.caption),
                         ),
                     ],
                   ),

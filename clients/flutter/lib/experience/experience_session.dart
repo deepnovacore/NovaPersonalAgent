@@ -372,6 +372,54 @@ final class ExperienceSession {
     }
   }
 
+  /// The gateway's longest wait for a chat voice rewrite: it gives Gemini
+  /// 60 s and nginx cuts at 75 s.
+  static const chatVoiceTimeout = Duration(seconds: 80);
+
+  /// A report said in the persona's voice by the trial gateway (Gemini 4
+  /// Hydrogen, billed to the code's daily allowance). Throws on anything but
+  /// a usable text; the caller falls back.
+  Future<String> chatVoice({
+    required String report,
+    required String source,
+    String? persona,
+    String? intent,
+    List<(String, String)> recent = const [],
+  }) async {
+    final token = await this.token(await enrolledTester(), 'chat_voice');
+    final data = Wire.json(
+      await _send(
+        origin.replace(path: '/nearside/beta/v1/chat-voice'),
+        {
+          'report': report.length > 12000 ? report.substring(0, 12000) : report,
+          'source': source,
+          if (persona != null && persona.isNotEmpty)
+            'persona': persona.length > 4000
+                ? persona.substring(0, 4000)
+                : persona,
+          if (intent != null && intent.isNotEmpty)
+            'intent': intent.length > 1000 ? intent.substring(0, 1000) : intent,
+          if (recent.isNotEmpty)
+            'recent': [
+              for (final (role, text) in recent.skip(
+                recent.length > 6 ? recent.length - 6 : 0,
+              ))
+                {'role': role, 'text': text},
+            ],
+        },
+        token,
+        limit: 64 * 1024,
+        timeout: chatVoiceTimeout,
+      ),
+      limit: 64 * 1024,
+    );
+    final text = data['text'];
+    if (text is! String || text.trim().isEmpty) {
+      throw const ExperienceFailure('invalid_response');
+    }
+    return text;
+  }
+
   void dispose() {
     _closed = true;
     _http.close(force: true);

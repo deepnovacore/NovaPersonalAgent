@@ -17,6 +17,12 @@ const geminiOpenAiEndpoint =
     'https://generativelanguage.googleapis.com/v1beta/openai';
 const recommendedVoiceModel = 'gemini-4-hydrogen';
 
+/// Who writes in the persona's voice: [auto] picks the recommended Gemini
+/// model when a Gemini key is saved, else the support route; [gemini] asks
+/// for it outright (still falling back without a key); [conversation] never
+/// uses Gemini and follows the support route.
+enum VoiceChoice { auto, gemini, conversation }
+
 class ModelSettings {
   ModelSettings({
     this.storage = const FlutterSecureStorage(),
@@ -76,9 +82,11 @@ class ModelSettings {
 
   final String _scopedKey = SpaceStorage.secureKey(storageKey);
   final String _supportKey = SpaceStorage.secureKey(supportStorageKey);
+  final String _voiceKey = SpaceStorage.secureKey(voiceStorageKey);
   final String _lastCloudKey = SpaceStorage.secureKey(lastCloudStorageKey);
   static const lastCloudStorageKey = 'nova.dart-model.last-cloud.v1';
   static const supportStorageKey = 'nova.model-support.v1';
+  static const voiceStorageKey = 'nova.model-voice.v1';
   static final _changes = StreamController<String>.broadcast(sync: true);
   Stream<void> get changes =>
       _changes.stream.where((key) => key == _scopedKey).map((_) {});
@@ -93,6 +101,9 @@ class ModelSettings {
       // What NearSide says outside a live turn: the recommended Gemini model
       // when a Gemini key is saved, else the support route. No other
       // provider's key is borrowed.
+      if (await readVoiceChoice() == VoiceChoice.conversation) {
+        return readForPurpose(ModelPurpose.support);
+      }
       final gemini = await credentials.resolve(geminiOpenAiEndpoint);
       if (gemini != null && !gemini.auth.isAccount) {
         return ModelConfiguration(
@@ -135,6 +146,31 @@ class ModelSettings {
     } catch (_) {
       throw const AgentFailure('model_settings_unavailable');
     }
+  }
+
+  /// The saved voice choice; anything unreadable reads as automatic.
+  Future<VoiceChoice> readVoiceChoice() async {
+    try {
+      final raw = await storage.read(key: _voiceKey);
+      return VoiceChoice.values.asNameMap()[raw] ?? VoiceChoice.auto;
+    } catch (_) {
+      return VoiceChoice.auto;
+    }
+  }
+
+  Future<void> saveVoiceChoice(VoiceChoice choice) async {
+    if (choice == VoiceChoice.auto) {
+      await storage.delete(key: _voiceKey);
+    } else {
+      await storage.write(key: _voiceKey, value: choice.name);
+    }
+    _changed();
+  }
+
+  /// Whether a Gemini key is saved, so the recommended voice model can run.
+  Future<bool> hasGeminiKey() async {
+    final gemini = await credentials.resolve(geminiOpenAiEndpoint);
+    return gemini != null && !gemini.auth.isAccount;
   }
 
   /// This editable selection contains references only, never API or OAuth keys.

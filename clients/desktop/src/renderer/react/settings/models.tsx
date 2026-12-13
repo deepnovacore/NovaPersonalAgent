@@ -10,6 +10,7 @@ const TEXT = ['qwen', 'deepseek', 'openai', 'gemini', 'stepfun', 'ark', 'openai-
 // Keep lane admission aligned with runtime/config/model-routes and settings-store.
 const LANES = [
     { id: 'conversationText', label: '对话文本', capability: 'text', providers: TEXT.filter(id => id !== 'stepfun'), follow: false },
+    { id: 'voice', label: '主对话语气', capability: 'text', providers: TEXT, follow: false, auto: true },
     { id: 'support', label: '辅助与后台', capability: 'text', providers: TEXT, follow: true },
     { id: 'fast', label: '记忆提取', capability: 'text', providers: TEXT, follow: true },
     { id: 'compressor', label: '上下文压缩', capability: 'text', providers: TEXT, follow: true },
@@ -24,7 +25,18 @@ const LANES = [
 export function needsProviderChoice(provider: string, available: string[]) {
     return Boolean(provider) && available.length > 0 && !available.includes(provider);
 }
-export function ModelRoutesPanel({ view, stage, api, onSaved, onDraftState, saveRef, hidden, active = !hidden, pendingSecrets, clearedSecrets, drafts }: any) {
+/** The runtime's RECOMMENDED_VOICE_MODEL: what an unrouted voice lane uses when a Gemini key is saved. */
+export const RECOMMENDED_VOICE = { provider: 'gemini', model: 'gemini-4-hydrogen' };
+/**
+ * What an automatic voice lane runs on, mirroring runtime resolveVoiceRoute: the recommended Gemini
+ * model when a Gemini key is saved, otherwise the support lane (itself following the conversation model).
+ */
+export function autoVoiceModel(routes: any, hasGeminiKey: boolean, conversation: { provider: string; model: string }) {
+    if (hasGeminiKey) return RECOMMENDED_VOICE;
+    const support = routes?.support;
+    return support?.provider ? { provider: support.provider, model: support.model } : conversation;
+}
+export function ModelRoutesPanel({ view, stage, api, onSaved, onDraftState, saveRef, hidden, active = !hidden, pendingSecrets, clearedSecrets, drafts, assistantName = 'NearSide' }: any) {
     const [custom, setCustom] = useState<Record<string, boolean>>({});
     const [autoPicked, setAutoPicked] = useState<Record<string, string>>({}), autoTried = useRef(new Set<string>());
     const [draft, setDraft] = useState<any>(null), [busy, setBusy] = useState(false), [note, setNote] = useState('');
@@ -106,16 +118,24 @@ export function ModelRoutesPanel({ view, stage, api, onSaved, onDraftState, save
     return <div id="model-routes" hidden={hidden}>{space && <p className="hint">{t(host.source === 'environment' ? '模型选择由启动配置管理，当前只读。' : host.source === 'unavailable' ? '模型选择暂时无法读取，请稍后重试。' : '电脑与手机共用这些模型选择。')}</p>}{lanes.map(({ lane, provider, model, providers, choices }) => {
         const models = choices(provider), isCustom = custom[lane.id] === true || !models.some((m: any) => m.id === model);
         const save = (provider: string, model: string) => { setAutoPicked(previous => { if (!(lane.id in previous)) return previous; const next = { ...previous }; delete next[lane.id]; return next; }); stageRoute(lane.id, provider, model); };
-        return <div key={lane.id} className="model-route-row" data-lane={lane.id}><div className="model-route-copy"><strong>{t(lane.label)}</strong><small>{t(lane.follow ? '默认跟随对话模型' : '用于该能力的全部调用')}</small></div><div className="model-route-controls">
+        const auto = lane.auto === true && !provider;
+        const conversation = lanes.find(entry => entry.lane.id === 'conversationText')!;
+        const running = auto ? autoVoiceModel(routes, hasKey('GEMINI_API_KEY'), { provider: conversation.provider, model: conversation.model }) : null;
+        const runningLabel = running ? ((catalog?.models ?? []).find((m: any) => m.provider === running.provider && m.id === running.model)?.label ?? running.model ?? '') : '';
+        const recommended = (m: any) => lane.auto === true && m.provider === RECOMMENDED_VOICE.provider && m.id === RECOMMENDED_VOICE.model;
+        const hint = lane.auto === true ? t('定时任务、主动消息、日记等进对话的文字，用它按{0}的口吻来写', assistantName) : t(lane.follow ? '默认跟随对话模型' : '用于该能力的全部调用');
+        return <div key={lane.id} className="model-route-row" data-lane={lane.id}><div className="model-route-copy"><strong>{t(lane.label)}</strong><small>{hint}</small></div><div className="model-route-controls">
             <select data-lane-provider={lane.id} aria-label={t('{0}服务商', t(lane.label))} value={provider} disabled={readonly || busy} onChange={e => { const next = e.target.value; setCustom(c => ({ ...c, [lane.id]: false })); save(next, choices(next)[0]?.id ?? ''); }}>
-                <option value="">{t(lane.follow ? '跟随对话模型' : '使用默认模型')}</option>
-                {providers.map((p: any) => <option key={p.id} value={p.id}>{p.label}</option>)}
+                <option value="">{t(lane.auto === true ? '自动（推荐）' : lane.follow ? '跟随对话模型' : '使用默认模型')}</option>
+                {providers.map((p: any) => <option key={p.id} value={p.id}>{lane.auto === true && p.id === RECOMMENDED_VOICE.provider ? t('{0}（推荐）', p.label) : p.label}</option>)}
                 {provider && !providers.some((p: any) => p.id === provider) && <option value={provider} disabled>{t('{0}（当前不可用）', provider)}</option>}
             </select>
-            <select data-lane-model={lane.id} aria-label={t('{0}模型', t(lane.label))} value={isCustom ? '__custom__' : model} disabled={readonly || busy || !provider} onChange={e => { const value = e.target.value; setCustom(c => ({ ...c, [lane.id]: value === '__custom__' })); if (value !== '__custom__') save(provider, value); }}>
-                {models.map((m: any) => <option key={m.id} value={m.id}>{m.label}</option>)}<option value="__custom__">{t('自定义模型 ID…')}</option>
-            </select>
+            {auto ? <select data-lane-model={lane.id} aria-label={t('{0}模型', t(lane.label))} value="__auto__" disabled><option value="__auto__">{runningLabel || t('使用默认模型')}</option></select>
+            : <select data-lane-model={lane.id} aria-label={t('{0}模型', t(lane.label))} value={isCustom ? '__custom__' : model} disabled={readonly || busy || !provider} onChange={e => { const value = e.target.value; setCustom(c => ({ ...c, [lane.id]: value === '__custom__' })); if (value !== '__custom__') save(provider, value); }}>
+                {models.map((m: any) => <option key={m.id} value={m.id}>{recommended(m) ? t('{0}（推荐）', m.label) : m.label}</option>)}<option value="__custom__">{t('自定义模型 ID…')}</option>
+            </select>}
             <input type="text" maxLength={256} data-lane-custom-model={lane.id} aria-label={t('{0}自定义模型 ID', t(lane.label))} placeholder={t('输入模型 ID')} hidden={!provider || !isCustom} disabled={readonly || busy || !provider || !isCustom} required value={model} onChange={e => { const value = e.target.value; e.target.setCustomValidity(value.trim() && !/[\u0000-\u001f\u007f]/u.test(value) ? '' : t('输入模型 ID')); save(provider, value.trim()); }}/>
+            {auto && <small className="model-route-auto" role="status">{t('正在用 {0}', runningLabel || t('默认模型'))}{running?.model !== RECOMMENDED_VOICE.model ? t('，有 Gemini 密钥时自动改用 Gemini 4 Hydrogen') : ''}</small>}
             {noted(lane.id) && <small className="model-route-autopick" role="status">{t('已按已配置的密钥选择 {0}', autoPicked[lane.id])}</small>}
         </div></div>;
     })}{space && <><button type="button" disabled={busy} onClick={reloadHost}>{t('重新读取模型选择')}</button><p role="status">{shown(note) || (host.version !== host.applied_version ? t('已保存，待重启') : '')}</p></>}<p className="hint">{t('编程执行器与 ChatGPT 账号分别在「编程」「API 密钥」中配置。')}</p></div>;

@@ -100,6 +100,7 @@ import '../settings/model_settings_backend.dart'
 import '../agent_core/workspace_shell.dart';
 import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb;
 import 'conversation_home.dart';
+import 'model_settings_editor.dart' show showChoiceSheet;
 import 'timeline_page.dart';
 import '../agent_core/model_client.dart';
 import '../personal/diary_material.dart';
@@ -2087,11 +2088,28 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   ) async {
     try {
       final directory = await SpaceStorage.directory();
-      final writer = settingsChatVoiceWriter(host.settings);
+      final settings = host.settings;
+      // A trial code rewrites on the gateway's Gemini 4 Hydrogen while the
+      // phone has no Gemini key of its own and the choice is automatic; any
+      // failure there goes on to the phone's own voice model.
+      Future<bool> viaGateway() async =>
+          await _experienceSession.active() &&
+          await settings.readVoiceChoice() == VoiceChoice.auto &&
+          !await settings.hasGeminiKey();
+      final writer = fallbackChatVoiceWriter((input, _) async {
+        if (!await viaGateway()) throw StateError('not_gateway');
+        return _experienceSession.chatVoice(
+          report: input.report,
+          source: input.source,
+          persona: input.persona,
+          intent: input.intent,
+          recent: input.recent,
+        );
+      }, settingsChatVoiceWriter(settings));
       final inbox = ScheduledResultsInbox(
         File('${directory.path}/proactive-delivered-v1.json'),
         // The bubble in the persona's voice; the run keeps its full answer.
-        voice: (title, answer, goal, recent) => chatVoice(
+        voice: (title, answer, goal, recent) async => chatVoice(
           ChatVoiceInput(
             source: 'schedule',
             title: title,
@@ -2106,6 +2124,9 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
             language: language == 'zh' ? 'zh' : 'en',
           ),
           writer,
+          budget: await viaGateway()
+              ? ExperienceSession.chatVoiceTimeout + chatVoiceBudget
+              : chatVoiceBudget,
         ),
       );
       void sync() => unawaited(

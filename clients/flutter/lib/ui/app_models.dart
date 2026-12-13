@@ -2,6 +2,65 @@ part of 'app.dart';
 
 /// Model and model-service pages of the standalone shell.
 extension _ModelRoutes on _WorkbenchShellState {
+  /// The chat voice row's state: the saved choice, the model it runs on now
+  /// and whether a Gemini key makes the recommended model available.
+  Future<(VoiceChoice, String?, bool)> _chatVoiceState(
+    ModelSettings settings,
+  ) async {
+    try {
+      final (choice, gemini, route) = await (
+        settings.readVoiceChoice(),
+        settings.hasGeminiKey(),
+        settings.readForPurpose(ModelPurpose.voice),
+      ).wait;
+      return (choice, route?.model, gemini);
+    } catch (_) {
+      return (VoiceChoice.auto, null, false);
+    }
+  }
+
+  String _chatVoiceSubtitle((VoiceChoice, String?, bool) state) {
+    final (choice, model, _) = state;
+    final running = model == recommendedVoiceModel
+        ? 'Gemini 4 Hydrogen'
+        : (model ?? _t('跟随对话模型', 'Follows the chat model'));
+    return switch (choice) {
+      VoiceChoice.auto => _t('自动 · $running', 'Automatic · $running'),
+      _ => running,
+    };
+  }
+
+  Future<void> _chooseChatVoice(
+    BuildContext context,
+    ModelSettings settings,
+    (VoiceChoice, String?, bool) state,
+  ) async {
+    final (choice, _, gemini) = state;
+    final picked = await showChoiceSheet<VoiceChoice>(
+      context,
+      title: _t('主对话语气', 'Chat voice'),
+      language: language,
+      current: choice,
+      recommended: [
+        (VoiceChoice.auto, _t('自动（推荐）', 'Automatic (recommended)')),
+      ],
+      options: [
+        if (gemini || choice == VoiceChoice.gemini)
+          (
+            VoiceChoice.gemini,
+            _t('Gemini 4 Hydrogen（推荐）', 'Gemini 4 Hydrogen (recommended)'),
+          ),
+        (VoiceChoice.conversation, _t('跟随对话模型', 'Follow the chat model')),
+      ],
+      footnote: _t(
+        '定时任务、主动消息、日记等进对话的文字，用它按$_assistantName的口吻来写。自动时，有 Gemini 密钥就用 Gemini 4 Hydrogen。',
+        'Writes what reaches the chat from scheduled tasks, proactive messages and the diary in $_assistantName\'s voice. Automatic uses Gemini 4 Hydrogen when a Gemini key is saved.',
+      ),
+    );
+    if (picked == null || picked == choice) return;
+    await settings.saveVoiceChoice(picked);
+  }
+
   /// Why the conversation model can't be changed right now, or null when it
   /// can: no conversation host yet, or a reply under way that it would
   /// change under.
@@ -241,6 +300,9 @@ extension _ModelRoutes on _WorkbenchShellState {
       // saved keys, one whole keychain read at a time, and together they
       // held the tap for over a second on a phone.
       Map<String, dynamic>? support;
+      // The chat voice row: the saved choice, the model it runs on and
+      // whether a Gemini key makes the recommended model available.
+      (VoiceChoice, String?, bool) chatVoice = (VoiceChoice.auto, null, false);
       var voiceNotes = ('', '', '');
       String? localInUse;
       (String, String)? inUse;
@@ -257,12 +319,13 @@ extension _ModelRoutes on _WorkbenchShellState {
         final generation = ++reloads;
         // Read once, for the conversation row and the key count alike.
         final saved = LocalModelSettingsBackend(settings).savedProviders();
-        final (next, notes, local, now, count) = await (
+        final (next, notes, local, now, count, voiced) = await (
           settings.readSupportDraft(),
           _voiceNotes(localModels),
           localChatModelInUse(settings),
           _conversationInUse(saved: saved),
           keyCount(saved),
+          _chatVoiceState(settings),
         ).wait;
         if (generation != reloads) return;
         loaded = true;
@@ -271,6 +334,7 @@ extension _ModelRoutes on _WorkbenchShellState {
         localInUse = local;
         inUse = now;
         keys = count;
+        chatVoice = voiced;
         redraw?.call();
       }
 
@@ -454,6 +518,11 @@ extension _ModelRoutes on _WorkbenchShellState {
                               _t('对话模型', 'Conversation model'),
                               LucideIcons.messageCircle,
                             ),
+                            (
+                              'voice_model',
+                              _t('主对话语气', 'Chat voice'),
+                              LucideIcons.feather,
+                            ),
                             // Memory and the diary follow the chat model; the
                             // row stays only while an older separate model is
                             // still saved, so it can be set back.
@@ -481,6 +550,7 @@ extension _ModelRoutes on _WorkbenchShellState {
                                 '独立配置 · ${support!['model']}',
                                 'Separate model · ${support!['model']}',
                               ),
+                            'voice_model': _chatVoiceSubtitle(chatVoice),
                             'call': voiceNotes.$1,
                             'read': voiceNotes.$2,
                             'dictation': voiceNotes.$3,
@@ -505,6 +575,12 @@ extension _ModelRoutes on _WorkbenchShellState {
                                   await _openSetting('credentials');
                                 case 'chat_model':
                                   await _chooseConversationModel(context);
+                                case 'voice_model':
+                                  await _chooseChatVoice(
+                                    context,
+                                    settings,
+                                    chatVoice,
+                                  );
                                 case 'support_model':
                                   await showLocalModelSettings(
                                     context,

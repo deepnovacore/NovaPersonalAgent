@@ -74,11 +74,11 @@ export function chatVoicePrompt(input:ChatVoiceInput):{system:string;prompt:stri
  ].join('\n')}
 }
 
-/** One completion on the voice lane; no tools, bounded output. */
+/** One completion on the voice lane; no tools. The budget leaves room for models that always think (Gemini 4 at low effort). */
 export function createChatVoiceWriter(gateway:ModelGateway,model:string):ChatVoiceWriter{
  return async(input,signal)=>{
   const {system,prompt}=chatVoicePrompt(input)
-  return (await gateway.complete({usage:{feature:'proactivity',operation:'chat_voice'},model,system,prompt,reasoning:'disabled',maxTokens:1200,timeoutSeconds:CHAT_VOICE_BUDGET_MS/1000,signal})).text
+  return (await gateway.complete({usage:{feature:'proactivity',operation:'chat_voice'},model,system,prompt,reasoning:'disabled',maxTokens:4000,timeoutSeconds:CHAT_VOICE_BUDGET_MS/1000,signal})).text
  }
 }
 
