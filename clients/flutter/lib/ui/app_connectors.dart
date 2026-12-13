@@ -249,9 +249,13 @@ extension _ConnectorRoutes on _WorkbenchShellState {
   /// read for every request, because the registry outlives a connect.
   Future<Map<String, dynamic>> Function(String, Map<String, dynamic>)
   _appleTool(AppleConnectorKind kind) => (tool, args) async {
-    final reply =
+    Future<Map<String, dynamic>> run() async =>
         await _apple[kind]?.call(tool, args) ??
         {'available': false, 'reason': '${kind.name}_not_connected'};
+    // Opening a place goes to the map app the cards open, not always Maps.
+    final reply = kind == AppleConnectorKind.maps && tool == 'open'
+        ? await runMapsOpen(args, run)
+        : await run();
     // The chat set, moved or cancelled one: 朝暮 and the cards follow.
     if (kind == AppleConnectorKind.alarms && tool != 'list') {
       unawaited(AlarmBook.shared.refresh());

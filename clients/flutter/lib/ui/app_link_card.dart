@@ -246,6 +246,48 @@ AppLink? mapsOpenLink(Map? arguments) {
   return _parse('$uri');
 }
 
+/// Runs `maps_open` in the map app the cards open, so the confirm card, the
+/// hand-off, the reply and the card under it all name one app. Apple Maps
+/// goes through [native] (MapKit); Amap and Baidu Maps get their own link.
+/// The result's `app` says which one was opened.
+Future<Map<String, dynamic>> runMapsOpen(
+  Map<String, dynamic> args,
+  Future<Map<String, dynamic>> Function() native, {
+  @visibleForTesting Future<bool> Function(MapPlace place)? open,
+  @visibleForTesting bool? foreground,
+}) async {
+  await DefaultMap.ensureLoaded();
+  final app = DefaultMap.effective;
+  if (app == MapApp.apple) {
+    final reply = await native();
+    return reply['status'] == 'handoff_requested'
+        ? {...reply, 'app': app.name}
+        : reply;
+  }
+  final place = mapsOpenLink(args)?.place;
+  if (place == null || !place.located) {
+    return {'available': true, 'status': 'failed', 'reason': 'invalid_place'};
+  }
+  final active =
+      foreground ??
+      WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
+  if (!active) {
+    return {
+      'available': true,
+      'status': 'failed',
+      'reason': 'foreground_required',
+    };
+  }
+  // A moment later, so the reply reaches the chat before NearSide leaves.
+  unawaited(
+    Future<void>.delayed(
+      const Duration(milliseconds: 200),
+      () => (open ?? openMapPlace)(place),
+    ),
+  );
+  return {'available': true, 'status': 'handoff_requested', 'app': app.name};
+}
+
 /// The app links in [text], in order, each once, at most three.
 List<AppLink> appLinks(String text) {
   final seen = <String>{};

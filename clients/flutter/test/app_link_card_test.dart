@@ -4,7 +4,9 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nova_mobile/mcp/place_names.dart';
 import 'package:nova_mobile/ui/app_link_card.dart';
+import 'package:nova_mobile/ui/connector_approval.dart';
 import 'package:nova_mobile/ui/map_apps.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   setUp(DefaultMap.reset);
@@ -150,6 +152,67 @@ void main() {
   });
 
   group('maps_open and place names', () {
+    const trip = {
+      'latitude': 22.5333,
+      'longitude': 114.0556,
+      'name': '星河COCO Park(福田店)',
+      'mode': 'directions',
+    };
+
+    test('maps_open opens the default map app and says which', () async {
+      SharedPreferences.setMockInitialValues({'default_map': 'amap'});
+      DefaultMap.installed.value = {MapApp.apple, MapApp.amap};
+      var native = false;
+      final opened = <MapPlace>[];
+      final reply = await runMapsOpen(
+        trip,
+        () async {
+          native = true;
+          return {'available': true, 'status': 'handoff_requested'};
+        },
+        open: (place) async {
+          opened.add(place);
+          return true;
+        },
+        foreground: true,
+      );
+      expect(reply['status'], 'handoff_requested');
+      expect(reply['app'], 'amap');
+      expect(native, isFalse);
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+      expect(opened.single.name, '星河COCO Park(福田店)');
+      expect(opened.single.route, isTrue);
+      expect(mapAppUri(MapApp.amap, opened.single)!.scheme, 'iosamap');
+      // The confirm card names the same app.
+      final card = connectorApproval('maps.open', trip, 'zh')!;
+      expect(card.verb, '打开高德地图');
+      expect(card.preview, contains('打开高德地图'));
+    });
+
+    test('maps_open in the background opens nothing', () async {
+      SharedPreferences.setMockInitialValues({'default_map': 'amap'});
+      DefaultMap.installed.value = {MapApp.apple, MapApp.amap};
+      final reply = await runMapsOpen(
+        trip,
+        () async => {},
+        open: (_) async => fail('opened'),
+        foreground: false,
+      );
+      expect(reply['reason'], 'foreground_required');
+    });
+
+    test('with Apple Maps, maps_open stays on MapKit', () async {
+      SharedPreferences.setMockInitialValues({});
+      final reply = await runMapsOpen(
+        trip,
+        () async => {'available': true, 'status': 'handoff_requested'},
+        open: (_) async => fail('opened'),
+      );
+      expect(reply['app'], 'apple');
+      final card = connectorApproval('maps.open', trip, 'en')!;
+      expect(card.verb, 'Open Apple Maps');
+    });
+
     test('a maps_open call becomes an Apple Maps route', () {
       final link = mapsOpenLink({
         'latitude': 22.5531,
