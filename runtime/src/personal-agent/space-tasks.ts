@@ -87,6 +87,8 @@ export const TASK_STEPS_KEEP = 40
 const TASK_STEPS_TASKS = 64
 /** The raw command or path behind a step, shown when the creator opens it. */
 const TASK_STEP_DETAIL_MAX = 500
+/** What the model said before a round of calls, carried on that round's first step. */
+export const TASK_STEP_NARRATION_MAX = 2000
 
 export type TaskStepStatus = 'running' | 'done' | 'failed'
 /**
@@ -94,25 +96,26 @@ export type TaskStepStatus = 'running' | 'done' | 'failed'
  * since 12-10 an executor adds the tool, its status and its index in the run (a later report of the same index
  * replaces the earlier one), and the raw command or path as `detail`. Older steps carry `text` and `at` only.
  */
-export interface TaskStep {text: string, at: string, tool?: string, status?: TaskStepStatus, index?: number, detail?: string, reason?: TaskStepReason}
+export interface TaskStep {text: string, at: string, tool?: string, status?: TaskStepStatus, index?: number, detail?: string, reason?: TaskStepReason, narration?: string}
 /**
  * Why a step ended as it did (since 12-11): with `done`, a warning (it ran to its end and answered, but some of it
  * failed: `partial`, or `no_permission` when that was folders it may not read); with `failed`, the cause.
  */
 export type TaskStepReason = 'partial' | 'no_permission' | 'timeout' | 'denied' | 'cancelled' | 'unknown' | 'error'
 /** What an executor reports: a plain line (as before 12-10), or a structured step. */
-export type TaskStepInput = string | {text: string, tool?: string, status?: TaskStepStatus, index?: number, detail?: string, reason?: TaskStepReason}
+export type TaskStepInput = string | {text: string, tool?: string, status?: TaskStepStatus, index?: number, detail?: string, reason?: TaskStepReason, narration?: string}
 const STEP_STATUS = new Set<string>(['running', 'done', 'failed'])
 const STEP_REASON = new Set<string>(['partial', 'no_permission', 'timeout', 'denied', 'cancelled', 'unknown', 'error'])
 /** The structured fields of a step, kept only when well-formed. */
 function stepFields(o: Record<string, unknown>): Omit<TaskStep, 'text' | 'at'> {
-  const {tool, status, index, detail, reason} = o
+  const {tool, status, index, detail, reason, narration} = o
   return {
     ...(typeof tool === 'string' && tool ? {tool: tool.slice(0, 80)} : {}),
     ...(typeof status === 'string' && STEP_STATUS.has(status) ? {status: status as TaskStepStatus} : {}),
     ...(typeof index === 'number' && Number.isSafeInteger(index) && index >= 0 ? {index} : {}),
     ...(typeof detail === 'string' && detail ? {detail: detail.slice(0, TASK_STEP_DETAIL_MAX)} : {}),
     ...(typeof reason === 'string' && STEP_REASON.has(reason) ? {reason: reason as TaskStepReason} : {}),
+    ...(typeof narration === 'string' && narration.trim() ? {narration: narration.trim().slice(0, TASK_STEP_NARRATION_MAX)} : {}),
   }
 }
 /** What the executor answers to `task.progress` (12 §7.1): its latest steps, oldest first. */
@@ -707,7 +710,7 @@ class TaskSteps {
     // A later report of the same step (its status) replaces it in place and keeps when it started.
     const same = step.index === undefined ? -1 : steps.findIndex(s => s.index === step.index)
     if (same < 0 && step.index === undefined && steps.at(-1)?.index === undefined && steps.at(-1)?.text === step.text) return
-    const next = same < 0 ? [...steps, step] : steps.map((s, i) => i === same ? {...step, at: s.at} : s)
+    const next = same < 0 ? [...steps, step] : steps.map((s, i) => i === same ? {...(s.narration ? {narration: s.narration} : {}), ...step, at: s.at} : s)
     // Most recent task last, so the oldest is dropped first.
     this.#map.delete(task)
     this.#map.set(task, next.slice(-TASK_STEPS_KEEP))

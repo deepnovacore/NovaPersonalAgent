@@ -2322,7 +2322,14 @@ class LocalChatPanelState extends State<LocalChatPanel>
           mention != null &&
           files.isEmpty &&
           await mention(origin, text)) {
-        // Handed to another device; nothing for the model to answer.
+        // Handed to another device; nothing for the model to answer. An
+        // error left from this chat's last turn no longer stands (board
+        // task-narration-1213 ③): host.send would have cleared it.
+        if (host.error != null && host.errorConversationId == origin) {
+          host.error = null;
+          host.errorDetail = null;
+          if (mounted) setState(() {});
+        }
       } else if (sendTask == null) {
         await host.send(
           origin,
@@ -5536,7 +5543,9 @@ class LocalChatPanelState extends State<LocalChatPanel>
                 NovaPresence(
                   visible:
                       host.error != null &&
-                      (widget.onTaskText == null ||
+                      // Only this chat's own error, or one of no chat (the
+                      // model setup): never another conversation's.
+                      (host.errorConversationId == null ||
                           host.errorConversationId == widget.conversationId) &&
                       (!_errorShownInChat(host) ||
                           _modelSetupError(host.error!) ||
