@@ -5,6 +5,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../mcp/didi_trips.dart';
+import '../mcp/place_names.dart';
 import 'components.dart';
 import 'doc_link_card.dart';
 import 'map_apps.dart';
@@ -95,12 +96,17 @@ AppLink _amap(Uri uri) {
       ? to.lng
       : _number(q['dlon']) ?? _number(q['lon']);
   final toName =
-      to.name ?? _text(q['dname']) ?? _text(q['name']) ?? _text(q['poiname']);
+      to.name ??
+      _text(q['dname']) ??
+      _text(q['name']) ??
+      _text(q['poiname']) ??
+      PlaceNames.nameAt(toLat, toLng);
   // Start: `from=lng,lat,name`, `slat/slon/sname`, or `sname` alone.
   final from = _lngLat(q['from']);
   final fromLat = from.lat ?? _number(q['slat']);
   final fromLng = from.lat != null ? from.lng : _number(q['slon']);
-  final fromName = from.name ?? _text(q['sname']);
+  final fromName =
+      from.name ?? _text(q['sname']) ?? PlaceNames.nameAt(fromLat, fromLng);
   final mode = web
       ? switch (q['mode']) {
           'car' => TravelMode.drive,
@@ -142,9 +148,15 @@ AppLink _apple(Uri uri) {
   final from = _latLng(q['saddr']);
   // An address in place of coordinates still names the place.
   final toName =
-      _text(q['q']) ?? (to == null ? _text(q['daddr'] ?? q['address']) : null);
+      _text(q['q']) ??
+      (to == null
+          ? _text(q['daddr'] ?? q['address'])
+          : PlaceNames.nameAt(to.lat, to.lng));
   final fromName =
-      _text(q['sname']) ?? (from == null ? _text(q['saddr']) : null);
+      _text(q['sname']) ??
+      (from == null
+          ? _text(q['saddr'])
+          : PlaceNames.nameAt(from.lat, from.lng));
   return AppLink(
     AppLinkKind.appleMaps,
     uri,
@@ -208,6 +220,30 @@ AppLink? _parse(String raw) {
   } on ArgumentError {
     return null;
   }
+}
+
+/// The card for a completed `maps_open` call: the Maps app was opened on
+/// the user's say-so, and the chat keeps a card that opens it again.
+AppLink? mapsOpenLink(Map? arguments) {
+  if (arguments == null) return null;
+  double? number(Object? v) =>
+      v is num ? v.toDouble() : double.tryParse('${v ?? ''}');
+  final lat = number(arguments['latitude']);
+  final lng = number(arguments['longitude']);
+  if (lat == null || lng == null) return null;
+  final name = arguments['name'];
+  final directions = arguments['mode'] == 'directions';
+  final uri = Uri.https('maps.apple.com', '/', {
+    directions ? 'daddr' : 'll': '$lat,$lng',
+    if (name is String && name.trim().isNotEmpty) 'q': name.trim(),
+    if (directions)
+      'dirflg': switch (arguments['transport']) {
+        'walking' => 'w',
+        'transit' => 'r',
+        _ => 'd',
+      },
+  });
+  return _parse('$uri');
 }
 
 /// The app links in [text], in order, each once, at most three.
@@ -336,12 +372,28 @@ class _AppLinkCardState extends State<AppLinkCard> {
       TravelMode.ride => t('骑行', 'Cycling'),
       null => null,
     };
-    // Only what the link holds: a start without a named end shows no route.
-    final route = link.from != null && link.to != null
-        ? '${link.from} → ${link.to}'
-        : null;
-    final parts = [?route, ?mode];
-    return parts.isEmpty ? null : parts.join(' · ');
+    return mode;
+  }
+
+  /// A trip's start and end for the route row. DiDi: only what its link
+  /// named. Maps directions: the start defaults to where the user is, and a
+  /// destination with coordinates but no name says so.
+  (String, String)? get _route {
+    final link = widget.link;
+    if (link.kind == AppLinkKind.didi) {
+      return link.from != null && link.to != null
+          ? (link.from!, link.to!)
+          : null;
+    }
+    final place = link.place;
+    if (place == null || !place.route) return null;
+    const picked = ('地图上选定的位置', 'Place on the map');
+    final from =
+        link.from ??
+        (place.fromLat != null
+            ? t(picked.$1, picked.$2)
+            : t('我的位置', 'My location'));
+    return (from, link.to ?? t(picked.$1, picked.$2));
   }
 
   String get _app => widget.link.kind == AppLinkKind.didi
@@ -401,15 +453,14 @@ class _AppLinkCardState extends State<AppLinkCard> {
   Widget _card() {
     final link = widget.link;
     final subtitle = _subtitle;
-    final route =
-        link.kind == AppLinkKind.didi && link.from != null && link.to != null;
+    final route = _route;
     final base = Nova.inset;
     final words = DefaultTextStyle.of(context).style.copyWith(letterSpacing: 0);
     return Semantics(
       button: true,
       label: [
         _title,
-        if (route) '${link.from} → ${link.to}',
+        if (route != null) '${route.$1} → ${route.$2}',
         ?subtitle,
         t('打开$_app', 'opens $_app'),
       ].join(t('，', ', ')),
@@ -454,6 +505,12 @@ class _AppLinkCardState extends State<AppLinkCard> {
                             color: Nova.text,
                           ),
                         ),
+                        // Maps: title, then the trip, then how.
+                        if (link.map && route != null)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 3, bottom: 2),
+                            child: _Route(route.$1, route.$2, words),
+                          ),
                         if (subtitle != null)
                           Text(
                             subtitle,
@@ -499,10 +556,10 @@ class _AppLinkCardState extends State<AppLinkCard> {
                     ),
                 ],
               ),
-              if (route)
+              if (!link.map && route != null)
                 Padding(
                   padding: const EdgeInsetsDirectional.only(start: 52, top: 4),
-                  child: _Route(link.from!, link.to!, words),
+                  child: _Route(route.$1, route.$2, words),
                 ),
             ],
           ),

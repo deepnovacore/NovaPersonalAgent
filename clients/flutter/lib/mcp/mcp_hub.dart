@@ -10,6 +10,7 @@ import '../agent_core/tool_registry.dart';
 import '../agent_core/web_search.dart';
 import 'didi_trips.dart';
 import 'mcp_client.dart';
+import 'place_names.dart';
 import 'qq_docs_files.dart';
 import 'mcp_tool_source.dart';
 
@@ -77,6 +78,7 @@ final class McpHub extends ChangeNotifier implements ExternalToolSource {
             headers: {'Authorization': 'Bearer $key'},
             builtin: true,
             keyFailure: id == 'amap' ? amapKeyFailure : null,
+            decorate: id == 'amap' ? PlaceNames.decorate : null,
           ),
     if (amapKey != null && amapKey.isNotEmpty) ownAmap(amapKey),
     for (final MapEntry(key: service, value: serviceKey) in keys.entries)
@@ -89,6 +91,7 @@ final class McpHub extends ChangeNotifier implements ExternalToolSource {
     endpoint: Uri.https('mcp.amap.com', '/mcp', {'key': key}),
     builtin: true,
     keyFailure: amapKeyFailure,
+    decorate: PlaceNames.decorate,
   );
 
   /// Saves the user's own Amap key after one successful read of its tools.

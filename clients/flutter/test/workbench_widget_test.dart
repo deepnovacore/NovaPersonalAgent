@@ -1,6 +1,7 @@
 import 'dart:convert';
 
-import 'package:flutter/cupertino.dart' show CupertinoActionSheetAction;
+import 'package:flutter/cupertino.dart'
+    show CupertinoActionSheetAction, CupertinoSlidingSegmentedControl;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -100,6 +101,60 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Source C'), findsOneWidget);
     expect(find.text('Temporarily unavailable'), findsOneWidget);
+  });
+
+  testWidgets('news filters sit in one row; the app bar opens the sources', (
+    tester,
+  ) async {
+    final store = PersonalStore(send: (_) => false);
+    final menu = ValueNotifier(0);
+    addTearDown(store.dispose);
+    addTearDown(menu.dispose);
+    store.receive({
+      'type': 'personal.state',
+      'revision': 1,
+      'news': {
+        'interests': [
+          {'text': 'running'},
+        ],
+        'sources': [
+          {'id': 'a', 'name': 'Source A', 'last_success': null},
+        ],
+        'items': [
+          {'id': '1', 'title': 'Marathon running season opens'},
+          {'id': '2', 'title': 'A new riverside walk'},
+        ],
+        'saved': [
+          {'id': '3', 'title': 'Kept for later', 'saved': true},
+        ],
+      },
+    });
+    await tester.pumpWidget(
+      MaterialApp(
+        home: WorkbenchPage(
+          store: store,
+          page: 1,
+          showHeading: false,
+          newsMenuRequests: menu,
+          onSettings: () {},
+        ),
+      ),
+    );
+    // No header row of its own: the host's app bar has the menu button.
+    expect(find.byKey(const ValueKey('news.menu')), findsNothing);
+    expect(find.byType(CupertinoSlidingSegmentedControl<bool>), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('news.saved')));
+    await tester.pumpAndSettle();
+    expect(find.text('Kept for later'), findsOneWidget);
+    expect(find.text('A new riverside walk'), findsNothing);
+    // Picking a topic leaves Saved.
+    await tester.tap(find.byKey(const ValueKey('news.topic.running')));
+    await tester.pumpAndSettle();
+    expect(find.text('Marathon running season opens'), findsOneWidget);
+    expect(find.text('Kept for later'), findsNothing);
+    menu.value++;
+    await tester.pumpAndSettle();
+    expect(find.text('Source A'), findsOneWidget);
   });
 
   testWidgets('news says so only when every source fails', (tester) async {

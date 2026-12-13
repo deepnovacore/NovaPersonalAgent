@@ -4347,6 +4347,9 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     if (lifeHost.store != null) _focusGoal.value = id;
   }
 
+  /// Tapped in the pushed news page's app bar; the page opens its sources menu.
+  final _newsMenuRequests = ValueNotifier(0);
+
   Widget _workbench(int page) => ListenableBuilder(
     listenable: Listenable.merge([lifeHost, _profileChanges, _photoChanges]),
     builder: (context, _) {
@@ -4364,6 +4367,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         page: page,
         language: language,
         showHeading: false,
+        newsMenuRequests: page == 1 ? _newsMenuRequests : null,
         // The header already shows the pet large; the goals page needs no
         // second one over its empty state.
         emptyGlyph: page == 4
@@ -4642,6 +4646,15 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
             title: Text(
               page == 1 ? _t('资讯', 'News') : aboutUserTitle(language),
             ),
+            actions: [
+              if (page == 1)
+                IconButton(
+                  key: const ValueKey('news.menu'),
+                  tooltip: _t('资讯来源', 'News sources'),
+                  icon: const Icon(LucideIcons.ellipsis),
+                  onPressed: () => _newsMenuRequests.value++,
+                ),
+            ],
           ),
           body: _workbench(page),
         ),
