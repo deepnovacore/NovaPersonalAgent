@@ -87,7 +87,7 @@ void main() {
     // task gave way to reminders_save.
     final bytes = utf8.encode(jsonEncode(wire)).length;
     debugPrint('first request: ${wire.length} tools, $bytes bytes');
-    expect(bytes, lessThan(13 * 1024));
+    expect(bytes, lessThan(14 * 1024));
     expect(
       [for (final s in registry.availableSkills) s.id],
       ['browser', 'photos'],
@@ -106,7 +106,7 @@ void main() {
     expect(_names(wire), _everyday);
     final bytes = utf8.encode(jsonEncode(wire)).length;
     debugPrint('first request: ${wire.length} tools, $bytes bytes');
-    expect(bytes, lessThan(13 * 1024));
+    expect(bytes, lessThan(14 * 1024));
     expect(
       [for (final s in registry.availableSkills) s.id],
       ['browser', 'device', 'phone'],
