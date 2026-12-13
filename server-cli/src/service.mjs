@@ -96,6 +96,7 @@ export function createService({
   platform = process.platform, home, node = process.execPath, bin, path = process.env.PATH ?? '/usr/bin:/bin',
   userHome = accountHome(), uid = process.getuid?.() ?? 0, run = defaultRun, shared = false,
   sleep = ms => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms),
+  t = (zh, _en) => zh,
 } = {}) {
   if (platform !== 'darwin' && platform !== 'linux') return undefined
   const {label, unit} = serviceNames(home, userHome)
@@ -142,7 +143,11 @@ export function createService({
       },
       logs({follow}) {
         const log = join(homePaths(home).logs, 'gateway.log')
-        if (!existsSync(log)) { process.stdout.write('还没有日志：网关尚未运行过。先运行 `nearside-server gateway install` 或 `nearside-server gateway run`。\n'); return 0 }
+        if (!existsSync(log)) { 
+          process.stdout.write(t('还没有日志：网关尚未运行过。先运行 `nearside-server gateway install` 或 `nearside-server gateway run`。\n',
+            'No log yet: the gateway has never run. Run `nearside-server gateway install` or `nearside-server gateway run` first.\n'))
+          return 0
+        }
         return run('tail', ['-n', '200', ...(follow ? ['-f'] : []), log], {inherit: true}).status
       },
     }
