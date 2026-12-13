@@ -164,57 +164,62 @@ class TimelinePage extends StatelessWidget {
         now: current,
         child: child,
       );
-      return ListView(
-        // The header floats over the top of the page; content starts below
-        // it and scrolls on underneath.
-        padding: EdgeInsets.fromLTRB(
-          20,
-          12 + MediaQuery.paddingOf(context).top,
-          20,
-          24 + MediaQuery.paddingOf(context).bottom,
-        ),
-        children: [
-          _todayHeader(context, current, life, briefs, ownerInfo),
-          // Alarms still to ring, by day; nothing when there are none.
-          TimelineAlarms(language: language),
-          ?progress,
-          if (source != null) ...[
-            if (source is TimelineOpeningSource &&
-                (source as TimelineOpeningSource).timelineOpening() != null)
-              _opening(
-                context,
-                (source as TimelineOpeningSource).timelineOpening()!,
-              )
-            else
-              _sectionLabel(
-                context,
-                t('近期', 'Recent'),
-                labelKey: const ValueKey('timeline-morning-brief-label'),
-                color: Theme.of(context).colorScheme.primary,
-              ),
-            Padding(
-              padding: const EdgeInsets.only(bottom: 26),
-              child: hosted ? withTodos(source) : source,
-            ),
-          ],
-          if (!hosted) ...[
+      final children = <Widget>[
+        _todayHeader(context, current, life, briefs, ownerInfo),
+        // Alarms still to ring, by day; nothing when there are none.
+        TimelineAlarms(language: language),
+        ?progress,
+        if (source != null) ...[
+          if (source is TimelineOpeningSource &&
+              (source as TimelineOpeningSource).timelineOpening() != null)
+            _opening(
+              context,
+              (source as TimelineOpeningSource).timelineOpening()!,
+            )
+          else
             _sectionLabel(
               context,
-              t('我的安排', 'My plans'),
-              labelKey: const ValueKey('timeline-plans-label'),
+              t('近期', 'Recent'),
+              labelKey: const ValueKey('timeline-morning-brief-label'),
+              color: Theme.of(context).colorScheme.primary,
             ),
-            if (todos.isEmpty)
-              EmptyNote(
-                t(
-                  '今日暂无日程。在对话中描述计划即可加入时间线。',
-                  'Nothing scheduled today. Describe your plans in chat to add them to the timeline.',
-                ),
-                glyph: DayArcIcon(color: Nova.tertiary, size: 34),
-              )
-            else
-              withTodos(TimelineBriefs(entries: const [], language: language)),
-          ],
+          Padding(
+            padding: const EdgeInsets.only(bottom: 26),
+            child: hosted ? withTodos(source) : source,
+          ),
         ],
+        if (!hosted) ...[
+          _sectionLabel(
+            context,
+            t('我的安排', 'My plans'),
+            labelKey: const ValueKey('timeline-plans-label'),
+          ),
+          if (todos.isEmpty)
+            EmptyNote(
+              t(
+                '今日暂无日程。在对话中描述计划即可加入时间线。',
+                'Nothing scheduled today. Describe your plans in chat to add them to the timeline.',
+              ),
+              glyph: DayArcIcon(color: Nova.tertiary, size: 34),
+            )
+          else
+            withTodos(TimelineBriefs(entries: const [], language: language)),
+        ],
+      ];
+      // The header floats over the top of the page; content starts below it
+      // and scrolls on underneath. Only this reads the inset, which glides
+      // on every frame of the header changing height: the rows above are
+      // not built again for it.
+      return Builder(
+        builder: (context) => ListView(
+          padding: EdgeInsets.fromLTRB(
+            20,
+            12 + MediaQuery.paddingOf(context).top,
+            20,
+            24 + MediaQuery.paddingOf(context).bottom,
+          ),
+          children: children,
+        ),
       );
     },
   );

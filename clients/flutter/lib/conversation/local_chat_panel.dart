@@ -4498,16 +4498,38 @@ class LocalChatPanelState extends State<LocalChatPanel>
   /// How tall the list's fade into the composer is.
   static const _bottomMelt = 16.0;
 
+  /// Holds the list's subtree as the header starts or stops floating (the
+  /// chat leaving its tab and coming back): the tree around it changes, and
+  /// without this the list would remount, lose its place and lay out every
+  /// row again on its way back to the end.
+  ///
+  /// One per conversation: another conversation's list starts afresh, so
+  /// what a row keeps (a step folded open) never carries over to the row in
+  /// the same place of another chat.
+  GlobalKey get _listSlot {
+    if (_listSlotFor != widget.conversationId) {
+      _listSlotFor = widget.conversationId;
+      _listSlotKey = GlobalKey(debugLabel: 'chat.list');
+    }
+    return _listSlotKey;
+  }
+
+  String? _listSlotFor;
+  GlobalKey _listSlotKey = GlobalKey(debugLabel: 'chat.list');
+
   Widget _floatOver(Widget? floating, Widget child) {
-    final over = floating == null
-        ? child
-        : Stack(
-            fit: StackFit.expand,
-            children: [
-              child,
-              Positioned.fill(child: floating),
-            ],
-          );
+    final over = KeyedSubtree(
+      key: _listSlot,
+      child: floating == null
+          ? child
+          : Stack(
+              fit: StackFit.expand,
+              children: [
+                child,
+                Positioned.fill(child: floating),
+              ],
+            ),
+    );
     if (!_floatingHeader) return over;
     // Messages fade out just under the folded header instead of being
     // covered by a block of colour (no blur: iOS keeps stale samples
@@ -4587,28 +4609,28 @@ class LocalChatPanelState extends State<LocalChatPanel>
     );
   }
 
+  /// The panel as last built. Out of sight ([LocalChatPanel.active] false:
+  /// another tab, a list under a task) the shell rebuilding around it
+  /// reuses it, so a tab switch does not build every message again. It
+  /// still follows its own sources (the store, the host, ...), which rebuild
+  /// it from inside; it is built anew once in sight.
+  Widget? _panel;
+
   @override
-  Widget build(BuildContext context) =>
-      _belowTopCards(context, _buildPanel(context));
+  Widget build(BuildContext context) {
+    final panel = widget.active || _panel == null
+        ? _buildPanel(context)
+        : _panel!;
+    _panel = panel;
+    return _belowTopCards(context, panel);
+  }
 
   /// Without the floating header the shell's body starts below its bar, so
   /// the top padding here is only the notices and cards laid over the top of
   /// the pages; start below them so they never cover the header, the
   /// hand-over strip or the first message.
-  Widget _belowTopCards(BuildContext context, Widget panel) {
-    if (_floatingHeader) return panel;
-    final top = MediaQuery.paddingOf(context).top;
-    // The same tree with or without cards: a card coming or going must not
-    // remount the list (and lose where it was scrolled to).
-    return Padding(
-      padding: EdgeInsets.only(top: top),
-      child: MediaQuery.removePadding(
-        context: context,
-        removeTop: true,
-        child: panel,
-      ),
-    );
-  }
+  Widget _belowTopCards(BuildContext context, Widget panel) =>
+      _BelowTopCards(enabled: !_floatingHeader, child: panel);
 
   Widget _buildPanel(BuildContext context) => ListenableBuilder(
     listenable: Listenable.merge([
@@ -5271,6 +5293,10 @@ class LocalChatPanelState extends State<LocalChatPanel>
                 ),
               ...[
                 Expanded(
+                  // Keyed: the header and strip above come and go with the
+                  // tab, and the list below them must not remount (and jump
+                  // back through every row to its end) when they do.
+                  key: const ValueKey('chat.body'),
                   child: _floatOver(
                     widget.floating,
                     messages.isEmpty &&
@@ -6116,4 +6142,28 @@ class _JumpKey extends StatelessWidget {
       ),
     );
   }
+}
+
+/// [LocalChatPanel]'s room for the cards over the pages: while [enabled],
+/// the panel starts below the top inset and sees none of it. The same tree
+/// either way, so the panel never remounts (and its list never loses its
+/// place) as the chat's header starts or stops floating on a tab switch;
+/// and only this reads the inset, which glides on every frame of the header
+/// changing height.
+class _BelowTopCards extends StatelessWidget {
+  const _BelowTopCards({required this.enabled, required this.child});
+  final bool enabled;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: EdgeInsets.only(
+      top: enabled ? MediaQuery.paddingOf(context).top : 0,
+    ),
+    child: MediaQuery.removePadding(
+      context: context,
+      removeTop: enabled,
+      child: child,
+    ),
+  );
 }

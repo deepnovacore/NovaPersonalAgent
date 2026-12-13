@@ -748,6 +748,8 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   }
 
   late final _resumed = _ResumeObserver(() {
+    // Settings opens on these rows as last read: keep them current.
+    if (_settingsRowsRead) unawaited(_readSettingsRows());
     unawaited(_takeShared());
     unawaited(_takeOpenedTask());
     unawaited(_takeReminderActions());
@@ -824,7 +826,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     }
     await Future<void>.delayed(const Duration(seconds: 2));
     if (!mounted || !telemetry.shouldAsk) return;
-    if (ModalRoute.of(context)?.isCurrent == false) return;
+    if (_shellRoute?.isCurrent == false) return;
     await askTelemetryOnce(context, language: language);
     unawaited(_reportSetup());
   }
@@ -836,6 +838,18 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
 
   /// The "comes in once sent" note is shown once per wait.
   bool _sharedWaitShown = false;
+
+  /// A leaf of the shell's tree that asks for the shell's route. Asked
+  /// through the shell's own context, every push and pop over the shell
+  /// would rebuild all of it (the dependency never goes away); asked through
+  /// this leaf, only the leaf rebuilds.
+  final _routeProbe = GlobalKey(debugLabel: 'shell-route');
+
+  /// The route the shell stands on; null before its first build.
+  ModalRoute<Object?>? get _shellRoute {
+    final probe = _routeProbe.currentContext;
+    return probe == null ? null : ModalRoute.of(probe);
+  }
 
   /// The home-screen widgets: what they show and where their taps lead.
   final _homeWidgets = HomeWidgets();
@@ -899,7 +913,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     );
     if (tap == null || !mounted) return;
     final route = tap.route;
-    final shell = ModalRoute.of(context);
+    final shell = _shellRoute;
     Navigator.of(context).popUntil((r) => r == shell || r.isFirst);
     switch (route) {
       case HomeWidgetRoute.timeline:
@@ -1644,6 +1658,12 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
           (_) => _selectionChanged(),
         );
         unawaited(_readOnDevice());
+        // Settings then opens on rows already read; after startup's own
+        // work, so the keychain read does not compete with it.
+        _settingsWarm?.cancel();
+        _settingsWarm = Timer(const Duration(seconds: 3), () {
+          if (mounted && !_settingsRowsRead) unawaited(_readSettingsRows());
+        });
         _accountChanges ??= ChatGptAccounts.changes.stream.listen(
           (_) => _selectionChanged(),
         );
@@ -2132,7 +2152,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         notice == null ||
         notice.seenHome ||
         notice.seenDevices ||
-        ModalRoute.of(context)?.isCurrent == false) {
+        _shellRoute?.isCurrent == false) {
       return;
     }
     lifeHost.markRemovedSeen(home: true);
@@ -3839,6 +3859,15 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   /// 设置 › 用量与费用's detail; null hides the row (nothing recorded yet).
   String? _usageDetail;
 
+  /// Whether [_conversationModelLabel] and [_usageDetail] were read once.
+  bool _settingsRowsRead = false;
+
+  /// Reads them once startup has settled; cancelled with the shell.
+  Timer? _settingsWarm;
+
+  /// Numbers each read of [_usageDetail]; see `_readUsageDetail`.
+  int _usageReads = 0;
+
   /// Tells pages pushed over the shell (Settings) that [_experienceEnrolled]
   /// or [_conversationModelLabel] changed.
   final _settingsChanges = _Changes();
@@ -4339,7 +4368,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   /// and that goal's detail open.
   void _openGoal(String id) {
     FocusManager.instance.primaryFocus?.unfocus();
-    final shell = ModalRoute.of(context);
+    final shell = _shellRoute;
     Navigator.of(context).popUntil((route) => route == shell || route.isFirst);
     setState(() => _tab = HomeTab.goals);
     // Without a store the goals page is not built to take it; a request
@@ -4384,7 +4413,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         onSharedIdea: _delegate,
         // Pushed pages return to the shell; a tab is already there.
         onOpenConversation: () {
-          final shell = ModalRoute.of(this.context);
+          final shell = _shellRoute;
           Navigator.of(
             this.context,
           ).popUntil((route) => route == shell || route.isFirst);
@@ -4603,7 +4632,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   /// The empty profile's way in: NearSide opens the conversation in the main
   /// chat, so the user answers a question instead of writing an essay.
   Future<void> _chatAboutYou() async {
-    final shell = ModalRoute.of(context);
+    final shell = _shellRoute;
     Navigator.of(context).popUntil((route) => route == shell || route.isFirst);
     setState(() => _tab = HomeTab.chat);
     try {
@@ -4744,6 +4773,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
 
   @override
   void dispose() {
+    _settingsWarm?.cancel();
     NovaAppLayer.instance.hide(_approvalLayer);
     _conversationClears.dispose();
     _tasks.interrupt();
@@ -4871,6 +4901,11 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     if (agentCore?.busy != _agentBusy) {
       _agentBusy = agentCore?.busy;
       _tasks.poke();
+      // A finished turn may have been the month's first paid call: the rows
+      // Settings opens on follow it.
+      if (_agentBusy == false && _settingsRowsRead) {
+        unawaited(_readSettingsRows());
+      }
     }
     if (_moreShared && agentCore?.busy == false) {
       _moreShared = false;
@@ -5562,6 +5597,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       child: Stack(
         fit: StackFit.expand,
         children: [
+          Positioned(left: 0, top: 0, child: SizedBox.shrink(key: _routeProbe)),
           CallReveal(
             under: Scaffold(
               key: _scaffold,
@@ -6527,7 +6563,11 @@ class _Side extends StatelessWidget {
         excluding: !shown,
         child: IgnorePointer(
           ignoring: inert,
-          child: ExcludeSemantics(excluding: inert, child: child),
+          child: ExcludeSemantics(
+            excluding: inert,
+            // Out of view it sits out the inset gliding under the header.
+            child: NovaHeldMedia(held: !shown, child: child),
+          ),
         ),
       ),
     ),

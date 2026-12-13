@@ -72,43 +72,43 @@ class NovaGlass extends StatelessWidget {
     // its own glass to a blank sheet for the whole transition. A page with a
     // route above it (sliding away under a push, or popping off) shows an
     // opaque stand-in of the same shape instead.
+    //
+    // Only the layer behind [child] changes: the tree keeps one shape, so a
+    // push or pop never remounts the child (a composer keeps its field, a
+    // key its state) and costs the transition's first frame nothing.
+    final contrast = MediaQuery.highContrastOf(context);
     return _TopmostRoute(
-      builder: (context, topmost) => topmost
-          ? _native(context, shape)
-          : DecoratedBox(
-              decoration: ShapeDecoration(
-                color: tint ?? Nova.cell,
-                shape: shape.copyWith(
-                  side: BorderSide(color: Nova.separator, width: .6),
-                ),
-              ),
-              child: child,
+      builder: (context, topmost) => DecoratedBox(
+        position: DecorationPosition.foreground,
+        decoration: ShapeDecoration(
+          shape: topmost && contrast
+              ? shape.copyWith(side: BorderSide(color: Nova.separator))
+              : shape,
+        ),
+        child: Stack(
+          children: [
+            Positioned.fill(
+              child: topmost
+                  ? NovaGlassSurface(
+                      radius: radius,
+                      tint: tint,
+                      keys: keys,
+                      selected: selected,
+                      dark: Nova.dark,
+                      accent: Nova.accent,
+                    )
+                  : DecoratedBox(
+                      decoration: ShapeDecoration(
+                        color: tint ?? Nova.cell,
+                        shape: shape.copyWith(
+                          side: BorderSide(color: Nova.separator, width: .6),
+                        ),
+                      ),
+                    ),
             ),
-    );
-  }
-
-  Widget _native(BuildContext context, OutlinedBorder shape) {
-    return DecoratedBox(
-      position: DecorationPosition.foreground,
-      decoration: ShapeDecoration(
-        shape: MediaQuery.highContrastOf(context)
-            ? shape.copyWith(side: BorderSide(color: Nova.separator))
-            : shape,
-      ),
-      child: Stack(
-        children: [
-          Positioned.fill(
-            child: NovaGlassSurface(
-              radius: radius,
-              tint: tint,
-              keys: keys,
-              selected: selected,
-              dark: Nova.dark,
-              accent: Nova.accent,
-            ),
-          ),
-          child,
-        ],
+            child,
+          ],
+        ),
       ),
     );
   }
@@ -137,7 +137,19 @@ class _TopmostRouteState extends State<_TopmostRoute> {
     _animation = animation?..addStatusListener(_changed);
   }
 
-  void _changed(AnimationStatus _) => setState(() {});
+  /// What the last build showed: a status change that leaves it alone
+  /// rebuilds nothing.
+  bool? _shown;
+
+  bool _topmost() {
+    final route = ModalRoute.of(context);
+    return route == null ||
+        (route.isCurrent && _animation?.status != AnimationStatus.reverse);
+  }
+
+  void _changed(AnimationStatus _) {
+    if (_topmost() != _shown) setState(() {});
+  }
 
   @override
   void dispose() {
@@ -147,10 +159,7 @@ class _TopmostRouteState extends State<_TopmostRoute> {
 
   @override
   Widget build(BuildContext context) {
-    final route = ModalRoute.of(context);
-    final topmost =
-        route == null ||
-        (route.isCurrent && _animation?.status != AnimationStatus.reverse);
+    final topmost = _shown = _topmost();
     return widget.builder(context, topmost);
   }
 }
