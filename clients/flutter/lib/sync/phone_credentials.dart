@@ -74,6 +74,9 @@ Map<String, dynamic>? chatGptRecord(String id, Object? value) {
 }
 
 final _feishuApp = RegExp(r'^cli_[A-Za-z0-9_-]{1,196}$');
+// Feishu user tokens are long JWTs (about 8 KB each).
+final _feishuToken = RegExp(r'^[^\x00-\x20\x7f]{1,16384}$');
+bool _isFeishuToken(Object? v) => v is String && _feishuToken.hasMatch(v);
 // Epoch milliseconds before 2100.
 bool _isExpiry(Object? v) => v is int && v > 0 && v < 4102444800000;
 
@@ -87,8 +90,8 @@ Map<String, dynamic>? feishuValue(Object? value) {
       !_isToken(value['open_id']) ||
       (value['tenant_key'] != null && !_isToken(value['tenant_key'])) ||
       (value['name'] != null && value['name'] is! String) ||
-      !_isToken(value['access_token']) ||
-      !_isToken(value['refresh_token']) ||
+      !_isFeishuToken(value['access_token']) ||
+      !_isFeishuToken(value['refresh_token']) ||
       !_isExpiry(value['expires_at']) ||
       !_isExpiry(value['refresh_expires_at']) ||
       value['scopes'] is! List ||

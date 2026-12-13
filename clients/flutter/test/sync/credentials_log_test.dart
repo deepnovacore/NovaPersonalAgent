@@ -190,6 +190,31 @@ void main() {
     },
   );
 
+  test('a real Feishu login, about 18 KB with its JWT tokens, reaches the '
+      'other device', () async {
+    final (a, b, _) = _pair();
+    final token = 'eyJ${'a' * 8900}';
+    final login = <String, dynamic>{
+      'brand': 'feishu',
+      'app_id': 'cli_fixture',
+      'app_secret': 'synthetic',
+      'open_id': 'ou_person',
+      'access_token': token,
+      'expires_at': 1765000000000,
+      'refresh_token': 'r-$token',
+      'refresh_expires_at': 1766000000000,
+      'scopes': ['offline_access', 'im:chat:read'],
+    };
+    expect(utf8.encode(canonCredential(login)).length, greaterThan(16 * 1024));
+    a.store.values[connectorId('feishu')] = (kind: 'connector', value: login);
+    await a.round();
+    await b.round();
+    expect(
+      _local(b.store.values[connectorId('feishu')]),
+      _local((kind: 'connector', value: login)),
+    );
+  });
+
   test(
     'a device that just joined takes the Space value over its own',
     () async {
