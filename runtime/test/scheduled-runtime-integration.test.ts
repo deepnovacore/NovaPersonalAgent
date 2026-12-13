@@ -12,6 +12,7 @@ import {settingsSchema} from '../src/config/config.js'
 import {buildCascadedTextProvider} from '../src/cascaded-text-provider.js'
 import {cascadedProviderRegistries} from '../src/composition/cascaded-realtime-assembly.js'
 import type {ModelGateway} from '../src/model/model-gateway.js'
+import {scheduledRun} from './support/scheduled-run.js'
 
 for(const failure of [false,true])for(const persistent of [false,true])for(const mode of ['workbench','background'] as const)test(`scheduled runtime settles without a fabricated user turn (${mode}, persistent=${persistent}, failure=${failure})`,async()=>{
  const dir=await mkdtemp(join(await realpath(tmpdir()),'nova-scheduled-factory-')),host=new PersonalAgentHost({path:join(dir,'personal.json'),userScope:'test',memory:()=>undefined,pool:new SuggestionPool(),evidence:()=>null})
@@ -24,7 +25,7 @@ for(const failure of [false,true])for(const persistent of [false,true])for(const
   if(!failure){await host.submitConversationText('chat:main','普通聊天','warm');await host.waitConversation('chat:main')}
   const context={todos:true,goals:false,tasks:false,memory:false,knowledge:false,messages:false,search:false}
   const schedule=await host.schedules.create('create',{title:'Review',goal:'Read todos and summarize',acceptance:['Report current todos'],rule:{kind:'daily',timezone:'UTC',time:'09:00'},context},{user_scope:'test',source:'ui',origin_ref:'test',source_refs:[],allowed_context:context})
-  const run=await host.schedules.runNow('now',schedule.id,1);await host.scheduledTaskTick()
+  const run=await scheduledRun(host,'now',schedule.id,1);await host.scheduledTaskTick()
   const deadline=Date.now()+3000;while(Date.now()<deadline&&!(failure?host.tasks.findByRun(run.run_id)?.phase==='waiting':host.schedules.getRun(run.run_id).terminal_summary?.published))await new Promise(resolve=>setTimeout(resolve,10))
   const task=host.tasks.findByRun(run.run_id)!
   if(failure){assert.equal(task.phase,'waiting');assert.equal(task.waiting_reason,'delivery_interrupted');assert.equal(task.pending_delivery,undefined);assert.equal(responses,1);const ack=await host.command({type:'personal.command',method:'tasks.continue',request_id:'retry',params:{task_id:task.id,control_revision:task.control_revision,goal_revision:task.goal_revision}},{client_id:'test'});assert.equal((ack as {ok:boolean}).ok,true);const retryDeadline=Date.now()+3000;while(Date.now()<retryDeadline&&!host.schedules.getRun(run.run_id).terminal_summary?.published)await new Promise(resolve=>setTimeout(resolve,10));assert.equal(host.tasks.get(task.id).phase,'completed','explicit retry renews the scoped run authority');assert.equal(responses,3);return}
@@ -53,7 +54,7 @@ test('chat reads the current names on every turn; scheduled work receives only t
   assert.match(chat.at(-1)!,/"assistant_name":"小月","user_name":"小林"/u);assert.doesNotMatch(chat.at(-1)!,/小星/u)
   const context={todos:true,goals:false,tasks:false,memory:false,knowledge:false,messages:false,search:false}
   const schedule=await host.schedules.create('create',{title:'Review',goal:'Read todos',acceptance:['Report'],rule:{kind:'daily',timezone:'UTC',time:'09:00'},context},{user_scope:'test',source:'ui',origin_ref:'test',source_refs:[],allowed_context:context})
-  await host.schedules.runNow('now',schedule.id,1);await host.scheduledTaskTick()
+  await scheduledRun(host,'now',schedule.id,1);await host.scheduledTaskTick()
   const deadline=Date.now()+3000;while(Date.now()<deadline&&!scheduled.length)await new Promise(resolve=>setTimeout(resolve,10))
   assert.match(scheduled[0]!,/<user_selected_names>\{"assistant_name":"小月"\}/u);assert.doesNotMatch(scheduled[0]!,/小林/u)
  }finally{await host.close();await rm(dir,{recursive:true,force:true})}

@@ -30,10 +30,12 @@ function ModelCard({ model, selected, inUse, onSelect, onCommand, onRemove, remo
     const status = removing ? { state: 'absent', receivedBytes: 0, totalBytes: model.downloadBytes } : model.status ?? { state: 'absent', receivedBytes: 0, totalBytes: model.downloadBytes };
     const percent = status.totalBytes ? Math.floor(status.receivedBytes / status.totalBytes * 100) : 0;
     const installed = status.state === 'installed';
+    // An earlier version the catalog has since re-pinned keeps working until its update lands.
+    const runnable = installed || Boolean(status.outdated);
     const unsupported = !supported || model.fit === 'unsupported';
     return <div className="local-model-card" data-local-model={model.id} data-state={status.state}>
         <label className="local-model-choice">
-            <input type="radio" name="local-llm" value={model.id} checked={selected && !removing} disabled={!installed || busy} onChange={() => onSelect(model.id)} aria-label={t('使用 {0}', model.name)}/>
+            <input type="radio" name="local-llm" value={model.id} checked={selected && !removing} disabled={!runnable || busy} onChange={() => onSelect(model.id)} aria-label={t('使用 {0}', model.name)}/>
             <span className="local-model-copy">
                 <strong>{model.name}</strong>
                 <small>{[model.tier, gb(model.downloadBytes), requirement(model), model.capabilities?.vision ? t('支持图片') : null].filter(Boolean).join(' · ')}</small>
@@ -42,9 +44,10 @@ function ModelCard({ model, selected, inUse, onSelect, onCommand, onRemove, remo
         </label>
         <div className="local-model-actions">
             <span className="badge" data-fit={model.fit}>{t(supported ? FIT[model.fit] ?? model.fit : '不支持此设备')}</span>
+            {status.outdated && <span className="badge" data-outdated>{t('可更新')}</span>}
             {status.state === 'downloading' && <><progress max={100} value={percent} aria-label={t('{0} 下载进度', model.name)}/><span className="local-model-percent">{percent}%</span><button type="button" onClick={() => onCommand('cancel', model.id)}><Pause size={14} aria-hidden="true"/>{t('暂停')}</button></>}
-            {(status.state === 'absent' || status.state === 'paused' || status.state === 'error') && <button type="button" disabled={unsupported || busy || removing} onClick={() => onCommand('download', model.id)}><Download size={14} aria-hidden="true"/>{t(status.state === 'absent' ? '下载' : '继续下载')}{status.state === 'paused' ? ` (${percent}%)` : ''}</button>}
-            {(installed || status.state === 'paused' || status.state === 'error') && <button type="button" disabled={busy} onClick={() => onRemove(model, t(inUse ? '正在使用这个模型，删除后本地对话会停用；再次使用需要重新下载。' : '删除后再次使用需要重新下载。'))}><Trash2 size={14} aria-hidden="true"/>{t('删除')}</button>}
+            {(status.state === 'absent' || status.state === 'paused' || status.state === 'error') && <button type="button" disabled={unsupported || busy || removing} onClick={() => onCommand('download', model.id)}><Download size={14} aria-hidden="true"/>{t(status.state === 'absent' ? (status.outdated ? '更新' : '下载') : '继续下载')}{status.state === 'paused' ? ` (${percent}%)` : ''}</button>}
+            {(runnable || status.state === 'paused' || status.state === 'error') && <button type="button" disabled={busy} onClick={() => onRemove(model, t(inUse ? '正在使用这个模型，删除后本地对话会停用；再次使用需要重新下载。' : '删除后再次使用需要重新下载。'))}><Trash2 size={14} aria-hidden="true"/>{t('删除')}</button>}
         </div>
         {status.state === 'error' && <p className="warning local-model-error" role="status">{t(ERRORS[status.error] ?? '下载失败，可继续重试')}</p>}
     </div>;
@@ -85,11 +88,12 @@ export function LocalModelsPanel({ view, stage, api, hidden }: any) {
     const selection = view.localModels ?? { llm: '', stages: {} };
     const llms = (local?.models ?? []).filter((model: any) => model.stage === 'llm');
     const selectedLlm = llms.find((model: any) => model.id === selection.llm);
-    const selectedInstalled = selectedLlm?.status?.state === 'installed';
+    const runnable = (model: any) => model?.status?.state === 'installed' || Boolean(model?.status?.outdated);
+    const selectedInstalled = runnable(selectedLlm);
     const choose = (id: string) => stage({ localModels: { llm: id } });
     // A first switch to local preselects the installed model the catalog recommends for this machine.
     const switchService = (value: string) => {
-        const installed = llms.filter((model: any) => model.status?.state === 'installed');
+        const installed = llms.filter(runnable);
         const fallback = installed.find((model: any) => model.id === local?.defaults?.llm) ?? installed[0];
         stage({ modelService: value, ...(value === 'local' && !selection.llm && fallback ? { localModels: { llm: fallback.id } } : {}) });
     };
@@ -109,7 +113,15 @@ export function LocalModelsPanel({ view, stage, api, hidden }: any) {
         {service === 'local' && local?.engine?.error && local.engine.error !== 'engine_restarting' && <p className="warning" role="status">{t(ERRORS[local.engine.error] ?? '本地模型启动失败')}</p>}
         <h3>{t('语言模型')}</h3>
         <p className="hint">{t('模型从 ModelScope 下载，失败时改用 Hugging Face；使用前会校验文件完整性。')}</p>
-        {!local ? <p className="hint">{t('正在读取本地模型…')}</p> : llms.map((model: any) => <ModelCard key={model.id} model={model} selected={selection.llm === model.id} inUse={service === 'local' && selection.llm === model.id && model.status?.state === 'installed'} onSelect={choose} onCommand={command} onRemove={remove} removing={pending.isHidden('model:' + model.id)} busy={busy} supported={local.device.supported}/>)}
+        {!local ? <p className="hint">{t('正在读取本地模型…')}</p> : llms.map((model: any) => <ModelCard key={model.id} model={model} selected={selection.llm === model.id} inUse={service === 'local' && selection.llm === model.id && runnable(model)} onSelect={choose} onCommand={command} onRemove={remove} removing={pending.isHidden('model:' + model.id)} busy={busy} supported={local.device.supported}/>)}
+        {local?.usage?.orphans?.some((orphan: any) => !pending.isHidden('model:' + orphan.id)) && <>
+            <h3>{t('已下线的模型')}</h3>
+            <p className="hint">{t('这些模型已从目录中移除，不再使用，可以删除以释放磁盘空间。')}</p>
+            {local.usage.orphans.filter((orphan: any) => !pending.isHidden('model:' + orphan.id)).map((orphan: any) => <div className="local-model-card" key={orphan.id} data-local-model={orphan.id} data-state="retired">
+                <span className="local-model-copy"><strong>{orphan.id}</strong><small>{gb(orphan.bytes)}</small></span>
+                <div className="local-model-actions"><button type="button" disabled={busy} onClick={() => remove({ id: orphan.id, name: orphan.id }, t('删除后无法恢复。'))}><Trash2 size={14} aria-hidden="true"/>{t('删除')}</button></div>
+            </div>)}
+        </>}
         {service === 'local' && selectedLlm?.capabilities?.taskExecution === 'experimental' && selection.stages?.task !== 'cloud' && <p className="hint" role="note">{t('这个模型调用工具不太稳定，偶尔会说做了实际没做的事，请以对话里显示的工具记录为准。复杂任务建议在下方高级配置里把「任务执行与对话」改为云端模型。')}</p>}
         {service === 'local' && selectedLlm?.capabilities?.taskExecution === 'unsupported' && selection.stages?.task !== 'cloud' && <p className="warning" role="status">{t('这个模型在评测中经常选错工具，甚至声称做了实际没做的事，只适合简单对话。请换更大的模型，或在下方高级配置里把「任务执行与对话」改为云端模型。')}</p>}
         {service === 'local' && selection.stages?.task !== 'cloud' && <p className="hint" role="note" data-local-scope>{t('本地模型模式下，对话可以联网搜索、记住和查询称呼与偏好、派发和停止编程任务；Build 可以读写文件和执行命令。定时任务、飞书和邮件等沟通记录的检索、电脑操作暂不支持，需要时请在下方高级配置里把「任务执行与对话」改为云端模型。')}</p>}

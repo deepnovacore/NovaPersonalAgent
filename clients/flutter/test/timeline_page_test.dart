@@ -528,6 +528,38 @@ void main() {
       );
     });
 
+    testWidgets('an overdue todo a card behind the page cites stays put '
+        'until that card shows', (tester) async {
+      await pumpPage(
+        tester,
+        [todo('late', due: '2026-09-30')],
+        [
+          for (var i = 0; i < 9; i++)
+            _card(
+              'c$i',
+              '第 $i 件',
+              day: '2026-10-0${i + 1}',
+              evidence: [if (i == 0) '${timelineTodoEvidencePrefix}late'],
+            ),
+        ],
+      );
+      // c0, the ninth card, is behind the page: the todo is not pulled
+      // under today.
+      expect(find.byKey(const ValueKey('timeline-card-c0')), findsNothing);
+      expect(find.byKey(const ValueKey('todo-card-late')), findsNothing);
+      expect(find.textContaining('已逾期'), findsNothing);
+      final more = find.textContaining('继续查看进展');
+      tester
+          .widget<TextButton>(
+            find.ancestor(of: more, matching: find.byType(TextButton)),
+          )
+          .onPressed!();
+      await tester.pump();
+      // Its card on screen brings it back, inside that card.
+      expect(folded('c0', 'late'), findsOneWidget);
+      expect(find.byKey(const ValueKey('todo-card-late')), findsNothing);
+    });
+
     test('days are calendar days, not durations', () {
       // Forty minutes apart, across midnight: tomorrow.
       expect(

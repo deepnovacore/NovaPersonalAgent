@@ -103,6 +103,9 @@ class _LocalChatModelsPageState extends State<LocalChatModelsPage> {
   /// a tap uses it later.
   String? _wanted;
 
+  /// Downloads of models the catalog no longer lists: shown only to delete.
+  List<({String id, int bytes})> _retired = const [];
+
   bool get _zh => widget.language == 'zh';
   String t(String zh, String en) => _zh ? zh : en;
 
@@ -131,6 +134,48 @@ class _LocalChatModelsPageState extends State<LocalChatModelsPage> {
   Future<void> _read() async {
     final id = await localChatModelInUse(widget.settings);
     if (mounted) setState(() => _inUse = id);
+    unawaited(_readRetired());
+  }
+
+  Future<void> _readRetired() async {
+    try {
+      final retired = await widget.manager.orphans();
+      if (mounted) setState(() => _retired = retired);
+    } catch (_) {}
+  }
+
+  Future<void> _deleteRetired(({String id, int bytes}) model) async {
+    final choice = await showNovaActions(
+      context,
+      language: widget.language,
+      title: t(
+        '这个模型已经下线，删除后不能再下载。',
+        'This model is retired and can’t be downloaded again.',
+      ),
+      actions: [
+        (
+          value: 'delete',
+          label: t(
+            '删除，释放 ${localModelSize(model.bytes)}',
+            'Delete and free ${localModelSize(model.bytes)}',
+          ),
+          destructive: true,
+        ),
+      ],
+    );
+    if (choice != 'delete' || !mounted) return;
+    try {
+      await widget.manager.remove(model.id);
+    } catch (_) {
+      if (mounted) {
+        NovaFloatingNotice.show(
+          context,
+          title: t('没能删除，请重试。', 'Could not delete it. Try again.'),
+          tone: NovaNoticeTone.error,
+        );
+      }
+    }
+    await _readRetired();
   }
 
   Future<void> _use(String id) async {
@@ -205,6 +250,32 @@ class _LocalChatModelsPageState extends State<LocalChatModelsPage> {
                 ),
             ],
           ),
+          if (_retired.isNotEmpty)
+            NovaSection(
+              key: const ValueKey('localChatModels.retired'),
+              surface: Nova.sheetCell,
+              header: t('已下线的模型', 'Retired models'),
+              footer: t(
+                '这些模型不再提供，删除可以腾出空间。',
+                'These models are no longer offered; delete them to free space.',
+              ),
+              children: [
+                for (final model in _retired)
+                  NovaTile(
+                    key: ValueKey('localChatModels.retired.${model.id}'),
+                    surface: Nova.sheetCell,
+                    title: model.id,
+                    titleDetail: localModelSize(model.bytes),
+                    trailing: TextButton(
+                      onPressed: () => unawaited(_deleteRetired(model)),
+                      child: Text(
+                        t('删除', 'Delete'),
+                        style: TextStyle(color: Nova.red),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
         ],
       ),
     );

@@ -90,7 +90,7 @@ import { nonProductMemory, type PersonalMemoryResource } from '../memory/persona
 import type { MemoryEntry } from '../memory/entry.js';
 import { memoryRefSchema } from '../core/memory.js';
 import type { Suggestion, SuggestionPool } from '../core/suggestions.js';
-import { DEFAULT_ASSISTANT_NAME, isDefaultAssistantName, type PersonalIdentity } from '../composition/identity-context.js';
+import { DEFAULT_ASSISTANT_NAME, assistantNameIn, isDefaultAssistantName, type PersonalIdentity } from '../composition/identity-context.js';
 import { ProfileRemark, profileText, type ProfileRemarkInput, type ProfileRemarkWriter } from '../persona/profile-remark.js';
 import { PersonaAvatarStore, personaAvatarDirectory, personaPresetIdSchema, personaScopes, personaScopesSchema, personaStrength, personaStrengthSchema, personaStyleSchema, personaStyles, PERSONA_HINT_MAX, type PersonaScope, type PersonaSettings } from '../persona/persona.js';
 import { identityNameSchema, userNameSchema, personalCommandSchema, personalSettingsSchema, VOICE_MESSAGE_PROBABILITY, preparedContentSchema, discussionReferenceSchema, proposalSchema, MAX_PROPOSALS_PER_DISCOVERY, NEWS_DAILY_CAP, NEWS_MAX_AGE_MS, versionSchema, goalProgressSchema, type GoalProgress, type DiscussionReference, type PreparedMaterial, type Proposal, type FeedItem, type DeadlineTodoRef, type TimelineCardRef } from './contracts.js';
@@ -651,7 +651,8 @@ export class PersonalAgentHost {
             const at=this.#now().toISOString(),inbox=next.conversations.items.find(item=>item.id==='chat:main')!
             next.feed.push({...(summary.memory_origin?{memory_origin:summary.memory_origin}:{}),task_id:run.task_id!,schedule_ref:{schedule_id:run.schedule_id,revision:run.definition_revision,run_id:run.run_id,task_id:run.task_id!},id:key,kind:'task_result',title:run.definition.title.slice(0,120),why_now:'定时 Agent 任务已验收',evidence_refs:summary.evidence_refs.slice(0,16),memory_refs:[],source:{type:'task',ref:run.task_id!},task_ref:{work_id:run.task_id!},subject_key:key,suggestion_id:null,priority:40,created_at:at,updated_at:at,expires_at:null,user_state:'new',snooze_until:null,lifecycle:'resolved',delivery:{presented_at:null,notified_at:null,spoken_at:null},prepared:{trust:'untrusted_external',text:summary.text.slice(0,12000),evidence_refs:summary.evidence_refs.slice(0,16)},action_label:'继续讨论'})
             // The one bubble for this run: the feed's notification only mirrors it to other channels (see #presentMessage).
-            this.#deliverProactive(next,inbox,{...(summary.memory_origin?{memory_origin:summary.memory_origin}:{}),task_ids:[run.task_id!],schedule_ref:{schedule_id:run.schedule_id,revision:run.definition_revision,run_id:run.run_id,task_id:run.task_id!},id:key,text:run.definition.title+'\n'+summary.text,turn_id:'task:'+run.task_id!,delivery:'completed',proactive:proactiveEnvelope('task_result',{type:'schedule',id:run.schedule_id,title:run.definition.title},'normal')})
+            // A run asked for with "run now" keeps its result on the task's page, not in the main conversation.
+            if(run.trigger!=='manual')this.#deliverProactive(next,inbox,{...(summary.memory_origin?{memory_origin:summary.memory_origin}:{}),task_ids:[run.task_id!],schedule_ref:{schedule_id:run.schedule_id,revision:run.definition_revision,run_id:run.run_id,task_id:run.task_id!},id:key,text:run.definition.title+'\n'+summary.text,turn_id:'task:'+run.task_id!,delivery:'completed',proactive:proactiveEnvelope('task_result',{type:'schedule',id:run.schedule_id,title:run.definition.title},'normal')})
             await this.#commit(next)
         })
         await this.schedules.markPublished(runId)
@@ -672,6 +673,8 @@ export class PersonalAgentHost {
     async #announceScheduledOutcome(run:ScheduleRun):Promise<void>{
         const outcome=run.terminal_summary?.outcome
         if(outcome!=='failed'&&outcome!=='missed')return
+        // "Run now" was asked for on the task's page, where its outcome shows.
+        if(run.trigger==='manual')return
         const text=run.definition.title+'\n'+(outcome==='missed'?SCHEDULED_MISSED_TEXT:[SCHEDULED_WITHHELD_TEXT,SCHEDULED_FAILED_TEXT].includes(run.terminal_summary!.text)?run.terminal_summary!.text:SCHEDULED_UNRESOLVED_TEXT)
         await this.#serial(async()=>{
             const next=structuredClone(this.#state),key='scheduled-outcome:'+run.run_id,inbox=next.conversations.items.find(item=>item.id==='chat:main')
@@ -1223,7 +1226,8 @@ export class PersonalAgentHost {
     voiceConversationId():string|null{return this.#state.conversations.voice_id??null}
     conversationSnapshot(maxHomeBytes=256*1024){
         const c=this.#state.conversations,selected=c.items.find(item=>item.id===c.selected_id),home=c.items.find(item=>item.id==='chat:main')?.messages??[];
-        const receipts=this.#state.feed.filter(feed=>feed.task_ref&&!home.some(message=>isMessageOfFeed(message.id,feed)||message.turn_id==='task:'+feed.task_ref!.work_id)).map(feed=>({id:'feed:'+feed.id,conversation_id:c.work_owners[feed.task_ref!.work_id]??'chat:main',role:'assistant' as const,text:feed.title,created_at:feed.updated_at}));
+        // A "run now" result is kept on its task's page (see publishScheduledResult), so it gets no stand-in bubble here either.
+        const receipts=this.#state.feed.filter(feed=>feed.task_ref&&!home.some(message=>isMessageOfFeed(message.id,feed)||message.turn_id==='task:'+feed.task_ref!.work_id)&&!(feed.schedule_ref?.run_id&&this.schedules.findRun(feed.schedule_ref.run_id)?.trigger==='manual')).map(feed=>({id:'feed:'+feed.id,conversation_id:c.work_owners[feed.task_ref!.work_id]??'chat:main',role:'assistant' as const,text:feed.title,created_at:feed.updated_at}));
         const result={selected_id:c.selected_id,voice_id:c.voice_id,...(this.#stateNotice?{state_notice:{...this.#stateNotice}}:{}),...(c.voice_id&&this.#conversationPool?.capabilities(c.voice_id)?{voice_capabilities:this.#conversationPool.capabilities(c.voice_id)}:{}),unread_count:c.items.reduce((count,item)=>count+conversationUnreadCount(item),0),items:c.items.filter(item=>item.kind!=='schedule').map(item=>({id:item.id,kind:item.kind,unread_count:conversationUnreadCount(item),title:item.title,last_message:item.messages.at(-1)?.text.slice(0,160)??'',generation_status:item.messages.findLast(message=>message.role==='user')?.generation_status,mode:item.mode??'chat',plan:item.plan,build:item.build?{...item.build,computer_use:this.computerUseState(item.id),...(this.#handoffMarkers[item.id]?.generation===item.generation?{handoff:{side:this.#handoffMarkers[item.id]!.side,at:this.#handoffMarkers[item.id]!.at}}:{})}:undefined,coding_target:item.coding_target,subject_key:item.subject_key,created_at:item.created_at,updated_at:item.updated_at,generation:item.generation})),messages:structuredClone(selected?.messages??[]),home_messages:[] as typeof home,home_truncated:false};
         // Schedule cleanup can remove a conversation while its work-owner mapping remains.
         const visibleIds=new Set(c.items.filter(item=>item.kind!=='schedule').map(item=>item.id));
@@ -2632,7 +2636,7 @@ export class PersonalAgentHost {
     }
     /** A digest landed or left: the profile input and todo candidates move; the digest set itself is already current. */
     #digestsChanged():void{if(this.#opened){const files=this.#sources?.contextEntries?.()??[];this.#updateProfileWarmup(files);this.#updateContext(files);this.#notify()}}
-    #diarySettings(){const {assistant_name,user_name}=this.identity(),persona=this.#state.settings.persona,style=persona===undefined?undefined:personaStyles(persona,'diary')?persona.style:'';return {enabled:this.#state.settings.diary_enabled!==false,timezone:dailyBriefSettings(this.#state.settings).timezone,assistantName:assistant_name,userName:user_name,...(style===undefined?{}:{personaStyle:style,personaStrength:personaStrength(persona)})}}
+    #diarySettings(){const {assistant_name,user_name}=this.identity(),persona=this.#state.settings.persona,style=persona===undefined?undefined:personaStyles(persona,'diary')?persona.style:'';return {enabled:this.#state.settings.diary_enabled!==false,timezone:dailyBriefSettings(this.#state.settings).timezone,assistantName:assistantNameIn(assistant_name,this.options.newsLanguage),userName:user_name,...(style===undefined?{}:{personaStyle:style,personaStrength:personaStrength(persona)})}}
     #diaryRefresh=0;
     /** After a withdrawal: only the diaries, so it cannot fail with anything else. What cannot be read is not shown. */
     async #refreshDiaries():Promise<void>{

@@ -711,6 +711,18 @@ class SourceStore extends ChangeNotifier {
       'message_id': raw['message_id'],
     });
     final sender = raw['sender'] is Map ? raw['sender'] as Map : null;
+    // What NearSide's own Feishu app sent (its notification cards) is not a
+    // fresh observation of the world: the identity is brand:app_id:tenant:
+    // open_id, so the configured app is its second part.
+    final appId = identity?.split(':').elementAtOrNull(1);
+    if (sender?['id_type'] == 'app_id' &&
+        sender?['id'] is String &&
+        appId != null &&
+        appId.isNotEmpty &&
+        sender!['id'] == appId) {
+      (data['messages'] as Map).remove(id);
+      return;
+    }
     final senderId = sender?['id_type'] == 'open_id' && sender?['id'] is String
         ? sender!['id'] as String
         : null;

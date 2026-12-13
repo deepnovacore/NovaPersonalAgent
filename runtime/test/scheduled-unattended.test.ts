@@ -5,6 +5,7 @@ import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {PersonalAgentHost} from '../src/personal-agent/host.js'
 import {SuggestionPool} from '../src/core/suggestions.js'
+import {scheduledRun} from './support/scheduled-run.js'
 const context={todos:true,goals:false,tasks:false,memory:false,knowledge:false,messages:false,search:false}
 const input={title:'Review',goal:'Review priorities',acceptance:['State priorities'],rule:{kind:'daily' as const,timezone:'UTC',time:'10:00'},context}
 const authority={user_scope:'test',source:'ui' as const,origin_ref:'ui:create',source_refs:[],allowed_context:context}
@@ -17,7 +18,7 @@ async function fixture(run:(host:PersonalAgentHost,reopen:()=>Promise<PersonalAg
 const main=(host:PersonalAgentHost)=>host.conversationSnapshot().messages
 
 test('a run whose task record has retired ends without stopping other runs or host startup',()=>fixture(async(host,reopen)=>{
- const first=await host.schedules.create('a',input,authority),run=await host.schedules.runNow('run-a',first.id,1)
+ const first=await host.schedules.create('a',input,authority),run=await scheduledRun(host,'run-a',first.id,1)
  const task=await host.tasks.delegate('scheduled:'+run.run_id,run.input);await host.schedules.bindTask(run.run_id,task.id)
  await host.tasks.cancel('stop',{task_id:task.id,control_revision:task.control_revision,goal_revision:task.goal_revision},{kind:'nova'})
  for(let i=0;i<205;i++){
@@ -25,7 +26,7 @@ test('a run whose task record has retired ends without stopping other runs or ho
   await host.tasks.cancel('cancel:'+i,{task_id:item.id,control_revision:0,goal_revision:0},{kind:'nova'})
  }
  assert.throws(()=>host.tasks.findByRun(run.run_id),/task_retired/)
- const second=await host.schedules.create('b',input,authority),other=await host.schedules.runNow('run-b',second.id,1)
+ const second=await host.schedules.create('b',input,authority),other=await scheduledRun(host,'run-b',second.id,1)
  await host.scheduledTaskTick()
  assert.equal(host.schedules.getRun(run.run_id).terminal_summary?.outcome,'failed')
  assert.ok(host.schedules.getRun(other.run_id).task_id)
@@ -33,7 +34,7 @@ test('a run whose task record has retired ends without stopping other runs or ho
 }))
 
 test('a run the verifier cannot accept ends and tells the user; a host wait keeps its run',()=>fixture(async host=>{
- const schedule=await host.schedules.create('a',input,authority),run=await host.schedules.runNow('run-a',schedule.id,1)
+ const schedule=await host.schedules.create('a',input,authority),run=await scheduledRun(host,'run-a',schedule.id,1)
  // No runtime is attached, so the first tick leaves the task in a coded host wait.
  await host.scheduledTaskTick()
  const taskId=host.schedules.getRun(run.run_id).task_id!
@@ -50,7 +51,7 @@ test('a run the verifier cannot accept ends and tells the user; a host wait keep
  assert.equal(notice.length,1);assert.equal(notice[0]!.schedule_ref,undefined);assert.ok(notice[0]!.text.startsWith('Review\n'))
  assert.match(notice[0]!.text,/只读取和整理信息/)
  // The rule is free again and the notice is not repeated.
- await host.schedules.runNow('run-again',schedule.id,1);await host.scheduledTaskTick()
+ await scheduledRun(host,'run-again',schedule.id,1);await host.scheduledTaskTick()
  assert.equal(main(host).filter(message=>message.id==='scheduled-outcome:'+run.run_id).length,1)
  // An execution error is free text too, but it is a failure: the run ends without telling the user to change the goal.
  const again=host.schedules.activeRuns()[0]!,failing=again.task_id!
@@ -60,7 +61,7 @@ test('a run the verifier cannot accept ends and tells the user; a host wait keep
  const failure=main(host).find(message=>message.id==='scheduled-outcome:'+again.run_id)!
  assert.match(failure.text,/没有完成/);assert.doesNotMatch(failure.text,/只读取和整理信息|ECONNRESET/)
  // A verifier's reason too long for its event record is still the verifier's.
- await host.schedules.runNow('run-long',schedule.id,1);await host.scheduledTaskTick()
+ await scheduledRun(host,'run-long',schedule.id,1);await host.scheduledTaskTick()
  const long=host.schedules.activeRuns()[0]!
  await host.tasks.applyDecision(fenceOf(long.task_id!),{kind:'wait',reason:'\u0001'.repeat(3999)+'x',evidence_refs:[]},{stage:'verifier'})
  await host.scheduledTaskTick();await host.scheduledTaskTick()
@@ -73,8 +74,8 @@ test('a run waiting on changed authorization ends at once with the withheld noti
  const host=new PersonalAgentHost({path,userScope:'test',memory:()=>undefined,pool:new SuggestionPool(),evidence:()=>null,now:()=>now})
  try{
   await host.open()
-  const a=await host.schedules.create('a',input,authority),first=await host.schedules.runNow('run-a',a.id,1)
-  const b=await host.schedules.create('b',{...input,title:'Other'},authority),second=await host.schedules.runNow('run-b',b.id,1)
+  const a=await host.schedules.create('a',input,authority),first=await scheduledRun(host,'run-a',a.id,1)
+  const b=await host.schedules.create('b',{...input,title:'Other'},authority),second=await scheduledRun(host,'run-b',b.id,1)
   await host.scheduledTaskTick()
   await host.tasks.recoveryWait(host.schedules.getRun(first.run_id).task_id!,'context_authorization_changed')
   await host.tasks.recoveryWait(host.schedules.getRun(second.run_id).task_id!,'task_delivery_uncertain')

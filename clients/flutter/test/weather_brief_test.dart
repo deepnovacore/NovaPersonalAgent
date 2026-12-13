@@ -191,6 +191,37 @@ void main() {
       expect(plan.previous, isNull);
     });
 
+    test('a morning re-read keeps the day before from the evening plan', () {
+      final evening = WeatherBriefPlan.from(
+        reply(_day('2026-12-10', high: 16), _day('2026-12-11', high: 9)),
+        DateTime(2026, 12, 10, 21, 40),
+        todayDelivered: true,
+      )!;
+      expect(evening.rings, isTrue);
+      final morning = WeatherBriefPlan.from(
+        reply(_day('2026-12-11', high: 9), _day('2026-12-12')),
+        DateTime(2026, 12, 11, 7, 30),
+        todayDelivered: false,
+        booked: evening,
+      )!;
+      expect(morning.date, '2026-12-11');
+      expect(morning.previous?['date'], '2026-12-10');
+      expect(morning.rings, isTrue);
+      // A plan booked for another morning lends nothing.
+      expect(
+        WeatherBriefPlan.from(
+          reply(_day('2026-12-11', high: 9), _day('2026-12-12')),
+          DateTime(2026, 12, 11, 7, 30),
+          todayDelivered: false,
+          booked: WeatherBriefPlan.fromJson({
+            ...evening.toJson(),
+            'date': '2026-12-10',
+          }),
+        )!.previous,
+        isNull,
+      );
+    });
+
     test('a plain day books no notification, a reply without tomorrow no '
         'plan', () {
       final plain = WeatherBriefPlan.from(

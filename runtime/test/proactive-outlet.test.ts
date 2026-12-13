@@ -16,6 +16,7 @@ import type {WorkerNotice} from '../src/orchestration/workers.js'
 import type {WorkerView} from '../src/orchestration/contracts.js'
 import type {ApprovalView} from '../src/core/approval-port.js'
 import type {NotificationChannelAdapter,NotificationInput} from '../src/notifications/contracts.js'
+import {scheduledRun} from './support/scheduled-run.js'
 
 // 0-WP5: every proactive assistant message goes through one host outlet: one envelope, one bubble, one phone push.
 
@@ -45,9 +46,9 @@ async function fixture(options:{news?:unknown;settings?:Partial<PersonalState['s
 }
 type Fixture=Awaited<ReturnType<typeof fixture>>
 
-async function completedRun(host:PersonalAgentHost,title='Review',text='First, draft the proposal.'){
+async function completedRun(host:PersonalAgentHost,title='Review',text='First, draft the proposal.',trigger:'scheduled'|'manual'='scheduled'){
  const s=await host.schedules.create('create:'+title,{title,goal:'Prioritize',acceptance:['Suggest one action'],rule:{kind:'daily',timezone:'UTC',time:'10:00'},context},{user_scope:'test',source:'ui',origin_ref:'ui:create',source_refs:[],allowed_context:context})
- const run=await host.schedules.runNow('run:'+title,s.id,1),task=await host.tasks.delegate('scheduled:'+run.run_id,run.input),fence={task_id:task.id,control_revision:0,goal_revision:0}
+ const run=trigger==='manual'?await host.schedules.runNow('run:'+title,s.id,1):await scheduledRun(host,'run:'+title,s.id,1),task=await host.tasks.delegate('scheduled:'+run.run_id,run.input),fence={task_id:task.id,control_revision:0,goal_revision:0}
  await host.schedules.bindTask(run.run_id,task.id);await host.schedules.markPrepared(run.run_id,'schedule-run:'+run.run_id)
  await host.readAppContext('todos',null,host.scheduledRunGrant(run.run_id,new AbortController().signal))
  await host.tasks.recordDelivery(fence,'reply',text)
@@ -78,6 +79,36 @@ test('a scheduled run that succeeds leaves exactly one assistant message, envelo
  }finally{await f.close()}
 })
 
+test('a "run now" result stays on the task page: no main-conversation message, still published once',async()=>{
+ const f=await fixture()
+ try{
+  const {run}=await completedRun(f.host,'Review','First, draft the proposal.','manual')
+  assert.equal(run.trigger,'manual')
+  await f.host.publishScheduledResult(run.run_id);await f.host.flushNotifications();await f.host.publishScheduledResult(run.run_id);await f.settle()
+  const key='scheduled-result:'+run.run_id
+  assert.deepEqual(f.proactive().map(m=>m.id),[],'nothing is written to any conversation')
+  const snapshot=f.host.conversationSnapshot()
+  assert.deepEqual([...snapshot.messages,...snapshot.home_messages].filter(m=>m.role==='assistant'),[])
+  assert.equal(f.host.snapshot().feed.filter(item=>item.id===key).length,1,'the feed item is the delivery receipt')
+  assert.equal(f.host.schedules.getRun(run.run_id).terminal_summary?.published,true)
+  assert.deepEqual(f.pushes,[],'no phone push points at a main-conversation message that does not exist')
+ }finally{await f.close()}
+})
+
+test('a failed or missed "run now" is settled without a main-conversation notice',async()=>{
+ const f=await fixture()
+ try{
+  for(const outcome of ['failed','missed'] as const){
+   const s=await f.host.schedules.create('c-'+outcome,{title:'Digest '+outcome,goal:'Read',acceptance:['A digest'],rule:{kind:'daily',timezone:'UTC',time:'10:00'},context},{user_scope:'test',source:'ui',origin_ref:'ui:create',source_refs:[],allowed_context:context})
+   const run=await f.host.schedules.runNow('r-'+outcome,s.id,1)
+   await f.host.schedules.markFinished(run.run_id,{outcome,text:outcome,evidence_refs:[],published:false})
+   await f.host.publishScheduledResult(run.run_id);await f.settle()
+   assert.equal(f.host.schedules.getRun(run.run_id).terminal_summary?.published,true,outcome)
+  }
+  assert.deepEqual(f.proactive(),[]);assert.deepEqual(f.pushes,[])
+ }finally{await f.close()}
+})
+
 test('a scheduled result still reaches an external channel, and only one bubble is written',async()=>{
  const received:string[]=[]
  const adapter:NotificationChannelAdapter={providerId:'test-im',inspect:()=>Promise.resolve(true),prepare:n=>Promise.resolve([{title:n.title,body:n.body}]),send:p=>{received.push(p.body);return Promise.resolve({kind:'accepted',receipt:{message_id:String(received.length)}})}}
@@ -95,7 +126,7 @@ test('a failed scheduled run is announced once through the outlet, without sched
  const f=await fixture()
  try{
   const s=await f.host.schedules.create('c',{title:'Digest',goal:'Read',acceptance:['A digest'],rule:{kind:'daily',timezone:'UTC',time:'10:00'},context},{user_scope:'test',source:'ui',origin_ref:'ui:create',source_refs:[],allowed_context:context})
-  const run=await f.host.schedules.runNow('r',s.id,1)
+  const run=await scheduledRun(f.host,'r',s.id,1)
   await f.host.schedules.markFinished(run.run_id,{outcome:'failed',text:'boom',evidence_refs:[],published:false})
   await f.host.publishScheduledResult(run.run_id);await f.host.publishScheduledResult(run.run_id);await f.settle()
   const messages=f.proactive()
@@ -111,7 +142,7 @@ test('a missed scheduled run is written but not pushed: another device may have 
  const f=await fixture()
  try{
   const s=await f.host.schedules.create('c',{title:'Digest',goal:'Read',acceptance:['A digest'],rule:{kind:'daily',timezone:'UTC',time:'10:00'},context},{user_scope:'test',source:'ui',origin_ref:'ui:create',source_refs:[],allowed_context:context})
-  const run=await f.host.schedules.runNow('r',s.id,1)
+  const run=await scheduledRun(f.host,'r',s.id,1)
   await f.host.schedules.markFinished(run.run_id,{outcome:'missed',text:'missed',evidence_refs:[],published:false})
   await f.host.publishScheduledResult(run.run_id);await f.settle()
   const messages=f.proactive()

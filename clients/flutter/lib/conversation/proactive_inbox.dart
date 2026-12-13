@@ -116,6 +116,8 @@ class ScheduledResultsInbox {
   String? _messageId(Map run) {
     final runId = run['run_id'], status = run['status'];
     if (runId is! String || status is! String) return null;
+    // 「立即执行」 was asked for on its page, where its result shows.
+    if (scheduleRunManual(run)) return null;
     if (!scheduleRunMessaged(status)) return null;
     return scheduleMessageId(runId, status);
   }

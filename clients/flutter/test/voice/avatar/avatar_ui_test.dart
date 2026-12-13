@@ -196,10 +196,10 @@ void main() {
       ),
     );
     await show();
-    expect(find.text('NearSide'), findsWidgets);
+    expect(find.text('Nova'), findsWidgets);
     activeAssistantName = 'Nova';
     await show();
-    expect(find.text('NearSide'), findsWidgets);
+    expect(find.text('Nova'), findsWidgets);
     activeAssistantName = '芽芽';
     await show();
     expect(find.text('芽芽'), findsOneWidget);

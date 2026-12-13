@@ -10,7 +10,9 @@ export const newsLanguage=(locale:string):'zh-CN'|'en'=>/^zh(?:[-_]|$)/iu.test(l
 export const digest=(text:string)=>createHash('sha256').update(text).digest('hex')
 export function articleUrl(value:string):string|null{
  try{const u=new URL(value);if(value.length>4096||!['http:','https:'].includes(u.protocol)||u.username||u.password)return null
-  if(u.hostname==='localhost'||u.hostname.endsWith('.local')||u.hostname.includes(':')||/^\d+(?:\.\d+){3}$/u.test(u.hostname))return null
+  // A fully qualified name ends in a dot (news.localhost.); it names the same host, so checks see it without.
+  const host=u.hostname.replace(/\.+$/u,'')
+  if(!host||host==='localhost'||host.endsWith('.localhost')||host.endsWith('.local')||host.includes(':')||/^\d+(?:\.\d+){3}$/u.test(host))return null
   u.hash='';for(const key of [...u.searchParams.keys()])if(key.startsWith('utm_'))u.searchParams.delete(key)
   return u.href
  }catch{return null}

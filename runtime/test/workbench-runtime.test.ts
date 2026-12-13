@@ -32,6 +32,7 @@ import {conversationRuntimeFactory} from '../src/personal-agent/conversation-run
 import type {ComputerObservation,ToolImage} from '../src/personal-agent/computer-use/contract.js'
 import {workbenchInstructions} from '../src/personal-agent/workbench-instructions.js'
 import {loadSettings,settingsSchema} from '../src/config/config.js'
+import {scheduledRun} from './support/scheduled-run.js'
 
 function observation(image:ToolImage):ComputerObservation{return {id:'test-observation',captured_at:image.captured_at,image,space:{logical_width:image.width,logical_height:image.height,scale:1},target:null,focus:null,foreground:true,ax:{status:image.native_ui?'truncated':'unavailable',...(image.native_ui?{summary:image.native_ui}:{}),...(image.native_editor?{editor:image.native_editor}:{})}}}
 type Request=Parameters<CascadedLlmSession['stream']>[0]
@@ -1905,7 +1906,7 @@ test('excluded non-product report does not taint an independent Plan publication
  try{
   const context={todos:true,goals:false,tasks:false,memory:false,knowledge:false,messages:false,search:false}
   const schedule=await f.host.schedules.create('create',{title:'Retained report',goal:'Review todos',acceptance:['Report'],rule:{kind:'daily',timezone:'UTC',time:'09:00'},context},{user_scope:'local-test',source:'ui',origin_ref:'ui:create',source_refs:[],allowed_context:context})
-  const run=await f.host.schedules.runNow('run',schedule.id,1),task=await f.host.tasks.delegate('scheduled:'+run.run_id,run.input),fence={task_id:task.id,control_revision:task.control_revision,goal_revision:task.goal_revision}
+  const run=await scheduledRun(f.host,'run',schedule.id,1),task=await f.host.tasks.delegate('scheduled:'+run.run_id,run.input),fence={task_id:task.id,control_revision:task.control_revision,goal_revision:task.goal_revision}
   await f.host.schedules.bindTask(run.run_id,task.id);await f.host.schedules.markPrepared(run.run_id,'schedule-run:'+run.run_id)
   const page=await f.host.readAppContext('todos',null,f.host.scheduledRunGrant(run.run_id,new AbortController().signal,null))
   await f.host.tasks.recordDelivery(fence,'report',excluded);await f.host.tasks.applyDecision(fence,{kind:'complete',evidence_refs:['task-delivery:report'],criteria:[{index:0,evidence_refs:['task-delivery:report']}]})

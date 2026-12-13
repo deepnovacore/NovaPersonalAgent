@@ -21,7 +21,7 @@ export function AssistantPage({onBack}:{onBack?:()=>void}={}){const {snapshot:s,
    <PersonaUndo/>
    <h4 className="persona-group-label">{t('设定')}</h4>
    <div className="persona-form" role="group" aria-label={t('设定')}>
-    <NameRow title="名字" field="assistant_name" value={soul.assistant_name} shownValue={name} empty="NearSide" label="助手名字" edit="改名字" saveLabel="保存名字" cancelLabel="取消改名" maxLength={40} required/>
+    <NameRow title="名字" field="assistant_name" value={soul.assistant_name} shownValue={name} empty={name} label="助手名字" edit="改名字" saveLabel="保存名字" cancelLabel="取消改名" maxLength={40} required/>
     <PersonalityRow soul={soul}/>
     <PersonaStrength soul={soul}/>
    </div>
@@ -86,14 +86,14 @@ function useAvatarPicker(){
 
 /** Rare actions, one level down: import, export, the default portrait. */
 function PersonaMore({soul}:any){
- const {identity,command,setLocal,execute}=usePage(),input=useRef<HTMLInputElement>(null),root=useRef<HTMLDivElement>(null),[open,setOpen]=useState(false),pick=useAvatarPicker(),custom=Boolean(identity?.profile?.avatar),name=soul.assistant_name||'NearSide'
+ const {identity,command,setLocal,execute}=usePage(),input=useRef<HTMLInputElement>(null),root=useRef<HTMLDivElement>(null),[open,setOpen]=useState(false),pick=useAvatarPicker(),custom=Boolean(identity?.profile?.avatar),name=soul.assistant_name||'NearSide',shownName=assistantNameIn(name,currentLanguage())
  const close=()=>setOpen(false)
  // A menu closes on Escape or a click elsewhere, like a native one.
  useEffect(()=>{if(!open)return;const away=(event:Event)=>{if(!root.current?.contains(event.target as Node))setOpen(false)};const key=(event:KeyboardEvent)=>{if(event.key==='Escape')setOpen(false)};document.addEventListener('pointerdown',away);document.addEventListener('keydown',key);return()=>{document.removeEventListener('pointerdown',away);document.removeEventListener('keydown',key)}},[open])
  const exportFile=async()=>{
   const read=await command('persona.avatar.get',{})
   const blob=new Blob([exportPersona({name,style:soul.role??'',avatar:read?.avatar?.image??undefined})],{type:'application/json'}),url=URL.createObjectURL(blob),link=document.createElement('a')
-  link.href=url;link.download=`${name}.nova-persona`;link.click();setTimeout(()=>URL.revokeObjectURL(url),1000)
+  link.href=url;link.download=`${shownName}.nova-persona`;link.click();setTimeout(()=>URL.revokeObjectURL(url),1000)
  }
  const read=async(file:File|undefined)=>{
   if(!file)return
@@ -145,9 +145,9 @@ function PersonaStrength({soul}:any){
 }
 /** One line in, a whole style out: the system writes the setting and speaks one line in it before anything changes. */
 function PersonaIdea({soul}:any){
- const {command,local,setLocal}=usePage(),idea=local.personaIdea??{hint:''},apply=usePersonaApply(soul),name=soul.assistant_name||'NearSide'
- const draft=async()=>{try{const result=await command('persona.draft',{language:currentLanguage(),assistant_name:name,hint:idea.hint.trim()});setLocal('personaIdea',{...idea,result,error:''})}catch(error){setLocal('personaIdea',{...idea,error:personaError(error)});throw error}}
- return <div className="persona-idea"><h4>{t('或者用一句话描述它')}</h4><Field label="一句话描述" value={idea.hint} maxLength={120} placeholder={t('比如：毒舌但心软的猫；像老派绅士一样讲究')} onChange={(hint:string)=>setLocal('personaIdea',{hint,error:''})}/><div className="preference-actions"><Action actionKey="persona:draft" disabled={!idea.hint.trim()} action={draft}>{t(idea.result?'换一个':'生成')}</Action></div>{idea.error&&<p className="soul-error" role="alert">{shown(idea.error)}</p>}{idea.result&&<div className="persona-preview"><p className="persona-sample">“{idea.result.sample}”</p><details><summary>{t('看看完整设定')}</summary><p className="soul-role">{idea.result.style}</p></details><div className="preference-actions"><Action className="page-add" actionKey="persona:use" action={async()=>{await apply({assistant_name:name,style:idea.result.style,preset:soul.preset??null},name);setLocal('personaIdea',undefined)}}>{t('就用这个')}</Action></div></div>}</div>
+ const {command,local,setLocal}=usePage(),idea=local.personaIdea??{hint:''},apply=usePersonaApply(soul),name=soul.assistant_name||'NearSide',shownName=assistantNameIn(name,currentLanguage())
+ const draft=async()=>{try{const result=await command('persona.draft',{language:currentLanguage(),assistant_name:shownName,hint:idea.hint.trim()});setLocal('personaIdea',{...idea,result,error:''})}catch(error){setLocal('personaIdea',{...idea,error:personaError(error)});throw error}}
+ return <div className="persona-idea"><h4>{t('或者用一句话描述它')}</h4><Field label="一句话描述" value={idea.hint} maxLength={120} placeholder={t('比如：毒舌但心软的猫；像老派绅士一样讲究')} onChange={(hint:string)=>setLocal('personaIdea',{hint,error:''})}/><div className="preference-actions"><Action actionKey="persona:draft" disabled={!idea.hint.trim()} action={draft}>{t(idea.result?'换一个':'生成')}</Action></div>{idea.error&&<p className="soul-error" role="alert">{shown(idea.error)}</p>}{idea.result&&<div className="persona-preview"><p className="persona-sample">“{idea.result.sample}”</p><details><summary>{t('看看完整设定')}</summary><p className="soul-role">{idea.result.style}</p></details><div className="preference-actions"><Action className="page-add" actionKey="persona:use" action={async()=>{await apply({assistant_name:name,style:idea.result.style,preset:soul.preset??null},shownName);setLocal('personaIdea',undefined)}}>{t('就用这个')}</Action></div></div>}</div>
 }
 
 /** Both names live in the runtime, so the model, every client and this page read the same value. */

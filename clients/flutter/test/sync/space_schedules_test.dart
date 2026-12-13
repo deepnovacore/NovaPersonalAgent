@@ -569,4 +569,228 @@ void main() {
       expect(await f.work.changes(), isEmpty);
     });
   });
+
+  test('an edit of ours still on its way, then changed back here, is sent '
+      'again once it is read back rather than adopted', () async {
+    await withFixture((f) async {
+      await f.remote('mac', {
+        'type': 'schedule.define',
+        'schedule': 's1',
+        'def': desktopDef(),
+      });
+      await f.space.sync();
+      Future<void> retitle(String title) async {
+        final item = f.repository.items.single;
+        await f.repository.update('s1', item['revision'] as int, {
+          for (final k in [
+            'goal',
+            'acceptance',
+            'rule',
+            'provider',
+            'context',
+            'permission',
+          ])
+            k: item[k],
+          'title': title,
+        });
+      }
+
+      await retitle('早报');
+      await f.space.sync();
+      // Sent, not read back yet.
+      final ours = await f.work.changes();
+      expect(ours.single['def']['title'], '早报');
+      // Changed back here meanwhile: the log agrees for now, nothing goes out.
+      await retitle('晨间简报');
+      await f.space.sync();
+      expect(await f.work.changes(), isEmpty);
+      // Ours read back: the later edit here goes out after it.
+      await f.work.apply([
+        for (final op in ours) (op: op, from: 'iphone', own: true),
+      ]);
+      await f.space.sync();
+      expect(f.repository.items.single['title'], '晨间简报');
+      final again = await f.work.changes();
+      expect(again.single['def']['title'], '晨间简报');
+    });
+  });
+
+  test('"立即执行": paused in the log it is refused; otherwise its claim goes '
+      'out under the moment asked and the result follows it', () async {
+    await withFixture((f) async {
+      await f.remote('mac', {
+        'type': 'schedule.define',
+        'schedule': 's1',
+        'def': {...desktopDef(), 'enabled': false},
+      });
+      expect(await f.space.beforeManual('s1'), 'schedule_paused');
+      await f.remote('mac', {
+        'type': 'schedule.define',
+        'schedule': 's1',
+        'def': desktopDef(),
+      });
+      expect(await f.space.beforeManual('s1'), isNull);
+      final run = await f.repository.claimManual('s1');
+      f.space.claimManual(run);
+      final at = run['slot']['scheduled_at'] as String;
+      final key = scheduleKey('s1', at);
+      expect(f.work.claim(key).standing, ClaimStanding.pending);
+      // Reported before the claim is read back: the result is queued after it.
+      await f.space.finished({...run, 'status': 'completed'}, () async => '好');
+      await f.readBack();
+      expect(f.work.item(key)!['claimer'], 'iphone');
+      expect(f.work.item(key)!['status'], 'done');
+      expect(f.notices.single.$1.body, '好');
+      await f.remote('mac', {'type': 'schedule.remove', 'schedule': 's1'});
+      expect(await f.space.beforeManual('s1'), 'schedule_not_found');
+    });
+  });
+
+  test('a manual run whose claim never went out claims when it reports, '
+      'recent ones only', () async {
+    await withFixture((f) async {
+      await f.remote('mac', {
+        'type': 'schedule.define',
+        'schedule': 's1',
+        'def': desktopDef(),
+      });
+      await f.space.sync();
+      final run = await f.repository.claimManual('s1');
+      f.now += 25 * 60 * min;
+      await f.space.finished({...run, 'status': 'completed'}, () async => '旧');
+      expect(await f.work.changes(), isEmpty);
+      f.now -= 2 * 60 * min;
+      await f.space.finished({...run, 'status': 'completed'}, () async => '新');
+      await f.readBack();
+      final key = scheduleKey('s1', run['slot']['scheduled_at'] as String);
+      expect(f.work.item(key)!['status'], 'done');
+    });
+  });
+
+  test('a desktop goal past 8,000 characters imports here, so the scopes '
+      'it revokes hold for "立即执行"', () async {
+    await withFixture((f) async {
+      await f.remote('mac', {
+        'type': 'schedule.define',
+        'schedule': 's1',
+        'def': desktopDef(),
+      });
+      await f.space.sync();
+      expect(f.repository.items.single['permission'], 'auto');
+      await f.remote('mac', {
+        'type': 'schedule.define',
+        'schedule': 's1',
+        'def': {
+          ...desktopDef(),
+          'goal': 'x' * 8001,
+          'context': {...desktopDef()['context'] as Map, 'messages': false},
+          'permission': 'read_only',
+        },
+      });
+      expect(await f.space.beforeManual('s1'), isNull);
+      final item = f.repository.items.single;
+      expect((item['goal'] as String).length, 8001);
+      expect((item['context'] as Map)['messages'], isNot(true));
+      expect(item['permission'], 'read_only');
+    });
+  });
+
+  test('a log version this phone could not take in is not run from the old '
+      'copy: "立即执行" is refused and no slot is claimed', () async {
+    await withFixture((f) async {
+      await f.remote('mac', {
+        'type': 'schedule.define',
+        'schedule': 's1',
+        'def': {...desktopDef(), 'executor': 'iphone'},
+      });
+      await f.space.sync();
+      // A rule this phone refuses: the import fails, the old copy stays.
+      await f.remote('mac', {
+        'type': 'schedule.define',
+        'schedule': 's1',
+        'def': {
+          ...desktopDef(),
+          'executor': 'iphone',
+          'permission': 'read_only',
+          'rule': {'kind': 'daily', 'timezone': 'UTC', 'time': '8am'},
+        },
+      });
+      expect(await f.space.beforeManual('s1'), 'schedule_version_changed');
+      expect(f.repository.items.single['permission'], 'auto');
+      f.now = slot.millisecondsSinceEpoch + min;
+      f.presence = (owner: 'mac', ownerSeen: f.now);
+      final run = (await f.repository.claimDue()).single;
+      expect(await f.space.gate(run, foreground: true), 'wait');
+      expect(await f.work.changes(), isEmpty);
+      // Another device's newer shape: refused too.
+      await f.remote('mac', {
+        'type': 'schedule.define',
+        'schedule': 's1',
+        'def': {...desktopDef(), 'extra': 1},
+      });
+      expect(await f.space.beforeManual('s1'), 'schedule_unsupported');
+    });
+  });
+
+  test('a claim of ours whose run is gone (removed before it was bound) is '
+      'settled as failed, not left running', () async {
+    await withFixture((f) async {
+      await f.remote('mac', {
+        'type': 'schedule.define',
+        'schedule': 's1',
+        'def': desktopDef(),
+      });
+      await f.space.sync();
+      final run = await f.repository.claimManual('s1');
+      f.space.claimManual(run);
+      await f.readBack();
+      final key = scheduleKey('s1', run['slot']['scheduled_at'] as String);
+      expect(f.work.item(key)!['state'], 'running');
+      // The process ended here; on restart the removal comes in and the
+      // unbound run goes with the task.
+      await f.remote('mac', {'type': 'schedule.remove', 'schedule': 's1'});
+      await f.space.sync();
+      expect(f.repository.runs, isEmpty);
+      await f.readBack();
+      expect(f.work.item(key)!['state'], 'finished');
+      expect(f.work.item(key)!['status'], 'failed');
+      // Once only.
+      await f.space.sync();
+      expect(await f.work.changes(), isEmpty);
+    });
+  });
+
+  test('a result queued before a restart is not queued or noticed again '
+      'before it is read back', () async {
+    await withFixture((f) async {
+      await f.remote('mac', {
+        'type': 'schedule.define',
+        'schedule': 's1',
+        'def': desktopDef(),
+      });
+      await f.space.sync();
+      final run = await f.repository.claimManual('s1');
+      f.space.claimManual(run);
+      await f.readBack();
+      final done = {...run, 'status': 'completed'};
+      await f.space.finished(done, () async => '好');
+      // Sent, not read back yet; then the app restarts.
+      expect((await f.work.changes()).single['type'], 'schedule.result');
+      final again = PhoneSpaceSchedules(
+        repository: f.repository,
+        directory: f.dir,
+        work: () => f.work,
+        device: () => 'iphone',
+        members: () => f.members,
+        presence: () => f.presence,
+        notifyPhones: (notice, tag) async => f.notices.add((notice, tag)),
+        now: () => f.now,
+      );
+      await again.finished(done, () async => '好');
+      expect(await f.work.changes(), isEmpty);
+      expect(f.notices, hasLength(1));
+      // Manual: the notice points at no conversation message.
+      expect(f.notices.single.$1.message, isNull);
+    });
+  });
 }

@@ -13,6 +13,7 @@ class ScheduleSpaceView {
     this.names = const {},
     this.owner,
     this.work,
+    this.kinds = const {},
   });
 
   /// No Space, or this phone alone in it.
@@ -25,6 +26,10 @@ class ScheduleSpaceView {
   /// The device that takes `auto` tasks (the background owner), when known.
   final String? owner;
   final WorkModel? work;
+
+  /// Each member's kind as the hub last saw it ('desktop', 'phone'…), when
+  /// known: only a computer serves another device's 「立即执行」.
+  final Map<String, String?> kinds;
 
   /// Other members besides this phone: who runs a task can differ.
   bool get shared => members.any((m) => m != self);

@@ -502,7 +502,15 @@ class SettingsSyncModel implements LogModel {
       final canon = _canon(value);
       // An unset value is not pushed: it would clear what the Space has.
       final forced = pushes(push, key) && value != null;
-      if (_base[key] == canon && !forced) return;
+      // This device's own entries say what it is now. If the Space holds
+      // something else for them (a snapshot from before the last change),
+      // they go out again even though `_base` matches: nobody else may
+      // correct them.
+      final stale =
+          keyOwner(key) != null &&
+          value != null &&
+          canon != _canon(_formal[key]);
+      if (_base[key] == canon && !forced && !stale) return;
       _base[key] = canon;
       if (canon == _canon(_formal[key]) && !forced) return;
       ops.add({'type': 'setting.set', 'key': key, 'value': value});

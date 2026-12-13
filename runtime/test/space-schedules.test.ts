@@ -274,7 +274,7 @@ test('schedule.run_now from a phone: checks its params, knows the schedule, star
   assert.equal(await code({schedule: other.id, def_hash: defHash(def)}), 'not_executor')
 }))
 
-test('schedule.run_now runs only the version the phone saw: changed, not taken up yet, paused or removed is refused', () => fixture(async f => {
+test('schedule.run_now runs only the version the phone saw: changed, paused or removed is refused', () => fixture(async f => {
   const created = await f.schedules.create('c1', input, authority)
   await f.space.sync()
   await f.readBack()
@@ -285,12 +285,10 @@ test('schedule.run_now runs only the version the phone saw: changed, not taken u
   const def = f.work.item(definitionKey(created.id))!.def as SharedDefinition
   // The phone saw an older version than the Space holds.
   assert.equal(await code({schedule: created.id, def_hash: defHash({...def, goal: '旧目标'})}), 'schedule_version_changed')
-  // The Space changed and this desktop has not taken it up yet: the hash the phone saw is not what would run here.
+  // The Space changed since the phone looked: the call takes the change up first, and the phone's version is not it.
   const edited = {...def, goal: '只读飞书消息', context: {...def.context, messages: true}}
   await f.remote('iphone', {type: 'schedule.define', schedule: created.id, def: edited})
-  assert.equal(await code({schedule: created.id, def_hash: defHash(edited)}), 'schedule_version_changed')
-  assert.equal(f.schedules.list().find(item => item.id === created.id)!.context.messages, false)
-  await f.space.sync()
+  assert.equal(await code({schedule: created.id, def_hash: defHash(def)}), 'schedule_version_changed')
   assert.equal(f.schedules.get(created.id).context.messages, true)
   // Paused in the Space: refused, and a manual run already asked is skipped.
   const paused = {...edited, enabled: false}
@@ -309,7 +307,7 @@ test('schedule.run_now runs only the version the phone saw: changed, not taken u
   assert.equal((await serveScheduleRunNow(host, {schedule: again.id, def_hash: defHash(current)})).status, 'started')
 }))
 
-test('schedule.run_now: a local edit not sent out yet, or a definition not taken up yet, is not the version the phone saw', () => fixture(async f => {
+test('schedule.run_now: a local edit not sent out yet is not the version the phone saw; a definition not taken up yet is taken up first', () => fixture(async f => {
   const host = {schedules: f.schedules, spaceSchedules: f.space, scheduledTaskTick: () => Promise.resolve()} as unknown as PersonalAgentHost
   const code = async (params: unknown): Promise<string> => {
     try { await serveScheduleRunNow(host, params); return 'ok' } catch (error) { assert.ok(error instanceof DeviceCallError); return error.code }
@@ -322,10 +320,10 @@ test('schedule.run_now: a local edit not sent out yet, or a definition not taken
   const reading = {...input.context, messages: true}
   await f.schedules.update('u1', created.id, 1, {...input, goal: '只读飞书消息', context: reading}, {...authority, allowed_context: reading})
   assert.equal(await code({schedule: created.id, def_hash: seen}), 'schedule_version_changed')
-  // A schedule made on the phone that this desktop has not adopted yet: the phone refreshes rather than gives up.
+  // A schedule made on the phone that this desktop has not adopted yet is taken up by the call and runs.
   const def: SharedDefinition = {v: 1, ...input, title: '每日英语', executor: 'mac', permission: 'read_only', enabled: true}
   await f.remote('iphone', {type: 'schedule.define', schedule: 'phone-1', def})
-  assert.equal(await code({schedule: 'phone-1', def_hash: defHash(def)}), 'schedule_version_changed')
+  assert.equal(await code({schedule: 'phone-1', def_hash: defHash(def)}), 'ok')
   assert.equal(await code({schedule: 'never-1', def_hash: defHash(def)}), 'unknown_schedule')
 }))
 
@@ -407,4 +405,37 @@ test('upgraded with a narrowing of ours still in the engine (no edit count saved
   await work.apply([{op: {type: 'schedule.define', schedule: created.id, def: {...def, title: '新标题'}}, from: 'iphone', own: false}])
   await upgraded.sync()
   assert.equal(f.schedules.get(created.id).title, '新标题')
+}))
+
+test('an edit reverted before the hub hands it back goes out again instead of being undone by the read-back', () => fixture(async f => {
+  const created = await f.schedules.create('c1', input, authority)
+  await f.space.sync()
+  await f.readBack()
+  // A→B goes out and the engine takes it; before it reads back, the user reverts to A.
+  await f.schedules.update('u1', created.id, 1, {...input, title: '新标题'}, authority)
+  await f.space.sync()
+  const ours = await f.work.changes()
+  assert.equal(f.work.editPending(definitionKey(created.id)), true)
+  await f.schedules.update('u2', created.id, 2, input, authority)
+  await f.space.sync()
+  // B reads back: the revert stays and goes out again.
+  await f.work.apply(ours.map(op => ({op, from: 'mac', own: true})))
+  await f.space.sync()
+  assert.equal(f.schedules.get(created.id).title, input.title)
+  const resent = await f.work.changes()
+  assert.equal(resent.length, 1)
+  assert.equal((resent[0] as {def: {title: string}}).def.title, input.title)
+}))
+
+test('schedule.run_now from a phone takes up a phone edit first instead of refusing it as changed', () => fixture(async f => {
+  const created = await f.schedules.create('c1', input, authority)
+  await f.space.sync()
+  await f.readBack()
+  const host = {schedules: f.schedules, spaceSchedules: f.space, scheduledTaskTick: () => Promise.resolve()} as unknown as PersonalAgentHost
+  const def = f.work.item(definitionKey(created.id))!.def as SharedDefinition
+  // Edited on the phone a moment ago, before this desktop's next mirroring pass.
+  const edited = {...def, goal: '说明天的日程'}
+  await f.remote('iphone', {type: 'schedule.define', schedule: created.id, def: edited})
+  assert.equal((await serveScheduleRunNow(host, {schedule: created.id, def_hash: defHash(edited)})).status, 'started')
+  assert.equal(f.schedules.get(created.id).goal, '说明天的日程')
 }))

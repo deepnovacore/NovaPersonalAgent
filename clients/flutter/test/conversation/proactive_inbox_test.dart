@@ -216,6 +216,27 @@ void main() {
     expect(_messages(store).where((m) => m['id'] != null), isEmpty);
   });
 
+  test('a 「立即执行」 run stays on its page: no main-conversation message, '
+      'and its notice points at none; a scheduled one is unchanged', () async {
+    Future<String> result(String id) async => '答案 $id';
+    await inbox.sync(store, const [], result);
+    await inbox.sync(store, [
+      {..._run('manual', 'completed'), 'trigger': 'manual'},
+      {..._run('manual-failed', 'failed'), 'trigger': 'manual'},
+      _run('scheduled', 'completed'),
+    ], result);
+    final ids = _messages(store).map((m) => m['id']).where((id) => id != null);
+    expect(ids, ['scheduled-result:scheduled']);
+    expect(scheduleNoticeMessage('manual', 'completed', manual: true), isNull);
+    expect(scheduleNoticeMessage('manual', 'failed', manual: true), isNull);
+    expect(
+      scheduleNoticeMessage('scheduled', 'completed'),
+      'scheduled-result:scheduled',
+    );
+    expect(scheduleRunManual({'trigger': 'manual'}), isTrue);
+    expect(scheduleRunManual(_run('scheduled', 'completed')), isFalse);
+  });
+
   test('bodies and envelopes', () async {
     Future<String> result(String id) async => '今天没有变化';
     await inbox.sync(store, const [], result);
