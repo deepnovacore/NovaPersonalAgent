@@ -242,6 +242,11 @@ UsagePrice? _llm(UsageRecord r) {
         ),
         // No longer on Google's page; OpenRouter's list price.
         'gemini-3.5-flash' => ((1.5, .15, 9), _openRouterSource),
+        // Flat to 1M tokens; thinking bills as output (checked 2026-12-13).
+        'gemini-4-hydrogen' => (
+          (1.5, .075, 7.5),
+          'https://aistudio.google.com/docs/pricing',
+        ),
         _ => null,
       };
       if (rates == null) return null;

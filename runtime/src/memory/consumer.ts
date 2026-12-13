@@ -1,5 +1,5 @@
 import {createHash as embeddingHash} from 'node:crypto'
-import {requireIntegratedRealtime, resolveSelectedModelConnection, resolveModelRoute, type Settings} from '../config/config.js'
+import {requireIntegratedRealtime, resolveSelectedModelConnection, resolveModelRoute, resolveVoiceRoute, type Settings} from '../config/config.js'
 import {requireSelectedCascadedLlmConfig} from '../config/cascaded-realtime-config.js'
 
 export function configuredMemoryConsumer(settings: Settings, mode: 'text'|'voice'): string|undefined {
@@ -23,7 +23,14 @@ export function configuredDiscoveryConsumer(settings:Settings):string|undefined 
   return embeddingHash('sha256').update(JSON.stringify({provider:connection.provider,endpoint:connection.baseUrl,model:route?.model??settings.support_model})).digest('hex')
 }
 
+/** Who reads a report when it is said in the persona's voice: the voice lane, else the support lane it falls back to. */
+export function configuredChatVoiceConsumer(settings:Settings):string|undefined {
+  const route=resolveVoiceRoute(settings)
+  if (!route) return configuredDiscoveryConsumer(settings)
+  return embeddingHash('sha256').update(JSON.stringify({provider:route.provider,endpoint:route.baseUrl,model:route.model})).digest('hex')
+}
+
 export function configuredMemoryConsumers(settings:Settings):string[] {
-  const discovery=configuredDiscoveryConsumer(settings)
-  return [...new Set([...(['text','voice'] as const).map(mode=>configuredMemoryConsumer(settings,mode)).filter((value):value is string=>value!==undefined),...(discovery?[discovery]:[])])]
+  const discovery=configuredDiscoveryConsumer(settings),voice=configuredChatVoiceConsumer(settings)
+  return [...new Set([...(['text','voice'] as const).map(mode=>configuredMemoryConsumer(settings,mode)).filter((value):value is string=>value!==undefined),...(discovery?[discovery]:[]),...(voice?[voice]:[])])]
 }

@@ -42,7 +42,7 @@ function validMessage(m: unknown): m is Obj {
   return typeof v.id === 'string' && v.id.length > 0 && v.id.length <= 128 && ['user', 'assistant', 'tool'].includes(v.role) &&
     typeof v.text === 'string' && typeof v.at === 'string' &&
     (v.tool_calls === undefined || (Array.isArray(v.tool_calls) && v.tool_calls.every((c: Obj) => typeof c?.id === 'string' && typeof c.name === 'string' && typeof c.arguments === 'string'))) &&
-    (v.tool_call_id === undefined || typeof v.tool_call_id === 'string') && (v.feedback === undefined || v.feedback === null || typeof v.feedback === 'string')
+    (v.tool_call_id === undefined || typeof v.tool_call_id === 'string') && (v.report === undefined || typeof v.report === 'string') && (v.feedback === undefined || v.feedback === null || typeof v.feedback === 'string')
 }
 
 export function validConversationOp(op: Obj): boolean {
@@ -70,6 +70,7 @@ export function syncedMessage(message: Message): Obj {
     id: message.id, role: message.role, text: message.text, at: message.created_at,
     ...(message.delivery === 'interrupted' || message.generation_status === 'interrupted' ? {interrupted: true} : {}),
     ...(message.proactive ? {proactive: message.proactive} : {}),
+    ...(message.report ? {report: message.report} : {}),
     ...(message.feedback ? {feedback: message.feedback} : {}),
   }
 }
@@ -94,6 +95,7 @@ function desktopMessage(conversation: string, synced: Obj): Message {
     ...(synced.interrupted === true ? {delivery: 'interrupted' as const} : {}),
     ...(desktopFeedback(synced.feedback) ? {feedback: desktopFeedback(synced.feedback)!} : {}),
     ...(envelope.success ? {origin: 'proactive' as const, proactive: envelope.data} : {}),
+    ...(typeof synced.report === 'string' && synced.report ? {report: clip(synced.report, 6000)} : {}),
   }
 }
 

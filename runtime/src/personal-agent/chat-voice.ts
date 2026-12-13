@@ -29,11 +29,16 @@ export type ChatVoiceWriter=(input:ChatVoiceInput,signal:AbortSignal)=>Promise<s
 export type ChatVoiceRejection='empty'|'too_long'|'report_language'|'too_many_questions'|'number_not_in_report'|'date_not_in_report'|'staleness_dropped'|'risk_dropped'
 
 export const CHAT_VOICE_MAX_CHARS=900
+/** English takes about 2.5 characters for what Chinese says in one. */
+export const CHAT_VOICE_MAX_CHARS_LATIN=2400
+/** Questions a lesson's quiz may ask; only the closing paragraph is held to one question for the user. */
+const CHAT_VOICE_MAX_QUESTIONS=6
+const questions=(text:string)=>(text.match(/[?？]/gu)??[]).length
 export const CHAT_VOICE_BUDGET_MS=20_000
 const REPORT_MAX=12_000,TURN_MAX=600,TURNS=6
 
 /** Report-register phrases that never belong in a chat bubble. */
-const REPORT_LANGUAGE=/覆盖说明|覆盖范围|能确证|不能确证|无法确证|供你决定|需要你定的|检索状态|降级|traded_today|报告写入|已写入|写入文件|\.md\b|宿主|验收|evidence|coverage|I am (?:Nova|NearSide)|^我是[^，。,\n]{1,8}[。，,]/imu
+const REPORT_LANGUAGE=/覆盖说明|覆盖范围|能确证|不能确证|无法确证|供你决定|需要你定的|检索状态|降级|traded_today|报告写入|已写入|写入文件|\.md\b|宿主|验收|\bcoverage (?:note|notes|status|summary)\b|\bevidence(?:_refs|[ _]refs?)\b|\b(?:evidence|coverage):|I am (?:Nova|NearSide)|^我是[^，。,\n]{1,8}[。，,]/imu
 /** The report says its data is not live; the bubble must keep that in some words. */
 const STALE_SOURCE=/traded_today\s*=\s*false|延迟约?\s*\d+\s*分钟|非实时|不是实时|收盘价|上一交易日|上个交易日|昨[日天]|delayed|previous close|not live/iu
 const STALE_SAID=/收盘|昨[日天]|延迟|不是实时|非实时|还没开盘|没开盘|休市|上一?个?交易日|截至|delayed|close|yesterday|not live/iu
@@ -89,11 +94,13 @@ function numbersIn(text:string):Set<string>{return new Set([...text.normalize('N
 
 /** Deterministic checks between the report and a candidate bubble; any failure falls back to the report. */
 export function checkChatVoice(report:string,candidate:string):{ok:true}|{ok:false;code:ChatVoiceRejection}{
- const text=candidate.trim()
+ // Full-width digits and punctuation count as the same facts.
+ const text=candidate.trim().normalize('NFKC');report=report.normalize('NFKC')
  if(!text)return {ok:false,code:'empty'}
- if([...text].length>CHAT_VOICE_MAX_CHARS)return {ok:false,code:'too_long'}
+ const chars=[...text],cjk=chars.filter(char=>/\p{Script=Han}/u.test(char)).length
+ if(chars.length>(cjk*3>=chars.length?CHAT_VOICE_MAX_CHARS:CHAT_VOICE_MAX_CHARS_LATIN))return {ok:false,code:'too_long'}
  if(REPORT_LANGUAGE.test(text))return {ok:false,code:'report_language'}
- if((text.match(/[?？]/gu)??[]).length>1)return {ok:false,code:'too_many_questions'}
+ if(questions(text.split(/\n\s*\n/u).at(-1)!)>1||questions(text)>CHAT_VOICE_MAX_QUESTIONS)return {ok:false,code:'too_many_questions'}
  const known=numbersIn(report)
  for(const value of numbersIn(text))if(!known.has(value))return {ok:false,code:'number_not_in_report'}
  const fidelity=checkFactFidelity(text,[report])

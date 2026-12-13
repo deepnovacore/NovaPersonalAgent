@@ -856,10 +856,14 @@ export const RECOMMENDED_VOICE_MODEL = Object.freeze({provider: 'gemini' as cons
  * (scheduled results and proactive messages in the main chat, diary, profile remark, briefs).
  * An explicit route wins; otherwise a configured Gemini key selects the recommended model. Null
  * means the caller falls back to the support lane. No other provider's key is ever borrowed.
+ * While the support lane runs on a self-hosted or on-device model the user kept their background
+ * text off the cloud, so the voice lane follows it instead of picking Gemini.
  */
 export function resolveVoiceRoute(settings: Settings): ResolvedModelRoute | null {
   const routed = resolveModelRoute(settings, 'voice')
   if (routed !== null) return routed
+  const support = settings.model_routes.support?.provider ?? effectiveTextProvider(settings)
+  if (support === 'self-hosted') return null
   const connection = resolveProviderModelConnection(settings, RECOMMENDED_VOICE_MODEL.provider)
   if (connection === null || connection.missing !== null) return null
   return Object.freeze({

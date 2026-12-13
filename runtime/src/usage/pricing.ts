@@ -115,6 +115,8 @@ function llm(report:Report):UsagePrice {
    return tokens(report,model==='claude-sonnet-5-5'?[2,.1,10]:model==='claude-haiku-5-5'?(input>100000?[.5,.05,2.5]:[.1,.01,.5]):null,'https://platform.claude.com/docs/en/about-claude/pricing',true)
   case 'gemini':
    if(model==='gemini-3.5-flash-lite')return tokens(report,[.3,.03,2.5],'https://aistudio.google.com/docs/pricing',true)
+   // Flat to 1M tokens; thinking bills as output (checked 2026-12-13).
+   if(model==='gemini-4-hydrogen')return tokens(report,[1.5,.075,7.5],'https://aistudio.google.com/docs/pricing',true)
    // No longer on Google's page; OpenRouter's list price.
    return tokens(report,model==='gemini-3.5-flash'?[1.5,.15,9]:null,OPENROUTER,true)
   case 'xai':

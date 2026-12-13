@@ -62,7 +62,7 @@ function localStages(settings) {
   return LOCAL_LLM_STAGES.filter(stage => local.stages?.[stage] === 'local')
 }
 
-const STAGE_LANES = Object.freeze({task: ['conversationText'], support: ['support', 'fast', 'compressor']})
+const STAGE_LANES = Object.freeze({task: ['conversationText'], support: ['support', 'fast', 'compressor', 'voice']})
 
 /**
  * The routes the runtime will read. A Host Space normally owns them in its own document (`hostRoutes`,

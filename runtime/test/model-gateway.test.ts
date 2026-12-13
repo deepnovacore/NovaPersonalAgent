@@ -363,3 +363,24 @@ test('official Gemini endpoint gets the lowest reasoning effort when reasoning i
  assert.equal(bodies[0]!.reasoning_effort,'low')
  assert.equal(Object.hasOwn(bodies[1]!,'reasoning_effort'),false)
 })
+
+test('Gemini gets the least thinking each model takes', async () => {
+ const {geminiLeastEffort} = await import('../src/model/model-gateway.js')
+ assert.equal(geminiLeastEffort('gemini-2.5-flash'), 'none')
+ assert.equal(geminiLeastEffort('gemini-3.5-flash'), 'minimal')
+ assert.equal(geminiLeastEffort('gemini-4-hydrogen'), 'low')
+})
+
+test('the fallback gateway retries a failed call on the second model, never a cancelled one', async () => {
+ const {fallbackModelGateway, GatewayError} = await import('../src/model/model-gateway.js')
+ const seen:string[]=[]
+ const failing={complete:async(request:any)=>{seen.push('a:'+request.model);throw new GatewayError('provider_unavailable')},async *stream(){throw new GatewayError('provider_unavailable')}} as any
+ const working={complete:async(request:any)=>{seen.push('b:'+request.model);return {text:'ok'}},async *stream(){yield {type:'text',text:'ok'}}} as any
+ const gateway=fallbackModelGateway(failing,'gemini-4-hydrogen',working,'deepseek-flash')
+ assert.equal((await gateway.complete({model:'gemini-4-hydrogen',system:'s',prompt:'p'}) as any).text,'ok')
+ assert.deepEqual(seen,['a:gemini-4-hydrogen','b:deepseek-flash'])
+ const controller=new AbortController();controller.abort()
+ await assert.rejects(gateway.complete({model:'gemini-4-hydrogen',system:'s',prompt:'p',signal:controller.signal}))
+ const deltas=[];for await (const delta of gateway.stream({model:'gemini-4-hydrogen',system:'s',prompt:'p'} as any))deltas.push(delta)
+ assert.equal(deltas.length,1)
+})

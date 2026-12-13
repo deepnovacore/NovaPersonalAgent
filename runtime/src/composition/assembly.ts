@@ -1,4 +1,4 @@
-import {configuredDiscoveryConsumer} from '../memory/consumer.js'
+import {configuredChatVoiceConsumer, configuredDiscoveryConsumer} from '../memory/consumer.js'
 import {FULL_MEMORY_TOOLS, memoryToolsFor, type MemoryToolCapabilities} from '../memory/tool-capabilities.js'
 import {createWorkbenchGenerator} from '../model/workbench-writer.js'
 import {observeOperation} from '../usage/context.js'
@@ -43,7 +43,7 @@ import { RealClock, type Clock } from '../core/clock.js'
 import { capabilitiesFromSettings, resolveSelectedModelConnection, resolveModelRoute, resolveVoiceRoute, resolveProactivity, resolveToleratingMissingCredentials, resolveWatchModelConnection, type ProviderModelConnection, type ResolvedModelRoute, type Settings } from '../config/config.js'
 import { MonotonicIdFactory, type IdFactory } from '../core/ids.js'
 import { GatewayCompressor } from '../model/model-adapters.js'
-import { unconfiguredModelGateway, OpenAIModelGateway, type MetricsSink, type ModelGateway } from '../model/model-gateway.js'
+import { fallbackModelGateway, unconfiguredModelGateway, OpenAIModelGateway, type MetricsSink, type ModelGateway } from '../model/model-gateway.js'
 import { ResponsesModelGateway } from '../model/responses-model-gateway.js'
 import { classifyProactiveSelection, runProactiveSelection } from '../core/calls.js'
 import {
@@ -127,7 +127,7 @@ export interface Assembly {
     profileParticipantMessages?: boolean
     models: Required<Pick<HostOptions,
       'generateProfile' | 'generateDigests' | 'generateContext' | 'generateWorkbench' | 'generateTimeline' | 'rankNews' | 'understand'
-      | 'prepareBrief' | 'prepareProposal' | 'summarizeMemory' | 'discover' | 'proposeGoals' | 'prepareGoalCheckin' | 'updateGoalProgress'>> & Pick<HostOptions, 'rankNewsFallback' | 'discoveryMemoryConsumer' | 'draftPersona' | 'writeProfileRemark' | 'writeChatVoice' | 'replyToFeishuCard'>
+      | 'prepareBrief' | 'prepareProposal' | 'summarizeMemory' | 'discover' | 'proposeGoals' | 'prepareGoalCheckin' | 'updateGoalProgress'>> & Pick<HostOptions, 'rankNewsFallback' | 'discoveryMemoryConsumer' | 'chatVoiceMemoryConsumer' | 'draftPersona' | 'writeProfileRemark' | 'writeChatVoice' | 'replyToFeishuCard'>
     taskVerifier: Pick<GatewayTaskVerifier, 'evaluateTask'>
   }
 
@@ -336,7 +336,8 @@ export function buildAssembly(options: AssemblyOptions): Assembly {
   const supportGateway = supportRoute === null ? legacyBaseGateway() : routeGateway(supportRoute)
   const compressorGateway = compressorRoute === null ? supportGateway : routeGateway(compressorRoute)
   const voiceRoute = resolveVoiceRoute(settings)
-  const voiceGateway = voiceRoute === null || voiceRoute.missing !== null ? supportGateway : routeGateway(voiceRoute)
+  // Falls back to the support model on any call-time failure, not only when the route is missing.
+  const voiceGateway = voiceRoute === null || voiceRoute.missing !== null ? supportGateway : fallbackModelGateway(routeGateway(voiceRoute), voiceRoute.model, supportGateway, routedSettings.support_model)
   const voiceModel = voiceRoute === null || voiceRoute.missing !== null ? routedSettings.support_model : voiceRoute.model
   const searchTransport: SearchTransport | undefined = !capabilities.modules.search.enabled ? undefined : options.searchTransport
     ?? (capabilities.modules.search.provider === 'mcp'
@@ -527,6 +528,7 @@ export function buildAssembly(options: AssemblyOptions): Assembly {
       prepareProposal: observeOperation('proactivity',writer.prepareProposal.bind(writer)),
       summarizeMemory: observeOperation('memory',writer.summarizeMemory.bind(writer)),
       discoveryMemoryConsumer:()=>configuredDiscoveryConsumer(settings),
+      chatVoiceMemoryConsumer:()=>configuredChatVoiceConsumer(settings),
       discover: observeOperation('proactivity',async (snapshot,signal)=>{
         const {proposals,diagnostics}=await proactive.discoverDetailed(snapshot,signal)
         try{options.telemetry?.record('discovery.candidates',{evidence_refs:snapshot.evidence_refs,snippet_refs:snapshot.retrieval?.snippets.map(row=>row.evidence_id)??[],memory_refs:snapshot.memory.map(row=>({entry_id:row.id,version:row.version})),daily_budget_remaining:snapshot.daily_budget_remaining??null,diagnostics:{...diagnostics},proposals:proposals.map(({timing,...proposal})=>timing?{...proposal,timing}:proposal)})}catch{/* diagnostics must not change admission */}

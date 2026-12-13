@@ -2095,6 +2095,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       Future<bool> viaGateway() async =>
           await _experienceSession.active() &&
           await settings.readVoiceChoice() == VoiceChoice.auto &&
+          !await settings.chatsOnDevice() &&
           !await settings.hasGeminiKey();
       final writer = fallbackChatVoiceWriter((input, _) async {
         if (!await viaGateway()) throw StateError('not_gateway');
