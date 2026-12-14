@@ -1,3 +1,4 @@
+import {withUsageContext} from '../usage/context.js'
 import type {OwnerGatePort} from './owner-gate.js'
 import type {PeerToolAccess} from './peer-tools.js'
 import type {DesktopConversations} from './conversation-sync.js';
@@ -3538,7 +3539,7 @@ export class PersonalAgentHost {
             data = this.snapshot();
         }
         else if(command.method==='owner_gate.run_here'){const q=z.object({on:z.boolean()}).strict().parse(p);if(!this.options.ownerGate)throw Error('owner_gate_unavailable');await this.options.ownerGate.setRunHere(q.on);if(q.on){void this.timeline.refresh({force:false})}this.#notify();data={accepted:true}}
-        else if(command.method==='timeline.refresh'){const q=z.object({force:z.boolean().optional()}).strict().parse(p);await this.refreshTimeline();void this.timeline.refresh({force:q.force!==false});data={accepted:true}}
+        else if(command.method==='timeline.refresh'){const q=z.object({force:z.boolean().optional()}).strict().parse(p);await withUsageContext({trigger:'manual'},async()=>{await this.refreshTimeline();void this.timeline.refresh({force:q.force!==false})});data={accepted:true}}
         else if(command.method==='timeline.dismiss'){const q=z.object({id:z.string().min(1).max(128)}).strict().parse(p);await this.timeline.dismiss(q.id);data={ok:true}}
         else if(command.method==='context.refresh'){const q=z.object({force:z.boolean().optional()}).strict().parse(p);if(this.workbenchContext instanceof DailyWorkbench)void this.workbenchContext.refresh(false,q.force===true);else void this.workbenchContext.refresh();data={accepted:true}}
         else if(command.method==='context.undo'){const q=z.object({id:z.string().min(1).max(128)}).strict().parse(p);if(!(this.workbenchContext instanceof DailyWorkbench))throw Error('unavailable');await this.workbenchContext.undo(q.id);await this.#pruneGoalProgress();data={ok:true}}
@@ -3560,7 +3561,7 @@ export class PersonalAgentHost {
             await this.workbenchContext.dismiss(card.id)
         }
         else if(command.method==='context.dismiss'){const q=z.object({id:z.string().min(1).max(128)}).strict().parse(p);await this.workbenchContext.dismiss(q.id);data={ok:true}}
-        else if(command.method==='profile.refresh'){z.object({}).strict().parse(p);if(this.sourceProcessingAgent.enabled)await this.sourceProcessingAgent.refresh();else void this.profileWarmup.refresh(true);data={ok:true};}
+        else if(command.method==='profile.refresh'){z.object({}).strict().parse(p);await withUsageContext({trigger:'manual'},async()=>{if(this.sourceProcessingAgent.enabled)await this.sourceProcessingAgent.refresh();else void this.profileWarmup.refresh(true)});data={ok:true};}
         else if(command.method==='profile.suppress'){const q=z.object({section:z.enum(['about','work','interests','keywords']),names:z.array(z.string().trim().min(1).max(5000)).min(1).max(20)}).strict().parse(p);if(!this.sourceProcessingAgent.enabled)throw Error('unsupported');await this.sourceProcessingAgent.suppressProfile(q.section,q.names);data={ok:true};}
         else if(command.method==='profile.about'){const q=z.object({about:z.string().max(5000),expected_version:z.number().int().nonnegative()}).strict().parse(p);if(!this.sourceProcessingAgent.enabled)throw Error('unsupported');data=await this.sourceProcessingAgent.writeAbout(q.about,q.expected_version);}
         else if(command.method==='profile.history'){const q=z.object({limit:z.number().int().min(1).max(20).optional()}).strict().parse(p);data=this.sourceProcessingAgent.enabled?await this.sourceProcessingAgent.profileHistory(q.limit):{items:[]};}
@@ -3598,7 +3599,7 @@ export class PersonalAgentHost {
         else if (command.method === 'memory.reextract') {
             const q=z.object({id:z.string().min(1).max(256)}).strict().parse(p);
             if (!m?.reextract) throw Error('unsupported');
-            await m.reextract(q.id);await this.revalidate();await this.refreshMemory();
+            await withUsageContext({trigger:'manual'},()=>m.reextract!(q.id));await this.revalidate();await this.refreshMemory();
         }
         else if (command.method === 'memory.diaries') {
             const q=z.object({before:z.string().date().optional()}).strict().parse(p);

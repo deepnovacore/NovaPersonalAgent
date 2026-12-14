@@ -384,7 +384,7 @@ export function conversationRuntimeFactory(options:AssemblyOptions & Pick<Realti
   const digestConsumer=execution?configuredTaskVerifierConsumer(options.settings):undefined
   const bindScheduledTools=()=>{if(execution&&scheduledScope)scheduledTools=new ScheduledToolRuntime({host:options.host,grant:execution,scope:scheduledScope,tools:core.tools,retrieval:graph.retrieval,session:()=>graph.service.session,
    readonlyOperation,scheduledMcp,
-   ...(digestConsumer?{digester:{model:core.settings.support_model,consumer:digestConsumer,complete:async request=>(await core.gateway.complete({model:core.settings.support_model,system:request.system,prompt:request.prompt,jsonSchema:request.jsonSchema,reasoning:'disabled',maxTokens:4000,timeoutSeconds:120,...(request.signal?{signal:request.signal}:{})})).text}}:{}),
+   ...(digestConsumer?{digester:{model:core.settings.support_model,consumer:digestConsumer,complete:async request=>(await core.gateway.complete({usage:{feature:'scheduled',operation:'digest',trigger:'scheduled'},model:core.settings.support_model,system:request.system,prompt:request.prompt,jsonSchema:request.jsonSchema,reasoning:'disabled',maxTokens:4000,timeoutSeconds:120,...(request.signal?{signal:request.signal}:{})})).text}}:{}),
    dispatch:async(binding,args)=>{const cause=await scheduledCause(),grant=options.host.tasks.scheduledContext(execution!.fence,cause);return core.runtime.dispatchTaskExternal({executor:binding.executor!,op:binding.op!,request:args,origin_ref:cause},{kind:'realtime_tool',priority:100,routing_class:'user_awaited',origin:null,selected_suggestion:null},grant)},
   })}
   bindScheduledTools()

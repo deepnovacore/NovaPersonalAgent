@@ -17,6 +17,9 @@ import type { Clock } from '../core/clock.js'
 import type { JsonValue } from '../core/events.js'
 
 import {rotatedCredential} from '../config/credential-rotation.js'
+import {GatewayError} from './model-gateway-error.js'
+import {providerCircuit,isBackgroundCall,type ProviderCircuit} from './provider-circuit.js'
+import {currentUsageContext} from '../usage/context.js'
 export interface GatewayTextDelta {
   readonly kind: 'text'
   readonly text: string
@@ -131,17 +134,7 @@ export const unconfiguredModelGateway: ModelGateway = {
   complete() { return Promise.reject(new GatewayError('support_model_unconfigured')) },
 }
 
-/** A provider failure whose message carries only a stable classification. */
-export class GatewayError extends Error {
-  constructor(readonly classification: string) {
-    // Python interpolates the CPython exception type name here. That name cannot
-    // exist in Node, so this uses a stable classification instead, the same choice
-    // made for ExecutorContractError. Intake records only fixed failure categories;
-    // a model port failure reaches the reducer as `port_failure`.
-    super(`模型请求失败（${classification}）`)
-    this.name = 'GatewayError'
-  }
-}
+export {GatewayError} from './model-gateway-error.js'
 
 class LoggingMetrics implements MetricsSink {
   record(metrics: ModelMetrics): void {
@@ -278,6 +271,8 @@ export interface OpenAIGatewayOptions {
   readonly requestTimeout?: number
   /** Maximum silence between SSE body chunks, in seconds. */
   readonly streamIdleTimeout?: number
+  /** Availability shared by every gateway on this endpoint and key; injected by tests. */
+  readonly circuit?: ProviderCircuit
 }
 
 /** OpenAI-compatible transport. Prompts and outputs never enter metrics or logs. */
@@ -292,6 +287,9 @@ export class OpenAIModelGateway implements ModelGateway {
   readonly #thinkingControl: 'deepseek' | 'openai' | 'qwen' | 'gemini' | undefined
   readonly #requestTimeout: number
   readonly #streamIdleTimeout: number
+  readonly #circuit: ProviderCircuit | undefined
+  /** The credential's shared availability, resolved per call: a rotated key has its own. */
+  #circuitNow(): ProviderCircuit { return this.#circuit ?? providerCircuit(this.#endpoint, rotatedCredential(this.#apiKey)) }
 
   constructor(options: OpenAIGatewayOptions) {
     this.#onUsage = options.onUsage
@@ -308,12 +306,16 @@ export class OpenAIModelGateway implements ModelGateway {
     this.#thinkingControl = options.thinkingControl ?? (new URL(this.#endpoint).hostname==='dashscope.aliyuncs.com'?'qwen':new URL(this.#endpoint).hostname==='api.deepseek.com'?'deepseek':new URL(this.#endpoint).hostname==='generativelanguage.googleapis.com'?'gemini':undefined)
     this.#requestTimeout = options.requestTimeout ?? 120
     this.#streamIdleTimeout = options.streamIdleTimeout ?? 600
+    this.#circuit = options.circuit
     if (!Number.isFinite(this.#streamIdleTimeout) || this.#streamIdleTimeout <= 0) {
       throw new TypeError('streamIdleTimeout must be a positive finite number')
     }
   }
 
   async *stream(request: StreamRequest): AsyncIterable<GatewayDelta> {
+    // Refused before anything is metered: no request leaves while the account cannot pay for it.
+    const circuit = this.#circuitNow(), {probe} = circuit.admit(isBackgroundCall({...currentUsageContext(), ...request.usage}))
+    let settled = false
     const finishUsage=withUsageContext(request.usage??{},()=>beginModelUsage(this.#onUsage,this.#endpoint,request.model))
     let rawUsage:unknown
     const started = this.#clock.now()
@@ -356,10 +358,19 @@ export class OpenAIModelGateway implements ModelGateway {
           }
         }
       }
+      settled = true
+      // Only a stream that reached a finish reason proves the account works; a body without a completion proves nothing.
+      if (finishReason !== null) circuit.succeeded(probe)
+      else circuit.released(probe)
     } catch (error) {
       errorType = classify(error)
+      settled = true
+      if (request.signal?.aborted) circuit.released(probe)
+      else circuit.failed(new GatewayError(errorType), probe)
       throw new GatewayError(errorType)
     } finally {
+      // A consumer that stops reading early ends the stream without a verdict.
+      if (!settled) circuit.released(probe)
       finishUsage(rawUsage,request.signal?.aborted?'cancelled':errorType!==null?'error':finishReason===null?'cancelled':'success',requestId)
       this.#record(request.model, images.length, started, {
         requestId, inputTokens, outputTokens, finishReason, errorType,
@@ -368,6 +379,7 @@ export class OpenAIModelGateway implements ModelGateway {
   }
 
   async complete(request: CompleteRequest): Promise<GatewayCompletion> {
+    const circuit = this.#circuitNow(), {probe} = circuit.admit(isBackgroundCall({...currentUsageContext(), ...request.usage}))
     const finishUsage=withUsageContext(request.usage??{},()=>beginModelUsage(this.#onUsage,this.#endpoint,request.model,'llm',undefined,request.reasoning))
     let rawUsage:unknown
     const started = this.#clock.now()
@@ -398,9 +410,12 @@ export class OpenAIModelGateway implements ModelGateway {
       }
       const choice = payload.choices[0]!
       finishReason = choice.finish_reason ?? null
+      circuit.succeeded(probe)
       return {text: choice.message.content ?? '', ...(finishReason === null ? {} : {finish_reason: finishReason})}
     } catch (error) {
       errorType = classify(error)
+      if (request.signal?.aborted) circuit.released(probe)
+      else circuit.failed(new GatewayError(errorType), probe)
       throw new GatewayError(errorType)
     } finally {
       finishUsage(rawUsage,request.signal?.aborted?'cancelled':errorType!==null?'error':'success',requestId)
