@@ -513,10 +513,13 @@ function failCommit(db: DatabaseSync, nth: number): void {
 
 /** Fails the next ledger append (the app stopped after the local commit, before the op went out). */
 function failAppend(ledger: SpaceLedger): void {
-  Reflect.set(ledger, 'append', () => {
+  const crash = () => {
     Reflect.deleteProperty(ledger, 'append')
+    Reflect.deleteProperty(ledger, 'appendAll')
     throw new Error('simulated_crash')
-  })
+  }
+  Reflect.set(ledger, 'append', crash)
+  Reflect.set(ledger, 'appendAll', crash)
 }
 
 function forget(store: MemoryLedgerStore, db: DatabaseSync, entryId: string): void {
