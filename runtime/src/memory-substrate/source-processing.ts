@@ -4,7 +4,7 @@ import {z} from 'zod'
 import type {LedgerDatabase} from '../memory-ledger/store.js'
 import {canonicalJson} from '../text/canonical-json.js'
 import {sha256} from './source-state.js'
-import {effectiveEvidence,processingStamp,type EvidenceRecord} from './store.js'
+import {effectiveEvidence,evidenceForStamp,processingStamp,type EvidenceRecord} from './store.js'
 import {type ProfileDraft,profileDraftSchema,PROFILE_GENERATION_VERSION} from '../personal-agent/profile-warmup.js'
 import {appendProfileEntries,assignProfileIds,profileCompactionDue,profileEntryName} from '../personal-agent/profile-entries.js'
 import {profileEntryKey} from '../personal-agent/display-contract.js'
@@ -255,7 +255,7 @@ function source(db:LedgerDatabase,prefix:string,provider:string,evidenceId:strin
  const grant=processingStamp(db,[record.id],'extraction',provider)
  const headRevision=db.prepare('SELECT revision FROM processing_heads WHERE key=?').get(sha256(canonicalJson([record.source_id,record.locator])))?.revision??0
  const project=db.prepare("SELECT value FROM processing_decisions WHERE prefix=? AND kind='git' AND id=?").get(prefix,evidenceId)?.value??null
- return grant?{record,stamp:sha256(canonicalJson({record,grant,headRevision,recipe,project,algorithm:SOURCE_PROCESSING_VERSION}))}:null
+ return grant?{record,stamp:sha256(canonicalJson({record:evidenceForStamp(db,record),grant,headRevision,recipe,project,algorithm:SOURCE_PROCESSING_VERSION}))}:null
 }
 function readRefs(db:LedgerDatabase,prefix:string,provider:string,refs:ProcessingRef[],recipe:string,participants=false){
  const items=[]

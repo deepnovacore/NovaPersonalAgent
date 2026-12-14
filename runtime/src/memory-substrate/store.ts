@@ -87,6 +87,8 @@ export function initializeMemory(database:LedgerDatabase):void {
   initializeRetrieval(database)
   database.exec(`CREATE TABLE IF NOT EXISTS memory_evidence(id TEXT PRIMARY KEY,source_id TEXT NOT NULL,hash TEXT NOT NULL,payload_json TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS memory_message_heads(key TEXT PRIMARY KEY,evidence_id TEXT NOT NULL REFERENCES memory_evidence(id) ON DELETE CASCADE);
+    CREATE TABLE IF NOT EXISTS memory_evidence_first_retention(evidence_id TEXT PRIMARY KEY REFERENCES memory_evidence(id) ON DELETE CASCADE,retention_until TEXT NOT NULL);
+    CREATE TRIGGER IF NOT EXISTS memory_evidence_first_retention_delete AFTER DELETE ON memory_evidence BEGIN DELETE FROM memory_evidence_first_retention WHERE evidence_id=OLD.id; END;
     CREATE INDEX IF NOT EXISTS memory_evidence_source ON memory_evidence(source_id);
     CREATE INDEX IF NOT EXISTS memory_evidence_profile_time ON memory_evidence(json_extract(payload_json,'$.observed_at') DESC,id DESC) WHERE json_extract(payload_json,'$.source_kind') IN ('im','mail');
     CREATE INDEX IF NOT EXISTS memory_evidence_conversation_time ON memory_evidence(json_extract(payload_json,'$.observed_at') DESC) WHERE json_extract(payload_json,'$.source_kind')='conversation';
@@ -136,6 +138,11 @@ export function processingStamp(db:LedgerDatabase,ids:readonly string[],purpose:
   return sha256(canonicalJson(records.map(e=>{const object=sourceObjectFor(db,e!.source_id);return {id:e!.id,grant:readProcessingGrant(db,e!.source_id),activation:object?.activation_revision??null,fence:object?readConnection(db,object.connection_id)?.fence:null}})))
 }
 export const retrievalEvidence=(db:LedgerDatabase,id:string):EvidenceRecord|null=>effectiveEvidence(db,id)
+/** The record as derived work is keyed to it: a retention later extended by reading the text again reads as the first one. */
+export function evidenceForStamp(db:LedgerDatabase,record:EvidenceRecord):EvidenceRecord{
+  const first=db.prepare('SELECT retention_until FROM memory_evidence_first_retention WHERE evidence_id=?').get(record.id)?.retention_until
+  return typeof first==='string'?{...record,retention_until:first}:record
+}
 function write(db:LedgerDatabase,candidate:Candidate,deleted=false):EntryRevision|null {
   if(isPermanentlyPurged(db,candidate.entry_id))throw Error('STORE_PURGED_ID')
   const previous=current(db,candidate.entry_id)
@@ -370,7 +377,14 @@ export function memoryOperation(db:LedgerDatabase,operation:MemoryOperation,inpu
           && Date.parse(safe.retention_until)>Date.parse(existing.retention_until)
           ? {...existing,retention_until:safe.retention_until}:existing
         if(!existing)db.prepare('INSERT INTO memory_evidence VALUES(?,?,?,?)').run(safe.id,safe.source_id,safe.hash,canonicalJson(safe))
-        else if(refreshed!==existing)db.prepare('UPDATE memory_evidence SET payload_json=? WHERE id=?').run(canonicalJson(refreshed),safe.id)
+        else if(refreshed!==existing){
+          // Read again: only how long the text is kept moves. What was derived from it is keyed to the retention it was
+          // first processed under (evidenceForStamp), so it stays valid and is not processed again. Text that had
+          // already lapsed comes back as new.
+          if(Date.parse(existing.retention_until!)>Date.now())db.prepare('INSERT OR IGNORE INTO memory_evidence_first_retention VALUES(?,?)').run(safe.id,existing.retention_until)
+          else db.prepare('DELETE FROM memory_evidence_first_retention WHERE evidence_id=?').run(safe.id)
+          db.prepare('UPDATE memory_evidence SET payload_json=? WHERE id=?').run(canonicalJson(refreshed),safe.id)
+        }
         if(['im','mail'].includes(safe.source_kind))db.prepare('INSERT INTO memory_message_heads VALUES(?,?) ON CONFLICT(key) DO UPDATE SET evidence_id=excluded.evidence_id').run(createHash('sha256').update(canonicalJson([safe.source_id,safe.locator])).digest('hex'),safe.id)
         result=refreshed??safe;break
       }
