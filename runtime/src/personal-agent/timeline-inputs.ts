@@ -30,18 +30,21 @@ export function selectTimelineInputs(inputs:readonly TimelineInput[]):TimelineIn
  * window slides past midnight or a new message arrives, only the first and the latest day change, and every other batch
  * repeats its earlier request (and cached reply) exactly.
  */
+// With repeated notifications folded, a day's batch is mostly people's messages; screening recall falls when one request
+// holds many of them (a live 7-day run kept 99 topics at 200 rows vs 137 before folding), so screening asks smaller.
+export const TIMELINE_SCREENING_ROWS=80,TIMELINE_SCREENING_CHARS=24000
 export function timelineScreeningBatches(inputs:readonly TimelineInput[]):TimelineInput[][]{
  const days=new Map<string,{input:TimelineInput;at:number}[]>()
  inputs.forEach((input,at)=>{const day=input.observed_at?.slice(0,10)??'',rows=days.get(day)??[];rows.push({input,at});days.set(day,rows)})
  // Ties keep the incoming order, which is already stable within one conversation.
  const order=(a:{input:TimelineInput;at:number},b:{input:TimelineInput;at:number})=>(a.input.group??a.input.kind).localeCompare(b.input.group??b.input.kind)||(a.input.observed_at??'').localeCompare(b.input.observed_at??'')||a.at-b.at
- return [...days.keys()].sort().flatMap(day=>timelineBatches(days.get(day)!.sort(order).map(row=>row.input)))
+ return [...days.keys()].sort().flatMap(day=>timelineBatches(days.get(day)!.sort(order).map(row=>row.input),TIMELINE_SCREENING_ROWS,TIMELINE_SCREENING_CHARS))
 }
 
 /** Each input is inspected in exactly one bounded request. */
-export function timelineBatches(inputs:readonly TimelineInput[]):TimelineInput[][]{
+export function timelineBatches(inputs:readonly TimelineInput[],maxRows=200,maxChars=60000):TimelineInput[][]{
  const batches:TimelineInput[][]=[];let batch:TimelineInput[]=[],size=0
- for(const input of inputs){if(batch.length&&(size+input.text.length>60000||batch.length>=200)){batches.push(batch);batch=[];size=0}batch.push(input);size+=input.text.length}
+ for(const input of inputs){if(batch.length&&(size+input.text.length>maxChars||batch.length>=maxRows)){batches.push(batch);batch=[];size=0}batch.push(input);size+=input.text.length}
  if(batch.length)batches.push(batch)
  return batches
 }
