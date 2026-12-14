@@ -7,6 +7,7 @@ import 'package:nova_mobile/agent_core/model_client.dart';
 import 'package:nova_mobile/agent_core/model_settings.dart';
 import 'package:nova_mobile/conversation/local_chat_panel.dart';
 import 'package:nova_mobile/conversation/local_conversation_store.dart';
+import 'package:nova_mobile/experience/experience_reveal.dart';
 import 'package:nova_mobile/experience/onboarding.dart';
 import 'package:nova_mobile/space/space_storage.dart';
 import 'support/memory_space_persistence.dart';
@@ -25,12 +26,19 @@ void main() {
           mode: SpaceMode.standalone,
         ),
       );
+      FlutterSecureStorage.setMockInitialValues({});
+      ExperienceReveal.reset();
       await tester.pumpWidget(
         MaterialApp(
           home: ExperienceChooser(catalog: catalog, language: 'en'),
         ),
       );
+      await tester.pumpAndSettle();
       expect(find.text('Sample people'), findsOneWidget);
+      // Hidden until revealed on this phone.
+      expect(find.text('Experience code'), findsNothing);
+      ExperienceReveal.revealed.value = true;
+      await tester.pump();
       expect(find.text('Experience code'), findsOneWidget);
       expect(find.byType(TextField), findsNothing);
       await tester.pumpWidget(const SizedBox.shrink());

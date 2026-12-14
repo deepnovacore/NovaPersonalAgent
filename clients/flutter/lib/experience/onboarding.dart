@@ -3,6 +3,7 @@ import '../space/space_storage.dart';
 import 'persona.dart';
 import 'experience_session.dart';
 import 'experience_code_dialog.dart';
+import 'experience_reveal.dart';
 import '../ui/components.dart';
 
 class ExperienceChooser extends StatefulWidget {
@@ -26,6 +27,20 @@ class _ExperienceChooserState extends State<ExperienceChooser> {
   final session = ExperienceSession();
   bool busy = false;
   String? notice;
+
+  /// A redeemed code keeps its button; otherwise it waits on
+  /// [ExperienceReveal].
+  bool enrolled = false;
+
+  @override
+  void initState() {
+    super.initState();
+    ExperienceReveal.load();
+    session.enrolled().then((value) {
+      if (mounted && value) setState(() => enrolled = true);
+    });
+  }
+
   @override
   void dispose() {
     session.dispose();
@@ -94,12 +109,17 @@ class _ExperienceChooserState extends State<ExperienceChooser> {
     body: ListView(
       padding: const EdgeInsets.all(20),
       children: [
-        Align(
-          alignment: AlignmentDirectional.centerStart,
-          child: TextButton(
-            onPressed: busy ? null : redeem,
-            child: Text(t('体验码', 'Experience code')),
-          ),
+        ValueListenableBuilder<bool>(
+          valueListenable: ExperienceReveal.revealed,
+          builder: (context, revealed, _) => !revealed && !enrolled
+              ? const SizedBox.shrink()
+              : Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: TextButton(
+                    onPressed: busy ? null : redeem,
+                    child: Text(t('体验码', 'Experience code')),
+                  ),
+                ),
         ),
         if (notice != null) Text(notice!),
         if (busy) const LinearProgressIndicator(),

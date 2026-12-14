@@ -4,9 +4,12 @@ Before you have model keys of your own, an experience code lets NearSide use a s
 
 ## Redeeming
 
-- **Phone:** **Settings › Model › Experience code** (before you redeem, this row leads the list and says **Get trial access**). Enter the code and tap **Redeem code**. Every Space on this device can then use it; the row moves to the bottom of Settings and says **Active**.
-- **Computer:** **Settings › Experience code**, then redeem.
-- No code yet? Tap **No code yet? Join the waitlist** and leave an email address; we write when places open.
+Experience codes are handed out at official events, and the way to redeem one is hidden by default. **Hold one of the titles below for 5 seconds** and the redeem dialog opens; from then on the experience code shows on that device.
+
+- **Phone:** the title of **Connect a model** when you first start, or the **Model** heading in **Settings**. Once revealed, **Experience code** leads **Settings › Model** (saying **Get trial access**) and also appears on the **Me** page. Enter the code and tap **Redeem code**. Every Space on this device can then use it; the row moves to the bottom of Settings and says **Active**.
+- **Computer:** the **Connect a model** title on the welcome screen, or the **Model** heading in the Settings sidebar. Once revealed, **Experience code** appears in the sidebar; enter the code and redeem.
+- A device that has already redeemed a code keeps its row; no need to hold anything.
+- No code yet? In the redeem dialog, tap **No code yet? Join the waitlist** and leave an email address; we write when places open.
 
 ## What it covers
 

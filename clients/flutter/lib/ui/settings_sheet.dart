@@ -81,7 +81,11 @@ class SettingsGroup extends StatelessWidget {
     this.hue,
     this.raised,
     this.footer,
+    this.onTitleHold,
   });
+
+  /// See [NovaSection.onHeaderHold].
+  final VoidCallback? onTitleHold;
 
   /// A line under the group.
   final String? footer;
@@ -109,6 +113,7 @@ class SettingsGroup extends StatelessWidget {
   @override
   Widget build(BuildContext context) => NovaSection(
     header: title,
+    onHeaderHold: onTitleHold,
     footer: footer,
     surface: Nova.sheetCell,
     raised: raised,

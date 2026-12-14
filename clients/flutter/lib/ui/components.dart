@@ -3,6 +3,7 @@ import 'dart:async';
 
 import 'dart:math' as math;
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -16,6 +17,35 @@ import 'nova_notice.dart';
 import 'date_words.dart';
 
 /// iOS inset-grouped section in NearSide colours.
+/// Runs [onHold] once [child] is held still for [duration]. Nothing shows
+/// while it is held; a null [onHold] leaves [child] as it is.
+class LongHold extends StatelessWidget {
+  const LongHold({super.key, required this.child, this.onHold});
+  static const duration = Duration(seconds: 5);
+  final Widget child;
+  final VoidCallback? onHold;
+
+  @override
+  Widget build(BuildContext context) {
+    final hold = onHold;
+    if (hold == null) return child;
+    return RawGestureDetector(
+      behavior: HitTestBehavior.opaque,
+      gestures: {
+        LongPressGestureRecognizer:
+            GestureRecognizerFactoryWithHandlers<LongPressGestureRecognizer>(
+              () => LongPressGestureRecognizer(duration: duration),
+              (recognizer) => recognizer.onLongPress = () {
+                unawaited(HapticFeedback.mediumImpact());
+                hold();
+              },
+            ),
+      },
+      child: child,
+    );
+  }
+}
+
 class NovaSection extends StatefulWidget {
   const NovaSection({
     super.key,
@@ -24,6 +54,7 @@ class NovaSection extends StatefulWidget {
     this.footer,
     this.trailing,
     this.onHeaderTap,
+    this.onHeaderHold,
     this.surface,
     this.margin = const EdgeInsets.fromLTRB(16, 0, 16, 10),
     this.raised,
@@ -44,6 +75,10 @@ class NovaSection extends StatefulWidget {
   final String? header, footer;
   final Widget? trailing;
   final VoidCallback? onHeaderTap;
+
+  /// Runs after the header is held for [LongHold.duration], with no cue
+  /// while held: a way in that is not shown.
+  final VoidCallback? onHeaderHold;
   final EdgeInsetsGeometry margin;
 
   /// Row background, [Nova.cell] by default; use [Nova.sheetCell] when the
@@ -93,30 +128,33 @@ class _NovaSectionState extends State<NovaSection> {
     final rows = surface ?? (ground ? Nova.sheetCell : Nova.cell);
     final headerWidget = header == null && info == null
         ? null
-        : GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: onHeaderTap,
-            child: Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    header ?? '',
-                    style: TextStyle(
-                      color: Nova.secondary,
-                      fontSize: 13,
-                      fontWeight: raised ? FontWeight.w600 : FontWeight.w500,
+        : LongHold(
+            onHold: widget.onHeaderHold,
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: onHeaderTap,
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      header ?? '',
+                      style: TextStyle(
+                        color: Nova.secondary,
+                        fontSize: 13,
+                        fontWeight: raised ? FontWeight.w600 : FontWeight.w500,
+                      ),
                     ),
                   ),
-                ),
-                ?trailing,
-                // Tucked into the header's own height.
-                if (info != null)
-                  SizedBox(
-                    width: 36,
-                    height: 20,
-                    child: OverflowBox(maxHeight: 36, child: info),
-                  ),
-              ],
+                  ?trailing,
+                  // Tucked into the header's own height.
+                  if (info != null)
+                    SizedBox(
+                      width: 36,
+                      height: 20,
+                      child: OverflowBox(maxHeight: 36, child: info),
+                    ),
+                ],
+              ),
             ),
           );
     final footerWidget = footer == null

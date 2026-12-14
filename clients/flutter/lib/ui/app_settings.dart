@@ -101,7 +101,10 @@ extension _SettingsRoutes on _WorkbenchShellState {
         defaultTargetPlatform == TargetPlatform.android;
     // Before a code is redeemed it is the way in, so it leads; once redeemed
     // it is looked at rarely and sits at the bottom.
-    final trialOpen = _canUseExperience && _experienceEnrolled != true;
+    final trialOpen =
+        _canUseExperience &&
+        _experienceEnrolled != true &&
+        ExperienceReveal.revealed.value;
     final experience = (
       'experience_code',
       _t('体验码', 'Experience code'),
@@ -153,6 +156,18 @@ extension _SettingsRoutes on _WorkbenchShellState {
         },
         disabled: locked,
         hue: NovaHue.models,
+        // Holding the heading reveals the experience code (see
+        // [ExperienceReveal]).
+        onTitleHold: _canUseExperience && _experienceEnrolled != true
+            ? () {
+                unawaited(ExperienceReveal.reveal());
+                if (agentCore?.busy != true) {
+                  unawaited(
+                    _openExperienceCode().whenComplete(_readExperienceEnrolled),
+                  );
+                }
+              }
+            : null,
       ),
       // What NearSide can do for you.
       SettingsSection(

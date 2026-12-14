@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:nova_mobile/experience/experience_reveal.dart';
 import 'package:nova_mobile/experience/get_started.dart';
 import 'package:nova_mobile/persona/persona.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -17,6 +18,7 @@ Future<_Calls> _pump(
   Size size = const Size(800, 1800),
 }) async {
   SharedPreferences.setMockInitialValues({});
+  ExperienceReveal.reset();
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
@@ -75,9 +77,28 @@ void main() {
     expect(calls.name, '糯糯');
     expect(find.text('接一个模型'), findsOneWidget);
 
-    await tester.tap(find.byKey(const ValueKey('getstarted.code')));
+    // The experience code is hidden until the title is held for 5 seconds.
+    expect(find.byKey(const ValueKey('getstarted.code')), findsNothing);
+    final title = find.byKey(const ValueKey('getstarted.title'));
+    var hold = await tester.startGesture(tester.getCenter(title));
+    await tester.pump(const Duration(milliseconds: 4900));
+    await hold.up();
+    await tester.pumpAndSettle();
+    expect(calls.code, 0);
+    expect(find.byKey(const ValueKey('getstarted.code')), findsNothing);
+    hold = await tester.startGesture(tester.getCenter(title));
+    await tester.pump(const Duration(seconds: 5));
+    await hold.up();
     await tester.pumpAndSettle();
     expect(calls.code, 1);
+    expect(ExperienceReveal.revealed.value, isTrue);
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getBool('experience_revealed'), isTrue);
+
+    // Revealed, it stays: the card opens the same dialog.
+    await tester.tap(find.byKey(const ValueKey('getstarted.code')));
+    await tester.pumpAndSettle();
+    expect(calls.code, 2);
     await tester.tap(find.byKey(const ValueKey('getstarted.apikey')));
     await tester.tap(find.byKey(const ValueKey('getstarted.local')));
     expect(calls.apiKey, 1);

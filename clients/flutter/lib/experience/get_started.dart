@@ -7,8 +7,10 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../local_models/local_model_catalog.dart';
 import '../persona/persona.dart';
 import '../space/space_storage.dart';
+import '../ui/components.dart' show LongHold;
 import '../ui/motion.dart';
 import '../ui/theme.dart';
+import 'experience_reveal.dart';
 import 'meet_assistant.dart';
 
 /// Set once a Space exists, so the Get started flow never returns.
@@ -99,6 +101,7 @@ class _GetStartedFlowState extends State<GetStartedFlow> {
   void initState() {
     super.initState();
     unawaited(_loadSize());
+    unawaited(ExperienceReveal.load());
   }
 
   Future<void> _loadSize() async {
@@ -173,54 +176,74 @@ class _GetStartedFlowState extends State<GetStartedFlow> {
     ),
   );
 
-  Widget _model() => ListView(
-    padding: const EdgeInsets.fromLTRB(20, 56, 20, 24),
-    children: [
-      Text(t('接一个模型', 'Connect a model'), style: NovaText.title),
-      const SizedBox(height: 6),
-      Text(
-        t('没想好就先用体验码', 'Not sure? Start with an experience code'),
-        style: NovaText.caption,
-      ),
-      const SizedBox(height: 20),
-      _card(
-        const ValueKey('getstarted.code'),
-        LucideIcons.ticket,
-        t('输入体验码', 'Enter an experience code'),
-        t(
-          '免费用云端模型，码在官方活动里发',
-          'Free cloud models. Codes come from official events.',
+  Future<void> _redeem() async {
+    if (await widget.onExperienceCode(context) && mounted) {
+      widget.onFinish();
+    }
+  }
+
+  /// The experience code stays hidden until the title is held: codes come
+  /// from official events, which say how to find it.
+  Widget _model() => ValueListenableBuilder<bool>(
+    valueListenable: ExperienceReveal.revealed,
+    builder: (context, revealed, _) => ListView(
+      padding: const EdgeInsets.fromLTRB(20, 56, 20, 24),
+      children: [
+        LongHold(
+          key: const ValueKey('getstarted.title'),
+          onHold: () {
+            unawaited(ExperienceReveal.reveal());
+            unawaited(_redeem());
+          },
+          child: Text(t('接一个模型', 'Connect a model'), style: NovaText.title),
         ),
-        () async {
-          if (await widget.onExperienceCode(context) && mounted) {
-            widget.onFinish();
-          }
-        },
-      ),
-      _card(
-        const ValueKey('getstarted.apikey'),
-        LucideIcons.keyRound,
-        t('用自己的 API key', 'Use your own API key'),
-        t('OpenAI、DeepSeek、MiniMax 都行', 'OpenAI, DeepSeek or MiniMax all work'),
-        widget.onApiKey,
-      ),
-      _card(
-        const ValueKey('getstarted.local'),
-        LucideIcons.download,
-        t('下载本地模型', 'Download a local model'),
-        t(
-          '断网也能聊，但不能用工具 · 约 ${localSize ?? '1.5 GB'}',
-          'Chats offline, but no tools · about ${localSize ?? '1.5 GB'}',
+        if (revealed) ...[
+          const SizedBox(height: 6),
+          Text(
+            t('没想好就先用体验码', 'Not sure? Start with an experience code'),
+            style: NovaText.caption,
+          ),
+        ],
+        const SizedBox(height: 20),
+        if (revealed)
+          _card(
+            const ValueKey('getstarted.code'),
+            LucideIcons.ticket,
+            t('输入体验码', 'Enter an experience code'),
+            t(
+              '免费用云端模型，码在官方活动里发',
+              'Free cloud models. Codes come from official events.',
+            ),
+            () => unawaited(_redeem()),
+          ),
+        _card(
+          const ValueKey('getstarted.apikey'),
+          LucideIcons.keyRound,
+          t('用自己的 API key', 'Use your own API key'),
+          t(
+            'OpenAI、DeepSeek、MiniMax 都行',
+            'OpenAI, DeepSeek or MiniMax all work',
+          ),
+          widget.onApiKey,
         ),
-        widget.onLocalModel,
-      ),
-      const SizedBox(height: 8),
-      TextButton(
-        key: const ValueKey('getstarted.skip'),
-        onPressed: widget.onFinish,
-        child: Text(t('先跳过', 'Skip for now')),
-      ),
-    ],
+        _card(
+          const ValueKey('getstarted.local'),
+          LucideIcons.download,
+          t('下载本地模型', 'Download a local model'),
+          t(
+            '断网也能聊，但不能用工具 · 约 ${localSize ?? '1.5 GB'}',
+            'Chats offline, but no tools · about ${localSize ?? '1.5 GB'}',
+          ),
+          widget.onLocalModel,
+        ),
+        const SizedBox(height: 8),
+        TextButton(
+          key: const ValueKey('getstarted.skip'),
+          onPressed: widget.onFinish,
+          child: Text(t('先跳过', 'Skip for now')),
+        ),
+      ],
+    ),
   );
 
   @override

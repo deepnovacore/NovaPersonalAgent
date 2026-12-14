@@ -1,4 +1,4 @@
-import {mkdir,readFile,writeFile,rename} from 'node:fs/promises'
+import {access,mkdir,readFile,writeFile,rename} from 'node:fs/promises'
 import {join} from 'node:path'
 import {randomBytes} from 'node:crypto'
 
@@ -9,8 +9,15 @@ const codeError=status=>Error(status===401||status===403?'experience_code_requir
 export class ExperienceSpaces {
  constructor({directory,loadAssets,loadRuntime,codec,complete,fetcher=fetch,changed=()=>{}}){Object.assign(this,{directory,loadAssets,loadRuntime,codec,complete,fetcher,changed});this.epoch=0;this.active=null;this.host=null;this.tail=Promise.resolve();this.tokens=new Map()}
  async init(){
-  if(!this.initializing)this.initializing=(async()=>{this.assets=await this.loadAssets();if(!this.assets)return;await mkdir(this.directory,{recursive:true,mode:0o700});let selection;try{selection=JSON.parse(await readFile(join(this.directory,'selected.json'),'utf8'))}catch(error){if(error.code!=='ENOENT')throw Error('experience_state_invalid')}if(selection?.id)await this.select(selection.id)})()
+  if(!this.initializing)this.initializing=(async()=>{this.assets=await this.loadAssets();if(!this.assets)return;await mkdir(this.directory,{recursive:true,mode:0o700});this.revealed=await this.wasRevealed();let selection;try{selection=JSON.parse(await readFile(join(this.directory,'selected.json'),'utf8'))}catch(error){if(error.code!=='ENOENT')throw Error('experience_state_invalid')}if(selection?.id)await this.select(selection.id)})()
   return this.initializing
+ }
+ /** The way to redeem stays hidden until revealed on this computer (held for 5 s), or a code was tried here before. */
+ async wasRevealed(){for(const name of ['revealed','installation.secret'])try{await access(join(this.directory,name));return true}catch{}return false}
+ async reveal(){
+  await this.init();if(!this.assets||this.revealed)return this.view()
+  await writeFile(join(this.directory,'revealed'),'',{mode:0o600});this.revealed=true
+  const view=this.view();this.changed({...view,type:'selection'});return view
  }
  privateSecret(){return this.secretPending??=this.readPrivateSecret().catch(error=>{this.secretPending=null;throw error})}
  async readPrivateSecret(){
@@ -40,7 +47,7 @@ export class ExperienceSpaces {
   if(typeof value.token!=='string'||!value.token||!Number.isFinite(expires)||expires<=Date.now())throw Error('experience_response_invalid')
   this.tokens.set(scope,{token:value.token,expires});return value.token
  }
- view(){return {available:Boolean(this.assets),active:this.active,epoch:this.epoch,personas:(this.assets?.manifest.personas??[]).map(({id,name,occupation})=>({id,name,occupation,avatar:'data:image/png;base64,'+this.assets.files.get(id).avatar.toString('base64')})),snapshot:this.host?.snapshot()??null}}
+ view(){return {available:Boolean(this.assets),revealed:Boolean(this.revealed),active:this.active,epoch:this.epoch,personas:(this.assets?.manifest.personas??[]).map(({id,name,occupation})=>({id,name,occupation,avatar:'data:image/png;base64,'+this.assets.files.get(id).avatar.toString('base64')})),snapshot:this.host?.snapshot()??null}}
  async list(){await this.init();return this.view()}
  select(id){
   const run=this.tail.then(async()=>{

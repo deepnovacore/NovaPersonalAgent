@@ -21,8 +21,13 @@ class SettingsSection {
     this.destructive = const {},
     this.hue,
     this.footer,
+    this.onTitleHold,
   });
   final String? title;
+
+  /// See [NovaSection.onHeaderHold]. Left out of [sameAs]: it changes no
+  /// pixel.
+  final VoidCallback? onTitleHold;
 
   /// See [SettingsGroup.destructive].
   final Set<String> destructive;
@@ -206,6 +211,7 @@ class _SettingsPageState extends State<SettingsPage> {
               destructive: section.destructive,
               footer: section.footer,
               hue: section.hue,
+              onTitleHold: section.onTitleHold,
               raised: true,
               onSelected: (id) => _open(id),
             ),

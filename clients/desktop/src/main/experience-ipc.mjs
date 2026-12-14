@@ -7,6 +7,6 @@ export function installExperienceIpc({ipcMain,app,windows,codec,loadRuntime,fetc
   loadAssets:async()=>{const module=app.isPackaged?await import(pathToFileURL(join(process.resourcesPath,'experience-assets.mjs')).href):await import('../../../../scripts/lib/experience-assets.mjs');return module.loadExperience(app.isPackaged?join(process.resourcesPath,'experience'):process.env.NOVACORE_EXPERIENCE_DIR??join(app.getAppPath(),'experience'),{required:false})},
   changed:value=>{for(const window of windows())if(window&&!window.isDestroyed())window.webContents.send('nova:experience:changed',value)},
  })
- for(const method of ['list','select','redeem','send'])ipcMain.handle('nova:experience:'+method,async(event,payload)=>{if(!allowed(event))throw Error('experience_access_denied');try{return await service[method](payload)}catch(error){const code=typeof error?.message==='string'&&/^experience_[a-z_]+$/.test(error.message)?error.message:'experience_unavailable';throw Error(code)}})
+ for(const method of ['list','select','redeem','send','reveal'])ipcMain.handle('nova:experience:'+method,async(event,payload)=>{if(!allowed(event))throw Error('experience_access_denied');try{return await service[method](payload)}catch(error){const code=typeof error?.message==='string'&&/^experience_[a-z_]+$/.test(error.message)?error.message:'experience_unavailable';throw Error(code)}})
  return service
 }
