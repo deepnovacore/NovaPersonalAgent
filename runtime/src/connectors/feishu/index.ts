@@ -21,7 +21,7 @@ export const FEISHU_DIRECT_SCOPES = ['offline_access', 'im:chat:read', 'im:messa
 export interface FeishuMessage {
   sender_type?:'user'|'app';
   processing_consent?: ProcessingGrant;
-  message_id?: string; chat_id?: string; recipient_id?: string; sender_name?: string;
+  message_id?: string; chat_id?: string; recipient_id?: string; sender_name?: string; chat_type?: 'p2p'|'group'; recipient_name?: string;
   thread_id?: string; parent_id?: string; root_id?: string; upper_message_id?: string;
   mention_ids?: string[]; mention?: 'direct'|'all'|'none'|'unknown'; auto_capture?: boolean; source_url?: string;
   id: string; source_id: string; source_kind: 'im'; locator: string; raw_text: string;
@@ -84,6 +84,8 @@ interface Saved {
   autoScope?: boolean;
   /** Chat names as listed, by chat id, so a read can name chats after a restart. */
   chatNames?: Record<string, string>;
+  /** Direct or group, by chat id, as listed: whose words a message is depends on it. */
+  chatKinds?: Record<string, 'p2p'|'group'>;
 }
 /** Why an on-demand read could not refresh the cache; the reader says so and uses what is cached. */
 export type FeishuFetchCode = 'not_configured'|'no_chats_chosen'|'paused'|'login_required'|'expired'|'missing_scopes'|'unverified'|'pulled_elsewhere'|'rate_limited'|'offline'|'failed';
@@ -211,6 +213,7 @@ function readSaved(value: unknown): Saved {
   }
   if (data.autoScope !== undefined && typeof data.autoScope !== 'boolean') throw new Error('Invalid Feishu chat scope');
   if (Object.values(object(data.chatNames ?? {})).some(name => typeof name !== 'string')) throw new Error('Invalid Feishu chat names');
+  if (Object.values(object(data.chatKinds ?? {})).some(kind => kind !== 'p2p' && kind !== 'group')) throw new Error('Invalid Feishu chat kinds');
   if (data.autoChatsLeftOut !== undefined && (!Number.isSafeInteger(data.autoChatsLeftOut) || Number(data.autoChatsLeftOut) < 0)) throw new Error('Invalid Feishu chat scope');
   if (data.consentSince !== undefined && !Number.isFinite(Date.parse(str(data.consentSince)))) throw new Error('Invalid Feishu consent state');
   for (const from of [...Object.values(object(data.captureFrom ?? {})), ...Object.values(object(data.coveredSince ?? {})), ...Object.values(object(data.wantedSince ?? {}))]) if (!Number.isFinite(Date.parse(str(from)))) throw new Error('Invalid Feishu capture state');
@@ -663,7 +666,10 @@ export class FeishuConnector {
   chatNames(): Record<string, string> {
     return {...this.saved.chatNames, ...Object.fromEntries(this.view.chats.filter(chat => chat.name && chat.name !== '飞书会话').map(chat => [chat.id, chat.name]))};
   }
-  private rememberNames(chats: readonly {id: string; name: string}[]): void {
+  private rememberNames(chats: readonly {id: string; name: string; kind?: FeishuChatKind}[]): void {
+    const kinds = {...this.saved.chatKinds};
+    for (const chat of chats) if (chat.kind === 'p2p' || chat.kind === 'group') kinds[chat.id] = chat.kind;
+    this.saved.chatKinds = Object.fromEntries(Object.entries(kinds).slice(-2000));
     const names = {...this.saved.chatNames};
     for (const chat of chats) if (chat.name && chat.name !== '飞书会话') names[chat.id] = chat.name.slice(0, 120);
     // Bounded: the most recently listed win.
@@ -813,6 +819,30 @@ export class FeishuConnector {
       return unavailable(fetchFailure(error));
     }
   }
+  /** When a failed kind lookup may be tried again. */
+  private kindsRetryAt = 0;
+  /**
+   * Direct or group for chosen chats that do not know it yet. Reads the chat list only: it neither re-verifies the login
+   * nor touches the listed chats or chat discovery, and a failure is retried half an hour later.
+   */
+  private async learnChatKinds(): Promise<void> {
+    if (this.now().getTime() < this.kindsRetryAt) return;
+    let page = '';
+    try {
+      for (let count = 0; count < 20; count++) {
+        this.active?.signal.throwIfAborted();
+        const data = await this.json(['im', '+chat-list', '--as', 'user', '--types', 'p2p,group', '--sort', 'active_time', '--format', 'json', '--page-size', '50', ...(page ? ['--page-token', page] : [])]);
+        const kinds = {...this.saved.chatKinds};
+        for (const item of pageItems(data, 'chats')) { const row = object(item), id = str(row.chat_id), kind = feishuChatKind(row.chat_mode, row.chat_type); if (id && kind !== 'unknown') kinds[id] = kind; }
+        this.saved.chatKinds = Object.fromEntries(Object.entries(kinds).slice(-2000));
+        if (!this.saved.selected.some(id => !this.saved.chatKinds?.[id]) || data.has_more !== true) break;
+        const next = str(data.page_token); if (!next || next === page) break; page = next;
+      }
+      await this.save();
+    } catch { this.active?.signal.throwIfAborted(); }
+    // Chats the listing never names (left, or beyond its pages) are not looked up again every tick.
+    this.kindsRetryAt = this.now().getTime() + 30 * 60_000;
+  }
   private async syncNow(): Promise<void> {
     // The phone's login is used only by the computer that owns background work; another device pulls meanwhile.
     if (this.syncedMode && this.options.pullsHere?.() === false) return;
@@ -824,6 +854,8 @@ export class FeishuConnector {
     try {
       await this.status();
       if (this.view.state !== 'ready' || this.unverified) return;
+      // Chats chosen before their kind was kept learn it here, best effort: never part of the login check.
+      if (this.saved.selected.some(id => !this.saved.chatKinds?.[id])) await this.learnChatKinds();
       const chats = [...this.saved.selected]; let next = 0;
       const errors: unknown[] = [];
       // Independent chats get four workers; a failed or capped chat cannot starve the rest.
@@ -933,7 +965,7 @@ export class FeishuConnector {
       const time = Number.isFinite(numeric) ? numeric < 1e12 ? numeric * 1000 : numeric : Date.parse(str(rawTime));
       if (!Number.isFinite(time) || time <= 0 || !Number.isFinite(new Date(time).getTime())) return skip('invalid_time',item);
       resolvedKeys.add(hash(`${chat}:${id}`));
-      return { sender_type:human?'user':'app', ...(this.saved.processingConsent?{processing_consent:this.saved.processingConsent}:{}), id: hash(`${sourceId}:${id}:${hash(text)}`), source_id: sourceId, source_kind: 'im', ...(typeof row.message_app_link==='string'&&row.message_app_link.length<=4096&&row.message_app_link.startsWith('https://')?{source_url:row.message_app_link}:{}), message_id: id, ...Object.fromEntries(['thread_id','parent_id','root_id','upper_message_id'].flatMap(key=>{const value=row[key]??(key==='parent_id'?row.reply_to:undefined);return typeof value==='string'&&value.length>0&&value.length<=256?[[key,value]]:[]})), chat_id: chat, recipient_id: this.saved.openId!, sender_name: str(sender.name ?? row.sender_name ?? (senderId === this.saved.openId ? this.saved.name : '')).slice(0, 120), mention_ids: mentionIds, mention, auto_capture: human && mention === 'direct' && time >= Math.max(Date.parse(this.saved.captureFrom?.[chat] ?? this.saved.mentionCaptureSince!), Date.parse(this.saved.consentSince ?? '')), locator: `feishu://message/${encodeURIComponent(id)}`, raw_text: text, observed_at: new Date(time).toISOString(), retention_until: new Date(this.now().getTime() + 30 * 86400_000).toISOString(), sender_id: senderId, account_id: this.saved.account! };
+      return { sender_type:human?'user':'app', ...(this.saved.processingConsent?{processing_consent:this.saved.processingConsent}:{}), id: hash(`${sourceId}:${id}:${hash(text)}`), source_id: sourceId, source_kind: 'im', ...(typeof row.message_app_link==='string'&&row.message_app_link.length<=4096&&row.message_app_link.startsWith('https://')?{source_url:row.message_app_link}:{}), message_id: id, ...Object.fromEntries(['thread_id','parent_id','root_id','upper_message_id'].flatMap(key=>{const value=row[key]??(key==='parent_id'?row.reply_to:undefined);return typeof value==='string'&&value.length>0&&value.length<=256?[[key,value]]:[]})), chat_id: chat, ...(this.saved.chatKinds?.[chat]?{chat_type:this.saved.chatKinds[chat]}:{}), ...(this.saved.name&&this.saved.name!=='已登录'?{recipient_name:this.saved.name.slice(0,120)}:{}), recipient_id: this.saved.openId!, sender_name: str(sender.name ?? row.sender_name ?? (senderId === this.saved.openId ? this.saved.name : '')).slice(0, 120), mention_ids: mentionIds, mention, auto_capture: human && mention === 'direct' && time >= Math.max(Date.parse(this.saved.captureFrom?.[chat] ?? this.saved.mentionCaptureSince!), Date.parse(this.saved.consentSince ?? '')), locator: `feishu://message/${encodeURIComponent(id)}`, raw_text: text, observed_at: new Date(time).toISOString(), retention_until: new Date(this.now().getTime() + 30 * 86400_000).toISOString(), sender_id: senderId, account_id: this.saved.account! };
 
        }));
       const messages:FeishuMessage[]=[];

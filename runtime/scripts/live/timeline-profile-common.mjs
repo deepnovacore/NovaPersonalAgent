@@ -71,7 +71,7 @@ export function assertReadOnlyFeishu(args) {
 /** Same mapping as the desktop composition's Feishu ingestBatch (production-composition.ts). */
 export const feishuEvidenceInput = message => ({sourceId: message.source_id, locator: message.locator, text: message.raw_text, observedAt: message.observed_at, kind: 'im',
   ...(message.sender_id ? {im: {sender_type: message.sender_type, sender_id: message.sender_id, account_id: message.account_id, provider: 'feishu', message_id: message.message_id,
-    chat_id: message.chat_id, recipient_id: message.recipient_id, sender_name: message.sender_name, mention_ids: message.mention_ids, thread_id: message.thread_id,
+    chat_id: message.chat_id, recipient_id: message.recipient_id, sender_name: message.sender_name, ...(message.chat_type ? {chat_type: message.chat_type} : {}), ...(message.recipient_name ? {recipient_name: message.recipient_name} : {}), mention_ids: message.mention_ids, thread_id: message.thread_id,
     parent_id: message.parent_id, root_id: message.root_id, upper_message_id: message.upper_message_id, source_url: message.source_url, mention: message.mention,
     auto_capture: message.auto_capture}} : {}),
   ...(message.processing_consent ? {processingConsent: message.processing_consent} : {}), retentionUntil: message.retention_until, senderId: message.sender_id, accountId: message.account_id})
