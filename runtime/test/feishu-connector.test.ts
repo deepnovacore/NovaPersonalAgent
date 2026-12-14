@@ -1124,6 +1124,34 @@ test('a synced login Feishu refused reads as expired; a network failure only fen
   }finally{await connector.close();await rm(directory,{recursive:true,force:true});}
 });
 
+test('a synced login that lapsed keeps consent; chats the phone drops meanwhile are withdrawn at once', async () => {
+  const directory=await mkdtemp(join(tmpdir(),'nova-feishu-synced-lapse-'));
+  let expired=false;
+  const {connector}=syncedFixture(directory,{policy:()=>({enabled:true,history_days:14,organize:true}),direct:args=>{
+    if(args[0]==='--version')return '1.0.69 (direct)';
+    if(args[1]==='status')return expired?JSON.stringify({appId:'cli_phone',identities:{user:{openId:'',status:'expired',tokenStatus:'expired',verified:false}}})
+      :JSON.stringify({appId:'cli_phone',identities:{user:{openId:'ou_self',scopes:FEISHU_DIRECT_SCOPES,status:'authenticated',tokenStatus:'valid',verified:true}}});
+    if(args[1]==='+chat-list')return JSON.stringify({items:[{chat_id:'oc_a'},{chat_id:'oc_b'}],has_more:false});
+    return '{}';
+  }});
+  const consent=async()=>(JSON.parse(await readFile(join(directory,'state.json'),'utf8')) as {processingConsent?:{revision:number;extraction_provider:string|null}}).processingConsent;
+  try{
+    await connector.open();await connector.adoptSynced({chats:['oc_a','oc_b']});
+    const granted=await consent();assert.equal(granted?.extraction_provider,'mac-model');
+    expired=true;await connector.status();
+    assert.equal(connector.snapshot().state,'unauthorized');assert.deepEqual(await consent(),granted,'a lapse is no withdrawal');
+    // The phone signs in again with the same chats: organizing goes on under the same consent.
+    expired=false;await connector.adoptSynced({chats:['oc_a','oc_b']});
+    assert.equal(connector.snapshot().state,'ready');assert.deepEqual(await consent(),granted);
+    // Lapsed again, and the phone drops a chat meanwhile: withdrawn now.
+    expired=true;await connector.status();await connector.adoptSynced({chats:['oc_b']});
+    assert.equal((await consent())?.extraction_provider,null);
+    // Checked again while still lapsed: withdrawn once, not again on every retry.
+    const withdrawn=await consent();await connector.status();await connector.adoptSynced({chats:['oc_b']});
+    assert.deepEqual(await consent(),withdrawn);
+  }finally{await connector.close();await rm(directory,{recursive:true,force:true});}
+});
+
 test('the work reader admits a bot or app that mentions you, or any other bot in a private chat, in pages and details',async()=>{
   const directory=await mkdtemp(join(tmpdir(),'nova-feishu-work-bot-')),statePath=join(directory,'state.json');
   await writeFile(statePath,JSON.stringify({account:'account',openId:'ou_self',name:'Self',paused:false,connected:true,bot:false,selected:[],cursors:{},deliveries:{},actions:[],generation:1,sources:[]}));

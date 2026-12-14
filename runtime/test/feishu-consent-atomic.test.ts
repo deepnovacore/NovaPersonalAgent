@@ -149,3 +149,42 @@ test('without atomic memory, dynamic connector capability still allows Feishu lo
   await connector.open();assert.equal(versions,2);assert.equal(connector.snapshot().available,true)
  }finally{await connector.close();await rm(dir,{recursive:true,force:true})}
 })
+
+// AGENTS.md: a provider failure is not a withdrawal. An expired login or a lost scope stops reading; it never revokes
+// processing, so the profile and timeline built from Feishu evidence are not rebuilt without it (12-14 live run).
+for(const issue of ['expired','missing_scopes'] as const)test(`a ${issue} login keeps processing consent and derived work; signing in again resumes without a rebuild`,async()=>{
+ const dir=await mkdtemp(join(tmpdir(),'nova-consent-expiry-')),path=join(dir,'state.json'),db=new DatabaseSync(':memory:');initializeMemory(db)
+ let auth:'ok'|typeof issue='ok';const transitions:string[]=[]
+ const connector=new FeishuConnector({executable:'unused',credentialRoot:dir,statePath:path,ingest:()=>Promise.resolve(),deleteSource:()=>Promise.resolve(),onAction:()=>Promise.resolve(),
+  policy:()=>({enabled:true,history_days:14,organize:true}),
+  processingGrant:(allowed,revision,scope_revision)=>({...grant(revision,allowed),scope_revision}),
+  processingConsentTransition:(mode,sources,value,pending)=>{transitions.push(mode+':'+String(value.extraction_provider));return Promise.resolve(transition(db,mode,sources.map(id=>'personal:fixture:'+id),value,pending))},
+  run:args=>Promise.resolve(args[0]==='--version'?'lark-cli 1.0.69'
+   :args[1]==='status'?JSON.stringify({appId:'fixture',verified:true,identities:{user:{openId:'self',status:auth==='expired'?'missing':'authenticated',tokenStatus:auth==='expired'?'expired':'valid',scopes:auth==='missing_scopes'?[]:FEISHU_SCOPES}}})
+   :args[1]==='+chat-list'?JSON.stringify({items:[{chat_id:'chat0',name:'Chat'}],has_more:false})
+   :args[0]==='auth'&&args[1]==='login'?JSON.stringify({verification_url:'https://open.feishu.cn/verify',device_code:'device'})
+   :JSON.stringify({items:[],has_more:false}))})
+ const seq=()=>Number(db.prepare('SELECT max(seq) AS seq FROM processing_events').get()?.seq??0)
+ const stored=()=>String(db.prepare('SELECT payload_json FROM source_grants WHERE source_id=?').get(source(0))?.payload_json)
+ try{
+  await connector.open();await connector.listChats();await connector.configure(['chat0'],true);await connector.sync();await connector.setProcessingConsent(true)
+  assert.equal(connector.snapshot().processing_consent_required,false)
+  const now=new Date().toISOString()
+  memoryOperation(db,'append_evidence',{id:'personal:fixture:e:kept',source_id:source(0),source_kind:'im',locator:'fixture-kept',raw_text:'Synthetic Feishu evidence',hash:'kept',observed_at:now,recorded_at:now,trust:'untrusted_external'})
+  const grantBefore=stored(),seqBefore=seq(),before=transitions.length
+  assert.equal(allowsProcessing(db,source(0),'extraction','provider'),true)
+  auth=issue;await connector.status()
+  assert.equal(connector.snapshot().state,'unauthorized');assert.equal((connector.snapshot() as unknown as {auth_issue:string}).auth_issue,issue)
+  assert.deepEqual(transitions.slice(before),[],'losing the login changes no consent')
+  assert.equal(stored(),grantBefore);assert.equal(seq(),seqBefore,'no evidence is queued for reprocessing')
+  assert.equal(allowsProcessing(db,source(0),'extraction','provider'),true,'derived work keeps its evidence')
+  assert.equal((await savedState(path)).processingConsent.extraction_provider,'provider')
+  // Signed in again as the same account, with the same chats: reading resumes where it stopped.
+  // Desktop: the device-code login connects before the chats are configured again; the phone's login does not.
+  auth='ok';if(issue==='expired'){await connector.beginLogin();await connector.completeLogin()}else await connector.status()
+  await connector.listChats();await connector.configure(['chat0'],true)
+  assert.equal(connector.snapshot().state,'ready');assert.equal(connector.snapshot().processing_consent_required,false)
+  assert.deepEqual(transitions.slice(before),[],'the same scope is neither revoked nor granted again')
+  assert.equal(stored(),grantBefore);assert.equal(seq(),seqBefore)
+ }finally{await connector.close();db.close();await rm(dir,{recursive:true,force:true})}
+})

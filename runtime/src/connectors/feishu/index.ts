@@ -78,6 +78,8 @@ interface Saved {
   unsupportedMessageKeys?: Record<string, UnsupportedReason>;
   processingConsent?: ProcessingGrant;
   processingConsentPending?: boolean;
+  /** The login lapsed (expired, refused or short of scopes) since the chats were last configured. */
+  loginLapsed?: boolean;
   outbound?: boolean;
   outboundIdentity?: {account:string;openId:string;generation:number;valid:boolean};
   outboundReceipts?: Record<string,{proposal:string;nonce:string;message:string;chat:string;generation:number;revision?:string;occurrence?:string;feedback?:string[]}>;
@@ -255,6 +257,7 @@ function readSaved(value: unknown): Saved {
   if(data.outboundIdentity!==undefined){const row=object(data.outboundIdentity);if(!str(row.account)||!str(row.openId)||!Number.isSafeInteger(row.generation)||Number(row.generation)<0||typeof row.valid!=='boolean')throw Error('Invalid outbound identity');}
   for(const value of Object.values(object(data.outboundReceipts ?? {}))){const row=object(value);if(['proposal','nonce','message','chat'].some(key=>!str(row[key]))||!Number.isSafeInteger(row.generation))throw Error('Invalid outbound receipt');}
   if(data.processingConsentPending!==undefined&&typeof data.processingConsentPending!=='boolean')throw Error('Invalid Feishu consent state');
+  if(data.loginLapsed!==undefined&&typeof data.loginLapsed!=='boolean')throw Error('Invalid Feishu consent state');
   if(data.processingConsent!==undefined)processingGrantSchema.parse(data.processingConsent);
   return data as unknown as Saved;
 }
@@ -388,7 +391,12 @@ export class FeishuConnector {
     this.syncedPending = selection;
     if (!this.timer) this.schedule();
     await this.status();
-    if (this.view.state === 'unauthorized' || this.unverified) { this.publish(); return; }
+    if (this.view.state === 'unauthorized' || this.unverified) {
+      // Fewer chats chosen while the login lapsed: the ones left out are withdrawn now, not at the next sign-in.
+      const dropped = this.saved.selected.some(id => selection.all_accessible === true ? (selection.excluded ?? []).includes(id) : !selection.chats.includes(id));
+      if (this.saved.loginLapsed && dropped) { delete this.saved.loginLapsed; await this.setProcessingConsent(false, true); }
+      this.publish(); return;
+    }
     // Switched off: the login is kept for sending and for when it is switched on; nothing is read.
     if (!this.policy().enabled) { this.syncedPending = undefined; this.publish(); return; }
     // A login with no chats chosen (and none configured here): held for on-demand reads, nothing configured.
@@ -412,7 +420,7 @@ export class FeishuConnector {
       await this.listChats().catch(() => undefined);
       await this.applyConfiguration(wanted);
       // Board feishu-scope-1213: reading is free; organizing waits for the user's 「开始整理」 after the estimate.
-      if (this.policy().organize) await this.setProcessingConsent(true);
+      if (this.policy().organize && this.snapshotConsentRequired()) await this.setProcessingConsent(true);
     }
     this.syncedPending = undefined;
     this.publish();
@@ -581,7 +589,15 @@ export class FeishuConnector {
       if (app) this.view.auth_issue = user.tokenStatus === 'expired' ? 'expired' : valid && id ? 'missing_scopes' : 'login_required';
       else delete this.view.auth_issue;
       if (this.unverified) { this.unverified = false; delete this.view.error; }
-      if(this.saved.processingConsent?.extraction_provider)await this.setProcessingConsent(false);
+      // A provider failure, not a withdrawal (AGENTS.md): reading stops, consent and what was built from it stay.
+      // Disconnecting, deleting history or choosing fewer chats still withdraw it. Another account that verified but
+      // lacks a scope is a switch, not a lapse: the old account's consent goes.
+      // Marked only as a connected login lapses: checks repeated while it stays lapsed, or after history was deleted,
+      // never mark it again.
+      if (identityAccount && this.saved.account && identityAccount !== this.saved.account) {delete this.saved.loginLapsed; if (this.saved.processingConsent?.extraction_provider) await this.setProcessingConsent(false);}
+      else if (this.saved.account && this.saved.connected) this.saved.loginLapsed = true;
+      // A round in flight stops between pages: nothing it reads after this is stored under the lapsed login.
+      this.active?.abort();
       this.view.state = 'unauthorized'; this.view.bot_enabled = false;
       this.saved.connected = false; this.saved.bot = false;
       if(!this.saved.outbound){this.listenerController?.abort(); await this.listener?.catch(() => { /* Collection authorization is no longer valid. */ });}
@@ -717,7 +733,7 @@ export class FeishuConnector {
     if (!consent || this.view.state === 'unauthorized' || !this.saved.account || chatIds.some((id) => !this.view.chats.some((chat) => chat.id === id))) throw new Error('请选择已授权的飞书会话');
     await this.applyConfiguration(chatIds);
     // Chats chosen again after the user already chose to organize: organized as before.
-    if (this.options.policy && this.policy().organize) await this.setProcessingConsent(true);
+    if (this.options.policy && this.policy().organize && this.snapshotConsentRequired()) await this.setProcessingConsent(true);
   }
   private policy(): FeishuSyncPolicy { return this.options.policy?.() ?? LEGACY_POLICY; }
   /** Where a chat's backfill starts for a window of `days` (0: every message). */
@@ -827,10 +843,13 @@ export class FeishuConnector {
   private async applyConfiguration(chatIds: string[]): Promise<void> {
     if (!this.saved.account) throw new Error('请先登录飞书');
     await this.pause();
-    await this.setProcessingConsent(false,true);
     const days = this.policy().history_days;
     const previous = new Set(this.saved.selected), since = this.now().toISOString(), modeChanged=days!==(this.saved.historyDays??14);
-    this.saved.scopeConfigured = true; this.saved.selected = [...new Set(chatIds)]; this.saved.connected = true; this.saved.paused = false; delete this.saved.pausedByDelete;
+    // Signed in again after the login lapsed, with the same chats: the consent given stays (a lapse is no withdrawal).
+    // Any other configuration is consented anew.
+    const next = new Set(chatIds), resumed = this.saved.loginLapsed === true && this.policy().organize && !modeChanged && next.size === previous.size && [...next].every(id => previous.has(id));
+    if (!resumed) await this.setProcessingConsent(false,true);
+    this.saved.scopeConfigured = true; this.saved.selected = [...new Set(chatIds)]; this.saved.connected = true; this.saved.paused = false; delete this.saved.pausedByDelete; delete this.saved.loginLapsed;
     delete this.saved.autoScope; delete this.saved.autoChatsLeftOut;
     this.saved.historyDays=days;
     // A newly authorized scope gets a complete window, including previously selected chats.
@@ -1158,7 +1177,7 @@ export class FeishuConnector {
     await this.pause();
     const sources = [...this.saved.sources];
     // Persist the new generation before deletion so a crash cannot resume into a fenced source.
-    this.saved.generation++;
+    this.saved.generation++; delete this.saved.loginLapsed;
     // Nothing is cached any more: a read pulls its window again.
     this.saved.cursors = {}; this.saved.backfills = {}; delete this.saved.coveredSince; delete this.saved.wantedSince; this.saved.unsupportedMessageKeys = {}; this.saved.outboundReceipts = {}; this.saved.deliveries = {}; this.saved.actions = []; delete this.saved.volume; delete this.saved.lastSync; this.saved.pausedByDelete = true; delete this.view.last_sync; delete this.view.error; await this.save();
     for (const source of sources) {
