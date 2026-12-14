@@ -34,7 +34,7 @@ import {explicitMemoryTurn,isPreferredNameEntry,preferredNameTextSchema,type Exp
 import {DailyWorkbench} from './daily-workbench.js'
 import type {WorkbenchGenerator} from './workbench-evidence.js'
 import {timelineContextInputs} from './timeline-inputs.js'
-import {TimelineBrief,type TimelineGenerator,type TimelineInput} from './timeline-brief.js'
+import {TimelineBrief,timelineAgedOut,type TimelineGenerator,type TimelineInput} from './timeline-brief.js'
 import {TimelineCache} from './timeline-cache.js'
 import type {StopRevoker} from '../device/port.js';
 import {SourceProcessingAgent} from './source-processing-agent.js';
@@ -1738,8 +1738,13 @@ export class PersonalAgentHost {
       },code=>options.onDiagnostic?.(code));
       this.#timelineCache=new TimelineCache(options.path+'.timeline-cache.json');
       this.timeline=new TimelineBrief(options.path+'.timeline.json',options.generateTimeline?async(inputs,context,signal,progress,run)=>{
-        // The cache is cleared only when a source really left: after a version that merely moved (a rescan), its entries no longer match and are never reused.
-        const authorize=async()=>{signal.throwIfAborted();const allowed=new Map((await this.#timelineInputs()).map(current=>[current.id,current.version]));signal.throwIfAborted();if(inputs.some(input=>allowed.get(input.id)!==input.version)){this.#timelineInvalidated();this.timeline.invalidate();if(inputs.some(input=>!allowed.has(input.id)))void this.#timelineCache.clear();throw Error('processing_consent_required')}}
+        // An original missing from the current window may only have aged out of it (the window slides every minute); it is read
+        // again by id, which skips the window but not the permission and deletion checks. Only one that cannot be read at all left:
+        // the cache forgets what depends on it. A version that merely moved (a rescan) leaves entries that never match again.
+        const authorize=async()=>{signal.throwIfAborted();const allowed=new Map((await this.#timelineInputs()).map(current=>[current.id,current.version]));signal.throwIfAborted()
+          const absent=inputs.filter(input=>!allowed.has(input.id)).map(input=>input.id)
+          if(absent.length){for(const current of await this.#timelineInputs(false,absent))if(absent.includes(current.id))allowed.set(current.id,current.version);signal.throwIfAborted()}
+          if(inputs.some(input=>allowed.get(input.id)!==input.version)){this.#timelineInvalidated();this.timeline.invalidate();const gone=inputs.filter(input=>!allowed.has(input.id)).map(input=>input.id);if(gone.length)void this.#timelineCache.forget(gone);throw Error('processing_consent_required')}}
         // A model call may wait behind foreground work, and not every withdrawal announces itself (a paused folder, an expired
         // retention). A call that waited is therefore always checked against what may be read now, before it is sent. One that
         // did not wait is checked only when a source or connection event arrived since the last check.
@@ -1752,7 +1757,7 @@ export class PersonalAgentHost {
           while(this.#timelineEpoch!==checked)await check().done
         }
         await stillAuthorized();const result=await options.generateTimeline!(inputs,context,signal,async partial=>{await authorize();return progress?.(partial)},{...(run??{scope:'local',force:false}),beforeModelCall:stillAuthorized});await authorize();return result
-      }:undefined,()=>this.#notify(),{cache:this.#timelineCache,job:()=>this.jobs.job('timeline',{maxCalls:Number.MAX_SAFE_INTEGER,maxTokens:Number.MAX_SAFE_INTEGER,backoff:failures=>Math.min(TIMELINE_FAILURE_BACKOFF_MAX_MS,60000*2**Math.min(failures-1,6))}),foregroundBusy:()=>this.sourceProcessingForegroundBusy(),...(this.#timelineProfileAllowed?{allowed:this.#timelineProfileAllowed}:{})}); this.notifications=new NotificationService({path:options.path+'.notifications.json',userScope:options.userScope,adapters:[novaNotificationAdapter(message=>this.#presentNotification(message)),...(options.notificationAdapters??[])],now:()=>this.#now().getTime(),valid:message=>this.notificationValidity(message),changed:()=>this.#notify()}); this.profileRemark=new ProfileRemark(options.path+'.profile-remark.json',options.writeProfileRemark,()=>this.#notify()); this.profileWarmup=new ProfileWarmup(options.path+'.profile-draft.json',!options.memory()?.sourceProcessing&&options.generateProfile&&(!acceptanceEnabled()||acceptanceProfileGenerationEnabled())?async(entries,signal)=>{
+      }:undefined,()=>this.#notify(),{cache:this.#timelineCache,job:()=>this.jobs.job('timeline',{maxCalls:Number.MAX_SAFE_INTEGER,maxTokens:Number.MAX_SAFE_INTEGER,backoff:failures=>Math.min(TIMELINE_FAILURE_BACKOFF_MAX_MS,60000*2**Math.min(failures-1,6))}),foregroundBusy:()=>this.sourceProcessingForegroundBusy(),agedOut:input=>timelineAgedOut(input),...(this.#timelineProfileAllowed?{allowed:this.#timelineProfileAllowed}:{})}); this.notifications=new NotificationService({path:options.path+'.notifications.json',userScope:options.userScope,adapters:[novaNotificationAdapter(message=>this.#presentNotification(message)),...(options.notificationAdapters??[])],now:()=>this.#now().getTime(),valid:message=>this.notificationValidity(message),changed:()=>this.#notify()}); this.profileRemark=new ProfileRemark(options.path+'.profile-remark.json',options.writeProfileRemark,()=>this.#notify()); this.profileWarmup=new ProfileWarmup(options.path+'.profile-draft.json',!options.memory()?.sourceProcessing&&options.generateProfile&&(!acceptanceEnabled()||acceptanceProfileGenerationEnabled())?async(entries,signal)=>{
           const authorize=async()=>{signal.throwIfAborted();const memory=this.#productMemory(),current=await this.#generationMemories(entries.map(e=>e.id));const allowed=[...await this.authorizedGenerationEntries(current.filter((e):e is MemoryEntry=>e!==null)),...(this.#sources?.contextEntries?.()??[]),...await memory?.profileSources?.(entries.filter(entry=>entry.source?.kind).map(entry=>entry.id))??[]],digests=new Map(profileInputsFromDigests(this.projectDigests.digests()).map(input=>[input.id,input]));if(entries.some(e=>{const digest=digests.get(e.id);return digest?digest.version!==e.version||digest.refs.some(ref=>!allowed.some(a=>a.id===ref.entry_id&&a.version===ref.version)):!allowed.some(a=>a.id===e.id&&a.version===e.version)}))throw Error('processing_consent_required');};
           await authorize();signal.throwIfAborted();appendAcceptanceCounts('profile_model',{source_entries:entries.filter(entry=>!!entry.source).length,stated_entries:entries.filter(entry=>entry.origin==='stated').length,model_calls:1});
           const result=await withModelPurpose('profile',()=>options.generateProfile!(entries,signal));
@@ -2886,8 +2891,8 @@ export class PersonalAgentHost {
     }
     /** A read-only join of existing sources: the name, reply_style slot and contact settings are never copied into a second store. */
     #soulView(){const s=this.#state.settings,b=dailyBriefSettings(s),persona=this.#persona();return {available:true,role:persona.style,version:persona.version,updated_at:null,...(persona.preset?{preset:persona.preset}:{}),...(persona.avatar?{avatar:persona.avatar}:{}),strength:personaStrength(persona),scopes:[...personaScopes(persona)],assistant_name:this.identity().assistant_name,reply_style:this.#soul?.reply_style??null,contact:{daily_cap:s.proactive_daily_cap,quiet_start:b.quiet_start,quiet_end:b.quiet_end,briefs_on:b.briefing_outlook_enabled||b.briefing_review_enabled,discovery_on:s.discovery_enabled}}}
-    async #timelineInputs(retainHistory=false):Promise<TimelineInput[]>{
-        const history=[...(retainHistory?this.timeline.retainedEvidenceIds():[]),...(this.workbenchContext instanceof DailyWorkbench?this.workbenchContext.retainedEvidenceIds():[])],stated=this.#stated.map(entry=>entry.id);
+    async #timelineInputs(retainHistory=false,also:readonly string[]=[]):Promise<TimelineInput[]>{
+        const history=[...(retainHistory?this.timeline.retainedEvidenceIds():[]),...also,...(this.workbenchContext instanceof DailyWorkbench?this.workbenchContext.retainedEvidenceIds():[])],stated=this.#stated.map(entry=>entry.id);
         const messages=await this.#productMemory()?.timelineEvidence?.(history)??[];
         const retained=await this.#productMemory()?.profileSources?.(this.#profileExternal.map(input=>input.id))??[];
         const memories=await this.authorizedGenerationEntries((await this.#generationMemories([...new Set([...stated,...history.filter(id=>id.startsWith('memory:')).map(id=>id.slice(7))])])).filter((entry):entry is MemoryEntry=>!!entry&&memoryEligibleForDiscovery(entry)));
@@ -2898,7 +2903,8 @@ export class PersonalAgentHost {
     async #retireDeletedTimelineMessages():Promise<void>{
         const missing=this.timeline.missingMessageRefs();if(!missing.length)return
         const gone=await this.#productMemory()?.timelineRetired?.(missing).catch(()=>[] as string[])??[]
-        if(gone.length)await this.timeline.retire(new Set(gone))
+        // The indexes may hold the deleted message's words too (a topic title, a group title): forget it there as well.
+        if(gone.length){await this.timeline.retire(new Set(gone));await this.#timelineCache.forget(gone)}
     }
     #timelineScope():string{const account=(this.#feishu?.snapshot() as {account_id?:string}|undefined)?.account_id;return account?'feishu:'+account:'local'}
     #timelineInvalidated():void{this.#timelineEpoch++;this.#timelineFresh=undefined}
