@@ -807,6 +807,7 @@ export class SubstrateMemoryResource implements PersonalMemoryResource {
       // (the user can delete it there); anything else they say stays timeline and suggestion material.
       const meta=evidence.source_metadata
       if(evidence.source_kind==='im'&&meta?.mention==='direct'&&meta.auto_capture===true&&meta.sender_type!=='app'&&meta.provider!=='github')await this.#captureRequest(evidence)
+      this.#abort.signal.throwIfAborted()
       await this.options.client.memory('commit_extraction',{ticket,candidates:[],contexts:[],extracted:{source_policy:'material_only'}})
       await this.#refresh();return
     }
@@ -994,16 +995,19 @@ export class SubstrateMemoryResource implements PersonalMemoryResource {
   /** Asks the model whether an @-mention asks the user to do something; a request becomes a Life todo. A model or
    * network failure throws (the evidence stays pending and is retried); an unusable answer is no request. */
   async #captureRequest(evidence:EvidenceRecord):Promise<void>{
-    const response=await this.options.gateway.complete({usage:{feature:'memory',operation:'life_capture'},reasoning:'disabled',model:this.options.model,jsonSchema:z.toJSONSchema(requestSchema) as unknown as Readonly<Record<string,JsonValue>>,signal:AbortSignal.any([this.#abort.signal,AbortSignal.timeout(20000)]),system:REQUEST_SYSTEM,prompt:JSON.stringify({observed_at:evidence.observed_at,...extractionSpeaker(evidence),source:evidence.raw_text})})
-    let answer:z.infer<typeof requestSchema>
-    try{answer=requestSchema.parse(JSON.parse(response.text))}catch{return}
-    const text=evidence.raw_text??'',title=answer.title?.trim()
-    if(!answer.request||!title||!text)return
-    const quote=answer.quote&&text.includes(answer.quote)?answer.quote:text.slice(0,40)
-    const due=answer.due&&/^\d{4}-\d{2}-\d{2}$/u.test(answer.due)&&Number.isFinite(Date.parse(answer.due))?answer.due:null
+    const text=evidence.raw_text??'';if(!text)return
+    // Stamped before the model reads it, so an answer given under a consent since revoked is refused by the store.
     const provider=this.#extractionFingerprint(),stamp=await this.options.client.memory('processing_stamp',{ids:[evidence.id],purpose:'extraction',provider})
     if(typeof stamp!=='string')return
-    await this.options.client.memory('life_capture_im',{namespace:this.prefix+'life:',evidence_id:evidence.id,provider,stamp,action:{title:title.slice(0,200),note:'',due,quote}})
+    const response=await this.options.gateway.complete({usage:{feature:'memory',operation:'life_capture'},reasoning:'disabled',model:this.options.model,jsonSchema:z.toJSONSchema(requestSchema) as unknown as Readonly<Record<string,JsonValue>>,signal:AbortSignal.any([this.#abort.signal,AbortSignal.timeout(20000)]),system:REQUEST_SYSTEM,prompt:JSON.stringify({observed_at:evidence.observed_at,...extractionSpeaker(evidence),source:text})})
+    let answer:z.infer<typeof requestSchema>
+    try{answer=requestSchema.parse(JSON.parse(response.text))}catch{return}
+    const title=answer.title?.trim()
+    // A quote that is not in the message means the model did not read a request there.
+    if(!answer.request||!title||!answer.quote||answer.quote.trim().length<2||!text.includes(answer.quote))return
+    const due=answer.due&&/^\d{4}-\d{2}-\d{2}$/u.test(answer.due)&&Number.isFinite(Date.parse(answer.due+'T00:00:00Z'))&&new Date(answer.due+'T00:00:00Z').toISOString().startsWith(answer.due)?answer.due:null
+    this.#abort.signal.throwIfAborted()
+    await this.options.client.memory('life_capture_im',{namespace:this.prefix+'life:',evidence_id:evidence.id,provider,stamp,action:{title:title.slice(0,200),note:'',due,quote:answer.quote}})
   }
   async restoreExternal():Promise<number>{this.#ready();const count=z.number().int().nonnegative().parse(await this.options.client.memory('restore_external',{entry_prefix:this.prefix}));await this.#refresh();return count}
   async reextract(id:string):Promise<void>{

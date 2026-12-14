@@ -490,30 +490,39 @@ export function memoryOperation(db:LedgerDatabase,operation:MemoryOperation,inpu
       case 'expire_external': case 'restore_external': {
         const q=z.object({entry_prefix:z.string().min(1).max(200),now:date.optional()}).strict().parse(value),at=q.now??new Date().toISOString()
         db.exec('CREATE TABLE IF NOT EXISTS memory_external_expiry(prefix TEXT NOT NULL,entry_id TEXT NOT NULL,revision INTEGER NOT NULL,PRIMARY KEY(prefix,entry_id)); CREATE TABLE IF NOT EXISTS memory_external_expiry_runs(prefix TEXT PRIMARY KEY,at TEXT NOT NULL,restored INTEGER NOT NULL DEFAULT 0)')
+        // Only the validity changes, so the revision is written as is: evidence that has since aged out or been
+        // superseded must not stop the rest, and the memory files are queued once for the whole pass.
+        const revalidate=(row:EntryRevision,validUntil:string|null):EntryRevision=>{
+          const next=EntryRevisionSchema.parse({...row,revision:row.revision+1,supersedes:row.revision,op:'update',recorded_at:at,valid_until:validUntil})
+          db.prepare('INSERT INTO memory_revisions VALUES(?,?,?)').run(next.entry_id,next.revision,canonicalJson(next));db.prepare('DELETE FROM memory_vectors WHERE entry_id=?').run(next.entry_id)
+          projectWorkspaceRevision(db,next,row);return next
+        }
+        let count=0
         if(operation==='expire_external'){
           if(db.prepare('SELECT 1 FROM memory_external_expiry_runs WHERE prefix=?').get(q.entry_prefix)){result=0;break}
-          let count=0
           for(const row of all(db)){
             if(!row.entry_id.startsWith(q.entry_prefix)||row.op==='tombstone'||row.origin!=='inferred'||row.written_by!=='merge'||!EXTERNAL_EXPIRY_KINDS.has(row.kind)||(row.valid_until!==null&&Date.parse(row.valid_until)<=Date.parse(at)))continue
             const kinds=row.evidence_refs.map(ref=>evidence(db,ref)?.source_kind)
             if(!kinds.length||!kinds.every(kind=>kind==='im'||kind==='mail'))continue
-            const next=write(db,CandidateSchema.parse({entry_id:row.entry_id,expected_revision:row.revision,kind:row.kind,origin:row.origin,written_by:row.written_by,evidence_refs:row.evidence_refs,entity_refs:row.entity_refs,content:row.content,valid_until:at,recorded_at:at}))
-            if(next&&next.revision!==row.revision){db.prepare('INSERT OR REPLACE INTO memory_external_expiry(prefix,entry_id,revision) VALUES(?,?,?)').run(q.entry_prefix,row.entry_id,next.revision);count++}
+            const next=revalidate(row,at)
+            db.prepare('INSERT OR REPLACE INTO memory_external_expiry(prefix,entry_id,revision) VALUES(?,?,?)').run(q.entry_prefix,row.entry_id,next.revision);count++
           }
-          db.prepare('INSERT INTO memory_external_expiry_runs(prefix,at) VALUES(?,?)').run(q.entry_prefix,at);result=count;break
-        }
-        let count=0
-        for(const marked of db.prepare('SELECT entry_id,revision FROM memory_external_expiry WHERE prefix=?').all(q.entry_prefix)){
-          const row=current(db,String(marked.entry_id))
-          // Changed since (corrected, forgotten, written again): the user's later state stands.
-          if(row&&row.revision===Number(marked.revision)&&row.op!=='tombstone'){
+          db.prepare('INSERT INTO memory_external_expiry_runs(prefix,at) VALUES(?,?)').run(q.entry_prefix,at)
+        }else{
+          for(const marked of db.prepare('SELECT entry_id,revision FROM memory_external_expiry WHERE prefix=?').all(q.entry_prefix)){
+            const row=current(db,String(marked.entry_id))
+            // Changed since (corrected, forgotten, written again): the user's later state stands.
+            if(!row||row.revision!==Number(marked.revision)||row.op==='tombstone'||isPermanentlyPurged(db,row.entry_id))continue
+            // Evidence the user has since corrected away or forgotten stays out, as the merge path would keep it.
+            if(row.evidence_refs.some(ref=>{const record=evidence(db,ref);return !record||db.prepare('SELECT 1 FROM memory_suppressed WHERE hash=?').get(record.hash)!==undefined}))continue
             const prior=db.prepare('SELECT payload_json FROM memory_revisions WHERE entry_id=? AND revision=?').get(row.entry_id,row.revision-1)
-            const before=prior?EntryRevisionSchema.parse(JSON.parse(String(prior.payload_json))):null
-            write(db,CandidateSchema.parse({entry_id:row.entry_id,expected_revision:row.revision,kind:row.kind,origin:row.origin,written_by:row.written_by,evidence_refs:row.evidence_refs,entity_refs:row.entity_refs,content:row.content,valid_until:before?.valid_until??null,recorded_at:at}));count++
+            revalidate(row,prior?EntryRevisionSchema.parse(JSON.parse(String(prior.payload_json))).valid_until:null);count++
           }
+          db.prepare('DELETE FROM memory_external_expiry WHERE prefix=?').run(q.entry_prefix)
+          db.prepare('UPDATE memory_external_expiry_runs SET restored=1 WHERE prefix=?').run(q.entry_prefix)
         }
-        db.prepare('DELETE FROM memory_external_expiry WHERE prefix=?').run(q.entry_prefix)
-        db.prepare('UPDATE memory_external_expiry_runs SET restored=1 WHERE prefix=?').run(q.entry_prefix);result=count;break
+        if(count)queueMemoryFiles(db)
+        result=count;break
       }
       case 'expire': {
         const now=Date.parse(date.parse(value.now??new Date().toISOString()));let count=0
