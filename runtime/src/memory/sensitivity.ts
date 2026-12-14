@@ -170,7 +170,18 @@ export class SensitiveContentPolicy {
       matches += 1
       return `${prefix}[redacted]`
     })
-    scrubbed = replaceAll(scrubbed, /(?:\b(?:password|passwd|secret|token|api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|private[_-]?key)\b|["'](?:password|passwd|secret|token|api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|private[_-]?key)["'])\s*(?:=|:)\s*(?!\[REDACTED\](?:[&#\s,;]|$))(?:"[^"]*"|'[^']*'|[^\s,;]+)/giu, () => {
+    scrubbed = replaceAll(scrubbed, /(?:\b(?:password|passwd|secret|token|api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|private[_-]?key)\b|["'](?:password|passwd|secret|token|api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|private[_-]?key)["'])\s*(?:=|:)\s*(?!\[REDACTED\](?:[&#\s,;]|$))(?:Bearer\s+(?=[^\s,;]))?(?:"[^"]*"|'[^']*'|[^\s,;]+)/giu, () => {
+      matches += 1
+      return '[redacted]'
+    })
+    // The same labels written as two words ("api key") or before a full-width colon. Prose says such things too
+    // ("private key: 不要发群里", "api key: not required"), so only a value shaped like a key is taken.
+    scrubbed = replaceAll(scrubbed, /\b(?:api|access|refresh|client|private)[\s\u00a0]+(?:key|token|secret)\s*[:=：]\s*(?:Bearer\s+)?(?=[A-Za-z0-9._~+\/=-]*\d)[A-Za-z0-9._~+\/=-]{12,}|\b(?:password|passwd|secret|token|api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|private[_-]?key)\s*：\s*(?:Bearer\s+)?(?=[A-Za-z0-9._~+\/=-]*\d)[A-Za-z0-9._~+\/=-]{12,}/giu, () => {
+      matches += 1
+      return '[redacted]'
+    })
+    // Hugging Face and RunPod keys: pure alphanumerics after the prefix, unlike identifiers such as hf_hub_download.
+    scrubbed = replaceAll(scrubbed, /\b(?:hf_[A-Za-z0-9]{30,}|rpa_[A-Za-z0-9]{20,})\b/gu, () => {
       matches += 1
       return '[redacted]'
     })

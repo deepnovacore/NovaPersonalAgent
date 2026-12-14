@@ -18,6 +18,24 @@ test('screens pasted private keys, including truncated blocks, without hiding pu
   assert.deepEqual(policy.scrub('detail', '-----BEGIN PUBLIC KEY-----\nfixture-public-material\n-----END PUBLIC KEY-----'), {kind: 'clean'})
 })
 
+test('a key labelled in two words or with a full-width colon is redacted, and Hugging Face and RunPod keys by their prefix', () => {
+  const policy = new SensitiveContentPolicy()
+  const key = 'FIXTURE0FIXTURE0FIXTURE0'
+  for (const [text, value] of [
+    [`otto\n\nrunpod api key: ${key}`, 'otto\n\nrunpod [redacted]'],
+    [`Access  Token = ${key} 留着`, 'Access  [redacted] 留着'],
+    [`api_key: Bearer ${key} 用这个`, '[redacted] 用这个'],
+    [`api\u00a0key: Bearer ${key} 用这个`, '[redacted] 用这个'],
+    [`飞书 client secret：${key}`, '飞书 [redacted]'],
+    [`token：${key} 明天过期`, '[redacted] 明天过期'],
+    ['用这个 hf_FIXTUREFIXTUREFIXTUREFIXTURE0000 上传', '用这个 [redacted] 上传'],
+    ['RunPod rpa_FIXTUREFIXTUREFIXTURE00', 'RunPod [redacted]'],
+  ] as const) assert.deepEqual(policy.scrub('timeline', text), {kind: 'redacted', value, matches: 1}, text)
+  // Talking about keys without giving one stays clean, so the message still reaches the timeline.
+  for (const text of ['需要提供地址和 key', '申请 AWS 的 api key 再说', 'private key: 不要发群里', 'token：明天给你', 'api key: not required',
+    'api key: [REDACTED]，明天轮换', '请看 hf_hub_download 示例', '设置 HF_HUB_DISABLE_TELEMETRY=1']) assert.deepEqual(policy.scrub('timeline', text), {kind: 'clean'}, text)
+})
+
 test('every GitHub token prefix is redacted',()=>{
   const policy=new SensitiveContentPolicy()
   for(const prefix of ['ghp','gho','ghu','ghs','ghr','github_pat'])assert.deepEqual(policy.scrub('detail',`see ${prefix}_FIXTUREFIXTURE0000 here`),{kind:'redacted',value:'see [redacted] here',matches:1})
