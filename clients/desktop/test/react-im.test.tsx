@@ -5,7 +5,7 @@ import { JSDOM } from 'jsdom'
 const dom = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost' })
 Object.assign(globalThis, { window: dom.window, document: dom.window.document, HTMLElement: dom.window.HTMLElement, HTMLInputElement: dom.window.HTMLInputElement, MutationObserver: dom.window.MutationObserver, IS_REACT_ACT_ENVIRONMENT: true })
 const { render, fireEvent, waitFor, cleanup } = await import('@testing-library/react')
-const { ImPanel } = await import('../src/renderer/react/settings/im.tsx')
+const { ImPanel, yuanRange } = await import('../src/renderer/react/settings/im.tsx')
 afterEach(() => cleanup())
 
 const ZERO_COUNTS = { pending: 0, sending: 0, accepted: 0, retry_wait: 0, blocked: 0, unknown: 0, cancelled: 0, expired: 0, superseded: 0 }
@@ -13,7 +13,7 @@ function feishuState(extra: any = {}) {
   return {
     available: true, configured: true, state: 'ready', account_id: 'account-fixture', account_name: 'NearSide 用户',
     app_id: 'cli_fixture', scope_configured: true, notification_ready: true, notification_enabled: true,
-    bot_enabled: true, all_history: false, chats: [], history_complete: true, processing_consent_required: false,
+    bot_enabled: true, sync: { enabled: true, history_days: 14, organize: true }, chats: [], history_complete: true, processing_consent_required: false,
     last_sync: '2026-10-28 09:00', ...extra,
   }
 }
@@ -134,4 +134,57 @@ test('long delivery copy lives in a closed details block, away from the open-pla
   assert.ok(help.textContent?.includes('飞书接收无需开启会话采集'))
   assert.equal(v.queryByRole('button', { name: '打开飞书开放平台' }), null, 'the open-platform link must not be a proactive action')
   assert.ok(v.getByRole('button', { name: '打开应用后台' }))
+})
+
+// Board feishu-scope-1213: the Space's Feishu switch.
+test('Feishu sync is off by default: one switch and one line, no chats or sync actions', async () => {
+  const b = bridge(feishuState({ sync: undefined }), deliverySnapshot())
+  const v = render(<ImPanel api={b.api}/>)
+  const toggle = await waitFor(() => v.getByRole('switch', { name: '飞书同步' }) as HTMLInputElement)
+  assert.equal(toggle.checked, false)
+  assert.ok(v.getByText('开启后先读取最近 14 天消息，整理前会显示预计花费。'))
+  assert.equal(v.queryByRole('button', { name: '立即同步' }), null)
+  assert.equal(v.queryByText('回补范围'), null)
+  fireEvent.click(toggle)
+  await waitFor(() => assert.ok(b.calls.some(([method, params]) => method === 'feishu.sync.configure' && params.enabled === true)))
+})
+
+test('read but not organized: the estimate card, then 「开始整理」 allows organizing', async () => {
+  const estimate = { messages: 3214, chats: 41, low: 4.12, high: 6.87, daily_low: 0.3, daily_high: 0.8, model: 'deepseek-flash', at: '2026-12-13T12:00:00.000Z' }
+  const b = bridge(feishuState({ sync: { enabled: true, history_days: 14, organize: false }, estimate, processing_consent_required: true }), deliverySnapshot())
+  const v = render(<ImPanel api={b.api}/>)
+  await waitFor(() => assert.ok(v.getByText('整理预计约 ¥4.1–6.9')))
+  assert.ok(v.getByText('已读取 3,214 条消息，来自 41 个会话'))
+  assert.ok(v.getByText('之后每天约 ¥0.3–0.8 · 按 deepseek-flash 计价'))
+  assert.equal(v.queryByText('允许设置中的模型服务处理飞书内容'), null, 'the old consent checkbox is gone')
+  fireEvent.click(v.getByRole('button', { name: '暂不整理' }))
+  await waitFor(() => assert.ok(v.getByText(/尚未整理/)))
+  fireEvent.click(v.getByRole('button', { name: '开始整理' }))
+  await waitFor(() => assert.ok(b.calls.some(([method, params]) => method === 'feishu.sync.configure' && params.organize === true)))
+})
+
+test('a model without a price shows the count, not a made-up amount', async () => {
+  const estimate = { messages: 1200, chats: 3, low: null, high: null, daily_low: null, daily_high: null, model: 'my-model', at: '2026-12-13T12:00:00.000Z' }
+  const b = bridge(feishuState({ sync: { enabled: true, history_days: 14, organize: false }, estimate }), deliverySnapshot())
+  const v = render(<ImPanel api={b.api}/>)
+  await waitFor(() => assert.ok(v.getByText('约 1,200 条消息待整理，按所选模型计费')))
+  assert.equal(v.queryByText(/每天约/), null)
+})
+
+test('reading further back once organized says what the extra days cost before reading', async () => {
+  const b = bridge(feishuState({ sync: { enabled: true, history_days: 14, organize: true }, daily_cost: { low: 0.3, high: 0.5 } }), deliverySnapshot())
+  const v = render(<ImPanel api={b.api}/>)
+  await waitFor(() => assert.ok(v.getByText('回补范围')))
+  fireEvent.click(v.getByRole('button', { name: '最近 30 天' }))
+  await waitFor(() => assert.ok(v.getByText('预计约 ¥4.8–8')))
+  assert.equal(b.calls.some(([method]) => method === 'feishu.sync.configure'), false, 'nothing changes before confirming')
+  fireEvent.click(v.getByRole('button', { name: '读取并整理' }))
+  await waitFor(() => assert.ok(b.calls.some(([method, params]) => method === 'feishu.sync.configure' && params.history_days === 30)))
+})
+
+test('yuanRange keeps one decimal under ¥10 and collapses equal ends', () => {
+  assert.equal(yuanRange(4.12, 6.87), '¥4.1–6.9')
+  assert.equal(yuanRange(12.4, 30.2), '¥12–30')
+  assert.equal(yuanRange(0.3, 0.3), '¥0.3')
+  assert.equal(yuanRange(null, 2), null)
 })

@@ -187,7 +187,7 @@ test('rate limits and server errors never open the circuit',()=>{
 test('a spent balance pauses memory extraction on every way in and keeps the evidence pending',async()=>{
  const root=await mkdtemp(join(tmpdir(),'nova-extraction-paused-'));const requests:CompleteRequest[]=[]
  const gateway:ModelGateway={async *stream(){/* unused */},complete(request){requests.push(request);return Promise.reject(new GatewayError('HTTPStatus402'))}}
- const memory=new SubstrateMemoryResource({client:new MemoryLedgerClient(join(root,'memory.sqlite')),userId:'paused',gateway,model:'fixture',inputConsent:true})
+ const memory=new SubstrateMemoryResource({memorySources:()=>true,client:new MemoryLedgerClient(join(root,'memory.sqlite')),userId:'paused',gateway,model:'fixture',inputConsent:true})
  try{
   await memory.open();const grant=memory.processingGrant(true)
   await memory.ingestEvidence({sourceId:'im',locator:'first',text:'第一条',observedAt:new Date().toISOString(),kind:'im',processingConsent:grant})
@@ -207,7 +207,7 @@ test('a spent balance pauses memory extraction on every way in and keeps the evi
 test('extractions already waiting for a slot stop once the provider refuses the account',async()=>{
  const root=await mkdtemp(join(tmpdir(),'nova-extraction-burst-'));let calls=0;let release!:()=>void;const gate=new Promise<void>(resolve=>{release=resolve})
  const gateway:ModelGateway={async *stream(){/* unused */},async complete(){calls++;await gate;throw new GatewayError('HTTPStatus402')}}
- const memory=new SubstrateMemoryResource({client:new MemoryLedgerClient(join(root,'memory.sqlite')),userId:'burst',gateway,model:'fixture',inputConsent:true})
+ const memory=new SubstrateMemoryResource({memorySources:()=>true,client:new MemoryLedgerClient(join(root,'memory.sqlite')),userId:'burst',gateway,model:'fixture',inputConsent:true})
  try{
   await memory.open();const grant=memory.processingGrant(true)
   for(let i=0;i<20;i++)await memory.ingestEvidence({sourceId:'im',locator:'b'+i,text:'消息 '+i,observedAt:new Date().toISOString(),kind:'im',processingConsent:grant})
@@ -249,23 +249,21 @@ test('extraction is told who spoke, so another person\'s words never become the 
  for(const rule of ['来源里的“我”指发消息的人','别人讲的自己或第三方的事实、偏好、计划和担忧一律不提取','派给其他人的任务','绝不提取密码'])assert.ok(EXTRACTION_SYSTEM.includes(rule),rule)
 })
 
-test('each extraction request carries who spoke, and app notices never reach the model',async()=>{
- const root=await mkdtemp(join(tmpdir(),'nova-extraction-speaker-'));const prompts:{source:string;speaker?:string;user_names?:string[]}[]=[]
- const gateway:ModelGateway={async *stream(){/* unused */},complete(request){if(request.usage?.operation==='extract')prompts.push(JSON.parse(request.prompt));return Promise.resolve({text:'{"entries":[]}'})}}
+test('the @-mention check is told who spoke; only the conversation reaches memory extraction, and app notices never reach the model',async()=>{
+ const root=await mkdtemp(join(tmpdir(),'nova-extraction-speaker-'));const prompts:{operation:string;source:string;speaker?:string;user_names?:string[]}[]=[]
+ const gateway:ModelGateway={async *stream(){/* unused */},complete(request){prompts.push({operation:request.usage?.operation??'',...JSON.parse(request.prompt)});return Promise.resolve({text:request.usage?.operation==='life_capture'?'{"request":false,"title":null,"due":null,"quote":null}':'{"entries":[]}'})}}
  const memory=new SubstrateMemoryResource({client:new MemoryLedgerClient(join(root,'memory.sqlite')),userId:'speaker',gateway,model:'fixture',inputConsent:true})
  try{
   await memory.open();const grant=memory.processingGrant(true),at=new Date().toISOString()
-  const im=(text:string,meta:Record<string,unknown>)=>memory.ingestEvidence({sourceId:'im',locator:text,text,observedAt:at,kind:'im',im:{sender_id:'ou_other',recipient_id:'ou_me',account_id:'acc',sender_type:'user',provider:'feishu',...meta},processingConsent:grant})
-  await im('我下周交报告',{sender_id:'ou_me'})
-  await im('我明天发你',{chat_type:'p2p'})
-  await im('俊杰跟进下',{chat_type:'group',recipient_name:'王俊杰'})
-  await im('你看下这个方案',{mention:'direct'})
-  await im('待你审批',{sender_type:'app'})
+  const im=(text:string,meta:Record<string,unknown>)=>memory.ingestEvidence({sourceId:'im',locator:text,text,observedAt:at,kind:'im',im:{sender_id:'ou_other',recipient_id:'ou_me',account_id:'acc',sender_type:'user',provider:'feishu',chat_id:'oc',...meta},processingConsent:grant})
+  await im('我下周交报告',{sender_id:'ou_me',message_id:'m1'})
+  await im('俊杰跟进下',{chat_type:'group',recipient_name:'王俊杰',message_id:'m2'})
+  await im('你看下这个方案',{chat_type:'group',recipient_name:'王俊杰',mention:'direct',auto_capture:true,message_id:'m3'})
+  await im('待你审批',{sender_type:'app',mention:'direct',auto_capture:true,message_id:'m4'})
   await memory.ingestEvidence({sourceId:'mail',locator:'sent',text:'我周五前回复',observedAt:at,kind:'mail',im:{sender_id:'me@example.test',account_id:'me@example.test',provider:'gmail'},processingConsent:grant})
   await memory.remember({sourceId:'chat',sessionId:'s',sequence:1,occurredAt:at,text:'我不吃辣'})
   await memory.flush()
-  const by=Object.fromEntries(prompts.map(p=>[p.source,p.speaker??null]))
-  assert.deepEqual(prompts.find(p=>p.source==='俊杰跟进下')?.user_names,['王俊杰','俊杰'],'the user\'s names reach the model')
-  assert.deepEqual(by,{'我下周交报告':'用户本人','我明天发你':'他人对用户说','俊杰跟进下':'他人','你看下这个方案':'他人对用户说','我周五前回复':'用户本人','我不吃辣':null},JSON.stringify(prompts))
+  assert.deepEqual(prompts.map(p=>[p.operation,p.source,p.speaker??null]).sort(),[['extract','我不吃辣',null],['life_capture','你看下这个方案','他人对用户说']],JSON.stringify(prompts))
+  assert.deepEqual(prompts.find(p=>p.operation==='life_capture')?.user_names,['王俊杰','俊杰'],'the user\'s names reach the model')
  }finally{await memory.close();await rm(root,{recursive:true,force:true})}
 })

@@ -105,7 +105,12 @@ class SourceStore extends ChangeNotifier {
     this.onInvalidated,
     this.onContentChanged,
     this.maxBytes = 16 * 1024 * 1024,
+    this.defaultAllowed,
   }) : now = now ?? DateTime.now;
+
+  /// Board feishu-scope-1213: whether reading may grant the model its
+  /// default consent (the Space's 「开始整理」). Unset: always.
+  final bool Function()? defaultAllowed;
   final Future<void> Function()? onInvalidated;
   final Future<void> Function()? onContentChanged;
   final LifePersistence persistence;
@@ -955,7 +960,8 @@ class SourceStore extends ChangeNotifier {
   Future<void> enableDefaultProcessing(String provider) => _write((data) {
     if (provider.isEmpty) throw StateError('invalid_processing_grant');
     if (data['processing_disabled'] == true ||
-        (data['sources'] as Map).isEmpty) {
+        (data['sources'] as Map).isEmpty ||
+        defaultAllowed?.call() == false) {
       return;
     }
     final key = lifeFingerprint({'provider': provider, 'purpose': 'profile'});

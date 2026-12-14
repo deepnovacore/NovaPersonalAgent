@@ -65,7 +65,7 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   reviewTests();
 
-  test('the op carries a chat list and a history mode', () {
+  test('the op carries a chat list', () {
     bool ok(Object? value) => validSettingOp({
       'type': 'setting.set',
       'key': feishuChatsKey,
@@ -76,42 +76,38 @@ void main() {
     expect(
       ok({
         'chats': ['oc_a'],
-        'all_history': false,
       }),
       isTrue,
     );
-    expect(ok({'chats': [], 'all_history': true}), isTrue);
-    expect(ok({'chats': 'oc_a', 'all_history': true}), isFalse);
+    expect(ok({'chats': []}), isTrue);
+    expect(ok({'chats': 'oc_a'}), isFalse);
     expect(
       ok({
         'chats': [''],
-        'all_history': true,
       }),
       isFalse,
     );
-    expect(
-      ok({
-        'chats': ['oc_a'],
-      }),
-      isFalse,
-    );
+    // An older value's history mode is ignored: how far back is
+    // `feishu.sync`'s.
     expect(
       ok({
         'chats': ['oc_a'],
         'all_history': true,
+      }),
+      isTrue,
+    );
+    expect(
+      ok({
+        'chats': ['oc_a'],
         'all_accessible': true,
         'excluded': ['oc_b'],
       }),
       isTrue,
     );
-    expect(
-      ok({'chats': [], 'all_history': true, 'all_accessible': 'yes'}),
-      isFalse,
-    );
+    expect(ok({'chats': [], 'all_accessible': 'yes'}), isFalse);
     expect(
       ok({
         'chats': [],
-        'all_history': true,
         'excluded': ['bad'],
       }),
       isFalse,
@@ -144,13 +140,11 @@ void main() {
     await sources.select('oc_a', DateTime.utc(1970));
     expect(binding.read()[feishuChatsKey], {
       'chats': ['oc_a', 'oc_b'],
-      'all_history': true,
     });
     await sources.select('oc_c', _now.subtract(const Duration(days: 3)));
     await sources.pause('oc_b', true);
     expect(binding.read()[feishuChatsKey], {
       'chats': ['oc_a', 'oc_c'],
-      'all_history': false,
     });
   });
 
@@ -164,14 +158,12 @@ void main() {
     await binding.write({
       feishuChatsKey: {
         'chats': ['oc_kept', 'oc_new'],
-        'all_history': false,
       },
     });
     expect(sources.allAccessible, isFalse);
     expect(sources.sources.toSet(), {'oc_kept', 'oc_new'});
     expect(binding.read()[feishuChatsKey], {
       'chats': ['oc_kept', 'oc_new'],
-      'all_history': false,
     });
     // Unset, or a shape it cannot read: the phone keeps its own.
     await binding.write({feishuChatsKey: null});
@@ -195,7 +187,6 @@ void main() {
       await sources.pause('oc_c', true);
       expect(binding.read()[feishuChatsKey], {
         'chats': ['oc_a'],
-        'all_history': true,
         'all_accessible': true,
         'excluded': ['oc_b', 'oc_c'],
       });
@@ -215,7 +206,6 @@ void main() {
       await binding.write({
         feishuChatsKey: {
           'chats': ['oc_new'],
-          'all_history': true,
           'all_accessible': true,
           'excluded': ['oc_gone', 'oc_paused'],
         },
@@ -236,7 +226,6 @@ void main() {
     final model = SettingsSyncModel(binding, device: 'phone');
     final value = {
       'chats': ['oc_a'],
-      'all_history': true,
     };
     await model.apply([
       (
@@ -280,7 +269,6 @@ void reviewTests() {
     final model = SettingsSyncModel(binding, device: 'phone');
     final value = {
       'chats': ['oc_a', 'oc_b', 'oc_c'],
-      'all_history': true,
     };
     await model.apply([
       (
@@ -327,9 +315,8 @@ void reviewTests() {
     final sent = await model.changes();
     expect(sent.single['value'], {
       'chats': ['oc_a'],
-      'all_history': true,
     });
-    final cleared = {'chats': <String>[], 'all_history': true};
+    final cleared = {'chats': <String>[]};
     await model.apply([
       (
         op: {'type': 'setting.set', 'key': feishuChatsKey, 'value': cleared},
@@ -344,7 +331,6 @@ void reviewTests() {
     final again = await model.changes();
     expect(again.single['value'], {
       'chats': ['oc_a'],
-      'all_history': true,
     });
   });
 
@@ -361,7 +347,6 @@ void reviewTests() {
     ]);
     await set({
       'chats': ['oc_a', 'oc_b'],
-      'all_history': true,
     });
     final auth = feishu.ingest.auth;
     await auth.adoptSynced({
@@ -380,7 +365,7 @@ void reviewTests() {
     await feishu.ingest.sources.bind(auth.identityKey, auth.generation);
     // The next value's apply reads first (starting the waiting one), then
     // writes the newer one.
-    final cleared = {'chats': <String>[], 'all_history': true};
+    final cleared = {'chats': <String>[]};
     await set(cleared);
     await pumpEventQueue();
     expect(feishu.ingest.sources.sources, isEmpty);
@@ -392,14 +377,12 @@ void reviewTests() {
     expect(
       feishuChatsFrom({
         'chats': ['oc_a-1_B'],
-        'all_history': true,
       }),
       isNotNull,
     );
     expect(
       feishuChatsFrom({
         'chats': ['chat-1'],
-        'all_history': true,
       }),
       isNull,
     );
