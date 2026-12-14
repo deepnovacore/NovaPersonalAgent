@@ -12,6 +12,7 @@ import 'auth.dart';
 import 'credentials.dart';
 import 'ingest.dart';
 import 'collection.dart';
+import '../../sync/feishu_sync.dart';
 
 /// App-owned connector. Opening a settings page never starts collection.
 class FeishuHost extends ChangeNotifier {
@@ -23,7 +24,13 @@ class FeishuHost extends ChangeNotifier {
             SecureContextPersistence('nova.feishu.sources.v1'),
             onInvalidated: _scopedInvalidator(),
             onContentChanged: _scopedInvalidator(preserveObservations: true),
+            defaultAllowed: _organizeAllowed(),
           );
+  static bool Function() _organizeAllowed() {
+    final scope = SpaceStorage.scope;
+    return () => FeishuSyncStore.of(scope).policy.organize;
+  }
+
   static Future<void> Function() _scopedInvalidator({
     bool preserveObservations = false,
   }) {
@@ -36,6 +43,9 @@ class FeishuHost extends ChangeNotifier {
   }
 
   final _spaceScope = SpaceStorage.scope;
+
+  /// This Space's Feishu switch.
+  late final FeishuSyncStore syncStore = FeishuSyncStore.of(_spaceScope);
   static Future<void> invalidateDerivedProfile({
     bool clearPublished = false,
     bool preserveObservations = false,
@@ -71,10 +81,15 @@ class FeishuHost extends ChangeNotifier {
 
   final FeishuAuth auth;
   final SourceStore sources;
-  late final ingest = FeishuIngest(auth, sources);
+  late final ingest = FeishuIngest(
+    auth,
+    sources,
+    window: (now) => syncStore.historyFrom(now),
+  );
   late final collection = FeishuCollection(
     ingest,
     intent: SecureContextPersistence('nova.feishu.collection.v1'),
+    enabled: () => syncStore.policy.enabled,
   )..addListener(_notify);
   Future<void>? _opening;
   Future<void> _identityTail = Future.value();
@@ -118,12 +133,50 @@ class FeishuHost extends ChangeNotifier {
       _listening = true;
       auth.addListener(_authChanged);
       sources.addListener(_notify);
+      _historyDays = syncStore.policy.historyDays;
+      syncStore.addListener(_policyChanged);
     }
     await collection.restore();
   }
 
   void _notify() {
     if (!_disposed) notifyListeners();
+  }
+
+  /// Board feishu-scope-1213: a wider window reads further back in each chat
+  /// already held (what was read stays); a narrower one keeps what it read.
+  int? _historyDays;
+  void _policyChanged() {
+    final days = syncStore.policy.historyDays, prior = _historyDays;
+    _historyDays = days;
+    if (_disposed || prior == null || days == prior) return;
+    if (!(days == 0 || (prior != 0 && days > prior))) return;
+    unawaited(
+      SpaceStorage.runScoped(_spaceScope, () async {
+        final from = ingest.historyFrom();
+        for (final id in [...sources.sources]) {
+          final c = sources.checkpoint(id);
+          final start = DateTime.tryParse(
+            (c['history_from'] ?? c['from']) as String? ?? '',
+          );
+          if (c['paused'] == true || start == null || !from.isBefore(start)) {
+            continue;
+          }
+          await sources.select(
+            id,
+            from,
+            updateRange: true,
+            requireAllAccessible: sources.allAccessible,
+          );
+        }
+        // The older stretch is read now, not at the next manual sync. A scan
+        // under way ends on the changed range: the next one starts after it.
+        if (collection.pullsHere()) {
+          if (collection.running) await collection.start();
+          await collection.start();
+        }
+      }).catchError((Object _) {}),
+    );
   }
 
   void _authChanged() {
@@ -186,6 +239,7 @@ class FeishuHost extends ChangeNotifier {
       _listening = false;
       auth.removeListener(_authChanged);
       sources.removeListener(_notify);
+      syncStore.removeListener(_policyChanged);
     }
     auth.dispose();
     sources.dispose();

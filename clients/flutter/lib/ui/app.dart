@@ -2782,6 +2782,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         OwnerPrefsStore.of(sync.directory),
         TaskModeStore.of(sync.directory),
         feishuHost.collection,
+        feishuHost.syncStore,
       ),
       settingsChanges: Listenable.merge([
         UserNameStore.shared,
@@ -2791,6 +2792,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         TaskModeStore.of(sync.directory),
         // `feishu.chats`, and a sign-in that lets a waiting choice apply.
         feishuHost.sources,
+        feishuHost.syncStore,
         feishuHost.auth,
       ]),
       self: SpaceLogs.thisDevice(),

@@ -2669,8 +2669,9 @@ export class PersonalAgentHost {
         if(!this.#sourceReady||!this.#memoryReady)return false;
         const timezone=dailyBriefSettings(this.#state.settings).timezone,today=this.#now().toLocaleDateString('en-CA',{timeZone:timezone});
         const syncedToday=(at:string|number|null|undefined)=>at!==null&&at!==undefined&&Number.isFinite(new Date(at).getTime())&&new Date(at).toLocaleDateString('en-CA',{timeZone:timezone})>=today;
-        const feishu=this.#feishu?.snapshot() as {state?:string;last_sync?:string;chats?:{selected:boolean}[];processing_consent_required?:boolean}|undefined;
-        if(feishu?.state==='ready'&&!feishu.processing_consent_required&&feishu.chats?.some(chat=>chat.selected)&&!syncedToday(feishu.last_sync))return false;
+        const feishu=this.#feishu?.snapshot() as {state?:string;last_sync?:string;chats?:{selected:boolean}[];processing_consent_required?:boolean;sync?:{enabled:boolean}}|undefined;
+        // Switched off: Feishu reads nothing, so nothing waits for it.
+        if(feishu?.state==='ready'&&feishu.sync?.enabled!==false&&!feishu.processing_consent_required&&feishu.chats?.some(chat=>chat.selected)&&!syncedToday(feishu.last_sync))return false;
         const connectors=this.#connectors?.snapshot() as {connections?:{state:string;processing_allowed?:boolean;has_pending?:boolean;last_complete?:number|null;error?:string|null}[]}|undefined;
         return !(connectors?.connections??[]).some(connection=>connection.state==='connected'&&connection.processing_allowed&&!connection.error&&(connection.has_pending===true||!syncedToday(connection.last_complete)));
     }
@@ -3588,7 +3589,7 @@ export class PersonalAgentHost {
             data = await this.#feishu.command(command.method, p);
             // Ingestion/deletion callbacks refresh evidence. Connection controls must
             // remain usable when the unrelated discovery model is unavailable.
-            if(['feishu.consent','feishu.configure','feishu.disconnect','feishu.delete'].includes(command.method))await Promise.all([this.#refreshDiaries(),this.#refreshExternalProfile()]);
+            if(['feishu.consent','feishu.configure','feishu.sync.configure','feishu.disconnect','feishu.delete'].includes(command.method))await Promise.all([this.#refreshDiaries(),this.#refreshExternalProfile()]);
             this.connectionChanged();
         }
         else if (command.method === 'memory.evidence') {

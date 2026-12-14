@@ -4,7 +4,7 @@ import {join} from 'node:path'
 import {canonCredential, connectorId} from '../../ledger-v2/credentials-log.js'
 import type {Obj} from '../../ledger-v2/op-log.js'
 import {openCredentialsFile, sealCredentialsFile} from '../../personal-agent/space-logs.js'
-import {FEISHU_CHATS_KEY as FEISHU_CHATS_SETTING} from '../../personal-agent/settings-sync.js'
+import {FEISHU_CHATS_KEY as FEISHU_CHATS_SETTING, FEISHU_ESTIMATE_KEY, FEISHU_SYNC_DEFAULT, FEISHU_SYNC_KEY, feishuEstimate, feishuSyncPolicy, type FeishuEstimate, type FeishuSyncPolicy} from '../../personal-agent/settings-sync.js'
 
 // docs/specs/space-source-sync.md Phase 2: the phone's Feishu login, carried by the Space's `credentials` log, lets the
 // computer that owns background work pull the chats itself. The value is the phone's (`clients/flutter/lib/sync/
@@ -30,9 +30,9 @@ export interface FeishuSyncedValue {
 /**
  * The phone's chat choice. `all_accessible` (default false) means every chat the login can read, `chats` being those
  * found so far: whichever device pulls also takes up chats joined later, except the `excluded` ones the user removed
- * or paused.
+ * or paused. How far back each chat is read is the Space's `feishu.sync` choice.
  */
-export interface FeishuSyncedChats {chats: string[], all_history: boolean, all_accessible: boolean, excluded: string[]}
+export interface FeishuSyncedChats {chats: string[], all_accessible: boolean, excluded: string[]}
 
 const text = (v: unknown, max = 4096): v is string => typeof v === 'string' && v.length > 0 && v.length <= max && !/[\0\r\n]/u.test(v)
 const epoch = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) > 0
@@ -57,11 +57,10 @@ export function feishuSyncedChats(v: unknown): FeishuSyncedChats | null {
   if (v === null || typeof v !== 'object' || Array.isArray(v)) return null
   const o = v as Record<string, unknown>
   if (!Array.isArray(o.chats) || o.chats.length > 1000 || !o.chats.every(id => typeof id === 'string' && /^oc_[A-Za-z0-9_-]{1,128}$/u.test(id))) return null
-  if (typeof o.all_history !== 'boolean') return null
   if (o.all_accessible !== undefined && typeof o.all_accessible !== 'boolean') return null
   const excluded = o.excluded ?? []
   if (!Array.isArray(excluded) || excluded.length > 1000 || !excluded.every(id => typeof id === 'string' && /^oc_[A-Za-z0-9_-]{1,128}$/u.test(id))) return null
-  return {chats: [...new Set(o.chats as string[])], all_history: o.all_history, all_accessible: o.all_accessible === true, excluded: [...new Set(excluded as string[])]}
+  return {chats: [...new Set(o.chats as string[])], all_accessible: o.all_accessible === true, excluded: [...new Set(excluded as string[])]}
 }
 
 function writeAtomic(path: string, contents: string): void {
@@ -139,40 +138,63 @@ export class FeishuSyncedCredential {
   }
 }
 
-/** The phone's chat choice (`feishu.chats`), kept here so a restart has it before the settings log is read. */
-export class FeishuSyncedChatsSetting {
-  readonly path: string
-  readonly keys: ReadonlySet<string> = new Set([FEISHU_CHATS_SETTING])
-  readonly #listeners = new Set<() => void>()
+/**
+ * The Space's Feishu settings kept here, so a restart has them before the settings log is read: the phone's chat choice
+ * (`feishu.chats`, `synced-chats.json`), the switch (`feishu.sync`, `sync.json`) and the estimate (`feishu.estimate`,
+ * `estimate.json`). Any of them may be changed here or arrive from the Space; listeners hear both.
+ */
+export class FeishuSpaceSettings {
+  readonly keys: ReadonlySet<string> = new Set([FEISHU_CHATS_SETTING, FEISHU_SYNC_KEY, FEISHU_ESTIMATE_KEY])
+  readonly #listeners = new Set<(keys: ReadonlySet<string>) => void>()
+  readonly #files: Record<string, {file: string, parse: (v: unknown) => unknown}>
   constructor(readonly directory: string) {
-    this.path = join(directory, 'synced-chats.json')
+    this.#files = {
+      [FEISHU_CHATS_SETTING]: {file: join(directory, 'synced-chats.json'), parse: feishuSyncedChats},
+      [FEISHU_SYNC_KEY]: {file: join(directory, 'sync.json'), parse: feishuSyncPolicy},
+      [FEISHU_ESTIMATE_KEY]: {file: join(directory, 'estimate.json'), parse: feishuEstimate},
+    }
   }
 
-  value(): FeishuSyncedChats | null {
-    try { return feishuSyncedChats(JSON.parse(readFileSync(this.path, 'utf8'))) } catch { return null }
+  #read(key: string): unknown {
+    const entry = this.#files[key]!
+    try { return entry.parse(JSON.parse(readFileSync(entry.file, 'utf8'))) } catch { return null }
   }
+  /** The phone's chat choice, or null before it chose. */
+  value(): FeishuSyncedChats | null { return this.#read(FEISHU_CHATS_SETTING) as FeishuSyncedChats | null }
+  /** The switch; unset is off. */
+  policy(): FeishuSyncPolicy { return (this.#read(FEISHU_SYNC_KEY) as FeishuSyncPolicy | null) ?? {...FEISHU_SYNC_DEFAULT} }
+  estimate(): FeishuEstimate | null { return this.#read(FEISHU_ESTIMATE_KEY) as FeishuEstimate | null }
 
   read(): Record<string, unknown> {
-    const value = this.value()
-    return value === null ? {} : {[FEISHU_CHATS_SETTING]: value}
+    const out: Record<string, unknown> = {}
+    for (const key of this.keys) { const value = this.#read(key); if (value !== null) out[key] = value }
+    return out
   }
 
   async write(values: Record<string, unknown>): Promise<void> {
-    if (!(FEISHU_CHATS_SETTING in values)) return
-    const value = values[FEISHU_CHATS_SETTING]
-    if (value === null || value === undefined) rmSync(this.path, {force: true})
-    else {
-      const next = feishuSyncedChats(value)
-      if (next === null) return
-      mkdirSync(this.directory, {recursive: true, mode: 0o700})
-      writeAtomic(this.path, JSON.stringify(next))
+    const changed = new Set<string>()
+    for (const [key, value] of Object.entries(values)) {
+      const entry = this.#files[key]
+      if (!entry) continue
+      const prior = this.#read(key)
+      if (value === null || value === undefined) { if (prior === null) continue; rmSync(entry.file, {force: true}) }
+      else {
+        const next = entry.parse(value)
+        // Unchanged values are not news: the estimate is rewritten on every publish.
+        if (next === null || JSON.stringify(next) === JSON.stringify(prior)) continue
+        mkdirSync(this.directory, {recursive: true, mode: 0o700})
+        writeAtomic(entry.file, JSON.stringify(next))
+      }
+      changed.add(key)
     }
+    if (!changed.size) return
     for (const listener of this.#listeners) {
-      try { listener() } catch { /* A listener's failure is its own. */ }
+      try { listener(changed) } catch { /* A listener's failure is its own. */ }
     }
   }
 
-  subscribe(listener: () => void): () => void {
+  /** Told which keys changed. */
+  subscribe(listener: (keys: ReadonlySet<string>) => void): () => void {
     this.#listeners.add(listener)
     return () => this.#listeners.delete(listener)
   }

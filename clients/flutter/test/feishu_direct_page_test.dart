@@ -16,6 +16,7 @@ import 'package:nova_mobile/context/local_publication.dart';
 import 'package:nova_mobile/agent_core/model_settings.dart';
 import 'package:nova_mobile/agent_core/model_client.dart';
 import 'package:nova_mobile/ui/feishu_direct_page.dart';
+import 'package:nova_mobile/sync/feishu_sync.dart';
 import 'package:nova_mobile/ui/components.dart';
 import 'local_life_test.dart' show MemoryLifePersistence;
 
@@ -433,6 +434,79 @@ void main() {
       publication.dispose();
     },
   );
+  testWidgets('board feishu-scope-1213: off reads nothing; the estimate '
+      'comes before 「开始整理」, which is the consent', (tester) async {
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      const MethodChannel('plugins.it_nomads.com/flutter_secure_storage'),
+      (_) async => null,
+    );
+    final host = _SyncCardHost()..sync.running = false;
+    final store = FeishuSyncStore.memory();
+    final publication = LocalPublicationContext(MemoryLifePersistence());
+    addTearDown(host.dispose);
+    addTearDown(publication.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: FeishuDirectPage(
+          language: 'zh',
+          host: host,
+          models: FixtureModels(),
+          publication: publication,
+          syncStore: store,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    // Off by default: no history card, nothing to sync.
+    expect(find.text('飞书同步'), findsOneWidget);
+    expect(find.textContaining('开启后先读取最近 14 天消息'), findsOneWidget);
+    expect(find.text('同步消息'), findsNothing);
+
+    await tester.tap(find.byType(CupertinoSwitch).first);
+    await tester.pumpAndSettle();
+    expect(store.policy, (enabled: true, historyDays: 14, organize: false));
+    expect(host.sync.startCalls, 1);
+    // Reading is no consent.
+    expect(
+      () => host.sources.validateProcessing(
+        'https://model.example/v1|fixture',
+        'profile',
+        host.sources.processingRevision,
+      ),
+      throwsA(anything),
+    );
+
+    // The computer's estimate arrives through the Space.
+    await store.setEstimate({
+      'messages': 3214,
+      'chats': 41,
+      'low': 4.12,
+      'high': 6.87,
+      'daily_low': 0.3,
+      'daily_high': 0.8,
+      'model': 'deepseek-flash',
+      'at': '2026-12-13T12:00:00.000Z',
+    });
+    await tester.pumpAndSettle();
+    expect(find.text('整理预计约 ¥4.1–6.9'), findsOneWidget);
+    expect(find.textContaining('之后每天约 ¥0.3–0.8'), findsOneWidget);
+    final start = find.text('开始整理');
+    await tester.ensureVisible(start);
+    await tester.tap(start);
+    await tester.pumpAndSettle();
+    expect(store.policy.organize, isTrue);
+    expect(find.byKey(const ValueKey('feishu.sync.estimate')), findsNothing);
+    expect(
+      () => host.sources.validateProcessing(
+        'https://model.example/v1|fixture',
+        'profile',
+        host.sources.processingRevision,
+      ),
+      returnsNormally,
+    );
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('syncing messages is the consent to use them', (tester) async {
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
       const MethodChannel('plugins.it_nomads.com/flutter_secure_storage'),

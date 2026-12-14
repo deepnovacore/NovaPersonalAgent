@@ -9,7 +9,7 @@ import {SpaceLogs, OWNER_PREFERENCE_FILE, useThisDeviceSettings, type SpaceLogsL
 import {scheduleKey} from '../src/ledger-v2/work-log.js'
 import {CredentialsModel, apiKeyId} from '../src/ledger-v2/credentials-log.js'
 import {DesktopCredentialBridge, composeCredentials} from '../src/desktop/space-credentials.js'
-import {FEISHU_CREDENTIAL_ID, FeishuSyncedChatsSetting, FeishuSyncedCredential} from '../src/connectors/feishu/synced-credential.js'
+import {FEISHU_CREDENTIAL_ID, FeishuSpaceSettings, FeishuSyncedCredential} from '../src/connectors/feishu/synced-credential.js'
 import {randomBytes} from 'node:crypto'
 import {FileBindingStore, SpaceSync} from '../src/ledger-v2/space-sync.js'
 import {extractionOff, type DeviceInfo, type SettingsSyncModel} from '../src/personal-agent/settings-sync.js'
@@ -612,7 +612,7 @@ test('Phase 2: the phone\'s Feishu login and chats reach the desktop; a refresh 
   const main: Record<string, unknown>[] = []
   const bridge = {key: randomBytes(32), ready: () => true, subscribe: () => () => {},
     binding: {read: async () => ({}), write: async (values: Record<string, unknown>) => { main.push(values) }}}
-  const slot = new FeishuSyncedCredential(join(root, 'mac', 'feishu'), bridge.key), chats = new FeishuSyncedChatsSetting(join(root, 'mac', 'feishu'))
+  const slot = new FeishuSyncedCredential(join(root, 'mac', 'feishu'), bridge.key), chats = new FeishuSpaceSettings(join(root, 'mac', 'feishu'))
   host.setExtraSettings(chats)
   const logs = new SpaceLogs({directory: join(root, 'mac'), host, intervalMs: 3_600_000,
     link: () => ({hubSpace: 'space-1', device: 'mac', identity: mac, isOwner: true, members: new Set(['mac', 'phone']), log: name => hubs[name as keyof typeof hubs].as('mac')}),
@@ -628,11 +628,11 @@ test('Phase 2: the phone\'s Feishu login and chats reach the desktop; a refresh 
   }
   try {
     await writesAs('credentials', hubs.credentials, phone, [{type: 'credential.set', credential: FEISHU_CREDENTIAL_ID, kind: 'connector', generation: 1, value: login('u-1')}])
-    await writesAs('settings', hubs.settings, phone, [{type: 'setting.set', key: 'feishu.chats', value: {chats: ['oc_a'], all_history: false}}])
+    await writesAs('settings', hubs.settings, phone, [{type: 'setting.set', key: 'feishu.chats', value: {chats: ['oc_a']}}])
     await logs.round()
     assert.equal(logs.lastError, null)
     assert.equal(slot.value()?.access_token, 'u-1')
-    assert.deepEqual(chats.value(), {chats: ['oc_a'], all_history: false, all_accessible: false, excluded: []})
+    assert.deepEqual(chats.value(), {chats: ['oc_a'], all_accessible: false, excluded: []})
     assert.ok(main.every(values => !(FEISHU_CREDENTIAL_ID in values)), 'main never sees the phone\'s Feishu login')
     // The device entry says it pulls; the settings log accepts it.
     logs.setSelf({name: 'Mac', model: 'Mac', feishu: true})

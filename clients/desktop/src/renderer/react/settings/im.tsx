@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Action, Card, Field, useCommand } from './controls';
 import { t } from '../../locale.mjs';
 import { usePendingDelete } from '../ui/pending-delete';
+import { Segmented } from '../ui/kit';
 
 // The runtime delivery enum is fixed (runtime/src/notifications/contracts.ts). Every
 // status gets a human label so the panel never renders a raw key such as `cancelled`.
@@ -66,13 +67,83 @@ function DeliveryRetries({ deliveries, busy, retry }: { deliveries: any[]; busy:
     </ul>;
 }
 
+const HISTORY_OPTIONS: { value: '14' | '30' | '0'; label: string }[] = [
+    { value: '14', label: '最近 14 天' },
+    { value: '30', label: '最近 30 天' },
+    { value: '0', label: '全部历史' },
+];
+
+/** `¥4–7`; one decimal under ¥10. */
+export function yuanRange(low: number | null | undefined, high: number | null | undefined): string | null {
+    if (low == null || high == null) return null;
+    // A few fen read as ¥0.1, never ¥0: the estimate errs high.
+    const format = (value: number) => value > 0 && value < 0.1 ? '0.1' : value < 10 ? String(Math.round(value * 10) / 10) : String(Math.round(value));
+    return format(low) === format(high) ? `¥${format(low)}` : `¥${format(low)}–${format(high)}`;
+}
+
+/**
+ * Board feishu-scope-1213: the Space's Feishu switch. Off by default; on reads the chosen window without the model, then
+ * shows what organizing it would cost before 「开始整理」. Reading further back once organizing is allowed is confirmed
+ * with the cost of the extra days.
+ */
+export function FeishuSyncSection({ state, busy, configure }: { state: any; busy: boolean; configure: (change: Record<string, unknown>) => Promise<unknown> }) {
+    const sync = state?.sync ?? { enabled: false, history_days: 14, organize: false };
+    const [later, setLater] = useState(false);
+    const [widen, setWiden] = useState<0 | 30 | null>(null);
+    const estimate = sync.enabled && !sync.organize ? state?.estimate : undefined;
+    const days = sync.history_days === 0 ? null : sync.history_days;
+    function chooseHistory(value: string) {
+        const next = Number(value) as 0 | 14 | 30;
+        // Reading further back once organizing is allowed organizes the older messages too: say what that costs first.
+        const wider = next === 0 ? sync.history_days !== 0 : sync.history_days !== 0 && next > sync.history_days;
+        if (sync.organize && wider) { setWiden(next as 0 | 30); return; }
+        void configure({ history_days: next }).catch(() => { });
+    }
+    const extraDays = widen === 30 && sync.history_days === 14 ? 16 : null;
+    const extraCost = extraDays === null ? null : yuanRange(state?.daily_cost?.low == null ? null : state.daily_cost.low * extraDays, state?.daily_cost?.high == null ? null : state.daily_cost.high * extraDays);
+    const monthCost = yuanRange(state?.daily_cost?.low == null ? null : state.daily_cost.low * 30, state?.daily_cost?.high == null ? null : state.daily_cost.high * 30);
+    return <section className="im-sync" aria-labelledby="im-sync-label">
+        <div className="im-sync-toggle">
+            <div className="im-sync-copy">
+                <b id="im-sync-label">{t('飞书同步')}</b>
+                <span>{t('读取飞书会话，用于时间线、画像与建议')}</span>
+            </div>
+            <input type="checkbox" role="switch" aria-labelledby="im-sync-label" checked={sync.enabled === true} disabled={busy} onChange={e => void configure({ enabled: e.target.checked }).catch(() => { })} />
+        </div>
+        {!sync.enabled ? <p className="personal-hint">{t('开启后先读取最近 14 天消息，整理前会显示预计花费。')}</p> : <>
+            <div className="im-sync-history">
+                <span className="im-sync-label">{t('回补范围')}</span>
+                <Segmented role="group" label={t('回补范围')} value={String(widen ?? sync.history_days) as '14' | '30' | '0'} onChange={chooseHistory} options={HISTORY_OPTIONS.map(option => ({ ...option, label: t(option.label) }))} />
+            </div>
+            {widen !== null && <div className="im-sync-estimate" role="group" aria-label={t('读取更早的消息')}>
+                <p>{t('更早的消息读取后会直接整理。')}</p>
+                <p className="im-sync-amount">{extraCost ? t('预计约 {0}', extraCost) : monthCost ? t('更早的消息量无法预估；按最近 14 天推算，每月约 {0}', monthCost) : t('费用按所选模型计入用量')}</p>
+                <div className="im-sync-buttons">
+                    <Action disabled={busy} action={async () => { await configure({ history_days: widen }); setWiden(null); }}>{t('读取并整理')}</Action>
+                    <Action disabled={busy} action={() => setWiden(null)}>{t('取消')}</Action>
+                </div>
+            </div>}
+            {state?.reading && <p role="status">{days === null ? t('正在读取全部历史消息…') : t('正在读取最近 {0} 天消息…', days)}{!sync.organize && <span className="personal-hint"> {t('只保存在本机，不调用模型。')}</span>}</p>}
+            {estimate && (later ? <p className="personal-hint im-sync-later">{t('已读取 {0} 条消息，尚未整理。', estimate.messages.toLocaleString())} <Action disabled={busy || state?.reading === true} action={() => configure({ organize: true })}>{t('开始整理')}</Action></p>
+                : <div className="im-sync-estimate" role="group" aria-label={t('整理飞书消息')}>
+                    <p>{t('已读取 {0} 条消息，来自 {1} 个会话', estimate.messages.toLocaleString(), estimate.chats)}</p>
+                    <p className="im-sync-amount">{yuanRange(estimate.low, estimate.high) ? t('整理预计约 {0}', yuanRange(estimate.low, estimate.high)!) : t('约 {0} 条消息待整理，按所选模型计费', estimate.messages.toLocaleString())}</p>
+                    {yuanRange(estimate.daily_low, estimate.daily_high) && <p className="personal-hint">{t('之后每天约 {0} · 按 {1} 计价', yuanRange(estimate.daily_low, estimate.daily_high)!, estimate.model)}</p>}
+                    <div className="im-sync-buttons">
+                        <Action disabled={busy || state?.reading === true} action={() => configure({ organize: true })}>{t('开始整理')}</Action>
+                        <Action disabled={busy} action={() => setLater(true)}>{t('暂不整理')}</Action>
+                    </div>
+                </div>)}
+        </>}
+    </section>;
+}
+
 export function ImPanel({ api }: any) {
     const { state, busy, error, command } = useCommand(api, 'feishuCommand', 'feishu.status');
     const [notifications, setNotifications] = useState<any>(null);
     const [chats, setChats] = useState<any>(null);
     const [selected, setSelected] = useState<string[]>([]);
     const [consent, setConsent] = useState(false);
-    const [allHistory, setHistory] = useState(false);
     const [bind, setBind] = useState(false);
     const [appId, setAppId] = useState('');
     const [verification, setVerification] = useState('');
@@ -129,7 +200,6 @@ export function ImPanel({ api }: any) {
         const result = await call('chats');
         setChats(result);
         setSelected((result.chats ?? []).filter((chat: any) => chat.selected).map((chat: any) => chat.id));
-        setHistory(state?.all_history === true);
         setConsent(false);
     }
 
@@ -218,19 +288,15 @@ export function ImPanel({ api }: any) {
                     {rows.map((chat: any) => <Field key={chat.id} label={chat.name || '未命名会话'} type="checkbox" value={selected.includes(chat.id)} disabled={busy} onChange={(checked: boolean) => setSelected(ids => checked ? [...ids, chat.id] : ids.filter(id => id !== chat.id))}/>)}
                 </div>
             </fieldset>
-            <Field label="读取所选会话的全部历史消息" type="checkbox" value={allHistory} disabled={busy} onChange={setHistory}/>
             <Field label="允许读取所选会话并保存在本机" type="checkbox" value={consent} disabled={busy} onChange={setConsent}/>
-            <Action disabled={busy || !consent} action={async () => { await call('configure', { chat_ids: selected, consent: true, all_history: allHistory }); setChats(null); }}>{t('完成配置')}</Action>
+            <Action disabled={busy || !consent} action={async () => { await call('configure', { chat_ids: selected, consent: true }); setChats(null); }}>{t('完成配置')}</Action>
         </>}
         {chats && discoveryComplete && !rows.length && <p className="personal-hint">{t('没有可选会话。请确认账号权限后重新加载。')}</p>}
         {completed && state.history_complete !== undefined && <p className="personal-hint">{t(state.history_complete ? '历史读取已完成。' : '历史消息仍在同步，稍后继续。')}</p>}
         {unsupportedIssues.length > 0 && <p className="personal-hint">{t('未提取正文：{0} 条。{1}', unsupportedIssues.reduce((sum, [, count]) => sum + count, 0), unsupportedIssues.map(([reason, count]) => `${t(UNSUPPORTED_REASON_LABELS[reason] ?? reason)} ${String(count)}`).join(' · '))}</p>}
-        <Field label="允许设置中的模型服务处理飞书内容" type="checkbox" value={state.processing_consent_required === false} disabled={!completed || busy} onChange={(next: boolean) => void call('consent', { consent: next }).catch(() => { })}/>
-        <p className="personal-hint">{t('读取与模型处理分别授权。调整会话后需重新开启。')}</p>
-        {state.processing_consent_required && <p className="personal-hint">{t('尚未授权处理，或模型服务已变更。')}</p>}
         {state.last_sync && <p className="personal-hint">{t('上次同步：{0}', state.last_sync)}</p>}
         <div className="im-sync-actions">
-            {[['sync', '立即同步'], [state.state === 'paused' ? 'resume' : 'pause', state.state === 'paused' ? '恢复同步' : '暂停同步'], ['disconnect', '断开（保留历史）']].map(([method, label]) => <Action key={method} disabled={busy} action={async () => { await call(method); if (method === 'disconnect') setChats(null); }}>{t(label)}</Action>)}
+            {[['sync', '立即同步'], ['disconnect', '断开（保留历史）']].map(([method, label]) => <Action key={method} disabled={busy} action={async () => { await call(method); if (method === 'disconnect') setChats(null); }}>{t(label)}</Action>)}
         </div>
         <details className="im-bot-setup">
             <summary>{t('设置 NearSide 的飞书机器人')}</summary>
@@ -279,10 +345,11 @@ export function ImPanel({ api }: any) {
                         <span className="im-step-label">{t(title)}</span>
                     </li>)}
                 </ol>}
+                <FeishuSyncSection state={state} busy={busy} configure={change => call('sync.configure', change)}/>
                 {!state.configured ? setupContent() : <>
                     <p className="im-feishu-state">{t(FEISHU_STATE_LABELS[state.state] ?? '尚未登录')}{state.account_name ? ' · ' + state.account_name : ''}</p>
                     <p role="status">{state.error}</p>
-                    {!connected ? authContent() : connectedContent()}
+                    {!connected ? authContent() : state.sync?.enabled ? connectedContent() : null}
                 </>}
             </>}
             {state?.available && <div className="im-feishu-actions">
