@@ -9,7 +9,7 @@ import {OpenAIModelGateway,GatewayError,type ModelGateway,type CompleteRequest} 
 import {ProviderCircuit,ProviderUnavailableError,CIRCUIT_BASE_MS} from '../src/model/provider-circuit.js'
 import {withUsageContext} from '../src/usage/context.js'
 import {MemoryLedgerClient} from '../src/memory-ledger/store-client.js'
-import {SubstrateMemoryResource} from '../src/memory-substrate/resource.js'
+import {SubstrateMemoryResource,extractionSpeaker,EXTRACTION_SYSTEM} from '../src/memory-substrate/resource.js'
 import type {ProductGenerationContext,UnderstandingProducts} from '../src/personal-agent/understanding-products.js'
 import type {ProfileInput} from '../src/personal-agent/profile-warmup.js'
 
@@ -230,5 +230,42 @@ test('each memory model call has its own usage label, and only single-message ex
   assert.ok(extract.length>=2&&resolve.length>=1,JSON.stringify(requests.map(r=>r.usage)))
   assert.ok(extract.every(r=>r.usage?.feature==='memory'&&r.reasoning==='disabled'))
   assert.ok(resolve.every(r=>r.usage?.feature==='memory'&&r.reasoning===undefined),'deduplication keeps its thinking')
+ }finally{await memory.close();await rm(root,{recursive:true,force:true})}
+})
+
+test('extraction is told who spoke, so another person\'s words never become the user\'s memory',()=>{
+ const base={id:'e',hash:'h',raw_text:'我晚点更新到文档上',observed_at:'2026-12-13T00:00:00Z',source_id:'s',source_kind:'im' as const}
+ const im=(meta:Record<string,unknown>)=>extractionSpeaker({...base,source_metadata:{sender_id:'ou_a',account_id:'acc',recipient_id:'ou_me',sender_type:'user',...meta}})
+ assert.deepEqual(im({sender_id:'ou_me'}),{speaker:'用户本人'})
+ assert.deepEqual(im({mention:'direct'}),{speaker:'他人对用户说'})
+ assert.deepEqual(im({}),{speaker:'他人'},'a group member who did not @ the user, or a chat of unknown kind')
+ assert.deepEqual(im({chat_type:'p2p'}),{speaker:'他人对用户说'},'in a direct chat the other person always talks to the user')
+ assert.deepEqual(im({chat_type:'group',recipient_name:'王俊杰'}),{speaker:'他人',user_names:['王俊杰','俊杰']})
+ assert.deepEqual(im({sender_id:'ou_me',recipient_name:'Ada'}),{speaker:'用户本人',user_names:['Ada']})
+ assert.deepEqual(im({recipient_name:'欧阳俊杰'}).user_names,['欧阳俊杰','俊杰'],'a compound surname is dropped whole')
+ assert.deepEqual(im({recipient_name:'欧阳明'}).user_names,['欧阳明'],'a one-character given name is not an alias')
+ assert.deepEqual(im({sender_type:'app',mention:'direct'}),{speaker:'应用通知'})
+ assert.deepEqual(extractionSpeaker({...base,source_kind:'conversation'}),{},'a conversation has no connector sender')
+ for(const rule of ['来源里的“我”指发消息的人','别人讲的自己或第三方的事实、偏好、计划和担忧一律不提取','派给其他人的任务','绝不提取密码'])assert.ok(EXTRACTION_SYSTEM.includes(rule),rule)
+})
+
+test('each extraction request carries who spoke, and app notices never reach the model',async()=>{
+ const root=await mkdtemp(join(tmpdir(),'nova-extraction-speaker-'));const prompts:{source:string;speaker?:string;user_names?:string[]}[]=[]
+ const gateway:ModelGateway={async *stream(){/* unused */},complete(request){if(request.usage?.operation==='extract')prompts.push(JSON.parse(request.prompt));return Promise.resolve({text:'{"entries":[]}'})}}
+ const memory=new SubstrateMemoryResource({client:new MemoryLedgerClient(join(root,'memory.sqlite')),userId:'speaker',gateway,model:'fixture',inputConsent:true})
+ try{
+  await memory.open();const grant=memory.processingGrant(true),at=new Date().toISOString()
+  const im=(text:string,meta:Record<string,unknown>)=>memory.ingestEvidence({sourceId:'im',locator:text,text,observedAt:at,kind:'im',im:{sender_id:'ou_other',recipient_id:'ou_me',account_id:'acc',sender_type:'user',provider:'feishu',...meta},processingConsent:grant})
+  await im('我下周交报告',{sender_id:'ou_me'})
+  await im('我明天发你',{chat_type:'p2p'})
+  await im('俊杰跟进下',{chat_type:'group',recipient_name:'王俊杰'})
+  await im('你看下这个方案',{mention:'direct'})
+  await im('待你审批',{sender_type:'app'})
+  await memory.ingestEvidence({sourceId:'mail',locator:'sent',text:'我周五前回复',observedAt:at,kind:'mail',im:{sender_id:'me@example.test',account_id:'me@example.test',provider:'gmail'},processingConsent:grant})
+  await memory.remember({sourceId:'chat',sessionId:'s',sequence:1,occurredAt:at,text:'我不吃辣'})
+  await memory.flush()
+  const by=Object.fromEntries(prompts.map(p=>[p.source,p.speaker??null]))
+  assert.deepEqual(prompts.find(p=>p.source==='俊杰跟进下')?.user_names,['王俊杰','俊杰'],'the user\'s names reach the model')
+  assert.deepEqual(by,{'我下周交报告':'用户本人','我明天发你':'他人对用户说','俊杰跟进下':'他人','你看下这个方案':'他人对用户说','我周五前回复':'用户本人','我不吃辣':null},JSON.stringify(prompts))
  }finally{await memory.close();await rm(root,{recursive:true,force:true})}
 })

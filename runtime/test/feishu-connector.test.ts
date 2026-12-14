@@ -352,7 +352,7 @@ test('selected chat ingestion, pagination, delete generations, private bot and d
       if (args[1] === 'status') return JSON.stringify({ appId: 'cli_fixture', verified: true, identities: { user: { openId: account, name: 'Fixture', status: 'authenticated', scopes: FEISHU_SCOPES } } });
       if (args[1] === 'login' && args.includes('--no-wait')) return JSON.stringify({ verification_url: 'https://accounts.feishu.cn/device', device_code: 'PRIVATE_DEVICE', expires_in: 900 });
       if (args[1] === '+chat-list') { assert.equal(args[args.indexOf('--sort') + 1], 'active_time'); }
-      if (args[1] === '+chat-list') return JSON.stringify({ data: { items: [{ chat_id: 'oc_selected', name: '项目' }], has_more: false } });
+      if (args[1] === '+chat-list') return JSON.stringify({ data: { items: [{ chat_id: 'oc_selected', name: '项目', chat_type: 'group' }], has_more: false } });
       if (args[1] === '+chat-messages-list') {
         pageCalls++;
         const second = args.includes('--page-token');
@@ -386,7 +386,7 @@ test('selected chat ingestion, pagination, delete generations, private bot and d
     assert(changes.length > 0);
     assert.equal(messages[1]!.raw_text, '评审\n周五前回复');
     assert.equal(messages[0]!.sender_id, 'ou_other'); assert.equal(messages[1]!.sender_id, 'ou_fixture');
-    assert.equal(messages[1]!.recipient_id,'ou_fixture');assert.equal(messages[1]!.chat_id,'oc_selected');assert.equal(messages[1]!.auto_capture,false);
+    assert.equal(messages[1]!.recipient_id,'ou_fixture');assert.equal(messages[0]!.chat_type,'group');assert.equal(messages[0]!.recipient_name,'Fixture');assert.equal(messages[1]!.chat_id,'oc_selected');assert.equal(messages[1]!.auto_capture,false);
     assert.equal(messages[0]!.source_kind, 'im');assert.equal(messages[0]!.parent_id,'om_parent');assert.equal(messages[0]!.thread_id,'omt_fixture');assert.equal(messages[0]!.root_id,'om_root');assert.equal(messages[0]!.upper_message_id,'om_container');
     assert.equal(messages[0]!.observed_at, '2026-09-12T08:00:00.000Z');
     assert.equal(messages[0]!.retention_until, '2026-10-12T12:00:00.000Z');
@@ -1111,3 +1111,23 @@ test('the work reader admits a bot or app that mentions you, or any other bot in
     assert.deepEqual(unknown.messages.map(message=>message.message_id),['om_bot_mention','om_person']);
   }finally{await connector.close();await rm(directory,{recursive:true,force:true});}
 });
+
+test('chats chosen before their kind was kept learn it on the next sync, so a direct chat is marked direct',async()=>{
+  const directory=await mkdtemp(join(tmpdir(),'nova-feishu-kinds-'));let kinds=false;const received:FeishuMessage[]=[]
+  const make=()=>new FeishuConnector({executable:'fixture',credentialRoot:directory,statePath:join(directory,'state.json'),
+    ingest:message=>{received.push(message);return Promise.resolve()},deleteSource:()=>Promise.resolve(),onAction:()=>Promise.resolve(),
+    run:args=>{
+      if(args[0]==='--version')return Promise.resolve('1.0.97')
+      if(args[1]==='status')return Promise.resolve(JSON.stringify({appId:'cli_fixture',identities:{user:{openId:'ou_self',name:'王俊杰',status:'authenticated',scopes:FEISHU_SCOPES}}}))
+      if(args[1]==='+chat-list')return Promise.resolve(JSON.stringify({chats:[{chat_id:'oc_dm',...(kinds?{chat_type:'p2p'}:{})}],has_more:false}))
+      if(args[1]==='+chat-messages-list')return Promise.resolve(JSON.stringify({messages:[{message_id:'om_1',msg_type:'text',content:'我明天发你',create_time:new Date().toISOString(),sender:{id:'ou_other'},mentions:[]}],has_more:false}))
+      return Promise.resolve('{}')
+    }})
+  let connector=make()
+  try{
+    // An older listing carried no kind; the chat is chosen anyway.
+    await connector.open();await connector.listChats();await connector.configure(['oc_dm'],true);await connector.close()
+    kinds=true;connector=make();await connector.open();await connector.sync()
+    assert.equal(received.at(-1)?.chat_type,'p2p')
+  }finally{await connector.close();await rm(directory,{recursive:true,force:true})}
+})
