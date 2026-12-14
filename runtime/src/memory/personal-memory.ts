@@ -173,6 +173,8 @@ export interface PersonalMemoryResource extends PersonalMemoryRecallPort {
   readonly recordEvidenceBatch?: (inputs:readonly {sourceId:string;locator:string;text:string;observedAt:string;kind:'file'|'im';embeddingConsent:boolean;processingConsent?:ProcessingGrant}[]) => Promise<{evidence_id:string}[]>
   readonly evidenceFor?: (id:string,revision:MemoryVersion) => Promise<readonly {id:string;source_kind:string;locator:string;text:string;observed_at:string}[]>
   readonly reextract?: (id:string) => Promise<void>
+  /** Undoes the one-time expiry of automatic memories that came only from Feishu or mail (12-13 option A). */
+  readonly restoreExternal?: () => Promise<number>
   readonly observeSource?: (input:MemoryObservation) => Promise<MemoryEntry|null>
   readonly capabilities?: () => MemoryCapabilities
   readonly list?: (options?: MemoryListOptions) => Promise<MemoryPage>

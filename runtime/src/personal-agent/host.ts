@@ -3602,6 +3602,11 @@ export class PersonalAgentHost {
             if (!m?.reextract) throw Error('unsupported');
             await withUsageContext({trigger:'manual'},()=>m.reextract!(q.id));await this.revalidate();await this.refreshMemory();
         }
+        else if (command.method === 'memory.restore_external') {
+            z.object({}).strict().parse(p);
+            if (!m?.restoreExternal) throw Error('unsupported');
+            data={restored:await m.restoreExternal()};await this.revalidate();await this.refreshMemory();
+        }
         else if (command.method === 'memory.diaries') {
             const q=z.object({before:z.string().date().optional()}).strict().parse(p);
             if(!m?.diaries)throw Error('unsupported');
