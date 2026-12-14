@@ -19,7 +19,7 @@ import 'schedule_time.dart';
 import 'model_client.dart';
 import 'schedule_wake.dart';
 import '../space/space_language.dart';
-import '../ui/reason_copy.dart' show humanReason;
+import '../ui/reason_copy.dart' show hasReasonCopy, humanReason;
 import '../services/preferences.dart' show savedAppLanguage;
 import '../sync/background_owner.dart';
 import '../sync/space_schedules.dart' show noticeTag;
@@ -127,11 +127,22 @@ String scheduleOutcomeMessage(
   Map definition,
   String outcome, {
   Object? reason,
+  Object? detail,
+  bool tookOver = false,
 }) {
   final name = scheduleRunName(definition);
-  final why = humanReason(reason, language: spacePlatformLanguage());
+  final language = spacePlatformLanguage();
+  final why = scheduleReasonText(reason, detail, language: language);
+  // T7: this phone ran it because the computer that takes `auto` tasks was
+  // not seen in time.
+  final took = tookOver
+      ? '\n${spaceText('电脑当时不在线，由这台手机补做。', 'The computer was offline, so this phone ran it instead.')}'
+      : '';
   String withReason(String title) =>
-      why.isEmpty ? title : '$title\n${spaceText('原因：$why', 'Reason: $why')}';
+      (why.isEmpty
+          ? title
+          : '$title\n${spaceText('原因：$why', 'Reason: $why')}') +
+      took;
   return switch (outcome) {
     'failed' => withReason(
       spaceText('定时任务未完成：$name', 'Scheduled task did not finish: $name'),
@@ -147,6 +158,29 @@ String scheduleOutcomeMessage(
       ),
     ),
   };
+}
+
+/// A run's reason in words: the code's copy, with what the provider or the
+/// exception said beside it. A code with no words of its own would read only
+/// "check the task", so the detail stands in for it (feedback 12-14).
+String scheduleReasonText(
+  Object? reason,
+  Object? detail, {
+  required String language,
+}) {
+  final why = humanReason(reason, language: language);
+  if (why.isEmpty) return why;
+  final code = reason is String ? reason.trim() : '';
+  final said = detail is String ? detail.trim() : '';
+  String beside(String text) =>
+      language == 'zh' ? '$why（$text）' : '$why ($text)';
+  // Words of its own (or prose): the detail, if any, goes beside them.
+  if (hasReasonCopy(code) || why == code) {
+    return said.isEmpty ? why : beside(said);
+  }
+  // A code with only the generic fallback: the detail replaces it, or else
+  // the code itself is shown so the run can still be traced.
+  return said.isNotEmpty ? said : beside(code);
 }
 
 /// One app-owned scheduler and writer. OS wakeups call wake(), not a second loop.
@@ -636,7 +670,10 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
           id,
           revision,
           'failed',
-          reason: 'provider_authorization_changed',
+          // No model at all is its own, fixable reason.
+          reason: config == null
+              ? 'model_settings_required'
+              : 'provider_authorization_changed',
         );
         return;
       }
@@ -808,9 +845,10 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
         reason:
             host.error ??
             (host.lastTurnCompleted ? null : 'task_not_completed'),
+        detail: host.error == null ? null : host.errorDetail,
       );
       await _announce(id, definition, outcome);
-    } catch (_) {
+    } catch (failure) {
       final current = repository.runs
           .where((r) => r['run_id'] == id)
           .firstOrNull;
@@ -837,6 +875,7 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
             revision,
             bound ? 'failed' : 'outcome_unknown',
             reason: bound ? 'initialization_failed' : 'interrupted',
+            detail: '$failure',
           );
           await _announce(id, definition, bound ? 'failed' : 'outcome_unknown');
         }

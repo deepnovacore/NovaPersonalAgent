@@ -96,6 +96,11 @@ const _prefixes = <String, (String, String)>{
     '执行模型出错，任务已停止',
     'The task stopped because of an execution model error',
   ),
+  'experience_': (
+    '体验模型服务暂时不可用，稍后再试或配置自己的模型',
+    'The trial model service is unavailable; try later or set up your own model',
+  ),
+  'tool_': ('有一步操作没有完成', 'A step did not complete'),
   'launch_': ('打开 App 时出了问题', 'Something went wrong opening the app'),
   'observation_': ('没能读取当前屏幕', 'Could not read the current screen'),
 };
@@ -272,6 +277,50 @@ const _reasons = <String, (String, String)>{
   'superseded_by_next_slot': (
     '一直没有等到确认，已由下一次任务接替',
     'Never confirmed; the next run replaced it',
+  ),
+  'task_not_completed': (
+    '模型没有给出完整结果就停下了',
+    'The model stopped before giving a full result',
+  ),
+  'provider_authorization_changed': (
+    '执行模型和建任务时不一样了，这次没有执行',
+    'The model changed since the task was set up; this run did not execute',
+  ),
+  'interrupted': (
+    '执行被打断了，部分操作可能已执行',
+    'The run was interrupted; some actions may have run',
+  ),
+  'process_interrupted': ('执行被系统打断了', 'The system interrupted the run'),
+  'background_expired': (
+    '系统结束了后台执行，任务没做完',
+    'iOS ended background execution before the task finished',
+  ),
+  'local_chat_failed': (
+    'App 里出了意外，任务没做完',
+    'Something unexpected went wrong in the app',
+  ),
+  'conversation_save_failed': (
+    '任务记录没能保存',
+    'The task record could not be saved',
+  ),
+  'empty_response': ('模型这次没有写出文字回复', 'The model did not write a text reply'),
+  'invalid_model_response': (
+    '模型回了一段看不懂的内容，没有照着做',
+    'The model sent back something unreadable, so nothing was done',
+  ),
+  'network_unavailable': ('网络暂时不可用', 'The network is unavailable'),
+  'experience_quota_exceeded': ('体验额度已用完', 'The trial quota is used up'),
+  'experience_rate_limited': (
+    '体验额度暂时用得差不多了，晚点再试或配置自己的模型',
+    'The trial allowance is nearly used up; try later or set up your own model',
+  ),
+  'experience_enrollment_inactive': (
+    '体验资格已失效，可以重新兑换或配置自己的模型',
+    'Trial access has expired; redeem a code or set up your own model',
+  ),
+  'experience_invalid_token': (
+    '体验资格已失效，可以重新兑换或配置自己的模型',
+    'Trial access has expired; redeem a code or set up your own model',
   ),
   'initialization_failed': (
     '任务没能启动，尚未执行任何操作',

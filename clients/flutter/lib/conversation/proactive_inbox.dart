@@ -201,6 +201,8 @@ class ScheduledResultsInbox {
         outcome,
         // A completed run whose answer is gone has no reason of its own.
         reason: status == outcome ? run['reason'] : null,
+        detail: status == outcome ? run['reason_detail'] : null,
+        tookOver: run['took_over'] == true,
       );
     }
     final envelope = {

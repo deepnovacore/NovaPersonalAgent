@@ -7,6 +7,7 @@ import 'package:nova_mobile/conversation/local_conversation_store.dart';
 import 'package:nova_mobile/conversation/proactive_envelope.dart';
 import 'package:nova_mobile/conversation/proactive_inbox.dart';
 import 'package:nova_mobile/sync/background_owner.dart';
+import 'package:nova_mobile/ui/reason_copy.dart';
 
 import '../agent_core_test.dart' show MemoryPersistence;
 
@@ -28,12 +29,18 @@ class _FailingPersistence extends MemoryPersistence {
   }
 }
 
-Map<String, dynamic> _run(String id, String status, {String? reason}) => {
+Map<String, dynamic> _run(
+  String id,
+  String status, {
+  String? reason,
+  Map<String, dynamic> extra = const {},
+}) => {
   'run_id': id,
   'schedule_id': 's1',
   'status': status,
   'reason': ?reason,
   'definition': {'title': '晨报'},
+  ...extra,
 };
 
 List _messages(ConversationStore store) =>
@@ -318,6 +325,58 @@ void main() {
     expect(row['content'], contains('\n'));
     expect(row['content'], isNot(contains('task_not_completed')));
     expect(row['content'], isNot(contains('NearSide')));
+  });
+
+  test('a failed run carries what the provider said and who ran it', () async {
+    Future<String> result(String id) async => 'r';
+    await inbox.sync(store, const [], result);
+    await inbox.sync(store, [
+      _run(
+        'odd',
+        'failed',
+        reason: 'brand_new_code',
+        extra: {
+          'reason_detail': 'HTTP 502 from api.example',
+          'took_over': true,
+        },
+      ),
+      _run(
+        'known',
+        'failed',
+        reason: 'tool_failed',
+        extra: {'reason_detail': '日历未授权'},
+      ),
+      _run('bare', 'failed', reason: 'brand_new_code'),
+    ], result);
+    String content(String id) =>
+        (_messages(store).firstWhere((m) => m['id'] == 'scheduled-outcome:$id')
+                as Map)['content']
+            as String;
+    // An unknown code's generic words give way to the provider's.
+    expect(content('odd'), contains('Reason: HTTP 502 from api.example'));
+    expect(content('odd'), isNot(contains('check the task status')));
+    expect(content('odd'), contains('this phone ran it instead'));
+    // A known code keeps its words, the detail beside them.
+    expect(content('known'), contains('This step did not complete (日历未授权)'));
+    expect(content('known'), isNot(contains('ran it instead')));
+    // Nothing else to go on: the code itself, so the run can be traced.
+    expect(content('bare'), contains('brand_new_code'));
+  });
+
+  test('every code a scheduled run can end with has words', () {
+    for (final code in [
+      'task_not_completed',
+      'provider_authorization_changed',
+      'interrupted',
+      'background_expired',
+      'local_chat_failed',
+      'conversation_save_failed',
+      'experience_gateway_unavailable',
+      'tool_blocked',
+      'model_settings_required',
+    ]) {
+      expect(hasReasonCopy(code), isTrue, reason: code);
+    }
   });
 
   test('a missed slot of a shared Space is left to its log', () async {

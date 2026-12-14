@@ -570,8 +570,9 @@ class ScheduleRepository extends ChangeNotifier {
     int revision,
     String status, {
     String? reason,
+    String? detail,
   }) async {
-    await _checkpoint(id, revision, status, reason: reason);
+    await _checkpoint(id, revision, status, reason: reason, detail: detail);
     await _drainPurges();
   }
 
@@ -580,6 +581,7 @@ class ScheduleRepository extends ChangeNotifier {
     int revision,
     String status, {
     String? reason,
+    String? detail,
   }) => _write((data) async {
     final run = (data['runs'] as List).firstWhere((e) => e['run_id'] == id);
     if (run['control_revision'] != revision ||
@@ -609,6 +611,12 @@ class ScheduleRepository extends ChangeNotifier {
     }
     run['status'] = status;
     if (reason != null) run['reason'] = reason;
+    // What the provider or the exception said, beside the code: the code
+    // alone often reads as "check the task" (feedback 12-14).
+    final said = detail?.trim();
+    if (said != null && said.isNotEmpty && said != reason) {
+      run['reason_detail'] = said.length > 500 ? said.substring(0, 500) : said;
+    }
     _evict(data, run['schedule_id']);
   });
 

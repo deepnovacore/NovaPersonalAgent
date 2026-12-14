@@ -273,7 +273,11 @@ class _ScheduleDetailPageState extends State<ScheduleDetailPage> {
     final body =
         text ??
         (!pending && reason is String && reason.isNotEmpty
-            ? humanReason(reason, language: widget.language)
+            ? scheduleReasonText(
+                reason,
+                entry.run?['reason_detail'],
+                language: widget.language,
+              )
             : null);
     final status = [
       if (entry.device != null && space.shared)

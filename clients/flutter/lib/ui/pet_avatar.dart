@@ -52,6 +52,10 @@ const petAvatarMaxAnimatedDimension = 1024;
 const petAvatarMaxVideoDuration = Duration(milliseconds: 15500);
 const petAvatarMinVideoSide = 256;
 
+/// The short side an idle video is shrunk to on import: the largest avatar
+/// is 116 pt (about 350 px at 3x), so more only costs decoding.
+const petAvatarVideoSide = 480;
+
 /// Suffix of a video portrait's poster, next to it under the same stem.
 const petAvatarPosterSuffix = '-poster.png';
 
@@ -280,6 +284,22 @@ Future<bool> _posterWithThumbnail(String video, String poster) async {
   }
 }
 
+const _avatarVideoChannel = MethodChannel('nova/avatar_video/v1');
+
+/// Shrinks [video] into [into] through the platform (H.264, SDR, at most
+/// 30 fps, short side [petAvatarVideoSide], no sound). True once [into] is
+/// written; false when [video] is small already or the platform has no
+/// shrinking (Android keeps the file as it is).
+Future<bool> _shrinkWithPlatform(String video, String into) async {
+  if (!Platform.isIOS) return false;
+  final wrote = await _avatarVideoChannel.invokeMethod<bool>('shrink', {
+    'src': video,
+    'dst': into,
+    'maxSide': petAvatarVideoSide,
+  });
+  return wrote == true;
+}
+
 /// Owns the selected pet avatar, persisted locally as JSON in
 /// [shared_preferences] and as a resized PNG in the application-support
 /// directory. Nothing leaves this device.
@@ -297,6 +317,7 @@ class PetAvatarStore extends ChangeNotifier {
     Future<bool> Function(String value)? writePreference,
     Future<PetAvatarVideoInfo?> Function(String path)? probeVideo,
     Future<bool> Function(String video, String poster)? writePoster,
+    Future<bool> Function(String video, String into)? shrinkVideo,
   }) => PetAvatarStore._(
     space,
     persona,
@@ -308,6 +329,7 @@ class PetAvatarStore extends ChangeNotifier {
     writePreference,
     probeVideo ?? _probeWithPlayer,
     writePoster ?? _posterWithThumbnail,
+    shrinkVideo ?? _shrinkWithPlatform,
   );
 
   PetAvatarStore._(
@@ -318,6 +340,7 @@ class PetAvatarStore extends ChangeNotifier {
     this._writePreference,
     this._probeVideo,
     this._writePoster,
+    this._shrinkVideo,
   ) {
     _open.add(this);
     _defaultAsset = _presetAsset();
@@ -367,6 +390,7 @@ class PetAvatarStore extends ChangeNotifier {
   final Future<bool> Function(String value)? _writePreference;
   final Future<PetAvatarVideoInfo?> Function(String path) _probeVideo;
   final Future<bool> Function(String video, String poster) _writePoster;
+  final Future<bool> Function(String video, String into) _shrinkVideo;
 
   bool _loaded = false, _busy = false, _disposed = false;
 
@@ -475,6 +499,7 @@ class PetAvatarStore extends ChangeNotifier {
     _customPath = path;
     _loaded = true;
     _notify();
+    if (path != null) unawaited(_shrinkStored(path));
     // Other open stores of this Space that still show the removed copy drop it;
     // one that has picked a new portrait meanwhile keeps it.
     if (removed != null) {
@@ -677,12 +702,15 @@ class PetAvatarStore extends ChangeNotifier {
       await directory.create(recursive: true);
       // Write a brand-new versioned file first: a failed write never truncates
       // the current avatar, and a successful one gives FileImage a new identity.
-      final next = File(
+      var next = File(
         '${directory.path}${Platform.pathSeparator}$petAvatarFilePrefix${DateTime.now().microsecondsSinceEpoch}.${video ?? animated ?? 'png'}',
       );
       try {
         await next.writeAsBytes(png, flush: true);
-        if (video != null) await _checkVideo(next.path);
+        if (video != null) {
+          await _checkVideo(next.path);
+          next = await _shrunk(next, directory);
+        }
       } catch (_) {
         await _deleteFiles(next.path);
         rethrow;
@@ -721,6 +749,55 @@ class PetAvatarStore extends ChangeNotifier {
     } finally {
       _busy = false;
       _notify();
+    }
+  }
+
+  /// [video] shrunk for the avatar, checked and with its own poster, the
+  /// original removed; [video] itself when it is small already or cannot be
+  /// shrunk (it still plays, only at a higher cost).
+  Future<File> _shrunk(File video, Directory directory) async {
+    final small = File(
+      '${directory.path}${Platform.pathSeparator}$petAvatarFilePrefix${DateTime.now().microsecondsSinceEpoch}.mp4',
+    );
+    try {
+      if (!await _shrinkVideo(video.path, small.path)) return video;
+      await _checkVideo(small.path);
+    } catch (error) {
+      debugPrint('[PetAvatar] video kept at full size: $error');
+      await _deleteFiles(small.path);
+      return video;
+    }
+    await _deleteFiles(video.path);
+    return small;
+  }
+
+  /// Paths being shrunk after an earlier version stored them whole.
+  static final _shrinking = <String>{};
+
+  /// A video stored before import shrank it is shrunk once, in the
+  /// background, and installed in its place. Nothing changes when it is
+  /// small already or cannot be shrunk.
+  Future<void> _shrinkStored(String path) async {
+    if (!petAvatarIsVideo(path) || !_shrinking.add(path)) return;
+    final temporary = File(
+      '${File(path).parent.path}${Platform.pathSeparator}.shrink-${DateTime.now().microsecondsSinceEpoch}.mp4',
+    );
+    try {
+      if (!await _shrinkVideo(path, temporary.path)) return;
+      // Still the portrait, and nothing else under way.
+      if (_disposed || _customPath != path || _busy) return;
+      if (!await _install(temporary.readAsBytes)) {
+        // A background tidy-up is no error of the user's.
+        _error = null;
+        _notify();
+      }
+    } catch (error) {
+      debugPrint('[PetAvatar] stored video kept at full size: $error');
+    } finally {
+      _shrinking.remove(path);
+      try {
+        if (await temporary.exists()) await temporary.delete();
+      } catch (_) {}
     }
   }
 

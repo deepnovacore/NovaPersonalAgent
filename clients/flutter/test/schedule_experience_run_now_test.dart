@@ -72,7 +72,7 @@ void main() {
     expect(model.advertised, contains('life_list'));
   });
 
-  test('without a redeemed code the run fails as before', () async {
+  test('without a redeemed code the run fails asking for a model', () async {
     final runner = ScheduledAgentRunner(
       repo,
       life,
@@ -86,7 +86,7 @@ void main() {
     now = DateTime.utc(2026, 10, 17, 9);
     await runner.wake();
     expect(repo.runs.single['status'], 'failed');
-    expect(repo.runs.single['reason'], 'provider_authorization_changed');
+    expect(repo.runs.single['reason'], 'model_settings_required');
   });
 
   test('a manual run leaves the rule alone and refuses a second while one '
