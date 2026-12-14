@@ -1,5 +1,7 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
+import {TIMELINE_SCREENING_ROWS as R} from '../src/personal-agent/timeline-inputs.js'
+// Pool sizes follow the screening batch size so each case keeps its batch structure (6 batches, 2 batches, one small pool).
 import {mkdtemp,readFile,rm,realpath,writeFile} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
@@ -52,21 +54,21 @@ test('a thousand-input briefing screens only the new increment on the next run',
  const dir=await directory('timeline-incremental-add-'),path=join(dir,'cache.json')
  try{
   const cache=await opened(path),gateway=new TimelineGateway(),writer=new GatewayPersonalWriter({gateway,model:'fixture'})
-  const first=await writer.generateTimeline(pool(1200),context,new AbortController().signal,undefined,{cache,scope:'local',force:false})
+  const first=await writer.generateTimeline(pool(6*R),context,new AbortController().signal,undefined,{cache,scope:'local',force:false})
   assert.equal(gateway.count('select'),6,'the initial pool is screened in bounded batches')
   assert.equal(cache.beginRun('local').getTopics().length,6)
   assert.equal(first.diagnostics?.cache_reused_inputs,0)
 
   const before=gateway.requests.length
-  const inputs=[...pool(1200),message('new-1','msg new')]
+  const inputs=[...pool(6*R),message('new-1','msg new')]
   const second=await writer.generateTimeline(inputs,context,new AbortController().signal,undefined,{cache,scope:'local',force:false})
   assert.equal(gateway.count('select'),7,'the one new input is screened and indexed instead of taking the local pass-through')
   assert.equal(gateway.requests.length-before,4,'the screening round, reconcile and only the changed composition batch call the model')
   assert.ok((second.diagnostics?.cache_stage_hits??0)>0,'the untouched composition batch is replayed from the cache')
   assert.equal(second.diagnostics?.cache_reused_topics,6)
-  assert.equal(second.diagnostics?.cache_reused_inputs,1200)
+  assert.equal(second.diagnostics?.cache_reused_inputs,6*R)
   assert.equal(second.diagnostics?.cache_screened_inputs,0)
-  assert.equal(second.cards.length,1201,'every screened original plus the new one is composed')
+  assert.equal(second.cards.length,6*R+1,'every screened original plus the new one is composed')
   assert.ok(second.cards.some(card=>card.refs.includes('m0'))&&second.cards.some(card=>card.refs.includes('new-1')))
   assert.equal(cache.beginRun('local').getTopics().length,7,'the increment is recorded as a screening result')
  }finally{await rm(dir,{recursive:true,force:true})}
@@ -95,7 +97,7 @@ test('a changed input version invalidates the whole topic that screened it',asyn
  const dir=await directory('timeline-incremental-invalidate-'),path=join(dir,'cache.json')
  try{
   const cache=await opened(path),gateway=new TimelineGateway(),writer=new GatewayPersonalWriter({gateway,model:'fixture'})
-  const inputs=pool(1200)
+  const inputs=pool(6*R)
   await writer.generateTimeline(inputs,context,new AbortController().signal,undefined,{cache,scope:'local',force:false})
   const cached=cache.beginRun('local').getTopics()
   assert.equal(cached.length,6)
@@ -106,7 +108,7 @@ test('a changed input version invalidates the whole topic that screened it',asyn
   const versionRun=await writer.generateTimeline(revised,context,new AbortController().signal,undefined,{cache,scope:'local',force:false})
   assert.equal(gateway.count('select')-beforeSelect,2,'the two invalidated topics are screened again')
   assert.equal(versionRun.diagnostics?.cache_reused_topics,4)
-  assert.equal(versionRun.diagnostics?.cache_reused_inputs,800)
+  assert.equal(versionRun.diagnostics?.cache_reused_inputs,4*R)
  }finally{await rm(dir,{recursive:true,force:true})}
 })
 
@@ -114,15 +116,15 @@ test('a member that left the window is dropped from its topic without screening 
  const dir=await directory('timeline-incremental-withdrawn-'),path=join(dir,'cache.json')
  try{
   const cache=await opened(path),gateway=new TimelineGateway(),writer=new GatewayPersonalWriter({gateway,model:'fixture'})
-  const inputs=pool(1200)
+  const inputs=pool(6*R)
   await writer.generateTimeline(inputs,context,new AbortController().signal,undefined,{cache,scope:'local',force:false})
   const withdrawn=inputs.filter(entry=>entry.id!=='m0'),before=gateway.count('select')
   const withdrawnRun=await writer.generateTimeline(withdrawn,context,new AbortController().signal,undefined,{cache,scope:'local',force:false})
   // Composition re-reads the remaining originals, so the topic survives with one member fewer.
   assert.equal(gateway.count('select'),before,'no topic is screened again')
   assert.equal(withdrawnRun.diagnostics?.cache_reused_topics,6)
-  assert.equal(withdrawnRun.diagnostics?.cache_reused_inputs,1199)
-  assert.equal(withdrawnRun.cards.length,1199)
+  assert.equal(withdrawnRun.diagnostics?.cache_reused_inputs,6*R-1)
+  assert.equal(withdrawnRun.cards.length,6*R-1)
   assert.ok(!withdrawnRun.cards.some(card=>card.refs.includes('m0')))
  }finally{await rm(dir,{recursive:true,force:true})}
 })
@@ -131,7 +133,7 @@ test('a durable index disables the local pass-through so fresh input is screened
  const dir=await directory('timeline-incremental-direct-'),path=join(dir,'cache.json')
  try{
   const cache=await opened(path),gateway=new TimelineGateway(),writer=new GatewayPersonalWriter({gateway,model:'fixture'})
-  const result=await writer.generateTimeline(pool(100),context,new AbortController().signal,undefined,{cache,scope:'local',force:false})
+  const result=await writer.generateTimeline(pool(R/2),context,new AbortController().signal,undefined,{cache,scope:'local',force:false})
   assert.equal(gateway.count('select'),1,'a cached run screens small pools instead of pass-through')
   assert.equal(cache.beginRun('local').getTopics().length,1)
   assert.equal(result.diagnostics?.composition_batches,1)
@@ -142,7 +144,7 @@ test('a cached screening, reconciliation and composition set is replayed even wh
  const dir=await directory('timeline-incremental-stages-'),path=join(dir,'cache.json')
  try{
   const cache=await opened(path),gateway=new TimelineGateway(),writer=new GatewayPersonalWriter({gateway,model:'fixture'})
-  const inputs=Array.from({length:300},(_,i)=>message('m'+i,'msg '+i))
+  const inputs=Array.from({length:R+R/2},(_,i)=>message('m'+i,'msg '+i))
   const first=await writer.generateTimeline(inputs,context,new AbortController().signal,undefined,{cache,scope:'local',force:false})
   assert.equal(first.diagnostics?.cache_stage_misses,4,'two screening batches, reconciliation and one composition batch')
   // New versions invalidate the topic members, but request prompts are version-free, so every
@@ -163,7 +165,7 @@ test('an invalid cached payload is discarded and regenerated instead of trusting
  const dir=await directory('timeline-incremental-corrupt-'),path=join(dir,'cache.json')
  try{
   const cache=await opened(path),gateway=new TimelineGateway(),writer=new GatewayPersonalWriter({gateway,model:'fixture'})
-  const inputs=Array.from({length:300},(_,i)=>message('m'+i,'msg '+i))
+  const inputs=Array.from({length:R+R/2},(_,i)=>message('m'+i,'msg '+i))
   const revised=inputs.map(entry=>({...entry,version:'v2'}))
   await writer.generateTimeline(inputs,context,new AbortController().signal,undefined,{cache,scope:'local',force:false})
   const saved=await readCache(path)
@@ -174,7 +176,7 @@ test('an invalid cached payload is discarded and regenerated instead of trusting
   const reopened=await opened(path),before=gateway.requests.length
   const second=await writer.generateTimeline(revised,context,new AbortController().signal,undefined,{cache:reopened,scope:'local',force:false})
   assert.ok(gateway.requests.length>before,'invalid entries fall back to the model')
-  assert.equal(second.cards.length,300)
+  assert.equal(second.cards.length,R+R/2)
   assert.equal(second.diagnostics?.cache_stage_hits,0)
   assert.equal(second.diagnostics?.cache_stage_misses,4)
   // The rejected entries are replaced by valid ones, so the next run is served from the cache again.
@@ -194,11 +196,12 @@ test('a cache that throws on every operation never fails the briefing',async()=>
    open:()=>Promise.reject(Error('open failed')),
    beginRun:()=>({getTopics:()=>{throw Error('topics failed')},getScreened:()=>{throw Error('screened failed')},appendBatchResult:()=>{throw Error('append failed')},getStage:()=>{throw Error('stage failed')},putStage:()=>{throw Error('put failed')},deleteStage:()=>{throw Error('delete failed')},commit:()=>Promise.reject(Error('commit failed'))}),
    clear:()=>Promise.reject(Error('clear failed')),
+   forget:()=>Promise.reject(Error('forget failed')),
    flush:()=>Promise.reject(Error('flush failed')),
   }
   const gateway=new TimelineGateway(),writer=new GatewayPersonalWriter({gateway,model:'fixture'})
-  const result=await writer.generateTimeline(Array.from({length:300},(_,i)=>message('m'+i,'msg '+i)),context,new AbortController().signal,undefined,{cache:failing,scope:'local',force:false})
-  assert.equal(result.cards.length,300)
+  const result=await writer.generateTimeline(Array.from({length:R+R/2},(_,i)=>message('m'+i,'msg '+i)),context,new AbortController().signal,undefined,{cache:failing,scope:'local',force:false})
+  assert.equal(result.cards.length,R+R/2)
   assert.equal(result.diagnostics?.cache_reused_inputs,0)
   assert.equal(result.diagnostics?.cache_stage_hits,0)
   assert.equal(result.diagnostics?.cache_stage_misses,4,'each stage was genuinely recomputed after the cache failed')
@@ -224,8 +227,8 @@ test('reused topic titles are offered to screening as a read-only hint',async()=
  const dir=await directory('timeline-incremental-hints-'),path=join(dir,'cache.json')
  try{
   const cache=await opened(path),gateway=new TimelineGateway(),writer=new GatewayPersonalWriter({gateway,model:'fixture'})
-  await writer.generateTimeline(pool(1200),context,new AbortController().signal,undefined,{cache,scope:'local',force:false})
-  const inputs=[...pool(1200),...Array.from({length:300},(_,i)=>message('n'+i,'new '+i))]
+  await writer.generateTimeline(pool(6*R),context,new AbortController().signal,undefined,{cache,scope:'local',force:false})
+  const inputs=[...pool(6*R),...Array.from({length:R+R/2},(_,i)=>message('n'+i,'new '+i))]
   const before=gateway.requests.length
   const second=await writer.generateTimeline(inputs,context,new AbortController().signal,undefined,{cache,scope:'local',force:false})
   const selects=gateway.requests.slice(before).filter(request=>(request.usage?.operation??'').startsWith('select'))
@@ -234,8 +237,8 @@ test('reused topic titles are offered to screening as a read-only hint',async()=
   assert.equal(body.existing_topics?.length,6,'reused topic titles travel as bounded hints')
   assert.ok(body.existing_topics.every(title=>title.startsWith('batch ')))
   const screenedInputs=selects.reduce((sum,request)=>sum+(JSON.parse(request.prompt) as {inputs:unknown[]}).inputs.length,0)
-  assert.equal(screenedInputs,300,'only the new inputs are screened')
-  assert.equal(second.diagnostics?.cache_reused_inputs,1200)
+  assert.equal(screenedInputs,R+R/2,'only the new inputs are screened')
+  assert.equal(second.diagnostics?.cache_reused_inputs,6*R)
  }finally{await rm(dir,{recursive:true,force:true})}
 })
 

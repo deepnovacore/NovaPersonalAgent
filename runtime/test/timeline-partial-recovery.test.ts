@@ -69,7 +69,8 @@ for(const restart of [false,true])for(const empty of [false,true])test(`partial 
   assert.deepEqual(brief.snapshot().diagnostics?.failed_batches,[])
   assert.ok(brief.snapshot().checkpoint.generation)
   await brief.refresh({force:true})
-  assert.deepEqual(composed.slice(before+1).flat().sort(),inputs.map(input=>input.text),'a manual refresh with nothing new recomposes every topic instead of skipping them all')
+  assert.deepEqual(composed.slice(before+1),[],'a manual refresh with nothing new rewrites nothing')
+  assert.equal(brief.snapshot().cards.length,empty?0:5,'and keeps every published card')
  }finally{await brief.close();await cache.flush();await rm(dir,{recursive:true,force:true})}
 })
 

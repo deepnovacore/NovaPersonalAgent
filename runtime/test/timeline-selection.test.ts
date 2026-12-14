@@ -1,6 +1,9 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {selectTimelineEvidence,parseTimelineJson} from '../src/model/timeline-selection.js'
+import {TIMELINE_SCREENING_ROWS as ROWS} from '../src/personal-agent/timeline-inputs.js'
+// 201 messages exceed the local pass-through, so screening runs in batches of ROWS.
+const STARTS=Array.from({length:Math.ceil(201/ROWS)},(_,i)=>String(i*ROWS))
 import type {ModelGateway} from '../src/model/model-gateway.js'
 
 test('transport wrappers are normalized without extracting embedded prose',()=>{
@@ -17,7 +20,7 @@ test('screening reads every message, retains independent batch topics, and retur
   return Promise.resolve({text:JSON.stringify({topics:[{title:'First topic',refs:[batch[0]!.key]},{title:'Latest update',refs:[batch.at(-1)!.key]}]})});
  }catch(error){return Promise.reject(error instanceof Error ? error : new Error('Non-Error fixture failure',{cause:error}))}}} as unknown as ModelGateway
  const result=await selectTimelineEvidence(gateway,'fixture',inputs,{local_date:'2026-10-17',timezone:'Asia/Shanghai'},new AbortController().signal)
- assert.equal(calls,6);assert.equal(read.size,1200);assert.equal(result.length,12)
+ assert.equal(calls,Math.ceil(1200/ROWS));assert.equal(read.size,1200);assert.equal(result.length,2*Math.ceil(1200/ROWS))
  assert.ok(result.every(item=>inputs.some(original=>original===item)))
  assert.ok(result.some(item=>item.id==='1199'))
 })
@@ -36,7 +39,7 @@ test('screening repairs alternate reference fields once for JSON-mode providers'
   return Promise.resolve({text:JSON.stringify({topics:[{title:'Grounded topic',keys:['e0']}]})});
  }catch(error){return Promise.reject(error instanceof Error ? error : new Error('Non-Error fixture failure',{cause:error}))}}} as unknown as ModelGateway
  const result=await selectTimelineEvidence(gateway,'fixture',inputs,{local_date:'2026-10-17',timezone:'UTC'},new AbortController().signal)
- assert.equal(repairs,2);assert.deepEqual(result.map(x=>x.id),['0','200'])
+ assert.equal(repairs,STARTS.length);assert.deepEqual(result.map(x=>x.id),STARTS)
 })
 
 test('screening topic indexes can retain more than sixteen related messages',async()=>{
@@ -46,7 +49,7 @@ test('screening topic indexes can retain more than sixteen related messages',asy
   return Promise.resolve({text:JSON.stringify({topics:[{title:'Repeated alerts and their recovery',refs:batch.slice(0,40).map(x=>x.key)}]})});
  }catch(error){return Promise.reject(error instanceof Error ? error : new Error('Non-Error fixture failure',{cause:error}))}}} as unknown as ModelGateway
  const result=await selectTimelineEvidence(gateway,'fixture',inputs,{local_date:'2026-10-17',timezone:'UTC'},new AbortController().signal)
- assert.equal(result.length,41);assert(result.some(x=>x.id==='39'))
+ assert.equal(result.length,STARTS.reduce((sum,start)=>sum+Math.min(40,201-Number(start)),0));assert(result.some(x=>x.id==='39'))
 })
 
 test('a batch with extra grounded topics and provider metadata still reaches composition',async()=>{
@@ -56,7 +59,7 @@ test('a batch with extra grounded topics and provider metadata still reaches com
   return Promise.resolve({text:JSON.stringify({type:'json_object',topics:batch.slice(0,20).map(x=>({title:'Independent topic '.repeat(12),refs:[x.key],note:'unused metadata'}))})});
  }catch(error){return Promise.reject(error instanceof Error ? error : new Error('Non-Error fixture failure',{cause:error}))}}} as unknown as ModelGateway
  const result=await selectTimelineEvidence(gateway,'fixture',inputs,{local_date:'2026-10-17',timezone:'UTC'},new AbortController().signal)
- assert.equal(result.length,21);assert.ok(result.some(x=>x.id==='200'))
+ assert.equal(result.length,STARTS.reduce((sum,start)=>sum+Math.min(20,201-Number(start)),0));assert.ok(result.some(x=>x.id===STARTS.at(-1)))
 })
 
 test('large pools retain every selected original rather than silently truncating at 60000 characters',async()=>{
@@ -77,7 +80,7 @@ test('a transient batch failure retries only that batch once',async()=>{
   return Promise.resolve({text:JSON.stringify({topics:[{title:'Update',refs:[first.key]}]})});
  }catch(error){return Promise.reject(error instanceof Error ? error : new Error('Non-Error fixture failure',{cause:error}))}}} as unknown as ModelGateway
  const result=await selectTimelineEvidence(gateway,'fixture',inputs,{local_date:'2026-10-17',timezone:'UTC'},new AbortController().signal)
- assert.equal(attempts.get('0'),2);assert.equal(attempts.get('200'),1);assert.equal(result.length,2)
+ assert.equal(attempts.get('0'),2);assert.ok(STARTS.slice(1).every(start=>attempts.get(start)===1));assert.equal(result.length,STARTS.length)
 })
 
 test('composition batches keep all topics and shared updates within bounded requests',async()=>{
@@ -157,18 +160,18 @@ test('a cached screening reply skips the model and an invalid reply is dropped a
  const stage={get:(key:string)=>entries.get(key),put:(key:string,_kind:'select',payload:unknown)=>{entries.set(key,{kind:'select',payload})},delete:(key:string)=>{entries.delete(key)},hit:()=>{hits++},miss:()=>{misses++}}
  const gateway={complete:()=>{calls++;return Promise.resolve({text:JSON.stringify({topics:[{title:'Model topic',refs:['e0']}]})})}} as unknown as ModelGateway
  await selectTimelineEvidence(gateway,'fixture',inputs,{local_date:'2026-10-17',timezone:'UTC'},new AbortController().signal,{stage})
- assert.equal(calls,2,'a cold cache still screens every batch')
- assert.equal(misses,2);assert.equal(entries.size,2)
+ assert.equal(calls,STARTS.length,'a cold cache still screens every batch')
+ assert.equal(misses,STARTS.length);assert.equal(entries.size,STARTS.length)
  calls=0
  const cached=await selectTimelineEvidence(gateway,'fixture',inputs,{local_date:'2026-10-17',timezone:'UTC'},new AbortController().signal,{stage})
  assert.equal(calls,0,'cached batches skip the model')
- assert.equal(hits,2);assert.equal(cached.length,2)
+ assert.equal(hits,STARTS.length);assert.equal(cached.length,STARTS.length)
 
  for(const [key,entry] of entries)entries.set(key,{...entry,payload:{text:JSON.stringify({topics:[{title:'invented',refs:['outside']}]})}})
  calls=0
  const repaired=await selectTimelineEvidence(gateway,'fixture',inputs,{local_date:'2026-10-17',timezone:'UTC'},new AbortController().signal,{stage})
- assert.equal(calls,2,'an invalid cached reply is discarded instead of trusted')
- assert.equal(repaired.length,2)
+ assert.equal(calls,STARTS.length,'an invalid cached reply is discarded instead of trusted')
+ assert.equal(repaired.length,STARTS.length)
 })
 
 test('screening and reconciliation replies survive a new local date and new reused-topic hints',async()=>{
@@ -190,10 +193,10 @@ test('screening and reconciliation replies survive a new local date and new reus
   return reconcileTimelineTopics(gateway,'fixture',topics,{local_date,timezone:'UTC'},new AbortController().signal,stage)
  }
  await run('2026-10-17')
- const firstCalls=calls;assert.equal(misses,3,'two screening batches and one reconciliation')
+ const batches=Math.ceil(240/ROWS),firstCalls=calls;assert.equal(misses,batches+1,'every screening batch and one reconciliation')
  await run('2026-10-18',['an older topic'])
  assert.equal(calls,firstCalls,'a new day and a new hint spend no model call')
- assert.equal(hits,3)
+ assert.equal(hits,batches+1)
  const edited=inputs.map((input,i)=>i===0?{...input,text:'edited'}:input)
  await selectTimelineTopics(gateway,'fixture',edited,{local_date:'2026-10-18',timezone:'UTC'},new AbortController().signal,{stage,screen:true})
  assert.equal(calls,firstCalls+1,'only the batch whose text changed is screened again')

@@ -1,4 +1,5 @@
 import {GatewayProactivity} from '../src/model/proactivity.js'
+import {TIMELINE_SCREENING_ROWS} from '../src/personal-agent/timeline-inputs.js'
 import {GatewayPersonalWriter,TIMELINE_BATCH_CALLS_MAX,TIMELINE_REFRESH_CALL_BUDGET} from '../src/model/personal-writer.js'
 import {GatewayTaskVerifier} from '../src/model/task-verifier.js'
 import {NewsService} from '../src/news/service.js'
@@ -683,7 +684,7 @@ test('timeline reviews causal claims against bounded original context before pub
 
 test('one malformed card after repair does not discard unrelated grounded cards',async()=>{
  const card={temporal:{kind:'event',dates:[]},category:'Storage',title:'Alert recovered',why_now:'An update was reported',facts:[{text:'Alert recovered',quote:'Alert recovered',ref:'e0'}],uncertainty:'',actions:[],refs:['e0']}
- const gateway=new ScriptedGateway([],JSON.stringify({cards:[card,{...card,title:'x'.repeat(200)}]}))
+ const gateway=new ScriptedGateway([],JSON.stringify({cards:[card,{...card,temporal:{kind:'someday'}}]}))
  const result=await new GatewayPersonalWriter({gateway,model:'fixture'}).generateTimeline([{id:'alert',version:'1',kind:'im',text:'Alert recovered',observed_at:'2026-10-17T00:00:00Z'}],{local_date:'2026-10-17',timezone:'UTC'},new AbortController().signal)
  assert.equal(result.cards.length,1);assert.equal(result.cards[0]!.title,'Alert recovered')
 })
@@ -730,11 +731,12 @@ test('timeline composes every screened topic in batches and reports validation l
   return Promise.resolve({text:JSON.stringify({cards:prompt.inputs.map(input=>({temporal:{kind:'event',dates:[]},category:'Progress',title:input.text,why_now:'A result was recorded',facts:[{text:input.text,quote:input.text,ref:input.key}],uncertainty:'',actions:[],refs:[input.key]}))})});
  }catch(error){return Promise.reject(error instanceof Error ? error : new Error('Non-Error fixture failure',{cause:error}))}}} as unknown as ModelGateway
  const result=await new GatewayPersonalWriter({gateway,model:'fixture'}).generateTimeline(inputs,{local_date:'2026-10-17',timezone:'UTC'},new AbortController().signal)
- assert.equal(result.cards.length,13);assert.ok(result.cards.some(card=>card.refs.includes('m200')))
- assert.equal(result.diagnostics?.screened_topics,13)
- assert.equal(result.diagnostics?.selected_inputs,13)
+ const topics=Array.from({length:Math.ceil(201/TIMELINE_SCREENING_ROWS)},(_,i)=>Math.min(12,201-i*TIMELINE_SCREENING_ROWS)).reduce((a,b)=>a+b,0)
+ assert.equal(result.cards.length,topics);assert.ok(result.cards.some(card=>card.refs.includes('m'+TIMELINE_SCREENING_ROWS*Math.floor(200/TIMELINE_SCREENING_ROWS))))
+ assert.equal(result.diagnostics?.screened_topics,topics)
+ assert.equal(result.diagnostics?.selected_inputs,topics)
  assert.ok((result.diagnostics?.composition_batches??0)>1)
- assert.equal(result.diagnostics?.stages.filter(stage=>stage.phase==='compose').reduce((sum,stage)=>sum+stage.accepted,0),13)
+ assert.equal(result.diagnostics?.stages.filter(stage=>stage.phase==='compose').reduce((sum,stage)=>sum+stage.accepted,0),topics)
 })
 
 test('a failed composition batch does not discard separately grounded updates',async()=>{

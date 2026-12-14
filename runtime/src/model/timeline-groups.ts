@@ -23,6 +23,9 @@ export interface TimelineGroup {
  /** Hash of `refs` when the group's cards were last published; null until then. */
  readonly published_refs_hash:string|null
  readonly last_written_at:string|null
+ /** Consecutive writes of this source set (`failed_refs_hash`) that came back unusable; any other source set starts at zero. */
+ readonly failures?:number
+ readonly failed_refs_hash?:string
 }
 export interface TimelineGroupIndex {readonly schema_version:typeof TIMELINE_GROUP_INDEX_VERSION;readonly groups:readonly TimelineGroup[]}
 /** What the grouping reads of one original: its time, its conversation and (for excerpts) its text. */
@@ -213,7 +216,51 @@ export function recordTimelineBatch(groups:readonly TimelineGroup[],batch:readon
  return groups.map(group=>{
   const kept=group.card_ids.filter(id=>!gone.has(id)&&(!moved.has(id)||owner.get(group.group_id)?.includes(id)))
   if(!batch.includes(group.group_id))return kept.length===group.card_ids.length?group:{...group,card_ids:kept}
-  return {...group,card_ids:sorted([...kept,...owner.get(group.group_id)??[]]),published_refs_hash:timelineRefsHash(group.refs),last_written_at:now}
+  const {failures:_failures,failed_refs_hash:_failed,...written}=group
+  return {...written,card_ids:sorted([...kept,...owner.get(group.group_id)??[]]),published_refs_hash:timelineRefsHash(group.refs),last_written_at:now}
+ })
+}
+/** A writing failure caused by the reply itself (format or evidence), never by the provider or the network. */
+export const TIMELINE_CONTENT_FAILURES:ReadonlySet<string>=new Set(['invalid_format','invalid_json','invalid_evidence'])
+/** How many unusable replies in a row set a group aside. */
+export const TIMELINE_GROUP_FAILURE_LIMIT=2
+/** Consecutive unusable writes of the group's current source set. */
+export const timelineGroupFailures=(group:TimelineGroup):number=>typeof group.failures==='number'&&group.failed_refs_hash===timelineRefsHash(group.refs)?group.failures:0
+/**
+ * Records an unusable reply for each group of a failed writing part. A group that failed before is written alone next time, so a
+ * neighbour's bad reply never sets it aside; at the limit it is set aside: marked written (no new card, its published cards
+ * stand) until its source set changes or a manual refresh retries it.
+ */
+export function failTimelineGroups(groups:readonly TimelineGroup[],failed:readonly string[]):{groups:TimelineGroup[];set_aside:number}{
+ let setAside=0
+ const next=groups.map(group=>{
+  if(!failed.includes(group.group_id))return group
+  const hash=timelineRefsHash(group.refs),failures=timelineGroupFailures(group)+1
+  if(failures<TIMELINE_GROUP_FAILURE_LIMIT)return {...group,failures,failed_refs_hash:hash}
+  setAside++
+  return {...group,failures,failed_refs_hash:hash,published_refs_hash:hash}
+ })
+ return {groups:next,set_aside:setAside}
+}
+/**
+ * A rebuild (nothing published yet) regroups from scratch, but the failure record of a source set must survive it: otherwise a
+ * first synthesis whose every part fails would regroup and retry the same unusable writes on every run without end.
+ */
+export function carryTimelineGroupFailures(previous:readonly TimelineGroup[],groups:readonly TimelineGroup[]):TimelineGroup[]{
+ const failures=new Map(previous.flatMap(group=>{const count=timelineGroupFailures(group);return count?[[group.failed_refs_hash!,count] as const]:[]}))
+ if(!failures.size)return [...groups]
+ return groups.map(group=>{
+  const hash=timelineRefsHash(group.refs),count=failures.get(hash)
+  if(!count||timelineGroupFailures(group))return group
+  return {...group,failures:count,failed_refs_hash:hash,...(count>=TIMELINE_GROUP_FAILURE_LIMIT?{published_refs_hash:hash}:{})}
+ })
+}
+/** A manual refresh retries every group set aside. */
+export function retryTimelineGroupsSetAside(groups:readonly TimelineGroup[]):TimelineGroup[]{
+ return groups.map(group=>{
+  if(timelineGroupFailures(group)<TIMELINE_GROUP_FAILURE_LIMIT)return group
+  const {failures:_failures,failed_refs_hash:_failed,...rest}=group
+  return {...rest,published_refs_hash:null}
  })
 }
 /** Parses a stored index; anything unreadable or of another schema version is an empty index (a full regroup). */

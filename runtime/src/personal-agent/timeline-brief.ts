@@ -61,6 +61,25 @@ const timelineReply=(quoteRequired:boolean,modelDates=quoteRequired)=>z.object({
 }).strict()),
  /** One line on what is most worth seeing today; optional, dropped alone when malformed. */
  opening:lenient(timelineOpeningSchema)}).strict()
+/** Display limits of the card's prose fields, as the schema above enforces them. Quotes are never cut: they must stay verbatim. */
+const CARD_TEXT_LIMITS:Readonly<Record<string,number>>={category:40,title:96,why_now:160,status_label:18,uncertainty:160}
+const PART_TEXT_LIMITS:Readonly<Record<string,Readonly<Record<string,number>>>>={facts:{label:32,text:160},next_steps:{title:40,detail:100},actions:{label:40},people:{name:60}}
+const PART_COUNT_LIMITS:Readonly<Record<string,number>>={facts:3,next_steps:3,actions:2,people:8}
+const clip=(value:unknown,max:number)=>typeof value==='string'&&value.trim().length>max?value.trim().slice(0,max-1)+'…':value
+/**
+ * Cuts a drafted card's over-long prose fields and lists to the schema's limits before it is checked, so a sentence a little
+ * over its limit costs a few characters, not the card or a re-sent batch. Anything else malformed still fails the check.
+ */
+export function clipTimelineCard(card:unknown):unknown{
+ if(!card||typeof card!=='object'||Array.isArray(card))return card
+ const out:Record<string,unknown>={...card as Record<string,unknown>}
+ for(const [field,max] of Object.entries(CARD_TEXT_LIMITS))if(field in out)out[field]=clip(out[field],max)
+ for(const [field,limits] of Object.entries(PART_TEXT_LIMITS)){
+  const parts=out[field];if(!Array.isArray(parts))continue
+  out[field]=parts.slice(0,PART_COUNT_LIMITS[field]).map(part=>{if(!part||typeof part!=='object'||Array.isArray(part))return part;const copy:Record<string,unknown>={...part as Record<string,unknown>};for(const [key,max] of Object.entries(limits))if(key in copy)copy[key]=clip(copy[key],max);return copy})
+ }
+ return out
+}
 /** What the composing model returns: every fact carries a verbatim quote. */
 export const timelineModelReplySchema=timelineReply(true)
 /** What the host stores and publishes: a fact whose quote could not be found verbatim keeps its text and loses the quote. */
@@ -179,6 +198,12 @@ export const timelineDiagnosticsSchema=z.object({
  largest_group_refs:count.default(0),
  /** Cards removed because their matter left the two-week window. */
  cards_retired:count.default(0),
+ /** Routine app notifications folded into the first of their stream's day before screening. */
+ notifications_folded:count.default(0),
+ /** Groups whose writing failed twice on an unusable reply: set aside until their sources change or a manual refresh. */
+ groups_set_aside:count.default(0),
+ /** Draft cards dropped alone (schema or evidence) instead of re-sending the whole batch. */
+ cards_dropped_unusable:count.default(0),
 })
 export type TimelineDiagnostics=z.infer<typeof timelineDiagnosticsSchema>
 export type TimelineGenerated=z.input<typeof timelineReplySchema>&{diagnostics?:z.input<typeof timelineDiagnosticsSchema>;/** Inputs whose screening and composition completed, including valid empty results. */completed_input_ids?:string[];/** The inputs the opening line was written from (its batch's final cards); the host binds the opening to the cards citing them. */opening_refs?:string[];/** The generator already settled each card's revision (`prior_id`); the host infers none. */revisions_resolved?:boolean}
@@ -208,6 +233,16 @@ type State=z.infer<typeof stateSchema>
 const empty=():State=>({diagnostics:null,failure:null,version:2,checkpoint:{last_success_at:null,input_versions:[],generation:''},perspective_revision:1,key:'',local_date:'',timezone:null,basis:[],cards:[],updated_at:null,last_attempt:0,dismissed:[]})
 /** A card belongs to the recent window while any of its dates (anchor, last report, deadline, appointment) is within two weeks of the briefing day. */
 const RECENT_WINDOW_DAYS=14
+/** The host reads messages of the last two weeks; one older than that, give or take a read in flight, has only aged out. */
+const AGED_OUT_MARGIN_MS=15*60_000
+/**
+ * A message that was inside the two-week window when it was read (not `history_only`) and is past it now: it left by age, not
+ * by deletion. One read as retained history was already past the window, so its disappearance can only be a deletion.
+ */
+export function timelineAgedOut(input:Pick<TimelineInput,'kind'|'observed_at'|'history_only'>,now=Date.now()):boolean{
+ const at=Date.parse(input.observed_at)
+ return input.history_only!==true&&MESSAGE_KINDS.has(input.kind)&&Number.isFinite(at)&&at<now-RECENT_WINDOW_DAYS*86400000+AGED_OUT_MARGIN_MS
+}
 function outsideWindow(time:z.infer<typeof resolvedTimeSchema>,localDate:string){
  const at=Date.parse(localDate+'T00:00:00Z');if(!Number.isFinite(at))return false
  const since=new Date(at-RECENT_WINDOW_DAYS*86400000).toISOString().slice(0,10)
@@ -231,7 +266,9 @@ export class TimelineBrief {
  #job:BackgroundJob|undefined;#foregroundBusy:(()=>boolean)|undefined
  /** D14: false while another device of the synced Space owns this work and the user has not chosen to update here too. */
  #allowed:(()=>boolean)|undefined
- constructor(path:string,readonly generate:TimelineGenerator|undefined,readonly changed:()=>void,options?:{readonly cache?:TimelineCachePort;readonly job?:()=>BackgroundJob;readonly foregroundBusy?:()=>boolean;readonly allowed?:()=>boolean}){this.#store=new BoundedJsonStore(path,stateSchema,TIMELINE_STATE_BYTES);this.#cache=options?.cache;this.#jobOf=options?.job;this.#foregroundBusy=options?.foregroundBusy;this.#allowed=options?.allowed}
+ /** Whether an input that is no longer offered only aged out of the window (see #compatible). */
+ #agedOut:((input:TimelineInput)=>boolean)|undefined
+ constructor(path:string,readonly generate:TimelineGenerator|undefined,readonly changed:()=>void,options?:{readonly cache?:TimelineCachePort;readonly job?:()=>BackgroundJob;readonly foregroundBusy?:()=>boolean;readonly allowed?:()=>boolean;readonly agedOut?:(input:TimelineInput)=>boolean}){this.#store=new BoundedJsonStore(path,stateSchema,TIMELINE_STATE_BYTES);this.#cache=options?.cache;this.#jobOf=options?.job;this.#foregroundBusy=options?.foregroundBusy;this.#allowed=options?.allowed;this.#agedOut=options?.agedOut}
  #jobOf:(()=>BackgroundJob)|undefined
  async open(){this.#loadFailed=false;try{this.#state=await this.#store.read(empty());if(this.#state.timezone)for(const card of this.#state.cards)card.timezone??=this.#state.timezone}catch(error){if(!(error instanceof z.ZodError)&&!(error instanceof SyntaxError))throw error;this.#loadFailed=true;this.#state=empty()}
   if(this.#dropDuplicates())await this.#save()
@@ -255,10 +292,15 @@ export class TimelineBrief {
  invalidate(){this.#epoch++;this.update([],this.#date,this.#timezone,this.#access?{...this.#access,legacy_refs:[]}:{scope:'local',allowed:true,legacy_refs:[]});this.#loaded=false}
  unavailable(){this.invalidate();this.#status='failed';this.#error='timeline_sources_unavailable';this.changed()}
  #key(){return hash(['timeline-scope-v15',this.#date,this.#timezone,this.#inputs.map(({id,version})=>({id,version}))])}
- #compatible(basis:readonly {id:string;version:string}[],date:string,timezone:string|null){
+ /**
+  * Whether inputs read earlier still hold: each is present at the same version, or is a message that only aged out of the
+  * two-week window. Messages leave that window every minute; that withdraws nothing, so it neither stops a run nor
+  * refuses its publication. The host says which inputs only aged out (`agedOut`); without it every missing input counts as gone.
+  */
+ #compatible(basis:readonly TimelineInput[],date:string,timezone:string|null){
   if(date!==this.#date||timezone!==this.#timezone)return false
   const versions=new Map(this.#inputs.map(input=>[input.id,input.version]))
-  return basis.every(input=>versions.get(input.id)===input.version)
+  return basis.every(input=>{const version=versions.get(input.id);return version===undefined?this.#agedOut?.(input)===true:version===input.version})
  }
  setAccess(access:TimelineAccess){
   if(this.#access?.scope!==access.scope||!access.allowed){this.#epoch++;this.#abort.abort();this.#abort=new AbortController();this.#inputs=[];this.#loaded=false}
@@ -338,12 +380,14 @@ export class TimelineBrief {
   this.#schedule()
  }
  #schedule(){
-  clearTimeout(this.#timer);this.#timer=undefined
-  if(!this.#access?.allowed||this.#pendingValidation||this.#defer||!this.#opened||!this.generate||this.#run||!this.#inputs.some(input=>!input.history_only)||this.#key()===this.#state.checkpoint.generation&&this.#state.perspective_revision===1)return
-  const due=this.#scheduleDelay();if(due===undefined)return
-  this.#arm(Math.max(due,this.#job?.retryIn()??0))
+  const stop=()=>{clearTimeout(this.#timer);this.#timer=undefined}
+  if(!this.#access?.allowed||this.#pendingValidation||this.#defer||!this.#opened||!this.generate||this.#run||!this.#inputs.some(input=>!input.history_only)||this.#key()===this.#state.checkpoint.generation&&this.#state.perspective_revision===1)return stop()
+  const due=this.#scheduleDelay();if(due===undefined)return stop()
+  this.#arm(Math.max(due,this.#job?.retryIn()??0,this.#lastCancelled+TIMELINE_BACKLOG_SPACING_MS-Date.now()))
  }
- #arm(delay:number){clearTimeout(this.#timer);this.#timer=setTimeout(()=>{this.#timer=undefined;void this.refresh({force:false})},delay);this.#timer.unref()}
+ // A timer already due sooner stands: a stream of updates must not keep pushing a pending run back.
+ #arm(delay:number){const at=Date.now()+delay;if(this.#timer!==undefined&&this.#timerAt<=at)return;clearTimeout(this.#timer);this.#timerAt=at;this.#timer=setTimeout(()=>{this.#timer=undefined;void this.refresh({force:false})},delay);this.#timer.unref()}
+ #timerAt=0
  /**
   * Event-batched, not polled. A first synthesis (or one from an older recipe) runs promptly; afterwards a batch of new messages runs
   * at most every ten minutes, a new day or an edited file/memory within half an hour, and a trickle of fewer new messages only after
@@ -351,6 +395,8 @@ export class TimelineBrief {
   */
  /** When the last run ended, in this process: the backlog pause counts from it. */
  #lastFinished=0
+ /** When a run was last stopped by changed inputs: the next one waits a minute instead of starting at once. */
+ #lastCancelled=0
  /** Pending batches after the last two runs: a backlog that did not shrink falls back to the ordinary spacing. */
  #pendingAfter:[number|undefined,number|undefined]=[undefined,undefined]
  #scheduleDelay():number|undefined{
@@ -363,7 +409,8 @@ export class TimelineBrief {
   // however few messages they hold, and also during a first synthesis that has no successful checkpoint yet.
   // Counted from the end of the last run, so a long run is still followed by a full minute's pause. A run that left as much
   // pending as the one before it made no progress: the rest waits the ordinary batch spacing instead of retrying every minute.
-  if(state.perspective_revision===1&&added>0&&state.diagnostics?.pending_batches&&!state.diagnostics.failed_batches.length){
+  // Failed batches do not hold the rest back: the writer retries each failed group alone and then sets it aside.
+  if(state.perspective_revision===1&&added>0&&state.diagnostics?.pending_batches){
    const [before,after]=this.#pendingAfter,stalled=!!before&&after!==undefined&&after>=before
    return Math.max(1000,Math.max(state.last_attempt,this.#lastFinished)+(stalled?TIMELINE_BATCH_SPACING_MS:TIMELINE_BACKLOG_SPACING_MS)-now)
   }
@@ -480,8 +527,9 @@ export class TimelineBrief {
    const generated=await abortable(this.generate!(inputs,context,signal,async result=>publish(result,false),{...(this.#cache?{cache:this.#cache}:{}),scope:this.#access?.scope??'local',force,onModelCall:()=>{modelCalls++},identify}),signal)
    signal.throwIfAborted()
    // Batches that failed leave their inputs uncovered: the run counts as failed, so the retry backs off instead of repeating at once.
-   if(await publish(generated,true))outcome=this.#state.diagnostics?.failed_batches.length?'failed':'completed'
-  }catch(error){if(!cancel.aborted){if(error instanceof Error&&'diagnostics' in error){const parsed=timelineDiagnosticsSchema.safeParse(error.diagnostics);if(parsed.success)this.#state.diagnostics=parsed.data}this.#state.failure={name:error instanceof Error?error.name:'unknown',code:error instanceof Error&&['invalid_timeline_evidence','invalid_timeline_selection','timeline_batches_failed','processing_consent_required'].includes(error.message)?error.message:error instanceof Error&&'classification' in error&&typeof error.classification==='string'?error.classification:'unavailable',...(error instanceof z.ZodError?{issues:error.issues.map(issue=>({code:issue.code,path:issue.path.map(part=>typeof part==='number'?part:String(part)),...('maximum' in issue&&typeof issue.maximum==='number'?{maximum:issue.maximum}:{})}))}:{})};await this.#save().catch(()=>undefined)}if(cancel.aborted){this.#status=this.#inputs.length?'queued':'idle';this.#error=null;this.#state.last_attempt=0}else{outcome='failed';this.#status='failed';this.#error=timeout.aborted?'timeline_generation_timeout':'timeline_generation_failed'}}finally{await end?.(outcome,modelCalls);this.#lastFinished=Date.now();this.#pendingAfter=[this.#pendingAfter[1],this.#state.diagnostics?.pending_batches];this.#run=undefined;this.changed();this.#schedule()}})()
+   // Only a provider failure backs the job off; a batch whose reply was unusable is the writer's to retry or set aside.
+   if(await publish(generated,true))outcome=this.#state.diagnostics?.failed_batches.some(failed=>failed.reason==='generation_failed')?'failed':'completed'
+  }catch(error){if(!cancel.aborted){if(error instanceof Error&&'diagnostics' in error){const parsed=timelineDiagnosticsSchema.safeParse(error.diagnostics);if(parsed.success)this.#state.diagnostics=parsed.data}this.#state.failure={name:error instanceof Error?error.name:'unknown',code:error instanceof Error&&['invalid_timeline_evidence','invalid_timeline_selection','timeline_batches_failed','processing_consent_required'].includes(error.message)?error.message:error instanceof Error&&'classification' in error&&typeof error.classification==='string'?error.classification:'unavailable',...(error instanceof z.ZodError?{issues:error.issues.map(issue=>({code:issue.code,path:issue.path.map(part=>typeof part==='number'?part:String(part)),...('maximum' in issue&&typeof issue.maximum==='number'?{maximum:issue.maximum}:{})}))}:{})};await this.#save().catch(()=>undefined)}if(cancel.aborted){this.#status=this.#inputs.length?'queued':'idle';this.#error=null;this.#state.last_attempt=0;this.#lastCancelled=Date.now()}else{outcome='failed';this.#status='failed';this.#error=timeout.aborted?'timeline_generation_timeout':'timeline_generation_failed'}}finally{await end?.(outcome,modelCalls);this.#lastFinished=Date.now();if(!cancel.aborted)this.#pendingAfter=[this.#pendingAfter[1],this.#state.diagnostics?.pending_batches];this.#run=undefined;this.changed();this.#schedule()}})()
   this.#run=work;await work
  }
  async dismiss(id:string){if(!this.snapshot().cards.some(card=>card.id===id))throw Error('stale_reference');this.#state.dismissed=[...new Set([...this.#state.dismissed,`${this.#access!.scope}:${id}`])];await this.#save();this.#loadFailed=false;this.changed()}
