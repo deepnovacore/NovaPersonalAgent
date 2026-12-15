@@ -389,6 +389,8 @@ export class FeishuConnector {
       this.active?.abort(); await this.pending?.catch(() => { /* A CLI round in flight ends first. */ });
       this.listenerController?.abort(); await this.listener?.catch(() => { /* Callbacks need the CLI's bot. */ });
       this.run = this.options.directRun; this.syncedMode = true;
+      // A sign-in started here cannot be finished through the phone's login.
+      this.deviceCode = undefined; delete this.view.verification_url;
     }
     if (!this.view.available) { this.view.available = true; delete this.view.error; }
     this.syncedPending = selection;

@@ -897,14 +897,14 @@ test('verified Feishu status is bounded and a failed check without a login retur
 });
 
 // docs/specs/space-source-sync.md Phase 2: the phone's synced login.
-function syncedFixture(directory:string,options:{owner?:()=>boolean,direct?:(args:string[])=>Promise<string>|string,now?:()=>Date,policy?:()=>FeishuSyncPolicy,estimate?:FeishuOptions['estimate']}={}){
+function syncedFixture(directory:string,options:{cli?:(args:string[])=>string|undefined,owner?:()=>boolean,direct?:(args:string[])=>Promise<string>|string,now?:()=>Date,policy?:()=>FeishuSyncPolicy,estimate?:FeishuOptions['estimate']}={}){
   const cli:string[][]=[],direct:string[][]=[],ingested:FeishuMessage[]=[];
   const connector=new FeishuConnector({executable:'unused',credentialRoot:directory,statePath:join(directory,'state.json'),
     ingestBatch:async messages=>{ingested.push(...messages)},deleteSource:()=>Promise.resolve(),onAction:()=>Promise.resolve(),
     processingGrant:(allowed,revision,scope_revision)=>({revision,scope_revision,extraction_provider:allowed?'mac-model':null,embedding_provider:null,conversation_providers:[]}),
     pullsHere:options.owner??(()=>true),...(options.now?{now:options.now}:{}),...(options.policy?{policy:options.policy}:{}),...(options.estimate?{estimate:options.estimate}:{}),
     // This computer's own CLI has no Feishu login.
-    run:async args=>{cli.push(args);if(args[0]==='--version')return '1.0.97';if(args[1]==='status')return JSON.stringify({appId:'cli_mac',identities:{}});if(args[1]==='logout')return '{}';throw Error('cli must not be used: '+args.join(' '))},
+    run:async args=>{cli.push(args);const own=options.cli?.(args);if(own!==undefined)return own;if(args[0]==='--version')return '1.0.97';if(args[1]==='status')return JSON.stringify({appId:'cli_mac',identities:{}});if(args[1]==='logout')return '{}';throw Error('cli must not be used: '+args.join(' '))},
     directRun:async args=>{direct.push(args);if(options.direct)return options.direct(args);
       if(args[0]==='--version')return '1.0.69 (direct)';
       if(args[1]==='status')return JSON.stringify({code:0,data:{appId:'cli_phone',identities:{user:{openId:'ou_self',tenantKey:'t1',name:'Me',scopes:FEISHU_DIRECT_SCOPES,status:'authenticated',tokenStatus:'valid',verified:true}}}});
@@ -930,6 +930,20 @@ test('with the phone\'s login, signing in here is refused before anything pauses
     assert.ok(![...cli,...direct].some(args=>args[0]==='auth'&&args[1]==='login'),'no login command runs');
     await connector.adoptSynced(null);
     assert.equal(connector.snapshot().login_from_phone,undefined,'without the phone\'s login this computer signs in itself');
+  } finally {await connector.close();await rm(directory,{recursive:true,force:true});}
+});
+
+test('a sign-in started here is dropped when the phone\'s login arrives, so finishing it asks to start again', async () => {
+  const directory=await mkdtemp(join(tmpdir(),'nova-feishu-pending-login-'));
+  const {connector,direct}=syncedFixture(directory,{policy:()=>({enabled:true,history_days:14,organize:true}),
+    cli:args=>args[0]==='auth'&&args[1]==='login'?JSON.stringify({verification_url:'https://accounts.feishu.cn/verify',device_code:'dc',expires_in:600}):undefined});
+  try{
+    await connector.open();
+    assert.ok((await connector.beginLogin()).verification_url);
+    await connector.adoptSynced({chats:['oc_a']});
+    assert.equal(connector.snapshot().verification_url,undefined);
+    await assert.rejects(connector.completeLogin(),/请重新开始飞书登录/);
+    assert.ok(!direct.some(args=>args[0]==='auth'&&args[1]==='login'),'the phone\'s runner is never asked to sign in');
   } finally {await connector.close();await rm(directory,{recursive:true,force:true});}
 });
 

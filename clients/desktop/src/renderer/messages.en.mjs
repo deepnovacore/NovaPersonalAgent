@@ -562,6 +562,7 @@ export const ENGLISH_MESSAGES = Object.freeze({
   "主动提醒在 NearSide 和飞书都会收到": "Proactive updates: NearSide and Feishu",
   "停止发到飞书": "Stop sending to Feishu",
   "授权飞书消息接收": "Authorize Feishu delivery",
+  "这台电脑使用手机上的飞书登录，无需在电脑上登录。": "This computer uses the Feishu sign-in from your phone; no sign-in is needed here.",
   "这台电脑使用手机上的飞书登录。请在手机 NearSide 的「设置 → 飞书」中重新登录，登录后会自动同步过来。": "This computer uses the Feishu sign-in from your phone. Sign in again on your phone in NearSide under Settings → Feishu; it syncs here automatically.",
   "这台电脑使用手机上的飞书登录，暂不能在电脑上授权飞书消息接收。": "This computer uses the Feishu sign-in from your phone, so Feishu delivery can't be authorized here yet.",
   "这台电脑使用手机上的飞书登录，请在手机 NearSide 的「设置 → 飞书」中重新登录，登录后会自动同步过来。": "This computer uses the Feishu sign-in from your phone. Sign in again on your phone in NearSide under Settings → Feishu; it syncs here automatically.",

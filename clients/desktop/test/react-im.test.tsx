@@ -108,6 +108,14 @@ test('with the phone\'s login, this computer points to the phone instead of offe
     assert.equal(v.queryByRole('button', { name }), null, name + ' should not be offered')
 })
 
+test('with a working phone login and sync off, nothing asks to sign in again and Feishu delivery is not offered', async () => {
+  const b = bridge(feishuState({ state: 'disconnected', signed_in: false, notification_ready: true, notification_enabled: false, login_from_phone: true, sync: { enabled: false, history_days: 14, organize: false } }), deliverySnapshot({ primary_binding_id: 'nova', local: true }))
+  const v = render(<ImPanel api={b.api}/>)
+  await waitFor(() => assert.ok(v.getByText('这台电脑使用手机上的飞书登录，无需在电脑上登录。')))
+  assert.equal(v.queryByText('这台电脑使用手机上的飞书登录。请在手机 NearSide 的「设置 → 飞书」中重新登录，登录后会自动同步过来。'), null)
+  assert.equal(v.queryByRole('button', { name: '同时发到飞书' }), null)
+})
+
 test('unavailable runtime still renders one Feishu card without setup controls', async () => {
   const b = bridge({ available: false, error: 'lark-cli 不可用' }, deliverySnapshot({ primary_binding_id: 'nova', local: true }))
   const v = render(<ImPanel api={b.api}/>)
