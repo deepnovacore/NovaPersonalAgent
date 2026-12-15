@@ -38,7 +38,9 @@ export class ExperienceSpaces {
  }
  async redeem(code){
   await this.init();if(typeof code!=='string'||code.trim().length<4||code.length>256)throw Error('experience_code_invalid')
-  await this.request('/redeem',{code:code.trim(),installation_secret:await this.privateSecret()});this.tokens.clear();return {ok:true}
+  await this.request('/redeem',{code:code.trim(),installation_secret:await this.privateSecret()});this.tokens.clear()
+  // A redeemed code keeps the way in on this computer, also once no experience Space is active.
+  await this.reveal();return {ok:true}
  }
  async token(scope,signal){
   const cached=this.tokens.get(scope);if(cached&&cached.expires>Date.now()+(scope==='profile'?245000:15000))return cached.token

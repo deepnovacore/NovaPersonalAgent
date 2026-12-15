@@ -34,12 +34,12 @@
 | **本地 Agent Loop** | ✅ 完整 Agent Loop 跑在本机：内置 Alpine Linux（iSH）+ Python，本地写代码、跑脚本、出网页/PDF | ✅ 内置 PRoot Linux 沙箱 | ✅ 本机 Shell + 编码 Agent |
 | **Browser-Use** | ✅ 持久化 WKWebView：本机登录态不丢，画中画实时可见，登录/支付/提交交你接管 | ✅ 原生持久化 WebView，同样支持人工接管 | ✅ 原生桌面操控 |
 | **操控手机** | 🔗 **顺应 iOS**：分享、快捷指令、操作按钮直达 | ✅ **顺应 Android**：无障碍服务 + 自 ADB 虚拟屏受监督 GUI-use；AI 代接电话 🧪 | ✅ 受监督的跨端手机操控 |
-| **长期记忆与画像** | ✅ 100% 留在本机，端侧自动沉淀记忆；每条带出处、可编辑、可一键遗忘 | ✅ 同套本地记忆引擎 | ✅ 留在你的电脑上 |
+| **长期记忆与画像** | ✅ 存在本机，端侧自动沉淀记忆；多设备时加密同步到你的其他设备，用云端模型时相关内容会随请求发给模型服务商；每条带出处、可编辑、可一键遗忘 | ✅ 同套本地记忆引擎 | ✅ 留在你的电脑上 |
 | **连接器与 MCP** | ✅ 高德地图、联网搜索、GitHub、Notion、飞书、日历、天气，支持自定义远程 MCP | ✅ 同套连接器与远程 MCP（高德、搜索、GitHub、Notion、飞书、日历、天气） | ✅ 本地文件夹、Apple 邮件/日历、飞书、Google（Composio）、标准 MCP |
 
 ## News
 
-- **2026-12 · [v1.2.0](https://github.com/deepnovacore/NovaPersonalAgent/releases/tag/v1.2.0)** — **一个 Space，多台设备；NearSide 学会挑时机开口。** 默认使用官方加密同步服务器，扫码或粘贴邀请链接即可加入（也可自建）；主动消息按早、午、晚时段分组送达；「提醒我」在每台设备上准时响；手机新增朝暮页与 iOS / Android 桌面小组件；桌面端改名 NearSide，命令行改为 `nearside`。[发布说明](docs/releases/v1.2.0.md)。
+- **2026-12 · [v1.2.0](https://github.com/deepnovacore/NovaPersonalAgent/releases/tag/v1.2.0)** — **一个 Space，多台设备；NearSide 学会挑时机开口。** 默认使用官方加密同步服务器，扫码或粘贴邀请链接即可加入（也可自建）；主动消息按早、午、晚时段分组送达；「提醒我」会在空间内的设备上提醒；手机新增朝暮页与 iOS / Android 桌面小组件；桌面端改名 NearSide，命令行改为 `nearside`。[发布说明](docs/releases/v1.2.0.md)。
 - **2026-12 · [v1.1.0](https://github.com/deepnovacore/NovaPersonalAgent/releases/tag/v1.1.0)** — **NearSide：手机端原生实现。** iPhone 独立 Space 原生内置 Alpine Linux（含 Python）、带画中画的持久化浏览器、全离线语音通话（SenseVoice + MLX + Kokoro）、三款可离线读图的端侧模型、端侧记忆抽取与 Apple Vision 相册洞察；Android 同步通过 PRoot、llama.cpp 与无障碍虚拟屏跑通同套端侧运行时。[发布说明](docs/releases/v1.1.0.md)。
 - **2026-11-19 · [v1.0.0](https://github.com/deepnovacore/NovaPersonalAgent/releases/tag/v1.0.0)** — **端侧原生闭环，边干活边聊天，越聊越懂你：** 支持单设备多空间、手机电脑互联、手机原生任务执行、重写 Workbench、加入更多执行器（coding、computer-use、mobile-use）。[发布说明](docs/releases/v1.0.0.md)。
 - **2026-08-31 · [v0.1.0](https://github.com/deepnovacore/NovaPersonalAgent/releases/tag/v0.1.0)** — **常驻语音助手，前后双脑协作：** 前台持续对话，后台 Agent 执行，途中随时补充需求。
@@ -56,13 +56,13 @@
 - **主动而克制。** 识别真正重要的信号并主动开口，邮件与回复只落草稿箱，绝不越权代发。
 - **可审计的长期记忆。** 时间线、个人画像与日记随对话持续生长；每条记忆自带原文出处，随时可查、可改、可一键遗忘。
 - **全双工语音优先。** 前后双脑解耦：边打电话聊天、边在后台推进复杂任务，途中随时插话改需求。
-- **真正的本地优先。** 手机端即可独立完成运行时闭环；想让手机和电脑共用一个 Space，每台设备都保存完整数据，经只存密文的端到端加密同步服务器保持一致（默认用官方服务器，也可自建）。Mac 端同样支持一条 Docker 命令本地跑起 ASR、LLM 与 TTS（[部署说明](docs/zh-CN/deployment/mac-local-voice.md)）。
+- **真正的本地优先。** 手机端即可独立完成运行时闭环；想让手机和电脑共用一个 Space，每台设备都保存完整数据，经端到端加密同步服务器保持一致：服务器读不到内容，只能看到设备数、记录大小、上传时间等元数据（默认用官方服务器，也可自建）。Mac 端同样支持一条 Docker 命令本地跑起 ASR、LLM 与 TTS（[部署说明](docs/zh-CN/deployment/mac-local-voice.md)）。
 
 ### v1.2 新增
 
-- **多设备共用一个 Space。** 每台设备保存完整数据，经只存密文的端到端加密同步服务器保持一致；扫码或邀请链接加入，合并冲突逐项确认。后台工作、定时任务和「@设备」请求指定一台设备执行，任务可以在手机和电脑之间交接，审批在任一设备上完成。
+- **多设备共用一个 Space。** 每台设备保存完整数据，经端到端加密同步服务器保持一致，服务器读不到内容（能看到的元数据见[隐私政策](PRIVACY.md)）；扫码或邀请链接加入，合并冲突逐项确认。后台工作、定时任务和「@设备」请求指定一台设备执行，任务可以在手机和电脑之间交接，审批在任一设备上完成。
 - **主动消息统一出口。** 每条都带来源和开口理由；按早、午、晚三个时段成组送达，不打断进行中的文字或语音对话，长按可反馈是否有用。
-- **提醒。** 「提醒我」是带提醒时间的待办，在 Space 内每台设备上按时响铃；Android 用精确闹钟，App 关闭也会响。
+- **提醒。** 「提醒我」是带提醒时间的待办，到点时 Space 内的设备发出提醒（需允许通知）：Android 用闹钟，App 关闭也会响，系统不允许精确闹钟时可能晚几分钟；iOS 用系统本地通知；电脑只在桌面 App 运行时提醒，睡眠或关机时错过的不补响。详见[提醒](docs/zh-CN/reminders.md)。
 - **朝暮页与小组件。** 按天排列计划和时间线卡片；iOS（含锁屏）与 Android 桌面小组件。
 - **时间线与画像增量更新。** 只重写有新来源的话题组；共享 Space 里由一台设备负责生成，其他设备只同步结果。
 - **模型与无头服务。** 订阅账号登录、每个模型单独的思考档位；`nearside-server` 提供 onboard、后台服务（launchd / `systemd --user`），可在无界面主机上创建 Space 并邀请手机加入。
@@ -123,6 +123,8 @@ npm install --global nova-personal-agent-server@latest
 nearside-server onboard
 # 查看服务状态；改配置后用 gateway restart
 nearside-server gateway status
+# 开启同步并显示一次恢复码（onboard 时跳过了同步才需要；地址换成你的同步服务器）
+nearside-server space create https://your-hub.example
 # 显示二维码，手机扫码加入同一个 Space
 nearside-server space invite
 ```
@@ -131,7 +133,7 @@ nearside-server space invite
 
 **升级与数据目录：** 退出 NearSide 后重新执行安装命令即可升级，设置和数据都会保留。新安装的数据存放在 `~/.nova-personal-agent`；已有的 `~/.nova-audio-agent` 会继续使用，可选用 `nearside migrate-data [--dry-run]` 迁移（[详情](docs/zh-CN/configuration.md#本地数据位置)）。要固定某个版本，安装 `nova-personal-agent@1.2.0`。状态文件带版本号，降级前请先备份并运行 `nearside reset-state`。从 1.2.0 起不再提供 `npa`、`novapersonal` 和 `novaaudio` 命令，请改用 `nearside`。
 
-**多设备空间：** 手机与电脑默认各自独立运行。想让几台设备共用一个空间，在「设置 › 设备」点「添加设备」，另一台设备扫码或粘贴邀请链接加入。默认使用官方加密同步服务器（只存密文），也可以在设备页的「同步服务器」一行换成自建服务器（先换服务器，再添加设备）。详见[多设备](docs/zh-CN/multi-device.md)与[自建同步服务器](docs/zh-CN/deployment/self-hosted-hub.md)。
+**多设备空间：** 手机与电脑默认各自独立运行。想让几台设备共用一个空间，在「设置 › 设备」点「添加设备」，另一台设备扫码或粘贴邀请链接加入。默认使用官方加密同步服务器（读不到内容），也可以在设备页的「同步服务器」一行换成自建服务器（先换服务器，再添加设备）。详见[多设备](docs/zh-CN/multi-device.md)与[自建同步服务器](docs/zh-CN/deployment/self-hosted-hub.md)。
 
 ### 3.2 从源码开发
 
@@ -159,11 +161,14 @@ npm run start:workbench
 
 ```bash
 cd clients/flutter && flutter pub get
-flutter build apk --release        # Android：arm64 真机侧载安装
+# Android：先编译 Linux 运行时（需要 Docker 与 Android NDK），再打 arm64 包侧载安装
+python3 tool/linux/android/build_runtime.py --session-root "$HOME/build/nearside/android" --ndk "$ANDROID_SDK_ROOT/ndk/<版本>"
+export NOVA_ANDROID_LINUX_RUNTIME="$HOME/build/nearside/android/android/linux-runtime"
+flutter build apk --release --target-platform android-arm64
 open ios/Runner.xcworkspace        # iOS：先编译 iSH 运行时并选好签名团队
 ```
 
-iOS 的完整步骤（Metal 工具链、iSH 运行时、签名）见[移动端文档 · 从源码构建](docs/zh-CN/iphone.md#从源码构建)。
+Android 与 iOS 的完整步骤（Docker 固定镜像、Linux / iSH 运行时、Metal 工具链、签名）见[移动端文档 · 从源码构建](docs/zh-CN/iphone.md#从源码构建)。
 
 ### 3.3 支持矩阵
 

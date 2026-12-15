@@ -53,6 +53,18 @@ test('a code tried here before counts as revealed',async()=>{
   assert.equal((await make().list()).revealed,true)
  }finally{await rm(directory,{recursive:true,force:true})}
 })
+test('redeeming inside an experience Space keeps the way in after switching back to the personal Space',async()=>{
+ const directory=await mkdtemp(join(tmpdir(),'experience-redeem-switch-')),changes=[]
+ const service=new ExperienceSpaces({directory,codec,loadAssets:async()=>assets,loadRuntime:async()=>({createExperienceHost:async()=>({snapshot:()=>({}),close:async()=>{}})}),fetcher:async()=>Response.json({ok:true}),changed:value=>changes.push(value)})
+ try{
+  await service.list();await service.select('sample-a')
+  assert.equal(service.view().revealed,false,'an active Space alone shows the page, not a reveal')
+  await service.redeem('sample-code')
+  assert.equal(changes.at(-1).type,'selection');assert.equal(changes.at(-1).revealed,true,'open windows hear of it at once')
+  const back=await service.select(null)
+  assert.equal(back.active,null);assert.equal(back.revealed,true)
+ }finally{await rm(directory,{recursive:true,force:true})}
+})
 test('late async model completion is fenced after switching persona',async()=>{
  const directory=await mkdtemp(join(tmpdir(),'experience-fence-'));let resolveReply,optionsA
  const service=new ExperienceSpaces({directory,codec,loadAssets:async()=>assets,loadRuntime:async()=>({createExperienceHost:async options=>{optionsA??=options;return {snapshot:()=>({}),close:async()=>{}}}}),fetcher:async url=>url.endsWith('/token')?Response.json({token:'sample',expires_at:Date.now()+300000}):new Promise(resolve=>{resolveReply=resolve})})

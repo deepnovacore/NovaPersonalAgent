@@ -59,19 +59,31 @@
 git clone https://github.com/deepnovacore/NovaPersonalAgent.git
 cd NovaPersonalAgent
 xcodebuild -downloadComponent MetalToolchain        # MLX 需要 Metal 工具链
+# 运行时里的离线 Python/文档环境在 Docker 里烘焙：先启动 Docker，再预拉固定镜像（构建不会自动拉取）
+docker pull --platform linux/arm64 alpine:3.21.0@sha256:21dc6063fd678b478f57c0e13f47560d0ea4eeba26dfc947b2a4f81f686b9f45
 export NOVA_LINUX_ROOT="$HOME/build/nearside/ios"   # 构建产物放在本机内置存储
 python3 clients/flutter/tool/linux/ios/build_runtime.py --output-root "$NOVA_LINUX_ROOT" --sdk iphoneos
 cd clients/flutter && flutter pub get
 open ios/Runner.xcworkspace                         # 选你的 team，传入 NOVA_LINUX_ROOT，装到真机
 ```
 
-编译 iSH 运行时需要预先准备 Meson、Ninja、`ld.lld` 与 libarchive（[详情](../../clients/flutter/tool/linux/ios/README.md)）。TestFlight 发布归档脚本位于 `clients/flutter/tool/ios/archive_testflight.sh`。
+编译 iSH 运行时需要预先准备 Docker（守护进程在运行，存储在本机内置磁盘）、上面的固定镜像，以及 Meson、Ninja、`ld.lld` 与 libarchive；Docker 不在 PATH 上时加 `--docker /绝对路径/docker`（[详情](../../clients/flutter/tool/linux/ios/README.md)、[文档环境](../../clients/flutter/tool/linux/documents/README.md)）。TestFlight 发布归档脚本位于 `clients/flutter/tool/ios/archive_testflight.sh`。
 
 **Android（arm64）：**
 
+安装包必须带上 Linux 运行时（PRoot + Alpine），否则打包会失败。先在仓库根目录编译运行时，再把输出目录告诉 Gradle：
+
 ```bash
+# 启动 Docker，预拉固定镜像（构建不会自动拉取）
+docker pull --platform linux/arm64 alpine:3.22.2@sha256:4b7ce07002c69e8f3d704a9c5d6fd3053be500b7f1c69fc0d80990c2ad8dd412
+export NOVA_SESSION_ROOT="$HOME/build/nearside/android"   # 构建产物放在本机内置存储
+python3 clients/flutter/tool/linux/android/build_runtime.py \
+  --session-root "$NOVA_SESSION_ROOT" --ndk "$ANDROID_SDK_ROOT/ndk/<版本>"
+export NOVA_ANDROID_LINUX_RUNTIME="$NOVA_SESSION_ROOT/android/linux-runtime"
 cd clients/flutter && flutter pub get
-flutter build apk --release
+flutter build apk --release --target-platform android-arm64
 ```
+
+脚本会校验固定哈希的下载、从源码编译 PRoot 等原生程序，并在结尾打印 `NOVA_ANDROID_LINUX_RUNTIME` 应设的路径（[详情](../../clients/flutter/tool/linux/android/README.md)）。
 
 **测试：** `flutter analyze && flutter test`；Android 原生部分在 `clients/flutter/android` 下运行 `./gradlew :phone-core:test :app:testDebugUnitTest :nova_audio:testDebugUnitTest`。

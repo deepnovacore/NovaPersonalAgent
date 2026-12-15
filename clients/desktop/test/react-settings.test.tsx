@@ -352,7 +352,7 @@ test('display settings render one label, select and hint per row without nested 
 })
 
 const personas=[{id:'ada',name:'Ada',occupation:'Engineer',avatar:null},{id:'ben',name:'Ben',occupation:'Writer',avatar:null}]
-function experienceBridge(overrides:any={}){const b=bridge(base({focusCategory:'experience'}));let state:any={available:true,active:null,personas},lists=0;const experience={list:async()=>{lists++;return state},onChanged:()=>()=>{},redeem:async()=>{},select:async(id:any)=>(state={...state,active:id}),...overrides};return {bridge:{...b.bridge,experience},lists:()=>lists}}
+function experienceBridge(overrides:any={}){const b=bridge(base({focusCategory:'experience'}));let state:any={available:true,revealed:true,active:null,personas},lists=0;const experience={list:async()=>{lists++;return state},onChanged:()=>()=>{},redeem:async()=>{},select:async(id:any)=>(state={...state,active:id}),...overrides};return {bridge:{...b.bridge,experience},lists:()=>lists}}
 test('experience Spaces read their state once and tell loading apart from unavailable',async()=>{
  let resolve:any;const b=experienceBridge({list:()=>new Promise(done=>{resolve=done})}),v=render(<SettingsApp bridge={b.bridge}/>);
  await waitFor(()=>assert.equal(v.container.querySelector('#experience-section .hint')?.textContent,'正在读取…'));
@@ -367,6 +367,18 @@ test('experience Spaces read their state once and tell loading apart from unavai
  await waitFor(()=>assert.match(x.container.querySelector('#experience-section .hint')?.textContent??'',/当前版本没有提供体验服务/));x.unmount();
  const ready=experienceBridge(),y=render(<SettingsApp bridge={ready.bridge}/>);
  await waitFor(()=>assert.equal(y.getAllByRole('radio').length,3));assert.equal(ready.lists(),1);
+})
+test('the 体验码 page falls back to 通用 when leaving an experience Space hides its row',async()=>{
+ let push:any=()=>{};const b=experienceBridge({list:async()=>({available:true,revealed:false,active:'ada',personas}),onChanged:(fn:any)=>{push=fn;return()=>{}}}),v=render(<SettingsApp bridge={b.bridge}/>);
+ await waitFor(()=>assert.equal(v.container.querySelector('#category-experience')?.getAttribute('aria-current'),'true'));
+ act(()=>push({type:'selection',available:true,revealed:false,active:null,personas}));
+ await waitFor(()=>assert.equal(v.container.querySelector('#category-general')?.getAttribute('aria-current'),'true'));
+ assert.equal(v.container.querySelector('#category-experience'),null);
+ assert.ok(v.container.querySelector('#settings-group-model[data-hold]'),'the 模型 heading is marked so narrow windows keep it');
+ act(()=>push({type:'selection',available:true,revealed:true,active:null,personas}));
+ await waitFor(()=>assert.ok(v.container.querySelector('#category-experience')),'once revealed the row is back');
+ assert.equal(v.container.querySelector('#settings-group-model[data-hold]'),null);
+ v.unmount();
 })
 test('a failed Space switch reports beside the Spaces and never as a code result',async()=>{
  const b=experienceBridge({select:async()=>{throw Error('busy')},redeem:async()=>{throw Error('bad code')}}),v=render(<SettingsApp bridge={b.bridge}/>);

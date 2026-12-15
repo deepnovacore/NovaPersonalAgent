@@ -45,6 +45,76 @@ void main() {
     },
   );
 
+  test('Settings shows the experience code row by state', () {
+    ExperienceCodeRow row({
+      bool? enrolled,
+      bool paused = false,
+      bool revealed = false,
+    }) => ExperienceCodeRow.of(
+      canUse: true,
+      enrolled: enrolled,
+      paused: paused,
+      revealed: revealed,
+    );
+    // Never revealed and nothing redeemed: no row, top or bottom.
+    expect(row(enrolled: false), ExperienceCodeRow.hidden);
+    expect(row(), ExperienceCodeRow.hidden);
+    // Revealed: the way in leads.
+    expect(row(enrolled: false, revealed: true), ExperienceCodeRow.redeem);
+    // A code redeemed before the entry was hidden keeps its row.
+    expect(row(enrolled: true), ExperienceCodeRow.active);
+    expect(row(enrolled: true, revealed: true), ExperienceCodeRow.active);
+    // Paused reads as paused, revealed or not.
+    expect(row(enrolled: true, paused: true), ExperienceCodeRow.paused);
+    // A build without experience codes never shows one.
+    expect(
+      ExperienceCodeRow.of(
+        canUse: false,
+        enrolled: true,
+        paused: false,
+        revealed: true,
+      ),
+      ExperienceCodeRow.hidden,
+    );
+  });
+
+  testWidgets(
+    'no-model error offers redeeming a code only where the way in shows',
+    (tester) async {
+      final store = ConversationStore(MemoryPersistence());
+      await store.open();
+      await store.ensureMain();
+      final host = AgentCoreHost(store: store, settings: FixtureSettings())
+        ..error = 'experience_enrollment_required';
+      var redeem = 0, choose = 0;
+      Future<void> pump({required bool shown}) => tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: LocalChatPanel(
+              host: host,
+              conversationId: ConversationStore.mainId,
+              onChooseModel: () => choose++,
+              onExperienceCode: shown ? () => redeem++ : null,
+            ),
+          ),
+        ),
+      );
+      // Not revealed: the error points at setting up a model.
+      await pump(shown: false);
+      await tester.pumpAndSettle();
+      expect(find.text('兑换体验码'), findsNothing);
+      await tester.tap(find.text('配置密钥'));
+      expect(choose, 1);
+      // Revealed (or redeemed before): redeeming is offered too.
+      await pump(shown: true);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('兑换体验码'));
+      expect(redeem, 1);
+      await tester.pumpWidget(const SizedBox.shrink());
+      host.dispose();
+    },
+  );
+
   testWidgets('missing model error offers the explicit model chooser', (
     tester,
   ) async {

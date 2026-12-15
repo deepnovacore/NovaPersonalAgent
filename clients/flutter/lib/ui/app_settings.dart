@@ -101,10 +101,13 @@ extension _SettingsRoutes on _WorkbenchShellState {
         defaultTargetPlatform == TargetPlatform.android;
     // Before a code is redeemed it is the way in, so it leads; once redeemed
     // it is looked at rarely and sits at the bottom.
-    final trialOpen =
-        _canUseExperience &&
-        _experienceEnrolled != true &&
-        ExperienceReveal.revealed.value;
+    final trialRow = ExperienceCodeRow.of(
+      canUse: _canUseExperience,
+      enrolled: _experienceEnrolled,
+      paused: _experiencePaused,
+      revealed: ExperienceReveal.revealed.value,
+    );
+    final trialOpen = trialRow == ExperienceCodeRow.redeem;
     final experience = (
       'experience_code',
       _t('体验码', 'Experience code'),
@@ -215,12 +218,15 @@ extension _SettingsRoutes on _WorkbenchShellState {
         subtitles: {'message_display': _messageDisplaySummary()},
         hue: NovaHue.conversation,
       ),
-      if (_canUseExperience && !trialOpen)
+      // A redeemed code sits at the bottom; one never redeemed or revealed
+      // shows nowhere.
+      if (trialRow == ExperienceCodeRow.active ||
+          trialRow == ExperienceCodeRow.paused)
         SettingsSection(
           null,
           [experience],
           details: {
-            'experience_code': _experiencePaused
+            'experience_code': trialRow == ExperienceCodeRow.paused
                 ? _t('已停用', 'Paused')
                 : _t('已开通', 'Active'),
           },

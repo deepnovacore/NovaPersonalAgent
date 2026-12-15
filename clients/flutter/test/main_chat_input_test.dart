@@ -206,8 +206,23 @@ void main() {
         expect(panel.widget.host.experienceModel, isNotNull);
         await tester.tap(find.byKey(const ValueKey('home.settings')));
         await tester.pumpAndSettle();
-        // Hidden until the 模型 heading is held for five seconds.
-        expect(find.text('Experience code'), findsNothing);
+        // Hidden until the 模型 heading is held for five seconds: neither the
+        // top row nor the redeemed row at the bottom (「Experience code ·
+        // Active」) shows.
+        final settingsScroll = tester
+            .state<ScrollableState>(
+              find.descendant(
+                of: find.byKey(const ValueKey('settings.list')),
+                matching: find.byType(Scrollable),
+              ),
+            )
+            .position;
+        settingsScroll.jumpTo(settingsScroll.maxScrollExtent);
+        await tester.pumpAndSettle();
+        expect(find.text('Privacy and data'), findsOneWidget);
+        expect(find.textContaining('Experience code'), findsNothing);
+        settingsScroll.jumpTo(0);
+        await tester.pumpAndSettle();
         // Keys live inside Model services.
         expect(find.text('Configure keys'), findsNothing);
         // The conversation model lives under Model services only.

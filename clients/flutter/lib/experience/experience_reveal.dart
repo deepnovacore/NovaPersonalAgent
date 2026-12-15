@@ -32,3 +32,31 @@ abstract final class ExperienceReveal {
     _loading = null;
   }
 }
+
+/// What Settings' experience-code row is on this phone.
+enum ExperienceCodeRow {
+  /// Not revealed and nothing redeemed: no row anywhere.
+  hidden,
+
+  /// Revealed, nothing redeemed yet: the way in, first under 「模型」.
+  redeem,
+
+  /// Redeemed: a quiet row at the bottom reading 「已开通」.
+  active,
+
+  /// Redeemed and paused on this phone: the bottom row reads 「已停用」.
+  paused;
+
+  static ExperienceCodeRow of({
+    required bool canUse,
+    required bool? enrolled,
+    required bool paused,
+    required bool revealed,
+  }) => !canUse
+      ? hidden
+      : enrolled == true
+      ? (paused ? ExperienceCodeRow.paused : active)
+      : revealed
+      ? redeem
+      : hidden;
+}

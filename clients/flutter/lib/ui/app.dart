@@ -5907,7 +5907,10 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                                                     _openLocalChatModels(),
                                                   )
                                                 : null,
-                                            onExperienceCode: _canUseExperience
+                                            // Like 我的: only once revealed or
+                                            // redeemed; otherwise the error
+                                            // points at setting up a model.
+                                            onExperienceCode: _showExperience
                                                 ? _openExperienceCode
                                                 : null,
                                             onResumeExperience:

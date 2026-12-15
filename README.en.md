@@ -33,12 +33,12 @@
 | **Local agent loop** | ✅ Full agent loop on device: embedded Alpine (iSH) + Python runs shell, builds pages & PDFs locally | ✅ Embedded PRoot Linux sandbox | ✅ Native shell & coding agents |
 | **Browser-use** | ✅ Persistent WKWebView: keeps your logins on device, live PiP, hands sensitive steps back to you | ✅ Native persistent WebView with human takeover | ✅ Native computer use |
 | **Drive the phone** | 🔗 **Native to iOS:** Share sheet, Shortcuts & Action Button | ✅ **Native to Android:** Accessibility + self-ADB virtual screen for supervised GUI-use; call answering 🧪 | ✅ Supervised mobile use |
-| **Memory and profile** | ✅ 100% on-device with local memory extraction; every entry cited, editable & forgettable | ✅ Same local memory engine | ✅ Stays on your computer |
+| **Memory and profile** | ✅ Stored on device with local memory extraction; synced encrypted to your other devices when you add them, and relevant context goes to the model provider when you use a cloud model; every entry cited, editable & forgettable | ✅ Same local memory engine | ✅ Stays on your computer |
 | **Connectors & MCP** | ✅ Amap, web search, GitHub, Notion, Feishu, Calendar, Weather + custom remote MCP | ✅ Same connectors & remote MCP (Amap, web search, GitHub, Notion, Feishu, Calendar, Weather) | ✅ Local folders, Apple Mail/Calendar, Feishu, Google (Composio), standard MCP |
 
 ## News
 
-- **2026-12 · [v1.2.0](https://github.com/deepnovacore/NovaPersonalAgent/releases/tag/v1.2.0)** — **One Space on all your devices, and a NearSide that picks its moments.** Our encrypted sync server is the default — scan a code or paste an invitation link to join (or host your own); proactive messages arrive grouped in morning, midday and evening slots; "remind me" rings on every device; Days and home-screen widgets on iOS and Android; the desktop app is renamed NearSide and the command is `nearside`. [Release notes](docs/releases/v1.2.0.md).
+- **2026-12 · [v1.2.0](https://github.com/deepnovacore/NovaPersonalAgent/releases/tag/v1.2.0)** — **One Space on all your devices, and a NearSide that picks its moments.** Our encrypted sync server is the default — scan a code or paste an invitation link to join (or host your own); proactive messages arrive grouped in morning, midday and evening slots; "remind me" alerts you on the devices in your Space; Days and home-screen widgets on iOS and Android; the desktop app is renamed NearSide and the command is `nearside`. [Release notes](docs/releases/v1.2.0.md).
 - **2026-12 · [v1.1.0](https://github.com/deepnovacore/NovaPersonalAgent/releases/tag/v1.1.0)** — **NearSide: native on-device runtime for mobile.** A standalone iPhone Space with embedded Alpine Linux (Python included), a persistent browser with picture-in-picture, fully offline voice calls (SenseVoice + MLX + Kokoro), three on-device models that read images offline, local memory extraction, and Apple Vision photo insight. Android runs the same runtime via PRoot, llama.cpp, and accessibility-driven GUI use. [Release notes](docs/releases/v1.1.0.md).
 - **2026-11 · [v1.0.0](https://github.com/deepnovacore/NovaPersonalAgent/releases/tag/v1.0.0)** — **Talks while it works, understands you over time, stays on your devices:** Space / Host / Client with end-to-end encrypted sync, a unified iOS and Android companion, a rebuilt Workbench, and specialist executors (coding, computer use, supervised mobile use). [Release notes](docs/releases/v1.0.0.md).
 - **2026-08-31 · [v0.1.0](https://github.com/deepnovacore/NovaPersonalAgent/releases/tag/v0.1.0)** — **Always-on voice assistant with dual brains:** responsive frontend conversation and background agent execution, with live steering.
@@ -55,13 +55,13 @@ Your context shapes the conversation; the front brain talks with you in real tim
 - **Proactive, never pushy.** Surfaces what deserves attention and saves replies to Drafts — it never sends without you.
 - **Auditable personal memory.** A source-backed Timeline, Profile, and Diary grow as you talk; every memory is traceable, editable, and forgettable.
 - **Voice-first, dual-brain.** Full-duplex voice interaction with live steering: keep talking while background work runs.
-- **Local-first across phone and desktop.** Run completely standalone on the phone, or share one Space between phone and desktop: every device keeps the whole Space, synced through an end-to-end encrypted server that stores only ciphertext (ours by default, or your own). Mac also supports a one-command Docker local voice stack for ASR, LLM, and TTS ([guide](docs/en/deployment/mac-local-voice.md)).
+- **Local-first across phone and desktop.** Run completely standalone on the phone, or share one Space between phone and desktop: every device keeps the whole Space, synced through an end-to-end encrypted server that cannot read the content and sees only metadata such as device count, record sizes and upload times (ours by default, or your own). Mac also supports a one-command Docker local voice stack for ASR, LLM, and TTS ([guide](docs/en/deployment/mac-local-voice.md)).
 
 ### New in v1.2
 
-- **One Space across devices.** Every device keeps the whole Space, kept in step through an end-to-end encrypted sync server that stores only ciphertext. Join by QR code or invitation link; merge conflicts are settled item by item. One chosen device runs background work, scheduled tasks and "@device" requests; tasks hand over between phone and computer, and approvals work from any device.
+- **One Space across devices.** Every device keeps the whole Space, kept in step through an end-to-end encrypted sync server that cannot read the content (see the [privacy policy](PRIVACY.md) for the metadata it sees). Join by QR code or invitation link; merge conflicts are settled item by item. One chosen device runs background work, scheduled tasks and "@device" requests; tasks hand over between phone and computer, and approvals work from any device.
 - **One outlet for proactive messages.** Each carries its source and why it speaks now; they arrive grouped in morning, midday and evening slots, never interrupt a text or voice conversation, and take "helpful / not helpful" feedback.
-- **Reminders.** "Remind me" is a to-do with a reminder time that rings on every device in the Space; Android uses exact alarms that fire with the app closed.
+- **Reminders.** "Remind me" is a to-do with a reminder time; when it is due, the devices in the Space alert you (notifications must be allowed). Android uses alarms that fire with the app closed, possibly a few minutes late when exact alarms are not allowed; iOS uses local notifications; a computer alerts only while the desktop app runs, and reminders missed while it sleeps or is off do not ring later. See [Reminders](docs/en/reminders.md).
 - **Days and widgets.** Plans and Timeline cards by day; home-screen widgets on iOS (Lock Screen included) and Android.
 - **Incremental Timeline and profile.** Only topic groups with new sources are rewritten; in a shared Space one device does the work and the others sync the result.
 - **Models and headless server.** Subscription sign-in and a per-model thinking level; `nearside-server` adds onboarding and a background service (launchd / `systemd --user`), and can create a Space and invite phones from a headless host.
@@ -120,6 +120,8 @@ npm install --global nova-personal-agent-server@latest
 nearside-server onboard
 # service state; after changing configuration, gateway restart
 nearside-server gateway status
+# turn on sync and show the recovery code once (only if onboard skipped sync; use your sync server's address)
+nearside-server space create https://your-hub.example
 # show a QR code; scan it on the phone to join the same Space
 nearside-server space invite
 ```
@@ -128,7 +130,7 @@ More commands: [server-cli/README.md](server-cli/README.md).
 
 **Upgrading & data directory:** Quit NearSide and rerun the install command; settings and data carry over. Fresh installs store data in `~/.nova-personal-agent`; an existing `~/.nova-audio-agent` continues to work, with optional migration via `nearside migrate-data [--dry-run]` ([details](docs/en/configuration.md#local-data-location)). Pin a specific release with `nova-personal-agent@1.2.0`. State files are versioned, so back up and run `nearside reset-state` before downgrading. From 1.2.0 the `npa`, `novapersonal` and `novaaudio` commands are gone; use `nearside`.
 
-**Multi-device Space:** Phone and desktop run standalone out of the box. To share one Space, tap **Add device** in Settings › Devices and scan the code or paste the invitation link on the other device. Our encrypted sync server (ciphertext only) is the default; the **Sync server** row on the Devices page switches to a server you host (switch first, then add a device). See [Multiple devices](docs/en/multi-device.md) and [Self-hosted sync server](docs/en/deployment/self-hosted-hub.md).
+**Multi-device Space:** Phone and desktop run standalone out of the box. To share one Space, tap **Add device** in Settings › Devices and scan the code or paste the invitation link on the other device. Our encrypted sync server (it cannot read your content) is the default; the **Sync server** row on the Devices page switches to a server you host (switch first, then add a device). See [Multiple devices](docs/en/multi-device.md) and [Self-hosted sync server](docs/en/deployment/self-hosted-hub.md).
 
 ### 3.2 Develop from source
 
@@ -154,11 +156,14 @@ The desktop client includes microphone, audio, settings, and external MCP contro
 
 ```bash
 cd clients/flutter && flutter pub get
-flutter build apk --release        # Android: sideload on an arm64 device
+# Android: build the Linux runtime first (needs Docker and the Android NDK), then an arm64 APK to sideload
+python3 tool/linux/android/build_runtime.py --session-root "$HOME/build/nearside/android" --ndk "$ANDROID_SDK_ROOT/ndk/<version>"
+export NOVA_ANDROID_LINUX_RUNTIME="$HOME/build/nearside/android/android/linux-runtime"
+flutter build apk --release --target-platform android-arm64
 open ios/Runner.xcworkspace        # iOS: build the iSH runtime and pick a signing team first
 ```
 
-Full iOS steps (Metal toolchain, iSH runtime, signing): [mobile docs · Build from source](docs/en/iphone.md#build-from-source).
+Full Android and iOS steps (pinned Docker images, Linux / iSH runtime, Metal toolchain, signing): [mobile docs · Build from source](docs/en/iphone.md#build-from-source).
 
 ### 3.3 Support matrix
 
