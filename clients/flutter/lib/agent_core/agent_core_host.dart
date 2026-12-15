@@ -1336,7 +1336,17 @@ class AgentCoreHost extends ChangeNotifier {
                         'No tool with this name is available in this step, so nothing ran. Continue the task with one of available_tools.',
                     },
                   }
-                : {'untrusted': true, 'status': 'rejected'};
+                : {
+                    'untrusted': true,
+                    'status': 'rejected',
+                    // Why, as a code only (never a value the user wrote), so
+                    // the model and the saved steps can say what refused it.
+                    // Whether it ran is not known here, so nothing is said
+                    // about that.
+                    'error': failure is AgentFailure
+                        ? failure.code
+                        : 'tool_failed',
+                  };
           } finally {
             executingMemoryForget = false;
             _executingTool = null;

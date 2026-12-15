@@ -192,6 +192,40 @@ void main() {
       },
     );
 
+    test(
+      'a goal filled out with empty strings names only what is really wrong',
+      () {
+        // What the model sent on 12-15 (strict calling fills every field).
+        final args = <String, dynamic>{
+          'importance': 'normal',
+          'remind_at': '',
+          'note': '',
+          'title': '12 月晨跑三次',
+          'goal_id': '',
+          'kind': 'goal',
+          'success_criteria': '2026 年 12 月内累计完成 3 次晨跑',
+          'due': '2026-12-31',
+        };
+        expect(lifeIssues(Map.of(args)), ['due:due_only_for_todo(string)']);
+        expect(lifeIssues(Map.of(args)..remove('due')), isEmpty);
+      },
+    );
+
+    test('every Life rule a call breaks is named at once', () {
+      expect(
+        lifeIssues({
+          'kind': 'idea',
+          'title': '跑步',
+          'due': '2026-12-31',
+          'remind_at': '2026-12-14T07:00:00+08:00',
+        }),
+        unorderedEquals([
+          'due:due_only_for_todo(string)',
+          'remind_at:remind_only_for_todo(string)',
+        ]),
+      );
+    });
+
     test('a field this kind does not take on update is named', () {
       final registry = ToolRegistry(
         snapshot: () => {

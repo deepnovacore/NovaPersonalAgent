@@ -110,7 +110,10 @@ void main() {
     await host.send(id, 'Edit the site', approve: (_) async => true);
     expect(host.error, 'tool_rejected');
     expect(_toolResult(store, id, 'call-1')['error'], 'unknown_tool');
-    expect(_toolResult(store, id, 'call-2').containsKey('error'), isFalse);
+    // The third is refused outright, not offered another correction.
+    final stopped = _toolResult(store, id, 'call-2');
+    expect(stopped['error'], 'tool_not_allowed');
+    expect(stopped.containsKey('available_tools'), isFalse);
     // The explanation round offers no tools.
     expect(model.offered.last, isEmpty);
   });
