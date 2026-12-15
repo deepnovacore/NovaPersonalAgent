@@ -6427,7 +6427,8 @@ class _GroundFadePainter extends CustomPainter {
     // The mask's alpha at [s] (0–1 down the strip), linear between its stops.
     double cover(double s) {
       for (var i = 1; i < maskStops.length; i++) {
-        if (s <= maskStops[i]) {
+        // `<`: at a repeated stop the last of its values wins.
+        if (s < maskStops[i]) {
           final span = maskStops[i] - maskStops[i - 1];
           final t = span <= 0 ? 1.0 : (s - maskStops[i - 1]) / span;
           return 1 - (masks[i - 1].a + (masks[i].a - masks[i - 1].a) * t);
@@ -6445,8 +6446,7 @@ class _GroundFadePainter extends CustomPainter {
       if (bend > 0 && bend < 1) bend,
     }.toList()..sort();
     final colors = [
-      for (final s in stops)
-        _groundAt(s * h).withValues(alpha: s == 0 ? 1 : cover(s)),
+      for (final s in stops) _groundAt(s * h).withValues(alpha: cover(s)),
     ];
     canvas.drawRect(
       Offset.zero & size,
