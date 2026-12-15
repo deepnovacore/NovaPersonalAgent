@@ -1317,6 +1317,18 @@ class ToolRegistry {
       return definition;
     }
     final properties = definition.parameters['properties'] as Map;
+    if (definition.name == 'life.create') {
+      // Models that must fill every field (strict function calling) send
+      // "" for what they leave out; on a new item that means "not given".
+      // (On life.update "" clears a field, so it stays there.)
+      final required = definition.parameters['required'] as List;
+      arguments.removeWhere(
+        (key, value) =>
+            value == '' &&
+            properties.containsKey(key) &&
+            !required.contains(key),
+      );
+    }
     final issues = <ToolArgumentIssue>[
       for (final key in arguments.keys)
         if (!properties.containsKey(key))
@@ -1365,21 +1377,35 @@ class ToolRegistry {
       if (hasConflict()) throw const AgentFailure('life_conflict');
       // Domain validation before approval, then LocalLife validates again at commit.
       final state = snapshot();
-      try {
-        reduceLife(state, {
-          'op': definition.name.split('.').last,
-          ...arguments,
-        }, 'validation');
-      } on StateError catch (error) {
-        // An argument broke a Life rule and nothing ran: name the rule, so
-        // the model can correct the call. Store failures stay as they were.
-        final code = error.message;
-        final field = _lifeRuleField(code, arguments);
-        if (field == null) rethrow;
-        throw ToolArgumentsInvalid(wireName, [
-          ToolArgumentIssue(field, code, arguments[field]),
-        ]);
+      // An argument broke a Life rule and nothing ran: name every rule it
+      // breaks, so the model corrects the call once instead of once per
+      // rule. Each named field is left out of the next try. Store failures
+      // stay as they were.
+      final trial = Map<String, dynamic>.of(arguments);
+      final issues = <ToolArgumentIssue>[];
+      while (true) {
+        try {
+          reduceLife(state, {
+            'op': definition.name.split('.').last,
+            ...trial,
+          }, 'validation');
+          break;
+        } on StateError catch (error) {
+          final code = error.message;
+          final field = _lifeRuleField(code, trial);
+          if (field == null) {
+            if (issues.isEmpty) rethrow;
+            break;
+          }
+          issues.add(ToolArgumentIssue(field, code, trial[field]));
+          // A required field cannot be left out: stop at it.
+          if (trial.remove(field) == null ||
+              (definition.parameters['required'] as List).contains(field)) {
+            break;
+          }
+        }
       }
+      if (issues.isNotEmpty) throw ToolArgumentsInvalid(wireName, issues);
     }
     return definition;
   }

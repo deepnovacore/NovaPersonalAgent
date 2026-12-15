@@ -130,6 +130,11 @@ class SourceStore extends ChangeNotifier {
   };
   Future<void> _tail = Future.value();
   bool _disposed = false;
+
+  /// Changes whenever anything stored changes: every write and every open
+  /// replaces the snapshot whole (never mutates it), so a reader that
+  /// derives a value from it can keep that value until this differs.
+  Object get contentToken => _data;
   int get revision => _data['revision'] as int;
   int get processingRevision => _data['processing_revision'] as int;
   String? get identity => _data['identity'] as String?;

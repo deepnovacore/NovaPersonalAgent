@@ -3619,7 +3619,10 @@ class LocalChatPanelState extends State<LocalChatPanel>
     }
     if (message['tool_name'] != 'life_create' || arguments == null) return null;
     final at = arguments['remind_at'], title = arguments['title'];
-    if (at is! String || title is! String) return null;
+    // "" is how strict function calling leaves a field out (the call
+    // created no reminder), and only a todo carries one.
+    if (at is! String || at.isEmpty || title is! String) return null;
+    if ((arguments['kind'] ?? 'todo') != 'todo') return null;
     final registry = widget.host.tools?.registry;
     if (registry == null) return null;
     try {

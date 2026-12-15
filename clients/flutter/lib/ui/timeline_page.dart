@@ -120,6 +120,16 @@ const _weekdayNamesEn = [
   'Sunday',
 ];
 
+/// The todos the page shows, per stored list: the same list comes back
+/// until the todos change, so the cards can keep their order.
+final _todosShown = Expando<List<Map<String, dynamic>>>('todos shown');
+
+List<Map<String, dynamic>> _shownTodos(List stored) => _todosShown[stored] ??= [
+  for (final value in stored)
+    if (value is Map && value['status'] != 'cancelled')
+      Map<String, dynamic>.from(value),
+];
+
 class TimelinePage extends StatelessWidget {
   const TimelinePage({
     super.key,
@@ -146,11 +156,7 @@ class TimelinePage extends StatelessWidget {
     builder: (context, _) {
       final current = (now ?? DateTime.now()).toLocal();
       final life = store.snapshot?.object('life') ?? <String, dynamic>{};
-      final todos = [
-        for (final value in life['todos'] as List? ?? const [])
-          if (value is Map && value['status'] != 'cancelled')
-            Map<String, dynamic>.from(value),
-      ];
+      final todos = _shownTodos(life['todos'] as List? ?? const []);
       final briefs = sourceTimeline is TimelineBriefSummary
           ? (sourceTimeline! as TimelineBriefSummary).todayBriefCount(current)
           : 0;

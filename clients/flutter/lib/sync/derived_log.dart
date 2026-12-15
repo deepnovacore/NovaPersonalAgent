@@ -80,6 +80,16 @@ class DerivedPublisher {
 class DerivedResults extends ChangeNotifier {
   final _publishers = <String, DerivedPublisher>{};
 
+  /// Counts changes, so a reader can keep what it derived until it moves.
+  int get revision => _revision;
+  int _revision = 0;
+
+  @override
+  void notifyListeners() {
+    _revision++;
+    super.notifyListeners();
+  }
+
   /// The publisher's Timeline: `{generation, local_date, opening?, at?,
   /// cards: [{card_id, card, refs, feishu_refs, foreign_refs}]}` in its
   /// order; null before it wrote one.
