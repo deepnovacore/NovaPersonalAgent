@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Nova 架构主图生成器：一张浅色、少字、表达判断的总览图。
 输出 nova-overview.{zh-CN,en}.{light,dark}.svg 到指定目录。
-结构：中心 logo，外面一圈执行闭环（上下文→记忆→交互→执行），交互节点高亮成前后脑，
+结构：中心是助手名，外面一圈执行闭环（上下文→记忆→交互→执行），交互节点高亮成前后脑，
 最外层是端侧边界（数据与密钥留在设备上），底部一排五端设备，右侧边界外是只转发密文的 Relay 和可选的云模型。
 """
 import math, sys, pathlib
@@ -11,7 +11,7 @@ CX, CY, R = 640, 470, 228
 
 T = {
  'zh-CN': dict(
-  title='Nova Personal Agent', sub='记忆和主动只是起点，我们押注的是交互、理解和端侧。',
+  title='NearSide', sub='记忆和主动只是起点，我们押注的是交互、理解和端侧。',
   nodes=[('上下文', 'Context', ['聊天记录', '消息与邮件', '日程与屏幕']),
          ('记忆', 'Memory', ['时间线', '关于我', '待办 · 目标']),
          ('交互', 'Interaction', ['前脑陪你聊', '后脑替你办', '少问，问到点上']),
@@ -26,7 +26,7 @@ T = {
   local='本地推理栈', local_sub='记忆提取 · 全双工语音',
  ),
  'en': dict(
-  title='Nova Personal Agent', sub='Memory and proactivity are the baseline. Interaction, intent and local-first are our bet.',
+  title='NearSide', sub='Memory and proactivity are the baseline. Interaction, intent and local-first are our bet.',
   nodes=[('Context', '', ['Chats', 'IM / Mail', 'Calendar / Screen']),
          ('Memory', '', ['Timeline', 'Profile', 'Todos · Goals']),
          ('Interaction', '', ['Front brain: talks', 'Back brain: works', 'Asks only what matters']),
@@ -65,20 +65,6 @@ def multiline(x, y, s, size, fill, lh=1.35, anchor='middle', weight=400):
         out.append(text(x, y + i * size * lh, line, size, fill, weight, anchor))
     return ''.join(out)
 
-def logo(cx, cy, r, c):
-    # 与 logo/nova-mark.js 同一几何：暗盘 + 偏移光盘 + 左上亮点
-    k = r / 54
-    off = 10.5 * k
-    lx, ly = cx + off * .5, cy - off * .5
-    dx, dy = cx - off * .5, cy + off * .5
-    base = math.atan2(66 - (108 - 10.5), 58 - (92 + 10.5)) - 0.04
-    px, py = lx + r * math.cos(base), ly + r * math.sin(base)
-    return (f'<circle cx="{lx}" cy="{ly}" r="{r + 6*k}" fill="#dfe8f6" opacity=".55" filter="url(#glow)"/>'
-            f'<circle cx="{lx}" cy="{ly}" r="{r}" fill="url(#lightdisk)"/>'
-            f'<circle cx="{dx}" cy="{dy}" r="{r}" fill="{c["disk"]}"/>'
-            f'<circle cx="{px}" cy="{py}" r="{6*k}" fill="#fff" filter="url(#soft)"/>'
-            f'<circle cx="{px}" cy="{py}" r="{2.4*k}" fill="#fff"/>')
-
 def icon(name, cx, cy, col):
     g = f'<g transform="translate({cx - 12},{cy - 12})" fill="none" stroke="{col}" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">'
     if name == 'Mac':
@@ -97,11 +83,7 @@ def build(lang, theme):
     t, c = T[lang], THEME[theme]
     o = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="{W}" height="{H}" font-family="{FONT}" role="img" aria-label="{esc(t["title"])}: {esc(t["sub"])}">']
     o.append(f'''<defs>
-<filter id="glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="10"/></filter>
-<filter id="soft" x="-200%" y="-200%" width="500%" height="500%"><feGaussianBlur stdDeviation="3"/></filter>
 <filter id="card" x="-20%" y="-20%" width="140%" height="160%"><feDropShadow dx="0" dy="8" stdDeviation="12" flood-color="{c['shadow']}"/></filter>
-<radialGradient id="tile" cx=".5" cy="0" r="1.2"><stop offset="0" stop-color="#1f2733"/><stop offset=".7" stop-color="#0b0f16"/></radialGradient>
-<linearGradient id="lightdisk" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#c9d6ea"/></linearGradient>
 <marker id="arr" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1 L8 5 L1 9" fill="none" stroke="{c['blue']}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></marker>
 <marker id="arrT" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1 L8 5 L1 9" fill="none" stroke="{c['teal']}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></marker>
 </defs>''')
@@ -128,11 +110,8 @@ def build(lang, theme):
         x0, y0 = CX + R * math.cos(a0), CY + R * math.sin(a0)
         x1, y1 = CX + R * math.cos(a1), CY + R * math.sin(a1)
         o.append(f'<path d="M{x0:.1f} {y0:.1f} A{R} {R} 0 0 1 {x1:.1f} {y1:.1f}" fill="none" stroke="{c["blue"]}" stroke-width="2.4" stroke-linecap="round" marker-end="url(#arr)" opacity=".85"/>')
-    # 中心 logo
-    ts = 150
-    o.append(f'<rect x="{CX-ts/2}" y="{CY-ts/2-14}" width="{ts}" height="{ts}" rx="{ts*.23}" fill="url(#tile)" filter="url(#card)"/>')
-    o.append(logo(CX - 2, CY - 12, 44, c))
-    o.append(text(CX, CY + 92, 'Nova', 24, c['ink'], 700))
+    # 中心：助手名
+    o.append(text(CX, CY + 12, 'Nova', 40, c['ink'], 700, 'middle', 'letter-spacing="-0.5"'))
 
     # 节点：上 右 下 左
     pos = [(CX, CY - R), (CX + R, CY), (CX, CY + R), (CX - R, CY)]
