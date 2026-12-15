@@ -29,6 +29,7 @@ export interface FeishuMessage {
   observed_at: string; retention_until: string; sender_id: string; account_id: string;
 }
 type FeishuChat = {id: string; name: string; kind?: FeishuChatKind};
+export const FEISHU_LOGIN_ON_PHONE = '这台电脑使用手机上的飞书登录，请在手机 NearSide 的「设置 → 飞书」中重新登录，登录后会自动同步过来。';
 export interface FeishuSnapshot {
   available: boolean; configured: boolean; state: 'unauthorized' | 'ready' | 'paused' | 'disconnected' | 'error';
   /** Authenticated account connection; paused and disconnected views keep account_id, so only this says signed in. */
@@ -42,6 +43,8 @@ export interface FeishuSnapshot {
   notification_enabled?: boolean;
   scope_configured?: boolean;
   auth_issue?: 'expired' | 'missing_scopes' | 'login_required';
+  /** This computer reads Feishu with the phone's login: signing in (and Feishu delivery) happens on the phone. */
+  login_from_phone?: boolean;
   processing_consent_required?: boolean;
   /** Board feishu-scope-1213: the Space's switch as this device applies it. */
   sync?: FeishuSyncPolicy;
@@ -386,6 +389,8 @@ export class FeishuConnector {
       this.active?.abort(); await this.pending?.catch(() => { /* A CLI round in flight ends first. */ });
       this.listenerController?.abort(); await this.listener?.catch(() => { /* Callbacks need the CLI's bot. */ });
       this.run = this.options.directRun; this.syncedMode = true;
+      // A sign-in started here cannot be finished through the phone's login.
+      this.deviceCode = undefined; delete this.view.verification_url;
     }
     if (!this.view.available) { this.view.available = true; delete this.view.error; }
     this.syncedPending = selection;
@@ -452,7 +457,7 @@ export class FeishuConnector {
     if (this.policy().organize) await this.setProcessingConsent(true);
     this.publish();
   }
-  snapshot(): FeishuSnapshot { const view = structuredClone(this.view);view.signed_in=this.saved.connected===true;if(this.unverified)view.unverified=true;else delete view.unverified;if(this.saved.account)view.account_id=this.saved.account;else delete view.account_id;view.processing_consent_required=this.snapshotConsentRequired(); view.scope_configured = this.saved.scopeConfigured ?? this.saved.selected.length > 0; view.sync=this.policy(); const reading=this.saved.selected.some(id=>this.saved.backfills?.[id]); if(reading)view.reading=true; else delete view.reading; const estimate=this.estimateNow(); if(estimate)view.estimate=estimate; else delete view.estimate; const daily=this.dailyCostNow(); if(daily)view.daily_cost=daily; else delete view.daily_cost; view.chat_discovery_complete=!this.saved.chatDiscovery; view.history_complete=this.saved.selected.every(id=>!this.saved.backfills?.[id]); const counts:Partial<Record<UnsupportedReason,number>>={}; for(const reason of Object.values(this.saved.unsupportedMessageKeys??{}))counts[reason]=(counts[reason]??0)+1; view.unsupported_messages=counts; if (view.app_setup) delete view.app_setup.verification_url; return view; }
+  snapshot(): FeishuSnapshot { const view = structuredClone(this.view);view.signed_in=this.saved.connected===true;if(this.syncedMode)view.login_from_phone=true;else delete view.login_from_phone;if(this.unverified)view.unverified=true;else delete view.unverified;if(this.saved.account)view.account_id=this.saved.account;else delete view.account_id;view.processing_consent_required=this.snapshotConsentRequired(); view.scope_configured = this.saved.scopeConfigured ?? this.saved.selected.length > 0; view.sync=this.policy(); const reading=this.saved.selected.some(id=>this.saved.backfills?.[id]); if(reading)view.reading=true; else delete view.reading; const estimate=this.estimateNow(); if(estimate)view.estimate=estimate; else delete view.estimate; const daily=this.dailyCostNow(); if(daily)view.daily_cost=daily; else delete view.daily_cost; view.chat_discovery_complete=!this.saved.chatDiscovery; view.history_complete=this.saved.selected.every(id=>!this.saved.backfills?.[id]); const counts:Partial<Record<UnsupportedReason,number>>={}; for(const reason of Object.values(this.saved.unsupportedMessageKeys??{}))counts[reason]=(counts[reason]??0)+1; view.unsupported_messages=counts; if (view.app_setup) delete view.app_setup.verification_url; return view; }
   private setupSnapshot(): FeishuSnapshot {const view=this.snapshot();if(this.view.app_setup)view.app_setup=structuredClone(this.view.app_setup);return view;}
   private publish(): void {
     if (this.closed) return;
@@ -626,6 +631,8 @@ export class FeishuConnector {
     return this.snapshot();
   }
   async beginLogin(notificationOnly=false): Promise<FeishuSnapshot> {
+    // Checked before pausing: the phone's login cannot be renewed here, and a refused attempt must not stop reading.
+    if (this.syncedMode) throw new Error(FEISHU_LOGIN_ON_PHONE);
     if (this.setupController) throw new Error('请先完成应用配置');
     await this.pause();
     this.notificationLogin=notificationOnly;

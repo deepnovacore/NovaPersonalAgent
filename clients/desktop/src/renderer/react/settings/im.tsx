@@ -259,7 +259,9 @@ export function ImPanel({ api }: any) {
         </>}
     </>; }
 
-    function authContent() { return <>
+    function authContent() { return state.login_from_phone ? <>
+        <p className="personal-hint">{t(state.state === 'unauthorized' || state.auth_issue ? '这台电脑使用手机上的飞书登录。请在手机 NearSide 的「设置 → 飞书」中重新登录，登录后会自动同步过来。' : '这台电脑使用手机上的飞书登录，无需在电脑上登录。')}</p>
+    </> : <>
         <p className="personal-hint">{t(state.auth_issue === 'expired' ? '飞书账号授权已过期，同步和机器人提醒已暂停。请重新扫码授权，无需重新绑定应用；已选会话和本地历史保留。' : state.auth_issue === 'missing_scopes' ? '飞书账号缺少所需读取权限。请重新授权，无需重新绑定应用。' : '应用已连接。接下来授权你的账号，授权后再选择要同步的会话。')}</p>
         <Action disabled={busy} action={async () => {
             const result = await call('login');
@@ -317,7 +319,7 @@ export function ImPanel({ api }: any) {
                 <div className="im-proactive-actions">
                     {mirrored && <Action disabled={busy} action={() => call('notifications.configure', { binding_id: 'nova' })}>{t('停止发到飞书')}</Action>}
                     {state?.available && state?.configured ? <>
-                        {!state.notification_ready ? <>
+                        {state.login_from_phone ? <p className="personal-hint">{t('这台电脑使用手机上的飞书登录，暂不能在电脑上授权飞书消息接收。')}</p> : !state.notification_ready ? <>
                             <Action disabled={busy} action={authorizeNotificationDelivery}>{t('授权飞书消息接收')}</Action>
                             {outbound && <Action disabled={busy} action={completeNotificationDelivery}>{t('已完成消息接收授权')}</Action>}
                         </> : (!mirrored || !state.notification_enabled) && <Action disabled={busy} action={switchToFeishu}>{t('同时发到飞书')}</Action>}
