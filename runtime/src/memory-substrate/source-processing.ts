@@ -6,7 +6,7 @@ import {canonicalJson} from '../text/canonical-json.js'
 import {sha256} from './source-state.js'
 import {effectiveEvidence,evidenceForStamp,processingStamp,type EvidenceRecord} from './store.js'
 import {type ProfileDraft,profileDraftSchema,PROFILE_GENERATION_VERSION} from '../personal-agent/profile-warmup.js'
-import {appendProfileEntries,assignProfileIds,profileCompactionDue,profileEntryName} from '../personal-agent/profile-entries.js'
+import {appendProfileEntries,assignProfileIds,profileCompactionDue,profileEntryName,visibleProfile} from '../personal-agent/profile-entries.js'
 import {profileEntryKey} from '../personal-agent/display-contract.js'
 /** Keywords are optional: an empty list is stored as an absent key so older drafts and their hashes stay unchanged. */
 const keywordsField=<T>(items:readonly T[])=>items.length?{keywords:[...items]}:{}
@@ -47,7 +47,12 @@ const profileCacheSchema=z.object({about_parts:z.array(profileDraftSchema.shape.
  /** The local day of the last compaction and how many entries were appended since; together they schedule the daily compaction. */
  compacted_day:z.string().optional(),appended_since:z.number().int().nonnegative().optional(),
  /** Counts from the last profile step (append or compaction), for diagnostics. */
- profile_stats:profileStatsSchema.optional()})
+ profile_stats:profileStatsSchema.optional(),
+ /**
+  * The entries the last compaction left visible, by id. Appends wait behind it until the next compaction decides whether they
+  * enter the top entries or merge into one. Absent until a profile was first compacted: until then the newest entries show.
+  */
+ shown_ids:z.array(z.string()).optional()})
 const localDaySchema=z.string().regex(/^\d{4}-\d{2}-\d{2}$/u)
 const storedIdentitySchema=z.object({id:z.string(),kind:z.string(),title:z.string(),project_id:z.string().nullable(),source_key:z.string()})
 export const processingTopicSchema=z.object({title:z.string().trim().min(1).max(120),summary:z.string().trim().min(1).max(1500),refs:z.array(processingRefSchema).min(1).max(8)}).strict()
@@ -59,7 +64,7 @@ const base=z.object({prefix:z.string().regex(/^personal:[^:]+:$/u),provider:id,r
 const owner={batch_id:id,task_id:id,run_id:id}
 export const processingRequestSchema=z.discriminatedUnion('action',[
  z.object({action:z.literal('claim'),local_day:localDaySchema.optional()}).strict(),
- z.object({action:z.literal('status')}).strict(),
+ z.object({action:z.literal('status'),hold_below:z.number().int().positive().optional()}).strict(),
  z.object({action:z.literal('batch'),batch_id:id}).strict(),
  z.object({action:z.literal('bind'),...owner}).strict(),
  z.object({action:z.literal('read'),batch_id:id}).strict(),
@@ -183,7 +188,9 @@ export function initializeSourceProcessing(db:LedgerDatabase):void{
  * Legacy imports require every cited source's identity to still be provable. */
 function archivePublication(db:LedgerDatabase,prefix:string,provider:string,payload:string){
  const parsed=profileCacheSchema.safeParse(JSON.parse(payload));if(!parsed.success)return
- const content=parsed.data;if(content.profile_pending||!content.draft.about&&!content.draft.work.length&&!content.draft.interests.length)return
+ // Only a compacted profile is archived, as it was shown: history never holds what waited for a compaction.
+ if(!parsed.data.shown_ids)return
+ const content={...parsed.data,draft:shownProfile(parsed.data)};if(content.profile_pending||!content.draft.about&&!content.draft.work.length&&!content.draft.interests.length)return
  const key=content.publication_key??sha256(payload)
  if(db.prepare('SELECT 1 FROM processing_publications WHERE prefix=? AND provider=? AND publication_key=?').get(prefix,provider,key))return
  // Initialization also imports the cache; it must not undo publish's prose deduplication.
@@ -228,6 +235,13 @@ function profileHistory(db:LedgerDatabase,prefix:string,consumer:string,accountS
  return visiblePublications(publicationRows(db,prefix,'recent'),accountScope).slice(0,limit).map(row=>hydratePublication(db,consumer,row.saved))
 }
 
+/** What a stored profile shows: the entries of its last compaction, or, before any, the newest entries of each kind. */
+function shownProfile<T extends ProfileDraft>(content:{draft:T;shown_ids?:string[]|undefined}):T{
+ const draft=content.draft;if(!content.shown_ids)return visibleProfile(draft)
+ const shown=new Set(content.shown_ids),pick=<E extends {id?:string|undefined}>(list:readonly E[])=>list.filter(entry=>!!entry.id&&shown.has(entry.id))
+ return visibleProfile({...draft,work:pick(draft.work),interests:pick(draft.interests),...(draft.keywords?{keywords:pick(draft.keywords)}:{})})
+}
+const profileEntryIds=(draft:ProfileDraft)=>[...draft.work,...draft.interests,...(draft.keywords??[])].flatMap(entry=>entry.id?[entry.id]:[])
 /** The display content of a draft, without persistent ids or first-seen times, read through the current schema. */
 function publicationShape(draft:unknown):string{
  const parsed=profileDraftSchema.safeParse(draft);if(!parsed.success)return sha256(canonicalJson(draft))
@@ -357,7 +371,16 @@ export function sourceProcessingOperation(db:LedgerDatabase,input:unknown):unkno
   const row=db.prepare('SELECT count(*) count,max(seq) high FROM processing_events WHERE prefix=? AND seq>=?').get(prefix,state.cursor.seq+Number(state.cursor.offset===0))!
   const prior=db.prepare("SELECT payload_json FROM processing_batches WHERE prefix=? AND status IN ('claimed','bound')").get(prefix)
   const blocking=prior?batchSchema.parse(JSON.parse(String(prior.payload_json))):null
-  return {...state,recipe:provider,active_batch:blocking,reconciliation_required:!!blocking&&blocking.provider!==provider,pending_changes:Number(row.count),high_watermark:Number(row.high??state.cursor.seq)}
+  // Work the host must not hold back for a quiet stretch: anything the user asked for (a refresh, a compaction), a recipe
+  // change, the warmup, or a pending change to a source other than an incoming message (a file, the conversation, a correction).
+  const from=state.cursor.seq+Number(state.cursor.offset===0),pendingDecision=(kind:string)=>!!db.prepare("SELECT 1 FROM processing_decisions WHERE prefix=? AND kind=? AND id=? AND value='pending'").get(prefix,kind,provider)
+  const stored=db.prepare('SELECT json_extract(payload_json,\'$.synthesis_key\') AS synthesis,json_extract(payload_json,\'$.generation_version\') AS generation FROM processing_profiles WHERE prefix=? AND provider=?').get(prefix,provider)
+  const immediate=pendingDecision('refresh')||pendingDecision('compact')||!db.prepare("SELECT 1 FROM processing_decisions WHERE prefix=? AND kind='warmup' AND id=? AND value='done'").get(prefix,provider)
+   ||!!stored?.synthesis&&stored.generation!==PROFILE_GENERATION_VERSION
+   // Only asked when the host would otherwise hold a short queue (`hold_below`): a long backlog is admitted anyway, and
+   // scanning it on every status read would cost a pass over the whole backlog each time.
+   ||q.hold_below!==undefined&&Number(row.count)>0&&Number(row.count)<q.hold_below&&!!db.prepare("SELECT 1 FROM processing_events q JOIN memory_evidence e ON e.id=q.evidence_id WHERE q.prefix=? AND q.seq>=? AND json_extract(e.payload_json,'$.source_kind') NOT IN ('im','mail') LIMIT 1").get(prefix,from)
+  return {...state,recipe:provider,active_batch:blocking,reconciliation_required:!!blocking&&blocking.provider!==provider,pending_changes:Number(row.count),high_watermark:Number(row.high??state.cursor.seq),immediate}
  }
  if(q.action==='claim'){
   const existing=active();if(existing)return existing
@@ -472,14 +495,17 @@ export function sourceProcessingOperation(db:LedgerDatabase,input:unknown):unkno
   const {keywords:cachedKeywords,...cachedDraft}=content.draft
   // Entries forgotten since this was published stay hidden on read; the next publication drops them for good.
   const hidden=suppressedProfileKeys(db,prefix),shownPart=(part:{text:string;refs:{entry_id:string;version:unknown}[]})=>valid(part)&&!hidden.has(suppressKey('about',part.text))
-  const draft=withoutSuppressedProfile(assignProfileIds({...cachedDraft,about:content.about_parts?.length?joinAbout(content.about_parts.filter(shownPart)):content.draft.about&&valid(content.draft.about)?content.draft.about:null,work:content.draft.work.filter(valid),interests:content.draft.interests.filter(valid),...keywordsField((cachedKeywords??[]).filter(valid))}),hidden)
+  const readable=withoutSuppressedProfile(assignProfileIds({...cachedDraft,about:content.about_parts?.length?joinAbout(content.about_parts.filter(shownPart)):content.draft.about&&valid(content.draft.about)?content.draft.about:null,work:content.draft.work.filter(valid),interests:content.draft.interests.filter(valid),...keywordsField((cachedKeywords??[]).filter(valid))}),hidden)
+  // Presentation shows the last compacted profile; the profile step and other readers see every stored entry. Withdrawn and
+  // forgotten entries are dropped first, so a profile never compacted fills its caps from what is still readable.
+  const draft=q.action==='products'&&q.presentation?shownProfile({draft:readable,shown_ids:content.shown_ids}):readable
   const result={revision:Number(saved?.revision??0),draft:draft.about||draft.work.length||draft.interests.length||draft.keywords?.length?draft:null}
   if(q.action==='profile')return result
   const decisions=db.prepare('SELECT kind,id,value FROM processing_decisions WHERE prefix=?').all(prefix)
   const corrections=Object.fromEntries(decisions.filter(row=>row.kind==='project').map(row=>[String(row.id),String(row.value)]))
   const dismissed=new Set(decisions.filter(row=>row.kind==='dismiss').map(row=>row.id))
   const projects=(content.products?.projects??[]).filter(valid).map(project=>({...project,...(corrections[project.id]==='reference'?{relation:'reference' as const}:corrections[project.id]==='historical'?{status:'historical' as const}:corrections[project.id]==='participating'?{relation:'participating' as const,status:'current' as const}:{})}))
-  const changedProjects=(content.products?.projects??[]).filter(p=>corrections[p.id]&&corrections[p.id]!=='automatic'&&canonicalJson(projects.find(current=>current.id===p.id))!==canonicalJson(p)),changedIds=new Set(changedProjects.flatMap(p=>p.refs.map(r=>r.entry_id)))
+  const changedProjects=(content.products?.projects??[]).filter(p=>corrections[p.id]&&corrections[p.id]!=='automatic'&&(({current})=>!current||canonicalJson(current)!==canonicalJson(p))({current:projects.find(current=>current.id===p.id)})),changedIds=new Set(changedProjects.flatMap(p=>p.refs.map(r=>r.entry_id)))
   const unchanged=(fact:{refs:{entry_id:string}[]})=>!fact.refs.some(r=>changedIds.has(r.entry_id))
   if(result.draft){const {keywords,...priorDraft}=result.draft;result.draft={...priorDraft,about:result.draft.about&&unchanged(result.draft.about)?result.draft.about:null,work:result.draft.work.filter(unchanged),interests:result.draft.interests.filter(unchanged),...keywordsField((keywords??[]).filter(unchanged))}}
   const suggestions=(content.products?.suggestions??[]).filter(item=>valid(item)&&(q.include_dismissed===true||!dismissed.has(item.id))&&(!item.project_id||projects.some(project=>project.id===item.project_id&&project.relation==='participating'&&project.status==='current')))
@@ -653,14 +679,20 @@ const profileContext=(localDay?:string)=>{
   for(const {fact,kind} of entryFacts)fact_scopes[factKey(fact,kind)]=scopeOf(fact,factKey(fact,kind))
   for(const fact of [...(draft.about?[draft.about]:[]),...(products?.projects??[]),...(products?.suggestions??[]),...aboutParts])fact_scopes[factKey(fact)]=scopeOf(fact,factKey(fact))
   const compacted=compaction&&!q.defer_profile
+  // An append or a deferred compaction leaves the shown entries as they were; a profile that was never compacted keeps showing
+  // its newest entries until its first compaction. Any other publication shows what it wrote, within the caps.
+  // Only ids still held by a stored entry carry over: an entry whose sources were withdrawn frees its id, and an appended entry
+  // of the same name that takes it must not count as shown.
+  const keptIds=new Set(profileEntryIds(kept))
+  const shownIds=q.defer_profile||q.profile_mode==='append'?old?.shown_ids?.filter(id=>keptIds.has(id))??(old?.synthesis_key?profileEntryIds(visibleProfile(kept)):undefined):profileEntryIds(visibleProfile(draft))
   const profileState={...(compacted?{compacted_day:q.local_day??old?.compacted_day,appended_since:0}:{compacted_day:old?.compacted_day,appended_since:(old?.appended_since??0)+appended}),...(q.profile_stats||q.profile_mode==='append'?{profile_stats:{...(q.profile_stats??{}),...(q.profile_mode==='append'?{appended}:{})}}:old?.profile_stats?{profile_stats:old.profile_stats}:{})}
   // Publication identity is prose, not the optimistic cache revision or batch timestamp.
   // This also covers unchangedProfile/deferred synthesis without trusting a caller flag.
   const latest=db.prepare('SELECT payload_json FROM processing_publications WHERE prefix=? AND provider=? ORDER BY rowid DESC LIMIT 1').get(prefix,provider)
   const archived=latest?JSON.parse(String(latest.payload_json)) as {draft:unknown;generated_at?:string}:null
   // Compare display shape only: ids, first-seen times and a legacy interest's derived fields are not a new publication.
-  const reused=!!archived&&publicationShape(archived.draft)===publicationShape(draft)
-  const payload=canonicalJson({draft,refs,about_parts:aboutParts,fact_scopes,publication_key:publicationKey,profile_pending:q.defer_profile===true,...Object.fromEntries(Object.entries(profileState).filter(([,value])=>value!==undefined)),...(q.profile_context_key&&!q.defer_profile?{synthesis_key:q.profile_context_key,generation_version:PROFILE_GENERATION_VERSION}:old?.synthesis_key&&old.generation_version?{synthesis_key:old.synthesis_key,generation_version:old.generation_version}:{}),...(products?{products,generated_at:reused?archived?.generated_at??old?.generated_at:batch.profile_only?old?.generated_at:batch.created_at}:{})})
+  const reused=!!archived&&publicationShape(archived.draft)===publicationShape(shownProfile({draft,shown_ids:shownIds}))
+  const payload=canonicalJson({draft,...(shownIds?{shown_ids:shownIds}:{}),refs,about_parts:aboutParts,fact_scopes,publication_key:publicationKey,profile_pending:q.defer_profile===true,...Object.fromEntries(Object.entries(profileState).filter(([,value])=>value!==undefined)),...(q.profile_context_key&&!q.defer_profile?{synthesis_key:q.profile_context_key,generation_version:PROFILE_GENERATION_VERSION}:old?.synthesis_key&&old.generation_version?{synthesis_key:old.synthesis_key,generation_version:old.generation_version}:{}),...(products?{products,generated_at:reused?archived?.generated_at??old?.generated_at:batch.profile_only?old?.generated_at:batch.created_at}:{})})
   for(const item of products?.suggestions??[]){const original=readRefs(db,prefix,consumer,refs.filter((ref:ProcessingRef)=>item.refs.some(r=>r.entry_id===ref.evidence_id)),recipe,participants)?.items[0];if(!original)continue;const identity={id:item.id,kind:item.kind,title:item.title,project_id:item.project_id,source_key:original.source_key};db.prepare('INSERT INTO processing_identities VALUES(?,?,?,?,?) ON CONFLICT(prefix,id) DO UPDATE SET evidence_id=excluded.evidence_id,source_key=excluded.source_key,payload_json=excluded.payload_json').run(prefix,item.id,original.evidence_id,original.source_key,canonicalJson(identity))}
   db.prepare('DELETE FROM processing_identities WHERE prefix=? AND rowid NOT IN (SELECT rowid FROM processing_identities WHERE prefix=? ORDER BY rowid DESC LIMIT 1000)').run(prefix,prefix)
   db.prepare('INSERT INTO processing_profiles VALUES(?,?,?,?) ON CONFLICT(prefix,provider) DO UPDATE SET revision=excluded.revision,payload_json=excluded.payload_json').run(prefix,provider,revision+1,payload)
