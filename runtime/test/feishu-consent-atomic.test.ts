@@ -11,7 +11,7 @@ import {FeishuConnector,FEISHU_SCOPES} from '../src/connectors/feishu/index.js'
 const account=createHash('sha256').update(JSON.stringify(['fixture',null,'self'])).digest('hex')
 const scope='personal:fixture:feishu:',source=(i:number)=>scope+account+':0:chat'+i
 const grant=(revision:number,allowed=true):ProcessingGrant=>({revision,scope_revision:2,extraction_provider:allowed?'provider':null,embedding_provider:null,conversation_providers:allowed?['chat-provider']:[]})
-function transition(db:DatabaseSync,mode:string,sources:string[],value:ProcessingGrant,pending=false){return memoryOperation(db,'source_grant',{action:'feishu_consent',scope,mode,sources,grant:value,pending}) as ProcessingGrant}
+function transition(db:DatabaseSync,mode:string,sources:string[],value:ProcessingGrant,pending=false,options:{removed?:string[];fit?:boolean}={}){return memoryOperation(db,'source_grant',{action:'feishu_consent',scope,mode,sources,grant:value,pending,removed:(options.removed??[]).map(id=>id.startsWith('personal:')?id:'personal:fixture:'+id),fit:options.fit===true}) as ProcessingGrant}
 function seed(db:DatabaseSync){for(let i=0;i<126;i++)memoryOperation(db,'source_grant',{source_id:source(i),expected_revision:0,grant:grant(i<116?8:7,i<116)})}
 const ids=Array.from({length:126},(_,i)=>source(i))
 interface TestSaved {sources:string[];processingConsent:ProcessingGrant;processingConsentPending?:boolean}
@@ -117,10 +117,10 @@ for(const concurrent of ['configure','reopen'] as const)test(`a suspended revoca
  }finally{release();await connector.close();db.close();await rm(dir,{recursive:true,force:true})}
 })
 
-test('first sync of empty chats preserves consent across restart, but evidence without a grant revokes it',async()=>{
+test('first sync of empty chats preserves consent across restart, and a chosen chat whose messages were saved before its grant takes it',async()=>{
  const dir=await mkdtemp(join(tmpdir(),'nova-consent-empty-')),path=join(dir,'state.json'),db=new DatabaseSync(':memory:');initializeMemory(db)
  await writeFile(path,JSON.stringify({paused:false,connected:true,bot:false,selected:['chat0','chat1'],actions:[],sources:[],generation:0,account,openId:'self',cursors:{},deliveries:{},processingConsent:grant(1)}))
- const make=()=>new FeishuConnector({executable:'unused',credentialRoot:dir,statePath:path,ingest:()=>Promise.resolve(),deleteSource:()=>Promise.resolve(),onAction:()=>Promise.resolve(),processingGrant:(allowed,revision,scope_revision)=>({...grant(revision,allowed),scope_revision}),processingConsentTransition:(mode,sources,value,pending)=>Promise.resolve(transition(db,mode,sources.map(id=>'personal:fixture:'+id),value,pending)),run:args=>Promise.resolve(args[0]==='--version'?'lark-cli 1.0.69':args[1]==='status'?JSON.stringify({appId:'fixture',verified:true,identities:{user:{openId:'self',status:'authenticated',scopes:FEISHU_SCOPES}}}):JSON.stringify({items:[],has_more:false}))})
+ const make=()=>new FeishuConnector({executable:'unused',credentialRoot:dir,statePath:path,ingest:()=>Promise.resolve(),deleteSource:()=>Promise.resolve(),onAction:()=>Promise.resolve(),processingGrant:(allowed,revision,scope_revision)=>({...grant(revision,allowed),scope_revision}),processingConsentTransition:(mode,sources,value,pending,options)=>Promise.resolve(transition(db,mode,sources.map(id=>'personal:fixture:'+id),value,pending,options)),run:args=>Promise.resolve(args[0]==='--version'?'lark-cli 1.0.69':args[1]==='status'?JSON.stringify({appId:'fixture',verified:true,identities:{user:{openId:'self',status:'authenticated',scopes:FEISHU_SCOPES}}}):JSON.stringify({items:[],has_more:false}))})
  let connector=make()
  try{
   await connector.open();await connector.sync();assert.equal((await savedState(path)).sources.length,2)
@@ -132,15 +132,20 @@ test('first sync of empty chats preserves consent across restart, but evidence w
   assert.equal(allowsProcessing(db,source(1),'extraction','provider'),true)
   await connector.close();connector=make();await connector.open();assert.equal(connector.snapshot().processing_consent_required,false)
   const now=new Date().toISOString()
+  // The process stopped after a chosen chat's first messages were saved and before its grant: the restart grants it the
+  // consent the scope holds instead of withdrawing every chat.
   memoryOperation(db,'append_evidence',{id:'personal:fixture:e:ungranted',source_id:source(0),source_kind:'im',locator:'fixture-ungranted',raw_text:'Synthetic ungranted source',hash:'ungranted',observed_at:now,recorded_at:now,trust:'untrusted_external'})
   await connector.close();connector=make();await connector.open()
-  assert.equal(connector.snapshot().processing_consent_required,true);assert.equal((await savedState(path)).processingConsent.extraction_provider,null)
+  assert.equal(connector.snapshot().processing_consent_required,false);assert.deepEqual((await savedState(path)).processingConsent,grant(1))
+  assert.deepEqual(memoryOperation(db,'source_grant',{source_id:source(0),action:'get'}),grant(1))
+  assert.deepEqual(memoryOperation(db,'source_grant',{source_id:source(1),action:'get'}),grant(1),'the other chat keeps its grant')
+  assert.equal(allowsProcessing(db,source(0),'extraction','provider'),true)
  }finally{await connector.close();db.close();await rm(dir,{recursive:true,force:true})}
 })
 
 test('without atomic memory, dynamic connector capability still allows Feishu login and notification status',async()=>{
  const dir=await mkdtemp(join(tmpdir(),'nova-consent-no-memory-'))
- let capabilities:{feishuProcessingConsent?: (mode:'suspend'|'reconcile'|'apply'|'activate'|'extend',sources:string[],value:ProcessingGrant,pending?:boolean)=>Promise<ProcessingGrant>}|undefined
+ let capabilities:{feishuProcessingConsent?: (mode:'suspend'|'reconcile'|'apply'|'activate'|'rescope',sources:string[],value:ProcessingGrant,pending?:boolean)=>Promise<ProcessingGrant>}|undefined
  let versions=0
  const connector=new FeishuConnector({executable:'unused',credentialRoot:dir,statePath:join(dir,'state.json'),ingest:()=>Promise.resolve(),deleteSource:()=>Promise.resolve(),onAction:()=>Promise.resolve(),get processingConsentTransition(){return capabilities?.feishuProcessingConsent?.bind(capabilities)},run:args=>{if(args[0]==='--version'){versions++;return Promise.resolve('lark-cli 1.0.69')}return Promise.resolve(JSON.stringify({appId:'fixture',verified:true,identities:{user:{openId:'self',status:'authenticated',scopes:FEISHU_SCOPES}}}))}})
  try{

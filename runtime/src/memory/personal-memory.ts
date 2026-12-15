@@ -162,7 +162,7 @@ export interface PersonalMemoryResource extends PersonalMemoryRecallPort {
   readonly canReadConversationEvidence?: (id:string,consumer:string)=>Promise<boolean>
   readonly processingStamp?: (ids:string[])=>Promise<string|null>
   readonly processingGrant?: (consent:boolean,revision?:number,scopeRevision?:number)=>ProcessingGrant
-  readonly feishuProcessingConsent?: (mode:'suspend'|'reconcile'|'apply'|'activate'|'extend',sources:string[],grant:ProcessingGrant,pending?:boolean)=>Promise<ProcessingGrant>
+  readonly feishuProcessingConsent?: (mode:'suspend'|'reconcile'|'apply'|'activate'|'rescope',sources:string[],grant:ProcessingGrant,pending?:boolean,options?:{removed?:string[];fit?:boolean})=>Promise<ProcessingGrant>
   readonly setProcessingConsent?: (sourceId:string,grant:ProcessingGrant)=>Promise<void>
   readonly receiveSpaceSourceInput?: (scope:{space:string;sender:string;opId:string},input:unknown)=>Promise<unknown>
   readonly receiveSpaceSourceInputs?: (scope:{space:string;sender:string},items:readonly {opId:string;input:unknown}[])=>Promise<{op_id:string;result?:unknown;error?:string}[]>
