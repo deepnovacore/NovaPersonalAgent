@@ -114,6 +114,37 @@ struct NovaTodo: Decodable, Hashable {
   let id: String
   let title: String
   let due: String?
+  /// Its reminder, epoch milliseconds.
+  var remind: Double? = nil
+}
+
+/// The next scheduled task; [at] in epoch milliseconds.
+struct NovaSchedule: Decodable, Hashable {
+  let title: String
+  let at: Double
+  var date: Date { Date(timeIntervalSince1970: at / 1000) }
+}
+
+struct NovaGoal: Decodable, Hashable {
+  let title: String
+  let done: Int
+  let total: Int
+  let next: String?
+}
+
+struct NovaNews: Decodable, Hashable {
+  let title: String
+  let source: String?
+  let at: Double?
+}
+
+/// What a widget shows when today has nothing, the first there is: the
+/// latest day's briefs, the next scheduled task, goals, then the news.
+enum NovaFallback {
+  case past(day: String, briefs: [NovaBrief])
+  case schedule(NovaSchedule)
+  case goals([NovaGoal])
+  case news([NovaNews])
 }
 
 struct NovaBrief: Decodable, Hashable {
@@ -136,8 +167,12 @@ struct NovaSnapshot: Decodable {
   var todos: [NovaTodo] = []
   var opening: NovaOpening?
   var briefs: [NovaBrief] = []
+  /// The next scheduled tasks, soonest first.
+  var schedules: [NovaSchedule] = []
+  var goals: [NovaGoal] = []
+  var news: [NovaNews] = []
 
-  enum CodingKeys: String, CodingKey { case lang, assistant, todos, opening, briefs }
+  enum CodingKeys: String, CodingKey { case lang, assistant, todos, opening, briefs, schedules, goals, news }
 
   init() {}
 
@@ -149,6 +184,9 @@ struct NovaSnapshot: Decodable {
     todos = (try? c.decode([NovaTodo].self, forKey: .todos)) ?? []
     opening = try? c.decode(NovaOpening.self, forKey: .opening)
     briefs = (try? c.decode([NovaBrief].self, forKey: .briefs)) ?? []
+    schedules = (try? c.decode([NovaSchedule].self, forKey: .schedules)) ?? []
+    goals = (try? c.decode([NovaGoal].self, forKey: .goals)) ?? []
+    news = (try? c.decode([NovaNews].self, forKey: .news)) ?? []
   }
 
   static var folder: URL? {
@@ -218,15 +256,25 @@ struct NovaEntry: TimelineEntry {
   }
 
   /// What leads: auto turns to the briefs in the morning, when there are
-  /// any, and to the to-dos the rest of the day.
+  /// any, and to the to-dos the rest of the day; with no to-dos, to today's
+  /// briefs or opening whenever there are, before any fallback.
   var lead: NovaContent {
     switch content {
     case .todos, .briefs: return content
     case .auto:
       let hour = Calendar.current.component(.hour, from: date)
-      return (5..<11).contains(hour) && (opening != nil || !briefs.isEmpty) ? .briefs : .todos
+      if (5..<11).contains(hour) && !briefs.isEmpty { return .briefs }
+      if !todos.isEmpty { return .todos }
+      return opening != nil || !briefs.isEmpty ? .briefs : .todos
     }
   }
+
+  /// The opening, unless only to-dos are chosen.
+  var shownOpening: String? { content == .todos ? nil : opening }
+
+  /// The small and Lock Screen widgets have room for one thing: the next
+  /// to-do, or a brief when that is what is chosen or all there is today.
+  var smallShowsBriefs: Bool { content == .briefs || content == .auto && next == nil && lead == .briefs }
 
   /// Open todos, soonest first (the app already sorted them).
   var todos: [NovaTodo] { snapshot.todos }
@@ -249,6 +297,27 @@ struct NovaEntry: TimelineEntry {
   }
 
   var empty: Bool { todos.isEmpty && briefs.isEmpty }
+
+  /// The latest earlier day with briefs, all of that day's.
+  var pastBriefs: (day: String, briefs: [NovaBrief])? {
+    guard let day = snapshot.briefs.map(\.day).filter({ $0 < today }).max() else { return nil }
+    return (day, snapshot.briefs.filter { $0.day == day })
+  }
+
+  /// What stands in for an empty widget; nil when there is nothing at all.
+  var fallback: NovaFallback? {
+    if let past = pastBriefs { return .past(day: past.day, briefs: past.briefs) }
+    if let schedule = snapshot.schedules.first(where: { $0.date > date }) { return .schedule(schedule) }
+    if !snapshot.goals.isEmpty { return .goals(snapshot.goals) }
+    if !snapshot.news.isEmpty { return .news(snapshot.news) }
+    return nil
+  }
+
+  /// Where a tap on the fallback goes.
+  var fallbackLink: URL {
+    if case .news = fallback { return NovaLink.news(space) }
+    return NovaLink.timeline(space)
+  }
 
   static let placeholder = NovaEntry(date: Date(), snapshot: {
     var s = NovaSnapshot()
@@ -281,7 +350,14 @@ enum NovaTimelines {
     let now = Date()
     let snapshot = NovaSnapshot.load(space: space), avatar = NovaSnapshot.avatar(space: space)
     let shown = NovaSnapshot.resolve(space)
-    let dates = [now] + changes(after: now)
+    // A reminder that passes leaves its row, and a scheduled task that
+    // comes due gives way to the next. Only those before the last daily
+    // change: the timeline reloads there, and a later one would delay that.
+    let changes = changes(after: now)
+    let horizon = changes.last ?? now
+    let due = snapshot.todos.compactMap { $0.remind.map { Date(timeIntervalSince1970: $0 / 1000) } }
+      + snapshot.schedules.map(\.date)
+    let dates = [now] + Set(changes + due.filter { $0 > now && $0 < horizon }).sorted()
     return Timeline(entries: dates.map { NovaEntry(date: $0, snapshot: snapshot, avatar: avatar, content: content, talk: talk, space: shown) },
                     policy: .atEnd)
   }
@@ -344,6 +420,7 @@ enum NovaLink {
   static func timeline(_ space: String?) -> URL { url("timeline", space: space) }
   static func chat(_ space: String?) -> URL { url("chat", space: space) }
   static func voice(_ space: String?) -> URL { url("voice", space: space) }
+  static func news(_ space: String?) -> URL { url("news", space: space) }
 }
 
 // MARK: - Copy
@@ -363,6 +440,72 @@ struct NovaCopy {
   var allDone: String { zh ? "待办都完成了" : "All done" }
   var noBriefs: String { zh ? "今天还没有简报" : "No briefs yet today" }
   var followCurrent: String { zh ? "跟随当前" : "Follow current" }
+  var nothingToday: String { zh ? "今天没有待办" : "No to-dos today" }
+  var latestBriefs: String { zh ? "最近简报" : "Latest briefs" }
+  var upNext: String { zh ? "接下来" : "Up next" }
+  var goalsLabel: String { zh ? "目标" : "Goals" }
+  var newsLabel: String { zh ? "资讯" : "News" }
+  func briefsOf(_ day: String) -> String { zh ? "\(day)的简报" : "\(day)'s briefs" }
+  func dayBriefs(_ day: String, _ n: Int) -> String { zh ? "\(day) \(n) 条简报" : "\(n) \(n == 1 ? "brief" : "briefs") · \(day)" }
+  func moreGoals(_ n: Int) -> String { zh ? "还有 \(n) 个目标" : "\(n) more \(n == 1 ? "goal" : "goals")" }
+  func nextStep(_ step: String) -> String { zh ? "下一步：\(step)" : "Next: \(step)" }
+
+  /// An earlier day as a label: yesterday, else its date.
+  func dayLabel(_ day: String, today: Date) -> String {
+    guard let date = NovaCopy.parse(day) else { return day }
+    let cal = Calendar.current
+    if cal.dateComponents([.day], from: date, to: cal.startOfDay(for: today)).day == 1 { return zh ? "昨天" : "Yesterday" }
+    let f = DateFormatter()
+    f.locale = Locale(identifier: zh ? "zh_CN" : "en_US")
+    f.setLocalizedDateFormatFromTemplate("MMMd")
+    return f.string(from: date)
+  }
+
+  /// A moment as "今天 15:00", "明天 8:00" or "12月20日 8:00".
+  func when(_ at: Date, now: Date) -> String {
+    let cal = Calendar.current
+    let days = cal.dateComponents([.day], from: cal.startOfDay(for: now), to: cal.startOfDay(for: at)).day ?? 0
+    let t = DateFormatter()
+    t.locale = Locale(identifier: zh ? "zh_CN" : "en_US")
+    t.setLocalizedDateFormatFromTemplate("jmm")
+    let clock = t.string(from: at)
+    switch days {
+    case 0: return zh ? "今天 \(clock)" : "Today \(clock)"
+    case 1: return zh ? "明天 \(clock)" : "Tomorrow \(clock)"
+    default:
+      let f = DateFormatter()
+      f.locale = t.locale
+      f.setLocalizedDateFormatFromTemplate("MMMd")
+      return "\(f.string(from: at)) \(clock)"
+    }
+  }
+
+  /// A reminder's time beside its todo: the clock today, else the day.
+  func remind(_ millis: Double?, now: Date) -> String? {
+    guard let millis else { return nil }
+    let at = Date(timeIntervalSince1970: millis / 1000)
+    guard at > now else { return nil }
+    if Calendar.current.isDate(at, inSameDayAs: now) {
+      let t = DateFormatter()
+      t.locale = Locale(identifier: zh ? "zh_CN" : "en_US")
+      t.setLocalizedDateFormatFromTemplate("jmm")
+      return t.string(from: at)
+    }
+    return nil
+  }
+
+  /// "少数派 · 2 小时前"; either part may be missing.
+  func newsLine(_ item: NovaNews, now: Date) -> String? {
+    var parts: [String] = []
+    if let source = item.source { parts.append(source) }
+    if let at = item.at {
+      let f = RelativeDateTimeFormatter()
+      f.locale = Locale(identifier: zh ? "zh_CN" : "en_US")
+      f.unitsStyle = .short
+      parts.append(f.localizedString(for: min(Date(timeIntervalSince1970: at / 1000), now), relativeTo: now))
+    }
+    return parts.isEmpty ? nil : parts.joined(separator: " · ")
+  }
   func ask(_ name: String) -> String { zh ? "问 \(name)" : "Ask \(name)" }
   func askTalk(_ name: String) -> String { zh ? "跟 \(name) 说话" : "Talk to \(name)" }
   func tellPlans(_ name: String) -> String { zh ? "跟 \(name) 说说计划 ›" : "Tell \(name) your plans ›" }
