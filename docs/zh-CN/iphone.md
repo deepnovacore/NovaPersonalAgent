@@ -50,3 +50,28 @@
 | 相册 | `ios/Runner/PhotoInsight.swift`（Apple Vision 在本机打标签） | 暂不支持 |
 
 **代价也说清楚。** iSH 在用户态模拟 x86，没有 JIT，所以 shell 很慢，每一步要按秒算，不是毫秒。MLX 只能在 App 处于前台时运行。端侧模型以聊天和读图为主：能不能调用工具、执行任务因模型而异（见模型目录里的 `capabilities`），iOS 上的 MLX 模型不调用工具。
+
+## 从源码构建
+
+**iOS（17+ 真机）：**
+
+```bash
+git clone https://github.com/deepnovacore/NovaPersonalAgent.git
+cd NovaPersonalAgent
+xcodebuild -downloadComponent MetalToolchain        # MLX 需要 Metal 工具链
+export NOVA_LINUX_ROOT="$HOME/build/nearside/ios"   # 构建产物放在本机内置存储
+python3 clients/flutter/tool/linux/ios/build_runtime.py --output-root "$NOVA_LINUX_ROOT" --sdk iphoneos
+cd clients/flutter && flutter pub get
+open ios/Runner.xcworkspace                         # 选你的 team，传入 NOVA_LINUX_ROOT，装到真机
+```
+
+编译 iSH 运行时需要预先准备 Meson、Ninja、`ld.lld` 与 libarchive（[详情](../../clients/flutter/tool/linux/ios/README.md)）。TestFlight 发布归档脚本位于 `clients/flutter/tool/ios/archive_testflight.sh`。
+
+**Android（arm64）：**
+
+```bash
+cd clients/flutter && flutter pub get
+flutter build apk --release
+```
+
+**测试：** `flutter analyze && flutter test`；Android 原生部分在 `clients/flutter/android` 下运行 `./gradlew :phone-core:test :app:testDebugUnitTest :nova_audio:testDebugUnitTest`。

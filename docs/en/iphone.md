@@ -50,3 +50,28 @@ The table below maps each claim to the code that implements it. Paths are under 
 | Photos | `ios/Runner/PhotoInsight.swift` (Apple Vision tags on the phone) | not supported |
 
 **The trade-offs, honestly.** iSH emulates x86 in user space without JIT, so the shell is slow. Expect seconds per step, not milliseconds. MLX runs only while the app is in the foreground. On-device models are mainly for chat and reading pictures: whether one can call tools or run tasks depends on the model (see `capabilities` in the catalog), and the MLX models on iOS do not call tools.
+
+## Build from source
+
+**iOS (17+, on a device):**
+
+```bash
+git clone https://github.com/deepnovacore/NovaPersonalAgent.git
+cd NovaPersonalAgent
+xcodebuild -downloadComponent MetalToolchain        # MLX needs the Metal toolchain
+export NOVA_LINUX_ROOT="$HOME/build/nearside/ios"   # keep build outputs on internal storage
+python3 clients/flutter/tool/linux/ios/build_runtime.py --output-root "$NOVA_LINUX_ROOT" --sdk iphoneos
+cd clients/flutter && flutter pub get
+open ios/Runner.xcworkspace                         # set your team, pass NOVA_LINUX_ROOT, run on the device
+```
+
+Building the iSH runtime requires Meson, Ninja, `ld.lld`, and libarchive ([details](../../clients/flutter/tool/linux/ios/README.md)). TestFlight Release archives use `clients/flutter/tool/ios/archive_testflight.sh`.
+
+**Android (arm64):**
+
+```bash
+cd clients/flutter && flutter pub get
+flutter build apk --release
+```
+
+**Tests:** `flutter analyze && flutter test`; for the Android native parts, run `./gradlew :phone-core:test :app:testDebugUnitTest :nova_audio:testDebugUnitTest` in `clients/flutter/android`.
