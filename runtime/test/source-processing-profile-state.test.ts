@@ -91,3 +91,32 @@ for(const invalidation of ['revoke','project'] as const)test(`profile keywords d
   assert.deepEqual(current.keywords??[],[])
  }finally{db.close()}
 })
+
+// 12-14: re-reading a message only extends how long its text is kept. That is no new content: what was derived from
+// it stays valid and it is not processed again.
+test('a later retention on re-read keeps profile references valid and claims nothing again',()=>{
+ const db=new DatabaseSync(':memory:');initializeMemory(db)
+ const prefix='personal:retention:',provider='fixture',source_id=prefix+'chat',id=prefix+'e:work',now=new Date().toISOString()
+ const process=(q:Record<string,unknown>)=>memoryOperation(db,'source_processing',{prefix,provider,...q}) as {id:string;items:unknown[];draft:{work:unknown[]}|null}
+ const append=(days:number)=>memoryOperation(db,'append_evidence',{id,source_id,source_kind:'file',locator:'synthetic-work',raw_text:'Synthetic work evidence',hash:'v1',observed_at:now,recorded_at:now,retention_until:new Date(Date.now()+days*86400_000).toISOString(),trust:'untrusted_external'})
+ try{
+  append(30)
+  memoryOperation(db,'source_grant',{source_id,expected_revision:0,grant:{revision:1,scope_revision:0,extraction_provider:provider,embedding_provider:null}})
+  const batch=process({action:'claim'}),owner={batch_id:batch.id,task_id:'task',run_id:'run'}
+  process({action:'bind',...owner});process({action:'read',batch_id:batch.id})
+  const refs=[{entry_id:id,version:'v1'}]
+  process({action:'publish',...owner,expected_revision:0,refs:batch.items,draft:{about:null,work:[{title:'Synthetic work',text:'Synthetic work item',refs}],interests:[]},products:{projects:[],suggestions:[]}})
+  process({action:'commit',...owner,topics:[]})
+  assert.equal(process({action:'profile'}).draft?.work.length,1)
+  append(31)
+  assert.equal(process({action:'profile'}).draft?.work.length,1,'the work item keeps its evidence')
+  assert.equal(process({action:'claim'}),null,'nothing to process again')
+  append(32)
+  assert.equal(process({action:'profile'}).draft?.work.length,1,'read again and again: still the first retention')
+  assert.equal(process({action:'claim'}),null)
+  // Text that had already lapsed and is read again comes back as new: it is processed again.
+  db.prepare("UPDATE memory_evidence SET payload_json=json_set(payload_json,'$.retention_until',?) WHERE id=?").run(new Date(Date.now()-1000).toISOString(),id)
+  append(45)
+  assert.notEqual(process({action:'claim'}),null,'a lapsed text read again is processed again')
+ }finally{db.close()}
+})
