@@ -145,6 +145,7 @@ void main() {
       size: const Size(720, 1280),
     ),
     bool posterWrites = true,
+    Future<bool> Function(String video, String into)? shrink,
   }) => PetAvatarStore(
     supportDirectory: () async => support,
     pickImage: () async => pick(),
@@ -154,6 +155,7 @@ void main() {
       await File(path).writeAsBytes(poster);
       return true;
     },
+    shrinkVideo: shrink,
   );
 
   List<String> names() =>
@@ -188,6 +190,116 @@ void main() {
       'kind': 'video',
     });
     store.dispose();
+  });
+
+  test('a large video is shrunk to an MP4 and the original removed', () async {
+    final shrunk = <String>[];
+    final store = storeWith(
+      () => _iso('qt  '),
+      shrink: (video, into) async {
+        shrunk.add(video);
+        // The platform answers false for what it wrote itself.
+        if (!video.endsWith('.mov')) return false;
+        await File(into).writeAsBytes(_iso('isom'));
+        return true;
+      },
+    );
+    expect(await store.pickCustomImage(), isTrue);
+    final path = store.customPath!;
+    expect(path, endsWith('.mp4'));
+    expect(shrunk.single, endsWith('.mov'));
+    expect(
+      names(),
+      [path.split('/').last, store.posterPath!.split('/').last]..sort(),
+    );
+    expect((await _persisted())['path'], path);
+    store.dispose();
+  });
+
+  test('a video that cannot be shrunk is kept as it is', () async {
+    final store = storeWith(
+      () => _iso('qt  '),
+      shrink: (video, into) async {
+        await File(into).writeAsBytes([1]);
+        throw PlatformException(code: 'avatar_video_shrink_failed');
+      },
+    );
+    expect(await store.pickCustomImage(), isTrue);
+    expect(store.customPath, endsWith('.mov'));
+    expect(names(), hasLength(2));
+    store.dispose();
+  });
+
+  test('a video stored whole before is shrunk once on load', () async {
+    final first = storeWith(() => _iso('qt  '));
+    expect(await first.pickCustomImage(), isTrue);
+    final old = first.customPath!;
+    first.dispose();
+
+    final calls = <String>[];
+    final second = storeWith(
+      () => null,
+      shrink: (video, into) async {
+        calls.add(video);
+        if (!video.endsWith('.mov')) return false;
+        await File(into).writeAsBytes(_iso('isom'));
+        return true;
+      },
+    );
+    await second.load();
+    for (var i = 0; i < 20 && second.customPath == old; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+    expect(second.customPath, endsWith('.mp4'));
+    expect(second.error, isNull);
+    expect(File(old).existsSync(), isFalse);
+    expect(names().where((n) => n.startsWith('.shrink')), isEmpty);
+    expect((await _persisted())['path'], second.customPath);
+    second.dispose();
+  });
+
+  test('a reset during the stored video\'s migration wins, and the '
+      'migrated copy is removed', () async {
+    final first = storeWith(() => _iso('qt  '));
+    expect(await first.pickCustomImage(), isTrue);
+    first.dispose();
+
+    final probing = Completer<void>(), release = Completer<void>();
+    final second = PetAvatarStore(
+      supportDirectory: () async => support,
+      pickImage: () async => null,
+      probeVideo: (path) async {
+        if (path.endsWith('.mp4')) {
+          probing.complete();
+          await release.future;
+        }
+        return (
+          duration: const Duration(seconds: 6),
+          size: const Size(720, 1280),
+        );
+      },
+      writePoster: (video, path) async {
+        await File(path).writeAsBytes(poster);
+        return true;
+      },
+      shrinkVideo: (video, into) async {
+        if (!video.endsWith('.mov')) return false;
+        await File(into).writeAsBytes(_iso('isom'));
+        return true;
+      },
+    );
+    await second.load();
+    await probing.future;
+    await second.resetToDefault();
+    release.complete();
+    for (var i = 0; i < 20 && names().isNotEmpty; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+    expect(second.customPath, isNull);
+    expect(second.error, isNull);
+    expect((await _persisted())['mode'], isNot('custom'));
+    expect(names(), isEmpty);
+    second.dispose();
   });
 
   test('a QuickTime video from the photo library is kept as .mov', () async {
@@ -386,6 +498,67 @@ void main() {
       await tester.pumpWidget(const SizedBox());
       await settle(tester);
       expect(player.calls.last, 'dispose');
+    });
+
+    testWidgets('avatars of one video share one player', (tester) async {
+      await install(tester);
+      Widget both({bool second = true, bool firstShown = true}) => MaterialApp(
+        home: Column(
+          children: [
+            TickerMode(
+              enabled: firstShown,
+              child: PetAvatar(store: store, size: 96),
+            ),
+            if (second) PetAvatar(store: store, size: 116),
+          ],
+        ),
+      );
+      await tester.pumpWidget(both());
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('fake.video')), findsNWidgets(2));
+      expect(player.calls.where((c) => c == 'create'), hasLength(1));
+      expect(player.calls.last, 'play');
+
+      // One still shown keeps it playing; none shown pauses it.
+      await tester.pumpWidget(both(firstShown: false));
+      await tester.pump();
+      expect(player.calls.last, 'play');
+      await tester.pumpWidget(both(second: false, firstShown: false));
+      await tester.pump();
+      expect(player.calls.last, 'pause');
+      expect(player.calls, isNot(contains('dispose')));
+
+      await tester.pumpWidget(const SizedBox());
+      await settle(tester);
+      expect(player.calls.where((c) => c == 'create'), hasLength(1));
+      expect(player.calls.last, 'dispose');
+    });
+
+    testWidgets('a newly shown avatar tries a failed video again', (
+      tester,
+    ) async {
+      await install(tester);
+      player.fail = true;
+      Widget both({bool second = false}) => MaterialApp(
+        home: Column(
+          children: [
+            PetAvatar(store: store, size: 96),
+            if (second) PetAvatar(store: store, size: 116),
+          ],
+        ),
+      );
+      await tester.pumpWidget(both());
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('fake.video')), findsNothing);
+      // The file plays now: a second avatar of it opens a new player that
+      // both show.
+      player.fail = false;
+      await tester.pumpWidget(both(second: true));
+      await tester.pumpAndSettle();
+      expect(player.calls.where((c) => c == 'create'), hasLength(2));
+      expect(find.byKey(const ValueKey('fake.video')), findsNWidgets(2));
+      await tester.pumpWidget(const SizedBox());
+      await settle(tester);
     });
 
     testWidgets('a video that cannot play keeps the poster', (tester) async {

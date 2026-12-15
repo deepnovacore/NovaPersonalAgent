@@ -895,6 +895,19 @@ void main() {
       expect(repo.runs.last['status'], 'failed');
       expect(failed.results.single.$2, isNot(wake.results.single.$2));
     });
+    test('a run the system\'s time cut off says so, not a stop', () async {
+      await create('auto');
+      final model = _Leaving();
+      final value = runner(model, headless: true);
+      model.leave = () {
+        model.leave = null;
+        value.expire();
+      };
+      now = DateTime.utc(2026, 10, 17, 9);
+      await value.wake();
+      expect(repo.runs.single['status'], isNot('completed'));
+      expect(repo.runs.single['reason'], 'background_expired');
+    });
     test('a run that ends on screen posts no notification', () async {
       await create('auto');
       final wake = RecordingWake();

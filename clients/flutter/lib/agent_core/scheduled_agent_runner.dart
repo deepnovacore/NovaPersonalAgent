@@ -19,7 +19,7 @@ import 'schedule_time.dart';
 import 'model_client.dart';
 import 'schedule_wake.dart';
 import '../space/space_language.dart';
-import '../ui/reason_copy.dart' show humanReason;
+import '../ui/reason_copy.dart' show hasReasonCopy, humanReason;
 import '../services/preferences.dart' show savedAppLanguage;
 import '../sync/background_owner.dart';
 import '../sync/space_schedules.dart' show noticeTag;
@@ -127,11 +127,22 @@ String scheduleOutcomeMessage(
   Map definition,
   String outcome, {
   Object? reason,
+  Object? detail,
+  bool tookOver = false,
 }) {
   final name = scheduleRunName(definition);
-  final why = humanReason(reason, language: spacePlatformLanguage());
+  final language = spacePlatformLanguage();
+  final why = scheduleReasonText(reason, detail, language: language);
+  // T7: this phone ran it because the device that takes `auto` tasks (a
+  // computer, another phone, or none at all) was not seen in time.
+  final took = tookOver
+      ? '\n${spaceText('由这台手机接手执行。', 'This phone took over and ran it.')}'
+      : '';
   String withReason(String title) =>
-      why.isEmpty ? title : '$title\n${spaceText('原因：$why', 'Reason: $why')}';
+      (why.isEmpty
+          ? title
+          : '$title\n${spaceText('原因：$why', 'Reason: $why')}') +
+      took;
   return switch (outcome) {
     'failed' => withReason(
       spaceText('定时任务未完成：$name', 'Scheduled task did not finish: $name'),
@@ -147,6 +158,29 @@ String scheduleOutcomeMessage(
       ),
     ),
   };
+}
+
+/// A run's reason in words: the code's copy, with what the provider or the
+/// exception said beside it. A code with no words of its own would read only
+/// "check the task", so the detail stands in for it (feedback 12-14).
+String scheduleReasonText(
+  Object? reason,
+  Object? detail, {
+  required String language,
+}) {
+  final why = humanReason(reason, language: language);
+  if (why.isEmpty) return why;
+  final code = reason is String ? reason.trim() : '';
+  final said = detail is String ? detail.trim() : '';
+  String beside(String text) =>
+      language == 'zh' ? '$why（$text）' : '$why ($text)';
+  // Words of its own (or prose): the detail, if any, goes beside them.
+  if (hasReasonCopy(code) || why == code) {
+    return said.isEmpty ? why : beside(said);
+  }
+  // A code with only the generic fallback: the detail replaces it, or else
+  // the code itself is shown so the run can still be traced.
+  return said.isNotEmpty ? said : beside(code);
 }
 
 /// One app-owned scheduler and writer. OS wakeups call wake(), not a second loop.
@@ -173,14 +207,24 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
   final Future<ModelConfiguration?> Function()? experienceModel;
 
   /// The model a schedule is created with and runs on: the person's own, or
-  /// else the experience-code model.
-  Future<ModelConfiguration?> resolveModel() async {
+  /// else the experience-code model. [failed] hears why the experience model
+  /// could not be had (an `experience_*` code), so a run says that instead
+  /// of "no model".
+  Future<ModelConfiguration?> resolveModel({
+    void Function(String code)? failed,
+  }) async {
     final own = await models.read();
     if (own != null) return own;
     try {
       return await experienceModel?.call();
-    } catch (_) {
+    } catch (failure) {
       // An unreadable credential or an unreachable gateway reads as no model.
+      debugPrint('[Schedule] experience model unavailable: $failure');
+      failed?.call(
+        failure is AgentFailure && failure.code.startsWith('experience_')
+            ? failure.code
+            : 'experience_unavailable',
+      );
       return null;
     }
   }
@@ -567,6 +611,8 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
     );
     // Reserved before the first storage write so a delete cannot race it.
     activeRun = id;
+    // A parked run starts again under its own id.
+    _expiredRun = null;
     AgentCoreHost? agent;
     var deferred = false, granted = false;
     // A model request has gone out: before that, nothing of the run happened.
@@ -606,7 +652,8 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
       // Admission: a schedule bound to the on-device model, or one whose selected model is now
       // on-device, never creates, binds or starts a task; that model only chats in the foreground.
       final provider = definition['provider'];
-      final config = await resolveModel();
+      String? modelFailure;
+      final config = await resolveModel(failed: (code) => modelFailure = code);
       // The system's time ran out while this was admitted or read: still
       // claimed, it starts on the next wake.
       if (_expired) return;
@@ -636,7 +683,11 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
           id,
           revision,
           'failed',
-          reason: 'provider_authorization_changed',
+          // No model at all is its own, fixable reason; a trial model that
+          // could not be had says why.
+          reason: config == null
+              ? modelFailure ?? 'model_settings_required'
+              : 'provider_authorization_changed',
         );
         return;
       }
@@ -801,16 +852,24 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
           : host.lastTurnCompleted
           ? 'completed'
           : 'failed';
+      // The system's time ran out (expire() cancels the host): not a stop.
+      final expired = _expiredRun == id && !host.lastTurnCompleted;
+      final reason = expired
+          ? 'background_expired'
+          : host.error ??
+                (host.lastTurnCompleted ? null : 'task_not_completed');
       await repository.checkpoint(
         id,
         revision,
         outcome,
-        reason:
-            host.error ??
-            (host.lastTurnCompleted ? null : 'task_not_completed'),
+        reason: reason,
+        // An unexpected exception's text stays in the log, not on the run.
+        detail: expired || host.error == null || reason == 'local_chat_failed'
+            ? null
+            : host.errorDetail,
       );
       await _announce(id, definition, outcome);
-    } catch (_) {
+    } catch (failure) {
       final current = repository.runs
           .where((r) => r['run_id'] == id)
           .firstOrNull;
@@ -832,11 +891,17 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
         } else if (status == 'running' && await parkUnstarted()) {
           // Ended by the wake's expiry before its first request.
         } else {
+          // The exception's text is for the log only: the run keeps its code.
+          debugPrint('[Schedule] run $id stopped: $failure');
           await repository.checkpoint(
             id,
             revision,
             bound ? 'failed' : 'outcome_unknown',
-            reason: bound ? 'initialization_failed' : 'interrupted',
+            reason: bound
+                ? 'initialization_failed'
+                : _expiredRun == id
+                ? 'background_expired'
+                : 'interrupted',
           );
           await _announce(id, definition, bound ? 'failed' : 'outcome_unknown');
         }
@@ -881,8 +946,14 @@ class ScheduledAgentRunner extends ChangeNotifier with WidgetsBindingObserver {
   /// Set by [expire] until the next wake: the runs queued behind wait.
   bool _expired = false;
 
+  /// The run [expire] cut off, so it reads as the system's doing rather
+  /// than a stop.
+  String? _expiredRun;
+
   void expire() {
     _expired = true;
+    // Not on dispose: the app closing a runner is no system deadline.
+    if (_active != null && !_disposed) _expiredRun = activeRun;
     approve(false);
     _active?.cancel();
   }

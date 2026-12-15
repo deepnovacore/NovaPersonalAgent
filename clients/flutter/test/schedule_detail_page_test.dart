@@ -169,10 +169,25 @@ void main() {
     expect(find.textContaining(RegExp(r'^今天 .* · 已完成$')), findsOneWidget);
   });
 
+  testWidgets('a failed run with a partial reply shows why above it', (
+    tester,
+  ) async {
+    final (runner, id, run) = await open(tester);
+    runner.answers[run['run_id']] = 'Partial answer';
+    await runner.repository.checkpoint(
+      run['run_id'],
+      run['control_revision'],
+      'failed',
+      reason: 'tool_failed',
+    );
+    await tester.pumpWidget(page(runner, id));
+    await settle(tester);
+    expect(find.text('这一步没有完成\nPartial answer'), findsOneWidget);
+  });
+
   testWidgets('a result in markdown previews as plain words', (tester) async {
     final (runner, id, run) = await open(tester);
-    runner.answers[run['run_id']] =
-        '# 收盘分析\n\n报告已写入 `report.md`，**结论**如下';
+    runner.answers[run['run_id']] = '# 收盘分析\n\n报告已写入 `report.md`，**结论**如下';
     await runner.cancel(run['run_id'], run['control_revision']);
     await tester.pumpWidget(page(runner, id));
     await settle(tester);

@@ -7,6 +7,7 @@ import 'package:nova_mobile/conversation/local_conversation_store.dart';
 import 'package:nova_mobile/conversation/proactive_envelope.dart';
 import 'package:nova_mobile/conversation/proactive_inbox.dart';
 import 'package:nova_mobile/sync/background_owner.dart';
+import 'package:nova_mobile/ui/reason_copy.dart';
 
 import '../agent_core_test.dart' show MemoryPersistence;
 
@@ -28,12 +29,18 @@ class _FailingPersistence extends MemoryPersistence {
   }
 }
 
-Map<String, dynamic> _run(String id, String status, {String? reason}) => {
+Map<String, dynamic> _run(
+  String id,
+  String status, {
+  String? reason,
+  Map<String, dynamic> extra = const {},
+}) => {
   'run_id': id,
   'schedule_id': 's1',
   'status': status,
   'reason': ?reason,
   'definition': {'title': '晨报'},
+  ...extra,
 };
 
 List _messages(ConversationStore store) =>
@@ -318,6 +325,60 @@ void main() {
     expect(row['content'], contains('\n'));
     expect(row['content'], isNot(contains('task_not_completed')));
     expect(row['content'], isNot(contains('NearSide')));
+  });
+
+  test('a failed run says its code\'s words and who ran it, never the '
+      'stored detail', () async {
+    Future<String> result(String id) async => 'r';
+    await inbox.sync(store, const [], result);
+    await inbox.sync(store, [
+      _run(
+        'odd',
+        'failed',
+        reason: 'brand_new_code',
+        extra: {
+          'reason_detail': 'FormatException: {"secret": 1}',
+          'took_over': true,
+        },
+      ),
+      _run(
+        'known',
+        'failed',
+        reason: 'tool_failed',
+        extra: {'reason_detail': '日历未授权'},
+      ),
+    ], result);
+    String content(String id) =>
+        (_messages(store).firstWhere((m) => m['id'] == 'scheduled-outcome:$id')
+                as Map)['content']
+            as String;
+    // The chat syncs and reaches the model: the detail stays on the run.
+    expect(content('odd'), isNot(contains('FormatException')));
+    expect(content('odd'), isNot(contains('secret')));
+    // Nothing else to go on: the code itself, so the run can be traced.
+    expect(content('odd'), contains('brand_new_code'));
+    // Whoever was meant to run it, this phone says it took over.
+    expect(content('odd'), contains('This phone took over and ran it.'));
+    expect(content('odd'), isNot(contains('computer')));
+    expect(content('known'), contains('This step did not complete'));
+    expect(content('known'), isNot(contains('日历未授权')));
+    expect(content('known'), isNot(contains('took over')));
+  });
+
+  test('every code a scheduled run can end with has words', () {
+    for (final code in [
+      'task_not_completed',
+      'provider_authorization_changed',
+      'interrupted',
+      'background_expired',
+      'local_chat_failed',
+      'conversation_save_failed',
+      'experience_gateway_unavailable',
+      'tool_blocked',
+      'model_settings_required',
+    ]) {
+      expect(hasReasonCopy(code), isTrue, reason: code);
+    }
   });
 
   test('a missed slot of a shared Space is left to its log', () async {

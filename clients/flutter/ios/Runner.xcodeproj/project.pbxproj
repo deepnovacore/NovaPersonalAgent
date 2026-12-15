@@ -58,6 +58,7 @@
 		B10000000000000000000001 /* NovaWidgets.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000001 /* NovaWidgets.swift */; };
 		B10000000000000000000002 /* NovaWidgetViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000002 /* NovaWidgetViews.swift */; };
 		B10000000000000000000003 /* NovaWidgetBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000003 /* NovaWidgetBridge.swift */; };
+		A7A7A7A7A7A7A7A7A7A70002 /* AvatarVideoTranscoder.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7A7A7A7A7A7A7A7A7A70001 /* AvatarVideoTranscoder.swift */; };
 		B10000000000000000000004 /* NovaWidgets.appex in Embed */ = {isa = PBXBuildFile; fileRef = B00000000000000000000004; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		B10000000000000000000005 /* WidgetKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = B00000000000000000000005 /* WidgetKit.framework */; };
 		B10000000000000000000006 /* SwiftUI.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = B00000000000000000000006 /* SwiftUI.framework */; };
@@ -149,6 +150,7 @@
 		B00000000000000000000001 /* NovaWidgets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "NovaWidgets/NovaWidgets.swift"; sourceTree = "<group>"; };
 		B00000000000000000000002 /* NovaWidgetViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "NovaWidgets/NovaWidgetViews.swift"; sourceTree = "<group>"; };
 		B00000000000000000000003 /* NovaWidgetBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NovaWidgetBridge.swift; sourceTree = "<group>"; };
+		A7A7A7A7A7A7A7A7A7A70001 /* AvatarVideoTranscoder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AvatarVideoTranscoder.swift; sourceTree = "<group>"; };
 		B00000000000000000000004 /* NovaWidgets.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; path = NovaWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		B00000000000000000000005 /* WidgetKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = WidgetKit.framework; path = System/Library/Frameworks/WidgetKit.framework; sourceTree = SDKROOT; };
 		B00000000000000000000006 /* SwiftUI.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = SwiftUI.framework; path = System/Library/Frameworks/SwiftUI.framework; sourceTree = SDKROOT; };
@@ -265,6 +267,7 @@
 				F00000000000000000000002 /* NovaInboxBridge.swift */,
 				F00000000000000000000003 /* SendToNovaIntent.swift */,
 				B00000000000000000000003 /* NovaWidgetBridge.swift */,
+				A7A7A7A7A7A7A7A7A7A70001 /* AvatarVideoTranscoder.swift */,
 				A01234567890ABCDEF000009 /* NovaScheduleCalendar.swift */,
 				A01234567890ABCDEF000003 /* LocalAgentHost.swift */,
 				A01234567890ABCDEF000002 /* LocalEventTools.swift */,
@@ -495,6 +498,7 @@
 				F10000000000000000000002 /* NovaInboxBridge.swift in Sources */,
 				F10000000000000000000003 /* SendToNovaIntent.swift in Sources */,
 				B10000000000000000000003 /* NovaWidgetBridge.swift in Sources */,
+				A7A7A7A7A7A7A7A7A7A70002 /* AvatarVideoTranscoder.swift in Sources */,
 				A11234567890ABCDEF000009 /* NovaScheduleCalendar.swift in Sources */,
 				A11234567890ABCDEF000003 /* LocalAgentHost.swift in Sources */,
 				A11234567890ABCDEF000002 /* LocalEventTools.swift in Sources */,
