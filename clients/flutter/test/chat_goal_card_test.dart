@@ -8,6 +8,7 @@ import 'package:nova_mobile/agent_core/model_settings.dart';
 import 'package:nova_mobile/agent_core/tool_registry.dart';
 import 'package:nova_mobile/conversation/local_chat_panel.dart';
 import 'package:nova_mobile/conversation/local_conversation_store.dart';
+import 'package:nova_mobile/conversation/reminder_card.dart';
 import 'package:nova_mobile/personal/personal_store.dart';
 import 'package:nova_mobile/ui/goal_card.dart';
 import 'package:nova_mobile/ui/workbench_page.dart';
@@ -15,7 +16,9 @@ import 'agent_core_test.dart' show MemoryPersistence;
 import 'local_chat_preview_test.dart' show PreviewWorkspace;
 
 /// A turn that set up a goal (and a plain todo) with `life_create`.
-Future<(ConversationStore, String)> _conversation() async {
+Future<(ConversationStore, String)> _conversation({
+  Map<String, dynamic> goal = const {'kind': 'goal', 'title': '每天健康三餐'},
+}) async {
   final store = ConversationStore(MemoryPersistence());
   await store.open();
   final id = await store.create();
@@ -26,10 +29,7 @@ Future<(ConversationStore, String)> _conversation() async {
     'tool_calls': [
       {
         'id': 'call-goal',
-        'function': {
-          'name': 'life_create',
-          'arguments': jsonEncode({'kind': 'goal', 'title': '每天健康三餐'}),
-        },
+        'function': {'name': 'life_create', 'arguments': jsonEncode(goal)},
       },
       {
         'id': 'call-todo',
@@ -56,98 +56,26 @@ Future<(ConversationStore, String)> _conversation() async {
 }
 
 void main() {
-  testWidgets('a goal set up in the chat shows as its goal card and opens it', (
-    tester,
-  ) async {
-    tester.view.physicalSize = const Size(390, 1600);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
-    FlutterSecureStorage.setMockInitialValues({});
-    final (store, id) = await _conversation();
-    var life = <String, dynamic>{
-      'todos': [
-        {'id': 't1', 'kind': 'todo', 'title': '买菜', 'status': 'open'},
-      ],
-      'ideas': [],
-      'goals': [
-        {
-          'id': 'g1',
-          'kind': 'goal',
-          'title': '每天健康三餐',
-          'status': 'active',
-          'progress': {'done': 1, 'total': 3},
-        },
-      ],
-      'profile': {},
-    };
-    final host = AgentCoreHost(
-      store: store,
-      settings: ModelSettings(),
-      tools: ToolRunner(
-        registry: ToolRegistry(
-          snapshot: () => life,
-          mutate: (input, {required operationId}) async => {},
-          hasConflict: () => false,
-          fetch: (_) async => {},
-          workspace: PreviewWorkspace(),
-        ),
-        journal: ToolJournal(MemoryPersistence()),
-      ),
-    );
-    addTearDown(host.dispose);
-    final opened = <String>[];
-    Future<void> pump() => tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: LocalChatPanel(
-            host: host,
-            conversationId: id,
-            language: 'zh',
-            onOpenGoal: opened.add,
-          ),
-        ),
-      ),
-    );
-    await pump();
-    await tester.pumpAndSettle();
-    // Only the goal gets a card; the todo made in the same turn does not.
-    final card = find.byKey(const ValueKey('chat-goal:g1'));
-    expect(card, findsOneWidget);
-    expect(find.byType(GoalCard), findsOneWidget);
-    // No wider than a reply bubble may be, not the whole row.
-    final column = tester.getSize(find.byType(ListView).first).width;
-    expect(tester.getSize(card).width, lessThan(column * .85));
-    expect(
-      find.descendant(of: card, matching: find.text('每天健康三餐')),
-      findsOneWidget,
-    );
-    expect(
-      find.descendant(of: card, matching: find.text('已加到目标 · 完成 1 / 3 步')),
-      findsOneWidget,
-    );
-    await tester.tap(card);
-    expect(opened, ['g1']);
-
-    // The card reads the goal live: paused shows so, archived hides it.
-    life = {
-      ...life,
-      'goals': [
-        {...(life['goals'] as List).single as Map, 'status': 'paused'},
-      ],
-    };
-    await pump();
-    await tester.pumpAndSettle();
-    expect(find.text('已暂停'), findsOneWidget);
-    life = {
-      ...life,
-      'goals': [
-        {...(life['goals'] as List).single as Map, 'status': 'archived'},
-      ],
-    };
-    await pump();
-    await tester.pumpAndSettle();
-    expect(find.byType(GoalCard), findsNothing);
-  });
+  for (final (name, goal) in [
+    ('', const {'kind': 'goal', 'title': '每天健康三餐'}),
+    // Strict function calling fills what it leaves out with "".
+    (
+      ' (fields sent as empty strings)',
+      const {
+        'kind': 'goal',
+        'title': '每天健康三餐',
+        'remind_at': '',
+        'goal_id': '',
+        'note': '',
+        'due': '',
+      },
+    ),
+  ]) {
+    testWidgets('a goal set up in the chat shows as its goal card and opens it'
+        '$name', (tester) async {
+      await _goalCardShows(tester, goal);
+    });
+  }
 
   testWidgets('with the steps hidden (main chat default) the card stays', (
     tester,
@@ -261,4 +189,99 @@ void main() {
     // Consumed: it does not open again on the next rebuild.
     expect(focus.value, isNull);
   });
+}
+
+Future<void> _goalCardShows(
+  WidgetTester tester,
+  Map<String, dynamic> goal,
+) async {
+  tester.view.physicalSize = const Size(390, 1600);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+  FlutterSecureStorage.setMockInitialValues({});
+  final (store, id) = await _conversation(goal: goal);
+  var life = <String, dynamic>{
+    'todos': [
+      {'id': 't1', 'kind': 'todo', 'title': '买菜', 'status': 'open'},
+    ],
+    'ideas': [],
+    'goals': [
+      {
+        'id': 'g1',
+        'kind': 'goal',
+        'title': '每天健康三餐',
+        'status': 'active',
+        'progress': {'done': 1, 'total': 3},
+      },
+    ],
+    'profile': {},
+  };
+  final host = AgentCoreHost(
+    store: store,
+    settings: ModelSettings(),
+    tools: ToolRunner(
+      registry: ToolRegistry(
+        snapshot: () => life,
+        mutate: (input, {required operationId}) async => {},
+        hasConflict: () => false,
+        fetch: (_) async => {},
+        workspace: PreviewWorkspace(),
+      ),
+      journal: ToolJournal(MemoryPersistence()),
+    ),
+  );
+  addTearDown(host.dispose);
+  final opened = <String>[];
+  Future<void> pump() => tester.pumpWidget(
+    MaterialApp(
+      home: Scaffold(
+        body: LocalChatPanel(
+          host: host,
+          conversationId: id,
+          language: 'zh',
+          onOpenGoal: opened.add,
+        ),
+      ),
+    ),
+  );
+  await pump();
+  await tester.pumpAndSettle();
+  // Only the goal gets a card; the todo made in the same turn does not.
+  final card = find.byKey(const ValueKey('chat-goal:g1'));
+  expect(card, findsOneWidget);
+  expect(find.byType(GoalCard), findsOneWidget);
+  expect(find.byType(ReminderCard), findsNothing);
+  // No wider than a reply bubble may be, not the whole row.
+  final column = tester.getSize(find.byType(ListView).first).width;
+  expect(tester.getSize(card).width, lessThan(column * .85));
+  expect(
+    find.descendant(of: card, matching: find.text('每天健康三餐')),
+    findsOneWidget,
+  );
+  expect(
+    find.descendant(of: card, matching: find.text('已加到目标 · 完成 1 / 3 步')),
+    findsOneWidget,
+  );
+  await tester.tap(card);
+  expect(opened, ['g1']);
+
+  // The card reads the goal live: paused shows so, archived hides it.
+  life = {
+    ...life,
+    'goals': [
+      {...(life['goals'] as List).single as Map, 'status': 'paused'},
+    ],
+  };
+  await pump();
+  await tester.pumpAndSettle();
+  expect(find.text('已暂停'), findsOneWidget);
+  life = {
+    ...life,
+    'goals': [
+      {...(life['goals'] as List).single as Map, 'status': 'archived'},
+    ],
+  };
+  await pump();
+  await tester.pumpAndSettle();
+  expect(find.byType(GoalCard), findsNothing);
 }
