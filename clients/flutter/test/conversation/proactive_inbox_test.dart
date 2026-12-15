@@ -327,7 +327,8 @@ void main() {
     expect(row['content'], isNot(contains('NearSide')));
   });
 
-  test('a failed run carries what the provider said and who ran it', () async {
+  test('a failed run says its code\'s words and who ran it, never the '
+      'stored detail', () async {
     Future<String> result(String id) async => 'r';
     await inbox.sync(store, const [], result);
     await inbox.sync(store, [
@@ -336,7 +337,7 @@ void main() {
         'failed',
         reason: 'brand_new_code',
         extra: {
-          'reason_detail': 'HTTP 502 from api.example',
+          'reason_detail': 'FormatException: {"secret": 1}',
           'took_over': true,
         },
       ),
@@ -346,21 +347,22 @@ void main() {
         reason: 'tool_failed',
         extra: {'reason_detail': '日历未授权'},
       ),
-      _run('bare', 'failed', reason: 'brand_new_code'),
     ], result);
     String content(String id) =>
         (_messages(store).firstWhere((m) => m['id'] == 'scheduled-outcome:$id')
                 as Map)['content']
             as String;
-    // An unknown code's generic words give way to the provider's.
-    expect(content('odd'), contains('Reason: HTTP 502 from api.example'));
-    expect(content('odd'), isNot(contains('check the task status')));
-    expect(content('odd'), contains('this phone ran it instead'));
-    // A known code keeps its words, the detail beside them.
-    expect(content('known'), contains('This step did not complete (日历未授权)'));
-    expect(content('known'), isNot(contains('ran it instead')));
+    // The chat syncs and reaches the model: the detail stays on the run.
+    expect(content('odd'), isNot(contains('FormatException')));
+    expect(content('odd'), isNot(contains('secret')));
     // Nothing else to go on: the code itself, so the run can be traced.
-    expect(content('bare'), contains('brand_new_code'));
+    expect(content('odd'), contains('brand_new_code'));
+    // Whoever was meant to run it, this phone says it took over.
+    expect(content('odd'), contains('This phone took over and ran it.'));
+    expect(content('odd'), isNot(contains('computer')));
+    expect(content('known'), contains('This step did not complete'));
+    expect(content('known'), isNot(contains('日历未授权')));
+    expect(content('known'), isNot(contains('took over')));
   });
 
   test('every code a scheduled run can end with has words', () {

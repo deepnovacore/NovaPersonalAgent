@@ -44,8 +44,10 @@ enum AvatarVideoTranscoder {
       throw Failure(errorDescription: "no video track")
     }
     let (natural, transform, fps, formats) = try await track.load(.naturalSize, .preferredTransform, .nominalFrameRate, .formatDescriptions)
-    let shown = natural.applying(transform)
-    let width = abs(shown.width), height = abs(shown.height)
+    // The rotated frame's bounding box: what is shown, also for a rotation
+    // that is not a right angle (a plain size transform would crop it).
+    let box = CGRect(origin: .zero, size: natural).applying(transform)
+    let width = box.width, height = box.height
     let short = min(width, height)
     let h264 = formats.allSatisfy { CMFormatDescriptionGetMediaSubType($0) == kCMVideoCodecType_H264 }
     let hdr = formats.contains { format in
@@ -54,7 +56,7 @@ enum AvatarVideoTranscoder {
         || transfer == (kCMFormatDescriptionTransferFunction_SMPTE_ST_2084_PQ as String)
     }
     let hasAudio = !(try await asset.loadTracks(withMediaType: .audio)).isEmpty
-    if short <= maxSide && h264 && !hdr && fps <= 31 && !hasAudio { return false }
+    if short <= maxSide && h264 && !hdr && fps.rounded() <= 30 && !hasAudio { return false }
 
     // Video only: the avatar is muted anyway.
     let composition = AVMutableComposition()
@@ -68,7 +70,6 @@ enum AvatarVideoTranscoder {
     // Even dimensions: H.264 encoders round odd ones and may refuse them.
     let render = CGSize(width: (width * scale / 2).rounded() * 2, height: (height * scale / 2).rounded() * 2)
     // The source's rotation first, then its offset back into view, then the scale.
-    let box = CGRect(origin: .zero, size: natural).applying(transform)
     let placed = transform
       .concatenating(CGAffineTransform(translationX: -box.minX, y: -box.minY))
       .concatenating(CGAffineTransform(scaleX: scale, y: scale))

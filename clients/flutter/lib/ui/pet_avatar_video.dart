@@ -29,8 +29,23 @@ class _SharedVideo extends ChangeNotifier {
 
   static final _all = <String, _SharedVideo>{};
 
-  static _SharedVideo acquire(String path, Object user) =>
-      (_all[path] ??= _SharedVideo(path)).._users.add(user);
+  /// Times a failed player is opened again for a newly shown avatar.
+  static const _retries = 2;
+  var _retried = 0;
+
+  static _SharedVideo acquire(String path, Object user) {
+    final shared = _all[path] ??= _SharedVideo(path);
+    // A newly shown avatar tries a failed file once more (a passing decoder
+    // or media-server hiccup), a bounded number of times per player.
+    if (shared.failed &&
+        !shared._users.contains(user) &&
+        shared._retried < _retries) {
+      shared._retried++;
+      shared.failed = false;
+      unawaited(shared._open());
+    }
+    return shared.._users.add(user);
+  }
 
   void release(Object user) {
     _users.remove(user);

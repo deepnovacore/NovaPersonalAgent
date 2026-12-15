@@ -89,6 +89,37 @@ void main() {
     expect(repo.runs.single['reason'], 'model_settings_required');
   });
 
+  test('a trial model that cannot be renewed says why, not "set up a '
+      'model"', () async {
+    for (final (thrown, code) in [
+      (
+        const AgentFailure('experience_rate_limited'),
+        'experience_rate_limited',
+      ),
+      (
+        const AgentFailure('experience_enrollment_inactive'),
+        'experience_enrollment_inactive',
+      ),
+      (const FormatException('socket closed'), 'experience_unavailable'),
+    ]) {
+      final runner = ScheduledAgentRunner(
+        repo,
+        life,
+        _NoSettings(),
+        experienceModel: () async => throw thrown,
+        clientFactory: ScheduleModel.new,
+      );
+      expect(await runner.resolveModel(), isNull);
+      final item = await create('https://gateway.invalid/v1|deepseek-flash');
+      final runId = await runner.runNow(item['id']);
+      expect(repo.run(runId)['status'], 'failed');
+      expect(repo.run(runId)['reason'], code);
+      expect(repo.run(runId)['reason_detail'], isNull);
+      runner.dispose();
+      await repo.delete(item['id'], repo.items.single['revision'] as int);
+    }
+  });
+
   test('a manual run leaves the rule alone and refuses a second while one '
       'is open', () async {
     final item = await create('https://gateway.invalid/v1|deepseek-flash');

@@ -200,8 +200,10 @@ class ScheduledResultsInbox {
         definition,
         outcome,
         // A completed run whose answer is gone has no reason of its own.
+        // Only the code's words: this message syncs and reaches the model,
+        // so the stored detail (a provider's or an exception's text) stays
+        // on the run's page.
         reason: status == outcome ? run['reason'] : null,
-        detail: status == outcome ? run['reason_detail'] : null,
         tookOver: run['took_over'] == true,
       );
     }

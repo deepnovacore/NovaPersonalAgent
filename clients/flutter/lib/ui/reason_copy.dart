@@ -293,7 +293,7 @@ const _reasons = <String, (String, String)>{
   'process_interrupted': ('执行被系统打断了', 'The system interrupted the run'),
   'background_expired': (
     '系统结束了后台执行，任务没做完',
-    'iOS ended background execution before the task finished',
+    'The system ended background execution before the task finished',
   ),
   'local_chat_failed': (
     'App 里出了意外，任务没做完',
@@ -305,8 +305,8 @@ const _reasons = <String, (String, String)>{
   ),
   'empty_response': ('模型这次没有写出文字回复', 'The model did not write a text reply'),
   'invalid_model_response': (
-    '模型回了一段看不懂的内容，没有照着做',
-    'The model sent back something unreadable, so nothing was done',
+    '模型回了一段看不懂的内容，请核对之前已执行的操作',
+    'The model sent back something unreadable; check what was already done',
   ),
   'network_unavailable': ('网络暂时不可用', 'The network is unavailable'),
   'experience_quota_exceeded': ('体验额度已用完', 'The trial quota is used up'),

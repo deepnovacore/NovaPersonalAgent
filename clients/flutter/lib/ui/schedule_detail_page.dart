@@ -269,16 +269,22 @@ class _ScheduleDetailPageState extends State<ScheduleDetailPage> {
     // Left to another device whose result has not reached this phone.
     final pending = text == null && entry.status == 'skipped';
     final reason = entry.run?['reason'];
-    // A run of this phone's that ended without an answer says why.
-    final body =
-        text ??
-        (!pending && reason is String && reason.isNotEmpty
-            ? scheduleReasonText(
-                reason,
-                entry.run?['reason_detail'],
-                language: widget.language,
-              )
-            : null);
+    // A run of this phone's that ended without an answer says why; one that
+    // failed or whose outcome is unknown says why above what it did write.
+    final why = !pending && reason is String && reason.isNotEmpty
+        ? scheduleReasonText(
+            reason,
+            entry.run?['reason_detail'],
+            language: widget.language,
+          )
+        : null;
+    final unfinished =
+        entry.status == 'failed' || entry.status == 'outcome_unknown';
+    final body = text == null
+        ? why
+        : unfinished && why != null && why.isNotEmpty
+        ? '$why\n\n$text'
+        : text;
     final status = [
       if (entry.device != null && space.shared)
         space.name(entry.device!, widget.language),

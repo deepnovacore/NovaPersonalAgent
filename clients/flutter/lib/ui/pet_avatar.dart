@@ -671,9 +671,12 @@ class PetAvatarStore extends ChangeNotifier {
     }
   }
 
+  /// With [replacing], a background migration of that portrait: it lands
+  /// only while that is still the portrait nothing else has changed.
   Future<bool> _install(
     Future<Uint8List?> Function() read, {
     void Function(PetAvatarUndo undo)? keep,
+    String? replacing,
   }) async {
     if (_busy || _disposed) return false;
     // The stored portrait must be known first: it is the one a failed save goes back to.
@@ -681,6 +684,7 @@ class PetAvatarStore extends ChangeNotifier {
     if (_busy || _disposed) return false;
     _busy = true;
     _error = null;
+    final revision = _revision;
     _notify();
     try {
       final bytes = await read();
@@ -714,6 +718,13 @@ class PetAvatarStore extends ChangeNotifier {
       } catch (_) {
         await _deleteFiles(next.path);
         rethrow;
+      }
+      // A reset or another store's pick during the checks wins over the
+      // migration: its candidate goes, nothing is installed or deleted.
+      if (replacing != null &&
+          (_disposed || revision != _revision || _customPath != replacing)) {
+        await _deleteFiles(next.path);
+        return false;
       }
       final previous = _customPath;
       _customPath = next.path;
@@ -786,7 +797,7 @@ class PetAvatarStore extends ChangeNotifier {
       if (!await _shrinkVideo(path, temporary.path)) return;
       // Still the portrait, and nothing else under way.
       if (_disposed || _customPath != path || _busy) return;
-      if (!await _install(temporary.readAsBytes)) {
+      if (!await _install(temporary.readAsBytes, replacing: path)) {
         // A background tidy-up is no error of the user's.
         _error = null;
         _notify();
