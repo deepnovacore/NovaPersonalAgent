@@ -584,6 +584,13 @@ const RULES: Record<string, Rule> = {
   },
 }
 
+/**
+ * Rules that refuse (throw) only before their first write, and whose writes cannot throw: they apply to the replay's
+ * own state in place. Copying the whole state for every op made a replay, and so every append, cost its length times
+ * the state's size. `life.apply` (its reducer checks as it goes) and `merge` keep working on a copy.
+ */
+const CHECKS_FIRST = new Set(['entry.put', 'entry.forget', 'entry.retire', 'extract.commit', 'diary.write', 'diary.delete', 'diary.drop', 'import'])
+
 /** 11-sync-spec §1: ledger format version. v1.1 ops plus `merge`, decided item by item (§10). */
 export const LEDGER_VERSION = 3
 
@@ -706,6 +713,56 @@ export function isCheckpoint(space: string, value: unknown): value is Checkpoint
 }
 
 /**
+ * One op (envelope checked, not seen before) on `state`: the state to go on with and whether its rule refused it.
+ * A CHECKS_FIRST rule works on `state` itself; any other on a copy, so a refusal leaves `state` as it was.
+ */
+function applyOne(state: LedgerState, op: Op, erased: Erased | undefined): {state: LedgerState, refused: boolean} {
+  try {
+    const rule = has(RULES, op.type) ? RULES[op.type]! : null
+    if (rule === null) return {state, refused: false}
+    if (!rule.by.includes(op.by) || !rule.body(op.body)) return {state, refused: true}
+    if (CHECKS_FIRST.has(op.type)) {
+      rule.apply(state, op, erased)
+      return {state, refused: false}
+    }
+    const next = copy(state)
+    rule.apply(next, op, erased)
+    return {state: next, refused: false}
+  } catch {
+    // A §3 step-6 refusal (Rejected) or a value too deep to inspect.
+    return {state, refused: true}
+  }
+}
+
+/**
+ * Rules whose every accepted op changes the state (each writes its own new op id, or adds or removes a diary day), so
+ * a writer need not compare whole states to tell an applied op from an unchanged one.
+ */
+const ALWAYS_CHANGES = new Set(['entry.put', 'entry.retire', 'diary.write', 'diary.drop'])
+
+/** Whether `advance` takes ops of this type. */
+export const advances = (type: string): boolean => ALWAYS_CHANGES.has(type)
+
+/**
+ * The single writer's step (09 §7): `op`, a new op of this device, applied to `checkpoint` in place, as replayFrom
+ * would apply it. 'applied': the checkpoint moved and the state changed. 'dropped': refused, the checkpoint is as it
+ * was. null: an op this step does not take (another type, malformed or seen already), the checkpoint untouched: use
+ * replayFrom. The caller owns `checkpoint` (a copy of anything it shows). Never throws.
+ */
+export function advance(checkpoint: Checkpoint, raw: Op): 'applied' | 'dropped' | null {
+  try {
+    if (!ALWAYS_CHANGES.has(raw.type)) return null
+    const op = envelope(raw)
+    if (op === null || seenHas(checkpoint.seen, op)) return null
+    if (applyOne(checkpoint.state, op, checkpoint.erased).refused) return 'dropped'
+    checkpoint.seen = seenWith(checkpoint.seen, [op])
+    return 'applied'
+  } catch {
+    return null
+  }
+}
+
+/**
  * §7.1: continue from `checkpoint` with `ops` in the order given and return the
  * new checkpoint. Pure: `checkpoint` is not modified. Never throws.
  */
@@ -724,15 +781,9 @@ export function replayFrom(checkpoint: Checkpoint, ops: unknown): Checkpoint {
       if (fresh.has(op.id) || seenHas(checkpoint.seen, op)) continue
       fresh.add(op.id)
       added.push({device: op.device, n: op.n})
-      const rule = has(RULES, op.type) ? RULES[op.type]! : null
-      if (rule === null) continue
-      if (!rule.by.includes(op.by) || !rule.body(op.body)) {
-        dropped = Math.min(dropped + 1, Number.MAX_SAFE_INTEGER)
-        continue
-      }
-      const next = copy(state)
-      rule.apply(next, op, checkpoint.erased)
-      state = next
+      const step = applyOne(state, op, checkpoint.erased)
+      state = step.state
+      if (step.refused) dropped = Math.min(dropped + 1, Number.MAX_SAFE_INTEGER)
     } catch {
       // A §3 step-6 refusal (Rejected) or a value too deep to inspect: replay never throws.
       dropped = Math.min(dropped + 1, Number.MAX_SAFE_INTEGER)

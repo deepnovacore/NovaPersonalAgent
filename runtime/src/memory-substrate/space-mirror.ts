@@ -2,9 +2,9 @@ import {createHash} from 'node:crypto'
 import {z} from 'zod'
 import type {LedgerDatabase} from '../memory-ledger/store.js'
 import {canonicalJson} from '../text/canonical-json.js'
-import type {Json, JsonObject} from '../ledger-v2/primitives.js'
+import {equalJson, type Json, type JsonObject} from '../ledger-v2/primitives.js'
 import {importableDiary, importableMemory, type LedgerState} from '../ledger-v2/replay.js'
-import type {LedgerOpSpec, SpaceLedger} from '../ledger-v2/space-ledger.js'
+import type {LedgerAppend, LedgerOpSpec, SpaceLedger} from '../ledger-v2/space-ledger.js'
 import {diaryText} from './diary.js'
 import {queueMemoryFiles} from './file-authority.js'
 import {processingGrantSchema} from './source-state.js'
@@ -32,6 +32,9 @@ export function spaceLedgerOf(db: LedgerDatabase): SpaceLedger | null {
   const ledger = ledgers.get(db)
   return ledger?.available === true && !ledger.busy ? ledger : null
 }
+
+/** The ops that erase text (11 §9). */
+const ERASING = new Set(['entry.forget', 'diary.delete'])
 
 /** A purge whose forget has not reached the ledger yet: written in the purge's transaction, sent by the next outbound pass. */
 const PURGE_PENDING = -2
@@ -117,6 +120,11 @@ function entryOp(db: LedgerDatabase, row: EntryRevision, state: LedgerState, id:
     entry: id, kind: row.kind, origin: row.origin, content: ledgerJson(row.content) as JsonObject,
     evidence: evidenceOf(db, row.evidence_refs), valid_until: row.valid_until === null ? null : iso(row.valid_until),
   }
+  // The ledger already holds this revision as it is (sent before, then the app stopped before the mirror recorded it;
+  // the op may still wait for the hub): nothing to send, or every open would append it once more.
+  if (current !== undefined && current.deleted === null && current.kind === row.kind && current.origin === row.origin &&
+    current.written_by === (byUser ? 'user' : 'model') && equalJson(current.content!, body.content!) &&
+    equalJson(current.evidence!, body.evidence!) && equalJson(current.valid_until ?? null, body.valid_until!)) return null
   if (!byUser && current !== undefined) body.base = current.op as string
   return {type: 'entry.put', by: byUser ? 'user' : 'model', body, at: iso(row.recorded_at)}
 }
@@ -149,6 +157,10 @@ function mirrorOutbound(db: LedgerDatabase): void {
     .all(config.prefix, config.prefix + '\u{10ffff}').map(row => EntryRevisionSchema.parse(JSON.parse(String(row.payload_json))))
   const pendingPurges = db.prepare('SELECT entry_id FROM space_mirror WHERE revision=?').all(PURGE_PENDING).map(row => String(row.entry_id))
   for (const entryId of pendingPurges) sendPurge(db, ledger, config, entryId)
+  // Each row is a different entry or day, so every op is decided against the state before the pass and all of them go
+  // in one append: a backlog of hundreds (a first open after memory moved in) costs one write, not one each.
+  const state = ledger.state()
+  const sends: {row: EntryRevision, id: string, diary: string | null, spec: LedgerOpSpec | null}[] = []
   for (const row of rows) {
     const id = row.entry_id.slice(config.prefix.length)
     const diary = row.kind === 'diary' && id.startsWith('diary:') ? id.slice('diary:'.length) : null
@@ -157,10 +169,20 @@ function mirrorOutbound(db: LedgerDatabase): void {
       remember(db, row.entry_id, row.revision, '')
       continue
     }
-    const state = ledger.state()
-    const spec = diary !== null ? diaryOp(row, state, diary) : entryOp(db, row, state, id)
-    const applied = spec !== null && ledger.append(spec).outcome !== 'dropped'
-    const after = ledger.state()
+    sends.push({row, id, diary, spec: diary !== null ? diaryOp(row, state, diary) : entryOp(db, row, state, id)})
+  }
+  // The user's forgets and deleted days go first, on their own: if one fails, nothing after it is written (an erase
+  // that did not reach the disk stays in force in memory, and must not carry puts along with it).
+  const erases = sends.flatMap(send => send.spec !== null && ERASING.has(send.spec.type) ? [send.spec] : [])
+  const others = sends.flatMap(send => send.spec !== null && !ERASING.has(send.spec.type) ? [send.spec] : [])
+  // Each erase is its own write, as one that fails part way must not take back the text an earlier one blanked.
+  const outcomes = new Map<LedgerOpSpec, LedgerAppend>()
+  for (const batch of [...erases.map(spec => [spec]), others]) {
+    if (batch.length > 0) ledger.appendAll(batch).forEach((result, index) => outcomes.set(batch[index]!, result))
+  }
+  const after = ledger.state()
+  for (const {row, id, diary, spec} of sends) {
+    const applied = spec !== null && outcomes.get(spec)!.outcome !== 'dropped'
     const op = diary !== null ? after.diary.entries[diary]?.op : after.entries[id]?.op
     // Agreement is recorded only when the ledger took this revision (or already held it): otherwise inbound restores.
     remember(db, row.entry_id, row.revision, applied || spec === null ? opOf(op) : '')
