@@ -99,6 +99,15 @@ test('connection steps render only while Feishu is not connected', async () => {
   assert.equal(second.container.querySelector('.im-steps'), null, 'steps should disappear once Feishu is connected')
 })
 
+test('with the phone\'s login, this computer points to the phone instead of offering to sign in', async () => {
+  const b = bridge(feishuState({ state: 'unauthorized', signed_in: false, auth_issue: 'expired', notification_ready: false, login_from_phone: true }), deliverySnapshot({ primary_binding_id: 'nova', local: true }))
+  const v = render(<ImPanel api={b.api}/>)
+  await waitFor(() => assert.ok(v.getByText('这台电脑使用手机上的飞书登录。请在手机 NearSide 的「设置 → 飞书」中重新登录，登录后会自动同步过来。')))
+  assert.ok(v.getByText('这台电脑使用手机上的飞书登录，暂不能在电脑上授权飞书消息接收。'))
+  for (const name of ['登录飞书', '重新授权飞书', '授权飞书消息接收'])
+    assert.equal(v.queryByRole('button', { name }), null, name + ' should not be offered')
+})
+
 test('unavailable runtime still renders one Feishu card without setup controls', async () => {
   const b = bridge({ available: false, error: 'lark-cli 不可用' }, deliverySnapshot({ primary_binding_id: 'nova', local: true }))
   const v = render(<ImPanel api={b.api}/>)

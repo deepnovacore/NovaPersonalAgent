@@ -21,7 +21,7 @@ import {abortable} from '../src/core/camera-session.js';
 import {feishuSyncedChats} from '../src/connectors/feishu/synced-credential.js';
 import {feishuOrganizeEstimator} from '../src/connectors/feishu/estimate.js'
 import type {FeishuSyncPolicy} from '../src/personal-agent/settings-sync.js';
-import { structuredMention, FEISHU_DIRECT_SCOPES, FEISHU_SCOPES, FeishuConnector, type FeishuMessage, type FeishuOptions } from '../src/connectors/feishu/index.js';
+import { structuredMention, FEISHU_DIRECT_SCOPES, FEISHU_LOGIN_ON_PHONE, FEISHU_SCOPES, FeishuConnector, type FeishuMessage, type FeishuOptions } from '../src/connectors/feishu/index.js';
 
 test('saved account identity is restored without CLI or network initialization',async()=>{
  const directory=await mkdtemp(join(tmpdir(),'nova-feishu-restore-')),statePath=join(directory,'state.json');
@@ -915,6 +915,23 @@ function syncedFixture(directory:string,options:{owner?:()=>boolean,direct?:(arg
     }});
   return {connector,cli,direct,ingested};
 }
+
+test('with the phone\'s login, signing in here is refused before anything pauses, and the view says to sign in on the phone', async () => {
+  const directory=await mkdtemp(join(tmpdir(),'nova-feishu-phone-login-'));
+  const {connector,cli,direct}=syncedFixture(directory,{policy:()=>({enabled:true,history_days:14,organize:true})});
+  try{
+    await connector.open();
+    await connector.adoptSynced({chats:['oc_a']});
+    assert.equal(connector.snapshot().login_from_phone,true);
+    const paused=connector.snapshot().state;
+    for(const method of ['feishu.login','feishu.notification.login'])
+      await assert.rejects(connector.command(method),(error:Error)=>error.message===FEISHU_LOGIN_ON_PHONE);
+    assert.equal(connector.snapshot().state,paused,'a refused sign-in leaves reading as it was');
+    assert.ok(![...cli,...direct].some(args=>args[0]==='auth'&&args[1]==='login'),'no login command runs');
+    await connector.adoptSynced(null);
+    assert.equal(connector.snapshot().login_from_phone,undefined,'without the phone\'s login this computer signs in itself');
+  } finally {await connector.close();await rm(directory,{recursive:true,force:true});}
+});
 
 test('board feishu-scope-1213: switched off reads nothing; on reads two weeks without organizing; 「开始整理」 allows it', async () => {
   const directory=await mkdtemp(join(tmpdir(),'nova-feishu-switch-'));
