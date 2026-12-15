@@ -59,7 +59,7 @@ const base=z.object({prefix:z.string().regex(/^personal:[^:]+:$/u),provider:id,r
 const owner={batch_id:id,task_id:id,run_id:id}
 export const processingRequestSchema=z.discriminatedUnion('action',[
  z.object({action:z.literal('claim'),local_day:localDaySchema.optional()}).strict(),
- z.object({action:z.literal('status')}).strict(),
+ z.object({action:z.literal('status'),hold_below:z.number().int().positive().optional()}).strict(),
  z.object({action:z.literal('batch'),batch_id:id}).strict(),
  z.object({action:z.literal('bind'),...owner}).strict(),
  z.object({action:z.literal('read'),batch_id:id}).strict(),
@@ -357,7 +357,16 @@ export function sourceProcessingOperation(db:LedgerDatabase,input:unknown):unkno
   const row=db.prepare('SELECT count(*) count,max(seq) high FROM processing_events WHERE prefix=? AND seq>=?').get(prefix,state.cursor.seq+Number(state.cursor.offset===0))!
   const prior=db.prepare("SELECT payload_json FROM processing_batches WHERE prefix=? AND status IN ('claimed','bound')").get(prefix)
   const blocking=prior?batchSchema.parse(JSON.parse(String(prior.payload_json))):null
-  return {...state,recipe:provider,active_batch:blocking,reconciliation_required:!!blocking&&blocking.provider!==provider,pending_changes:Number(row.count),high_watermark:Number(row.high??state.cursor.seq)}
+  // Work the host must not hold back for a quiet stretch: anything the user asked for (a refresh, a compaction), a recipe
+  // change, the warmup, or a pending change to a source other than an incoming message (a file, the conversation, a correction).
+  const from=state.cursor.seq+Number(state.cursor.offset===0),pendingDecision=(kind:string)=>!!db.prepare("SELECT 1 FROM processing_decisions WHERE prefix=? AND kind=? AND id=? AND value='pending'").get(prefix,kind,provider)
+  const stored=db.prepare('SELECT json_extract(payload_json,\'$.synthesis_key\') AS synthesis,json_extract(payload_json,\'$.generation_version\') AS generation FROM processing_profiles WHERE prefix=? AND provider=?').get(prefix,provider)
+  const immediate=pendingDecision('refresh')||pendingDecision('compact')||!db.prepare("SELECT 1 FROM processing_decisions WHERE prefix=? AND kind='warmup' AND id=? AND value='done'").get(prefix,provider)
+   ||!!stored?.synthesis&&stored.generation!==PROFILE_GENERATION_VERSION
+   // Only asked when the host would otherwise hold a short queue (`hold_below`): a long backlog is admitted anyway, and
+   // scanning it on every status read would cost a pass over the whole backlog each time.
+   ||q.hold_below!==undefined&&Number(row.count)>0&&Number(row.count)<q.hold_below&&!!db.prepare("SELECT 1 FROM processing_events q JOIN memory_evidence e ON e.id=q.evidence_id WHERE q.prefix=? AND q.seq>=? AND json_extract(e.payload_json,'$.source_kind') NOT IN ('im','mail') LIMIT 1").get(prefix,from)
+  return {...state,recipe:provider,active_batch:blocking,reconciliation_required:!!blocking&&blocking.provider!==provider,pending_changes:Number(row.count),high_watermark:Number(row.high??state.cursor.seq),immediate}
  }
  if(q.action==='claim'){
   const existing=active();if(existing)return existing

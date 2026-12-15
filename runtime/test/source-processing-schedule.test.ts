@@ -266,3 +266,65 @@ test('saved observations cannot commit a batch whose Profile publication failed'
   assert.equal((await op({action:'status'}) as {completed_batches:number}).completed_batches,0)
  }finally{await host.close();db.close();await rm(dir,{recursive:true,force:true})}
 })
+
+// 12-15: a trickle of incoming messages is organized at most once per window, or sooner once enough have piled up; a
+// backlog drains at full speed and anything the user wrote or asked for is not held.
+test('incoming messages trickle in: organized once per window or once enough pile up, never one batch each',async()=>{
+ const dir=await mkdtemp(join(await realpath(tmpdir()),'source-cadence-'))
+ const {SOURCE_PROCESSING_CADENCE}=await import('../src/personal-agent/source-processing-agent.js')
+ let clock=Date.parse('2026-12-15T09:00:00Z')
+ const f=pipelineFixture(dir)
+ let resource:PersonalMemoryResource|undefined
+ const memory=()=>resource??=({sourceProcessing:(request:ProcessingRequest)=>f.op(request),sourceProcessingConsumer:()=>pipelineProvider}) as unknown as PersonalMemoryResource
+ const host=new PersonalAgentHost({path:join(dir,'personal.json'),userScope:'test',memory,pool:new SuggestionPool(),evidence:()=>null,now:()=>new Date(clock)})
+ // Messages you wrote yourself are organized; another chat's chatter is not, but still counts as a change.
+ const source_id=pipelinePrefix+'chat:team';let n=0
+ const message=(self=true)=>{const at=new Date(clock).toISOString();n++
+  memoryOperation(f.db,'append_evidence',{id:pipelinePrefix+'e:m'+n,source_id,source_kind:'im',locator:'chat://message/m'+n,raw_text:'Message '+n,hash:'m'+n,observed_at:at,recorded_at:at,trust:'untrusted_external',source_metadata:{provider:'feishu',sender_type:'user',sender_id:self?'ou_self':'ou_other',account_id:'a',recipient_id:'ou_self',chat_id:'oc',message_id:'m'+n,mention:'none'}})}
+ const pending=async()=>(await f.op({action:'status'}) as {pending_changes:number}).pending_changes
+ const batches=()=>f.ended(host).filter(run=>run.outcome==='completed').length
+ // A round runs until the queue is empty: each tick admits at most one batch.
+ const settle=async()=>{for(let i=0;i<40;i++){await host.sourceProcessingAgent.tick();await host.sourceProcessingAgent.idle()}}
+ try{
+  memoryOperation(f.db,'source_grant',{source_id,expected_revision:0,grant:{revision:1,scope_revision:0,extraction_provider:pipelineProvider,embedding_provider:null,conversation_providers:[]}})
+  await host.open()
+  // Catching up after a start: what is waiting is organized right away, to the end of the queue.
+  for(let i=0;i<20;i++)message()
+  await settle();assert.equal(await pending(),0,'a start catches up at once');const caught=batches();assert.ok(caught>=3,'twenty messages fill several batches')
+  // A few messages a minute apart: held, and nothing is organized.
+  for(let i=0;i<5;i++){clock+=60_000;message();await settle()}
+  assert.equal(batches(),caught,'a trickle waits for the window');assert.equal(await pending(),5)
+  // Once the window has passed, what waited is organized in one go.
+  clock+=SOURCE_PROCESSING_CADENCE.windowMs;await settle()
+  assert.equal(batches(),caught+1,'five held messages make one batch');assert.equal(await pending(),0)
+  // Inside the next window: one short of the threshold waits, the threshold does not.
+  for(let i=0;i<SOURCE_PROCESSING_CADENCE.pendingChanges-1;i++)message(false)
+  clock+=60_000;await settle();assert.equal(await pending(),SOURCE_PROCESSING_CADENCE.pendingChanges-1,'one short of the threshold waits')
+  message();await settle();assert.equal(await pending(),0,'the threshold admits at once');assert.equal(batches(),caught+2)
+  // Something other than an incoming message (a file, the conversation, a correction) is not held.
+  clock+=60_000;message();await settle();assert.equal(await pending(),1)
+  f.add();await settle();assert.equal(await pending(),0,'a non-message source is not held')
+ }finally{await host.close();f.db.close();await rm(dir,{recursive:true,force:true})}
+})
+
+test('a claim that scanned its page budget without anything to organize keeps the round going',async()=>{
+ const dir=await mkdtemp(join(await realpath(tmpdir()),'source-cadence-scan-'))
+ let clock=Date.parse('2026-12-15T09:00:00Z')
+ const f=pipelineFixture(dir)
+ let resource:PersonalMemoryResource|undefined
+ const memory=()=>resource??=({sourceProcessing:(request:ProcessingRequest)=>f.op(request),sourceProcessingConsumer:()=>pipelineProvider}) as unknown as PersonalMemoryResource
+ const host=new PersonalAgentHost({path:join(dir,'personal.json'),userScope:'test',memory,pool:new SuggestionPool(),evidence:()=>null,now:()=>new Date(clock)})
+ const source_id=pipelinePrefix+'chat:busy',at=new Date(clock).toISOString()
+ const message=(n:number,self:boolean)=>memoryOperation(f.db,'append_evidence',{id:pipelinePrefix+'e:b'+n,source_id,source_kind:'im',locator:'chat://message/b'+n,raw_text:'Busy '+n,hash:'b'+n,observed_at:at,recorded_at:at,trust:'untrusted_external',source_metadata:{provider:'feishu',sender_type:'user',sender_id:self?'ou_self':'ou_other',account_id:'a',recipient_id:'ou_self',chat_id:'oc',message_id:'b'+n,mention:'none'}})
+ try{
+  memoryOperation(f.db,'source_grant',{source_id,expected_revision:0,grant:{revision:1,scope_revision:0,extraction_provider:pipelineProvider,embedding_provider:null,conversation_providers:[]}})
+  await host.open();await host.sourceProcessingAgent.tick();await host.sourceProcessingAgent.idle()
+  // Just more of other people's chatter than one claim scans (25 pages of 200), then one message of yours: what is left
+  // after the first claim is below the threshold.
+  for(let n=0;n<5010;n++)message(n,false)
+  message(9999,true)
+  for(let i=0;i<10;i++){await host.sourceProcessingAgent.tick();await host.sourceProcessingAgent.idle()}
+  assert.equal((await f.op({action:'status'}) as {pending_changes:number}).pending_changes,0,'the round reaches your message without waiting for the window')
+  assert.equal(f.ended(host).filter(run=>run.outcome==='completed').length,1)
+ }finally{await host.close();f.db.close();await rm(dir,{recursive:true,force:true})}
+})
