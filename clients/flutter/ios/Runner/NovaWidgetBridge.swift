@@ -8,7 +8,7 @@ import WidgetKit
 /// they show into the App Group, and a widget tap comes back as a route that
 /// Dart takes once it has somewhere to show it.
 final class NovaWidgetBridge: NSObject, FlutterSceneLifeCycleDelegate {
-  /// A tap not yet taken by Dart: its route ("timeline", "chat" or "voice")
+  /// A tap not yet taken by Dart: its route ("timeline", "chat", "voice" or "news")
   /// and, as "space", the Space the widget showed.
   static var pendingRoute: [String: String]?
   private static var channel: FlutterMethodChannel?
@@ -119,7 +119,7 @@ final class NovaWidgetBridge: NSObject, FlutterSceneLifeCycleDelegate {
   @discardableResult
   static func open(_ url: URL) -> Bool {
     guard url.scheme?.lowercased() == Bundle.main.bundleIdentifier?.lowercased(),
-          var route = url.host, ["timeline", "chat", "voice"].contains(route) else { return false }
+          var route = url.host, ["timeline", "chat", "voice", "news"].contains(route) else { return false }
     // Without the widgets' token the link may come from anywhere: it opens
     // the chat instead of turning the microphone on.
     let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems

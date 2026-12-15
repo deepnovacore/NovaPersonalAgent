@@ -15,8 +15,15 @@ class FeishuCollection extends ChangeNotifier with WidgetsBindingObserver {
     BackgroundExecution? execution,
     this.intent,
     bool Function()? pullsHere,
+    bool Function()? enabled,
   }) : execution = execution ?? BackgroundExecution(),
-       _pullsHere = pullsHere ?? _ownerAllows;
+       _pullsHere = pullsHere ?? _ownerAllows,
+       _enabled = enabled ?? _always;
+  static bool _always() => true;
+
+  /// Board feishu-scope-1213: the Space's Feishu switch; off, nothing is read.
+  final bool Function() _enabled;
+  bool get enabled => _enabled();
   final FeishuIngest ingest;
   final BackgroundExecution execution;
   final LifePersistence? intent;
@@ -143,7 +150,7 @@ class FeishuCollection extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   Future<void> start({String? chat}) {
-    if (_disposed) return Future.value();
+    if (_disposed || !_enabled()) return Future.value();
     if (_flight != null) return _flight!;
     if (!pullsHere()) {
       // Nothing is reset: the cursors and a saved queue wait for this phone.
@@ -206,7 +213,7 @@ class FeishuCollection extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   bool get _valid {
-    if (_disposed || _stop || !_sameAuthorization) return false;
+    if (_disposed || _stop || !_sameAuthorization || !_enabled()) return false;
     if (pullsHere()) return true;
     // The computer took Feishu over: stop between pages, keeping the queue.
     waitingForOwner = true;
@@ -440,6 +447,7 @@ class FeishuCollection extends ChangeNotifier with WidgetsBindingObserver {
     DateTime before,
   ) async {
     if (!ingest.auth.authorized) return _fetch('unavailable', 'login_required');
+    if (!_enabled()) return _fetch('unavailable', 'sync_off');
     try {
       final sources = ingest.sources;
       // Every accessible chat: found again each time, as [start] does, so a
@@ -496,6 +504,10 @@ class FeishuCollection extends ChangeNotifier with WidgetsBindingObserver {
         final seen = <String>{};
         try {
           do {
+            // Switched off meanwhile: nothing more is read.
+            if (!_enabled()) {
+              return _fetch('partial', 'sync_off', leftOut + unread(index));
+            }
             // A computer took Feishu over: it reads from here on.
             if (!pullsHere()) {
               return _fetch(

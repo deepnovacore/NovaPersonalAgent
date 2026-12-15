@@ -149,10 +149,19 @@ void main() {
       expect(store.sources.length, 29);
       expect(store.sources, isNot(contains('chat0')));
       expect(store.checkpoint('chat1')['paused'], true);
+      // Board feishu-scope-1213: a found chat starts at the Space's window
+      // (14 days unless told), never at 1970.
       expect(
         store.checkpoint('chat29')['from'],
-        DateTime.utc(1970).toIso8601String(),
+        clock.subtract(const Duration(days: 14)).toIso8601String(),
       );
+      final everything = FeishuIngest(
+        auth,
+        store,
+        now: () => clock,
+        window: (_) => DateTime.utc(1970),
+      );
+      expect(everything.historyFrom(), DateTime.utc(1970));
       await store.setAllAccessible(false);
       final restored = SourceStore(disk, now: () => clock);
       await restored.open();

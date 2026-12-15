@@ -87,6 +87,8 @@ export function initializeMemory(database:LedgerDatabase):void {
   initializeRetrieval(database)
   database.exec(`CREATE TABLE IF NOT EXISTS memory_evidence(id TEXT PRIMARY KEY,source_id TEXT NOT NULL,hash TEXT NOT NULL,payload_json TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS memory_message_heads(key TEXT PRIMARY KEY,evidence_id TEXT NOT NULL REFERENCES memory_evidence(id) ON DELETE CASCADE);
+    CREATE TABLE IF NOT EXISTS memory_evidence_first_retention(evidence_id TEXT PRIMARY KEY REFERENCES memory_evidence(id) ON DELETE CASCADE,retention_until TEXT NOT NULL);
+    CREATE TRIGGER IF NOT EXISTS memory_evidence_first_retention_delete AFTER DELETE ON memory_evidence BEGIN DELETE FROM memory_evidence_first_retention WHERE evidence_id=OLD.id; END;
     CREATE INDEX IF NOT EXISTS memory_evidence_source ON memory_evidence(source_id);
     CREATE INDEX IF NOT EXISTS memory_evidence_profile_time ON memory_evidence(json_extract(payload_json,'$.observed_at') DESC,id DESC) WHERE json_extract(payload_json,'$.source_kind') IN ('im','mail');
     CREATE INDEX IF NOT EXISTS memory_evidence_conversation_time ON memory_evidence(json_extract(payload_json,'$.observed_at') DESC) WHERE json_extract(payload_json,'$.source_kind')='conversation';
@@ -102,6 +104,8 @@ export function initializeMemory(database:LedgerDatabase):void {
   initializeSpaceMirror(database)
 }
 const DIARY_EVIDENCE_PER_DAY=64
+/** What per-message extraction wrote: these, and the contacts it made for commitments. */
+const EXTERNAL_EXPIRY_KINDS=new Set(['fact','preference','plan','concern','commitment','entity'])
 const scrubber = new SensitiveContentPolicy()
 function scrub(value:unknown, redactions:string[],path='content'):unknown {
   if (typeof value === 'string') {const result=scrubber.scrub(path,value);if(result.kind==='clean')return value;redactions.push(path);return result.kind==='redacted'?result.value:null}
@@ -134,6 +138,11 @@ export function processingStamp(db:LedgerDatabase,ids:readonly string[],purpose:
   return sha256(canonicalJson(records.map(e=>{const object=sourceObjectFor(db,e!.source_id);return {id:e!.id,grant:readProcessingGrant(db,e!.source_id),activation:object?.activation_revision??null,fence:object?readConnection(db,object.connection_id)?.fence:null}})))
 }
 export const retrievalEvidence=(db:LedgerDatabase,id:string):EvidenceRecord|null=>effectiveEvidence(db,id)
+/** The record as derived work is keyed to it: a retention later extended by reading the text again reads as the first one. */
+export function evidenceForStamp(db:LedgerDatabase,record:EvidenceRecord):EvidenceRecord{
+  const first=db.prepare('SELECT retention_until FROM memory_evidence_first_retention WHERE evidence_id=?').get(record.id)?.retention_until
+  return typeof first==='string'?{...record,retention_until:first}:record
+}
 function write(db:LedgerDatabase,candidate:Candidate,deleted=false):EntryRevision|null {
   if(isPermanentlyPurged(db,candidate.entry_id))throw Error('STORE_PURGED_ID')
   const previous=current(db,candidate.entry_id)
@@ -169,7 +178,7 @@ function gitHubCaptured(db:LedgerDatabase,record:EvidenceRecord):boolean{
   const scope=readConnection(db,object.connection_id)?.scope as {selection?:{captureAfter?:unknown}|null}|null|undefined,after=scope?.selection?.captureAfter
   return typeof after==='string'&&Date.parse(record.observed_at)>=Date.parse(after)
 }
-export type MemoryOperation = 'engine_outbox'|'space_ledger'|'flush_files'|'space_source_input'|'space_source_inputs'|'space_source_forget_sender'|'space_source_snapshot'|'space_source_refs'|'explicit_begin'|'explicit_write'|'explicit_lookup'|'timeline_evidence'|'timeline_retired'|'message_window'|'source_search'|'source_processing'|'append_evidence_batch'|'invalidate_message'|'profile_evidence'|'purge_index_complete'|'purge'|'purge_status'|'conversation_snapshot'|'enable_files'|'commit_diary'|'diary_evidence'|'diary_withheld'|'diary_closed'|'commit_consolidation'|'life_load'|'life_mutate'|'life_capture_im'|'daily_evidence'|'im_context'|'append_evidence'|'merge'|'list'|'history'|'evidence'|'delete_source'|'expire'|'forget'|'record_extraction'|'record_evidence_batch'|'migrate_legacy'|'pending_evidence'|'extraction_done'|'pending_vectors'|'write_vectors'|'search'|'retrieval_evidence'|'source_connection'|'source_apply_page'|'source_pending'|'source_revision'|'invalidate_evidence'|'source_grant'|'processing_evidence'|'extraction_ticket'|'commit_extraction'|'processing_stamp'|'source_events'
+export type MemoryOperation = 'engine_outbox'|'space_ledger'|'flush_files'|'space_source_input'|'space_source_inputs'|'space_source_forget_sender'|'space_source_snapshot'|'space_source_refs'|'explicit_begin'|'explicit_write'|'explicit_lookup'|'timeline_evidence'|'timeline_retired'|'message_window'|'source_search'|'source_processing'|'append_evidence_batch'|'invalidate_message'|'profile_evidence'|'purge_index_complete'|'purge'|'purge_status'|'conversation_snapshot'|'enable_files'|'commit_diary'|'diary_evidence'|'diary_withheld'|'diary_closed'|'commit_consolidation'|'life_load'|'life_mutate'|'life_capture_im'|'daily_evidence'|'im_context'|'append_evidence'|'merge'|'list'|'history'|'evidence'|'delete_source'|'expire'|'expire_external'|'restore_external'|'forget'|'record_extraction'|'record_evidence_batch'|'migrate_legacy'|'pending_evidence'|'extraction_done'|'pending_vectors'|'write_vectors'|'search'|'retrieval_evidence'|'source_connection'|'source_apply_page'|'source_pending'|'source_revision'|'invalidate_evidence'|'source_grant'|'processing_evidence'|'extraction_ticket'|'commit_extraction'|'processing_stamp'|'source_events'
 export function memoryOperation(db:LedgerDatabase,operation:MemoryOperation,input:unknown,transaction=true):unknown {
   const value=z.record(z.string(),z.unknown()).parse(input)
   const deferFiles=operation==='explicit_write'&&z.boolean().parse(value.defer_files??false)
@@ -368,7 +377,14 @@ export function memoryOperation(db:LedgerDatabase,operation:MemoryOperation,inpu
           && Date.parse(safe.retention_until)>Date.parse(existing.retention_until)
           ? {...existing,retention_until:safe.retention_until}:existing
         if(!existing)db.prepare('INSERT INTO memory_evidence VALUES(?,?,?,?)').run(safe.id,safe.source_id,safe.hash,canonicalJson(safe))
-        else if(refreshed!==existing)db.prepare('UPDATE memory_evidence SET payload_json=? WHERE id=?').run(canonicalJson(refreshed),safe.id)
+        else if(refreshed!==existing){
+          // Read again: only how long the text is kept moves. What was derived from it is keyed to the retention it was
+          // first processed under (evidenceForStamp), so it stays valid and is not processed again. Text that had
+          // already lapsed comes back as new.
+          if(Date.parse(existing.retention_until!)>Date.now())db.prepare('INSERT OR IGNORE INTO memory_evidence_first_retention VALUES(?,?)').run(safe.id,existing.retention_until)
+          else db.prepare('DELETE FROM memory_evidence_first_retention WHERE evidence_id=?').run(safe.id)
+          db.prepare('UPDATE memory_evidence SET payload_json=? WHERE id=?').run(canonicalJson(refreshed),safe.id)
+        }
         if(['im','mail'].includes(safe.source_kind))db.prepare('INSERT INTO memory_message_heads VALUES(?,?) ON CONFLICT(key) DO UPDATE SET evidence_id=excluded.evidence_id').run(createHash('sha256').update(canonicalJson([safe.source_id,safe.locator])).digest('hex'),safe.id)
         result=refreshed??safe;break
       }
@@ -482,6 +498,45 @@ export function memoryOperation(db:LedgerDatabase,operation:MemoryOperation,inpu
           const candidate=CandidateSchema.parse({...fields,op:'tombstone',origin:'inferred',written_by:'merge',content:{reason:'evidence_deleted'},recorded_at:new Date().toISOString()})
           ;(result as EntryRevision[]).push(write(db,candidate,true)!)
         }}break
+      }
+      // 12-13 option A: automatic memories that came only from Feishu or mail and were never confirmed are marked
+      // expired once (a new revision, valid until now); restoring writes them back as they were.
+      case 'expire_external': case 'restore_external': {
+        const q=z.object({entry_prefix:z.string().min(1).max(200),now:date.optional()}).strict().parse(value),at=q.now??new Date().toISOString()
+        db.exec('CREATE TABLE IF NOT EXISTS memory_external_expiry(prefix TEXT NOT NULL,entry_id TEXT NOT NULL,revision INTEGER NOT NULL,PRIMARY KEY(prefix,entry_id)); CREATE TABLE IF NOT EXISTS memory_external_expiry_runs(prefix TEXT PRIMARY KEY,at TEXT NOT NULL,restored INTEGER NOT NULL DEFAULT 0)')
+        // Only the validity changes, so the revision is written as is: evidence that has since aged out or been
+        // superseded must not stop the rest, and the memory files are queued once for the whole pass.
+        const revalidate=(row:EntryRevision,validUntil:string|null):EntryRevision=>{
+          const next=EntryRevisionSchema.parse({...row,revision:row.revision+1,supersedes:row.revision,op:'update',recorded_at:at,valid_until:validUntil})
+          db.prepare('INSERT INTO memory_revisions VALUES(?,?,?)').run(next.entry_id,next.revision,canonicalJson(next));db.prepare('DELETE FROM memory_vectors WHERE entry_id=?').run(next.entry_id)
+          projectWorkspaceRevision(db,next,row);return next
+        }
+        let count=0
+        if(operation==='expire_external'){
+          if(db.prepare('SELECT 1 FROM memory_external_expiry_runs WHERE prefix=?').get(q.entry_prefix)){result=0;break}
+          for(const row of all(db)){
+            if(!row.entry_id.startsWith(q.entry_prefix)||row.op==='tombstone'||row.origin!=='inferred'||row.written_by!=='merge'||!EXTERNAL_EXPIRY_KINDS.has(row.kind)||(row.valid_until!==null&&Date.parse(row.valid_until)<=Date.parse(at)))continue
+            const kinds=row.evidence_refs.map(ref=>evidence(db,ref)?.source_kind)
+            if(!kinds.length||!kinds.every(kind=>kind==='im'||kind==='mail'))continue
+            const next=revalidate(row,at)
+            db.prepare('INSERT OR REPLACE INTO memory_external_expiry(prefix,entry_id,revision) VALUES(?,?,?)').run(q.entry_prefix,row.entry_id,next.revision);count++
+          }
+          db.prepare('INSERT INTO memory_external_expiry_runs(prefix,at) VALUES(?,?)').run(q.entry_prefix,at)
+        }else{
+          for(const marked of db.prepare('SELECT entry_id,revision FROM memory_external_expiry WHERE prefix=?').all(q.entry_prefix)){
+            const row=current(db,String(marked.entry_id))
+            // Changed since (corrected, forgotten, written again): the user's later state stands.
+            if(!row||row.revision!==Number(marked.revision)||row.op==='tombstone'||isPermanentlyPurged(db,row.entry_id))continue
+            // Evidence the user has since corrected away or forgotten stays out, as the merge path would keep it.
+            if(row.evidence_refs.some(ref=>{const record=evidence(db,ref);return !record||db.prepare('SELECT 1 FROM memory_suppressed WHERE hash=?').get(record.hash)!==undefined}))continue
+            const prior=db.prepare('SELECT payload_json FROM memory_revisions WHERE entry_id=? AND revision=?').get(row.entry_id,row.revision-1)
+            revalidate(row,prior?EntryRevisionSchema.parse(JSON.parse(String(prior.payload_json))).valid_until:null);count++
+          }
+          db.prepare('DELETE FROM memory_external_expiry WHERE prefix=?').run(q.entry_prefix)
+          db.prepare('UPDATE memory_external_expiry_runs SET restored=1 WHERE prefix=?').run(q.entry_prefix)
+        }
+        if(count)queueMemoryFiles(db)
+        result=count;break
       }
       case 'expire': {
         const now=Date.parse(date.parse(value.now??new Date().toISOString()));let count=0

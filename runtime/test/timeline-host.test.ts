@@ -1,4 +1,5 @@
 import {test} from 'node:test'
+import {TIMELINE_SCREENING_ROWS} from '../src/personal-agent/timeline-inputs.js'
 import assert from 'node:assert/strict'
 import {mkdtemp,rm,realpath,readFile} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
@@ -116,7 +117,7 @@ test('host opens, scopes and flushes the incremental timeline cache',async()=>{
   await host.close()
   const saved=JSON.parse(await readFile(join(dir,'state.json.timeline-cache.json'),'utf8')) as {version:number;topics:{members:{id:string}[]}[];stages:unknown[]}
   assert.equal(saved.version,1)
-  assert.equal(saved.topics.length,2,'screening results were persisted through the host wiring')
+  assert.equal(saved.topics.length,Math.ceil(201/TIMELINE_SCREENING_ROWS),'screening results were persisted through the host wiring')
   assert.ok(saved.stages.length>=3,'stage replies were flushed on close')
  }finally{await rm(dir,{recursive:true,force:true})}
 })
@@ -174,9 +175,9 @@ test('the timeline writer sends no model call that its pre-send check refuses',a
  assert.ok(asked>0);assert.equal(gateway.completions,0)
 })
 
-test('a call that waited does not trust a check that began before it arrived, and a moved version alone does not clear the cache',async t=>{
+test('a call that waited does not trust a check that began before it arrived, and a moved version alone does not touch the cache',async t=>{
  const dir=await mkdtemp(join(await realpath(tmpdir()),'timeline-host-race-'))
- const clears=t.mock.method(TimelineCache.prototype,'clear')
+ const clears=t.mock.method(TimelineCache.prototype,'clear'),forgets=t.mock.method(TimelineCache.prototype,'forget')
  let allowed=true,version='1',hold:Promise<void>|undefined,sent=0,late:unknown,moved:unknown
  const input={id:'personal:race',version:'1',kind:'im',text:'Release passed',observed_at:new Date().toISOString()}
  // A read answers with what was readable when it began, however long it takes.
@@ -199,8 +200,8 @@ test('a call that waited does not trust a check that began before it arrived, an
  try{
   await host.open({deferBackground:true});await host.refreshTimeline();await host.timeline.refresh()
   assert.match(String(late),/processing_consent_required/,'the call that waited was refused');assert.equal(sent,1,'only the call checked before the withdrawal went out')
-  assert.ok(clears.mock.callCount()>0,'a source that left clears the cache')
-  allowed=true;const before=clears.mock.callCount();await host.refreshTimeline();await host.timeline.refresh()
-  assert.match(String(moved),/processing_consent_required/);assert.equal(clears.mock.callCount(),before,'a moved version alone keeps the cache')
+  assert.deepEqual(forgets.mock.calls.map(call=>call.arguments[0]),[[input.id]],'a source that left is forgotten, and only it');assert.equal(clears.mock.callCount(),0,'the rest of the cache stays')
+  allowed=true;await host.refreshTimeline();await host.timeline.refresh()
+  assert.match(String(moved),/processing_consent_required/);assert.equal(forgets.mock.callCount(),1,'a moved version alone keeps the cache');assert.equal(clears.mock.callCount(),0)
  }finally{await host.close();await rm(dir,{recursive:true,force:true})}
 })

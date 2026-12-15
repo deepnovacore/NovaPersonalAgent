@@ -1017,6 +1017,19 @@ footer { position: fixed; bottom: 0; left: 0; right: 0; z-index: 20; min-height:
 #im-section fieldset, #connections-section fieldset { border: 1px solid var(--line); border-radius: 12px; padding: 12px 16px; margin: 18px 0; }
 #im-error, #connections-error { color: var(--danger, #b42318); }
 
+/* Board feishu-scope-1213: the Space's Feishu switch, the history window and the estimate before organizing. */
+.im-sync { padding: 14px 0; border-bottom: 1px solid var(--line); }
+.im-sync-toggle { display: flex; align-items: flex-start; gap: 12px; }
+.im-sync-toggle > input[role="switch"] { margin-top: 2px; }
+.im-sync-copy { flex: 1; min-width: 0; }
+.im-sync-copy > b { display: block; font-weight: 550; font-size: 13px; }
+.im-sync-copy > span { display: block; margin-top: 2px; color: var(--ink-dim); font-size: 11px; }
+.im-sync-history { display: flex; align-items: center; gap: 12px; margin-top: 12px; }
+.im-sync-label { color: var(--ink-dim); font-size: 12px; }
+.im-sync-estimate { margin-top: 12px; padding: 10px 12px; border-radius: var(--radius-lg, 10px); background: var(--warn-wash, rgba(214, 150, 40, .12)); }
+.im-sync-estimate > p { margin: 0; font-size: 12px; }
+.im-sync-estimate > .im-sync-amount { margin: 2px 0; font-size: 17px; font-weight: 650; }
+.im-sync-buttons { display: flex; gap: 8px; margin-top: 8px; }
 .im-steps { display: flex; gap: 24px; padding: 16px 0; list-style-position: inside; color: var(--ink-dim); border-bottom: 1px solid var(--line); }
 .im-steps [aria-current="step"] { color: var(--accent); font-weight: 600; }
 .im-field { display: flex; flex-direction: column; gap: 6px; margin: 14px 0; }

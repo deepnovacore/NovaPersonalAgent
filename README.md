@@ -2,7 +2,7 @@
 
 <div align="center">
 
-<img src="assets/brand/npa-header.svg" alt="NearSide — Understands you. Interacts in real time." width="100%">
+<img src="assets/brand/npa-header.svg" alt="NearSide — Always on your nearside. Never goes beyond your nearside." width="100%">
 
 <a href="README.md"><ins>简体中文</ins></a> | <a href="README.en.md"><ins>English</ins></a>
 

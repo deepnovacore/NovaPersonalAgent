@@ -24,16 +24,28 @@ class StateGateway implements ModelGateway {
  }
 }
 
-test('identical routine alerts are folded into their newest copy with a repeat count',async()=>{
+test('identical routine alerts of one day fold into their first copy with a count',async()=>{
  const inputs=[...['00','01','02'].map((hour,i)=>({...input('d'+i,'disk usage alert on node-7',`2026-10-17T${hour}:00:00Z`),relation:'system' as const})),input('u1','unrelated project update','2026-10-17T03:00:00Z')]
  const gateway=new StateGateway({card:request=>{const body=JSON.parse(request.prompt) as {inputs:{key:string;text:string}[]};return card(body.inputs[0]!.key,body.inputs[0]!.text)}})
  const result=await new GatewayPersonalWriter({gateway,model:'fixture'}).generateTimeline(inputs,context,new AbortController().signal)
+ assert.equal(result.diagnostics?.notifications_folded,2)
+ const compose=gateway.requests.find(request=>(request.usage?.operation??'')==='compose')!
+ const body=JSON.parse(compose.prompt) as {inputs:{key:string;text:string;similar_notifications?:{count:number}}[]}
+ assert.equal(body.inputs.length,2,'one copy of the repeated alert plus the unrelated message')
+ const repeated=body.inputs.find(entry=>entry.text==='disk usage alert on node-7')
+ assert.equal(repeated?.similar_notifications?.count,2,'the kept copy carries how many more alerts it stands for')
+ assert.ok(result.completed_input_ids?.includes('d2'),'a folded copy counts as covered')
+})
+
+test('the same alert on different days still folds into its newest copy at writing time',async()=>{
+ const inputs=[...['15','16','17'].map((day,i)=>({...input('d'+i,'disk usage alert on node-7',`2026-10-${day}T00:00:00Z`),relation:'system' as const})),input('u1','unrelated project update','2026-10-17T03:00:00Z')]
+ const gateway=new StateGateway({card:request=>{const body=JSON.parse(request.prompt) as {inputs:{key:string;text:string}[]};return card(body.inputs[0]!.key,body.inputs[0]!.text)}})
+ const result=await new GatewayPersonalWriter({gateway,model:'fixture'}).generateTimeline(inputs,context,new AbortController().signal)
+ assert.equal(result.diagnostics?.notifications_folded,0)
  assert.equal(result.diagnostics?.duplicates_folded,2)
  const compose=gateway.requests.find(request=>(request.usage?.operation??'')==='compose')!
  const body=JSON.parse(compose.prompt) as {inputs:{key:string;text:string;repeat_count?:number}[]}
- assert.equal(body.inputs.length,2,'one copy of the repeated alert plus the unrelated message')
- const repeated=body.inputs.find(entry=>entry.text==='disk usage alert on node-7')
- assert.equal(repeated?.repeat_count,3,'the kept copy carries how many alerts it represents')
+ assert.equal(body.inputs.find(entry=>entry.text==='disk usage alert on node-7')?.repeat_count,3)
 })
 
 test('a revision that ignores a new state change is repaired once and then accepted',async()=>{
@@ -91,7 +103,7 @@ for(const includeStale of [true,false])test(includeStale?'a failed repair retain
    return {text:JSON.stringify({attach:[],new_groups:['node','design'].map(word=>({members:topics.filter(topic=>topic.title===word).map(topic=>topic.id)})).filter(group=>group.members.length)})}}
   return complete(request)
  }
- const cache={open:()=>Promise.resolve(),clear:()=>Promise.resolve(),flush:()=>Promise.resolve(),beginRun:()=>({getTopics:()=>[],getScreened:()=>[],appendBatchResult:()=>undefined,getStage:()=>undefined,putStage:()=>undefined,deleteStage:()=>undefined,commit:()=>Promise.resolve()})}
+ const cache={open:()=>Promise.resolve(),clear:()=>Promise.resolve(),forget:()=>Promise.resolve(),flush:()=>Promise.resolve(),beginRun:()=>({getTopics:()=>[],getScreened:()=>[],appendBatchResult:()=>undefined,getStage:()=>undefined,putStage:()=>undefined,deleteStage:()=>undefined,commit:()=>Promise.resolve()})}
  const result=await new GatewayPersonalWriter({gateway,model:'fixture'}).generateTimeline(inputs,{...context,prior_cards:[prior('a','a0'),prior('b','b0')],new_input_ids:['a1','b1']},new AbortController().signal,undefined,{cache,scope:'local',force:false})
  assert.equal(gateway.count('compose.repair'),includeStale?1:0)
  assert.deepEqual(result.cards.map(card=>card.prior_id),['b'])
@@ -149,7 +161,7 @@ test("a batch cannot revise a published card that belongs to another group's bat
    return {text:JSON.stringify({new_groups:['node','design'].map(word=>({members:topics.filter(topic=>topic.title===word).map(topic=>topic.id)})).filter(group=>group.members.length)})}}
   return complete(request)
  }
- const cache={open:()=>Promise.resolve(),clear:()=>Promise.resolve(),flush:()=>Promise.resolve(),beginRun:()=>({getTopics:()=>[],getScreened:()=>[],appendBatchResult:()=>undefined,getStage:()=>undefined,putStage:()=>undefined,deleteStage:()=>undefined,commit:()=>Promise.resolve()})}
+ const cache={open:()=>Promise.resolve(),clear:()=>Promise.resolve(),forget:()=>Promise.resolve(),flush:()=>Promise.resolve(),beginRun:()=>({getTopics:()=>[],getScreened:()=>[],appendBatchResult:()=>undefined,getStage:()=>undefined,putStage:()=>undefined,deleteStage:()=>undefined,commit:()=>Promise.resolve()})}
  const result=await new GatewayPersonalWriter({gateway,model:'fixture'}).generateTimeline(inputs,{...context,prior_cards:[prior('a','a0'),prior('b','b0')],new_input_ids:['a1','b1']},new AbortController().signal,undefined,{cache,scope:'local',force:false})
  const design=result.cards.find(card=>card.refs.includes('b1'))
  assert.ok(design)

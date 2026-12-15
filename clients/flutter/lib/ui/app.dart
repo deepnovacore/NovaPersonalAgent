@@ -858,23 +858,41 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   /// The home-screen widgets: what they show and where their taps lead.
   final _homeWidgets = HomeWidgets();
   bool _homeWidgetAvatarWatched = false;
+  ChangeNotifier? _homeWidgetSchedules;
+  ChangeNotifier? _homeWidgetNews;
 
   /// Hands the widgets today's todos, the brief and the portrait. Cheap to
   /// call on every build: the snapshot is made at most once a second.
   void _publishHomeWidgets() {
     // A trial Space is someone else's sample: the widgets keep the user's own.
     if (_experience) return;
-    _homeWidgets.publish(
-      () => homeWidgetSnapshot(
-        todos:
-            lifeHost.store?.snapshot?.object('life')['todos'] as List? ??
-            const [],
+    // A scheduled task's next time changes without a rebuild of this.
+    final schedules = localSchedules?.repository;
+    if (!identical(schedules, _homeWidgetSchedules)) {
+      _homeWidgetSchedules?.removeListener(_publishHomeWidgets);
+      schedules?.addListener(_publishHomeWidgets);
+      _homeWidgetSchedules = schedules;
+    }
+    // Nor does a news refresh, which only the News page listens to.
+    final news = lifeHost.store?.news;
+    if (!identical(news, _homeWidgetNews)) {
+      _homeWidgetNews?.removeListener(_publishHomeWidgets);
+      news?.addListener(_publishHomeWidgets);
+      _homeWidgetNews = news;
+    }
+    _homeWidgets.publish(() {
+      final life = lifeHost.store?.snapshot?.object('life');
+      return homeWidgetSnapshot(
+        todos: life?['todos'] as List? ?? const [],
+        goals: life?['goals'] as List? ?? const [],
+        schedules: schedules?.items ?? const [],
+        news: news?.snapshot()['items'] as List? ?? const [],
         timeline: profileAgent?.repository.value,
         assistantName: _assistantName,
         language: language,
         space: widget.space?.id,
-      ),
-    );
+      );
+    });
     final pets = petAvatarStore;
     if (!_homeWidgetAvatarWatched) {
       _homeWidgetAvatarWatched = true;
@@ -930,6 +948,8 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
       case HomeWidgetRoute.voice:
         setState(() => _tab = HomeTab.chat);
         _openVoice();
+      case HomeWidgetRoute.news:
+        unawaited(_workspace(1));
     }
   }
 
@@ -2785,6 +2805,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         OwnerPrefsStore.of(sync.directory),
         TaskModeStore.of(sync.directory),
         feishuHost.collection,
+        feishuHost.syncStore,
       ),
       settingsChanges: Listenable.merge([
         UserNameStore.shared,
@@ -2794,6 +2815,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
         TaskModeStore.of(sync.directory),
         // `feishu.chats`, and a sign-in that lets a waiting choice apply.
         feishuHost.sources,
+        feishuHost.syncStore,
         feishuHost.auth,
       ]),
       self: SpaceLogs.thisDevice(),
@@ -4883,6 +4905,8 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     if (_homeWidgetAvatarWatched) {
       _petAvatarStore?.removeListener(_publishHomeWidgets);
       _profileChanges.removeListener(_publishHomeWidgets);
+      _homeWidgetSchedules?.removeListener(_publishHomeWidgets);
+      _homeWidgetNews?.removeListener(_publishHomeWidgets);
       PersonaStore.shared.removeListener(_publishHomeWidgets);
     }
     WidgetsBinding.instance.removeObserver(_resumed);
