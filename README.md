@@ -17,9 +17,7 @@
 [![YouTube](https://img.shields.io/badge/YouTube-宣传片-FF0000?logo=youtube&logoColor=white)](https://youtu.be/YHziCK_cKbQ)
 
 
-**NearSide APP 更新：首个纯手机本地闭环的 Personal Agent。**
-
-本地优先（全能力端侧支持）、能打电话（实时语音对话）、边干活边聊（前后脑架构）、越聊越懂你（时间线抽取、长期记忆）。无需云电脑或远程沙箱，支持设备接力。
+**NearSide** 是一个开源、本地优先的个人 Agent。手机端（Flutter · iOS / Android）可以完全在本机跑通 Agent Loop：端侧大模型、离线语音通话、内置 Linux 沙箱、持久化浏览器和长期记忆；桌面端（Electron）与 TypeScript runtime 负责编码、电脑操控和资料来源。多台设备经端到端加密同步共用一个 Space。
 
 **[官网](https://deepnovacore.github.io/NovaPersonalAgent/) · [文档](docs/zh-CN/README.md) · [宣传片](https://youtu.be/YHziCK_cKbQ)**
 
@@ -27,22 +25,21 @@
 
 </div>
 
-<img src="assets/brand/teaser-zh.webp" alt="NearSide：纯手机本地闭环的 Personal Agent" width="100%">
+<img src="assets/brand/teaser-zh.webp" alt="NearSide：就在你手边。开源的私人 Agent" width="100%">
 
-| 能力 | NearSide · iOS | NearSide · Android | NearSide · 电脑 | 手机 AI App | 云 Agent |
-|---|---|---|---|---|---|
-| **端侧大模型** | ✅ 原生 Apple MLX：Qwen3.5（支持离线读图） | ✅ 原生 llama.cpp：Qwen3.5、Gemma（支持离线读图） | ✅ Mac 本机推理栈（Docker） | ☁️ 主流以云端旗舰模型为主（部分本地工具支持端侧推理） | ☁️ 云端旗舰大模型，推理上限更高 |
-| **离线通话** | ✅ 全端侧 ASR + LLM + TTS，原生前后脑，边聊边干活；随时打断，飞行模式可用 | ✅ 同套全离线语音管线 | ✅ Mac 本机 ASR + LLM + TTS | ☁️ 实时语音体验成熟，需联网 | ⚠️ 偏文字与异步任务，少见语音通话 |
-| **本地 Agent Loop** | ✅ 完整 Agent Loop 跑在本机：内置 Alpine Linux（iSH）+ Python，本地写代码、跑脚本、出网页/PDF | ✅ 内置 PRoot Linux 沙箱 | ✅ 本机 Shell + 编码 Agent | ☁️ 部分提供云端代码解释器，无本机 Linux | ☁️ 高算力云端容器 / 虚拟机（资源更强，需联网） |
-| **Browser-Use** | ✅ 持久化 WKWebView：本机登录态不丢，画中画实时可见，登录/支付/提交交你接管 | ✅ 原生持久化 WebView，同样支持人工接管 | ✅ 原生桌面操控 | ☁️ 以联网搜索与页面摘要为主 | ☁️ 云端浏览器自动化（独立会话，不含本机登录态） |
-| **操控手机** | 🔗 **顺应 iOS**：分享、快捷指令、操作按钮直达 | ✅ **顺应 Android**：无障碍服务 + 自 ADB 虚拟屏受监督 GUI-use；AI 代接电话 🧪 | ✅ 受监督的跨端手机操控 | 🔗 部分支持快捷指令与系统入口 | ☁️ 运行在云端（需云手机或桥接端） |
-| **长期记忆与画像** | ✅ 100% 留在本机，端侧自动沉淀记忆；每条带出处、可编辑、可一键遗忘 | ✅ 同套本地记忆引擎 | ✅ 留在你的电脑上 | ☁️ 主流均支持长期记忆，数据存云端 | ☁️ 云端持久化记忆与工作区 |
-| **连接器与 MCP** | ✅ 高德地图、联网搜索、GitHub、Notion、飞书、日历、天气，支持自定义远程 MCP | ✅ 同套连接器与远程 MCP（高德、搜索、GitHub、Notion、飞书、日历、天气） | ✅ 本地文件夹、Apple 邮件/日历、飞书、Google（Composio）、标准 MCP | ✅ 生态非常丰富（大量官方插件、连接器与远程 MCP） | ✅ 生态非常丰富（原生集成大量 SaaS 与 MCP 服务） |
-
+| 能力 | iOS | Android | 电脑 |
+|---|---|---|---|
+| **端侧大模型** | ✅ 原生 Apple MLX：Qwen3.5（支持离线读图） | ✅ 原生 llama.cpp：Qwen3.5、Gemma（支持离线读图） | ✅ Mac 本机推理栈（Docker） |
+| **离线通话** | ✅ 全端侧 ASR + LLM + TTS，原生前后脑，边聊边干活；随时打断，飞行模式可用 | ✅ 同套全离线语音管线 | ✅ Mac 本机 ASR + LLM + TTS |
+| **本地 Agent Loop** | ✅ 完整 Agent Loop 跑在本机：内置 Alpine Linux（iSH）+ Python，本地写代码、跑脚本、出网页/PDF | ✅ 内置 PRoot Linux 沙箱 | ✅ 本机 Shell + 编码 Agent |
+| **Browser-Use** | ✅ 持久化 WKWebView：本机登录态不丢，画中画实时可见，登录/支付/提交交你接管 | ✅ 原生持久化 WebView，同样支持人工接管 | ✅ 原生桌面操控 |
+| **操控手机** | 🔗 **顺应 iOS**：分享、快捷指令、操作按钮直达 | ✅ **顺应 Android**：无障碍服务 + 自 ADB 虚拟屏受监督 GUI-use；AI 代接电话 🧪 | ✅ 受监督的跨端手机操控 |
+| **长期记忆与画像** | ✅ 存在本机，端侧自动沉淀记忆；多设备时加密同步到你的其他设备，用云端模型时相关内容会随请求发给模型服务商；每条带出处、可编辑、可一键遗忘 | ✅ 同套本地记忆引擎 | ✅ 留在你的电脑上 |
+| **连接器与 MCP** | ✅ 高德地图、联网搜索、GitHub、Notion、飞书、日历、天气，支持自定义远程 MCP | ✅ 同套连接器与远程 MCP（高德、搜索、GitHub、Notion、飞书、日历、天气） | ✅ 本地文件夹、Apple 邮件/日历、飞书、Google（Composio）、标准 MCP |
 
 ## News
 
-- **2026-12 · [v1.2.0](https://github.com/deepnovacore/NovaPersonalAgent/releases/tag/v1.2.0)** — **一个 Space，多台设备；NearSide 学会挑时机开口。** 默认使用官方加密同步服务器，扫码或粘贴邀请链接即可加入（也可自建）；主动消息按早、午、晚时段分组送达；「提醒我」在每台设备上准时响；手机新增朝暮页与 iOS / Android 桌面小组件；体验码可直接打电话、听写和数字人视频通话；桌面端改名 NearSide，命令行改为 `nearside`。[发布说明](docs/releases/v1.2.0.md)。
+- **2026-12 · [v1.2.0](https://github.com/deepnovacore/NovaPersonalAgent/releases/tag/v1.2.0)** — **一个 Space，多台设备；NearSide 学会挑时机开口。** 默认使用官方加密同步服务器，扫码或粘贴邀请链接即可加入（也可自建）；主动消息按早、午、晚时段分组送达；「提醒我」会在空间内的设备上提醒；手机新增朝暮页与 iOS / Android 桌面小组件；桌面端改名 NearSide，命令行改为 `nearside`。[发布说明](docs/releases/v1.2.0.md)。
 - **2026-12 · [v1.1.0](https://github.com/deepnovacore/NovaPersonalAgent/releases/tag/v1.1.0)** — **NearSide：手机端原生实现。** iPhone 独立 Space 原生内置 Alpine Linux（含 Python）、带画中画的持久化浏览器、全离线语音通话（SenseVoice + MLX + Kokoro）、三款可离线读图的端侧模型、端侧记忆抽取与 Apple Vision 相册洞察；Android 同步通过 PRoot、llama.cpp 与无障碍虚拟屏跑通同套端侧运行时。[发布说明](docs/releases/v1.1.0.md)。
 - **2026-11-19 · [v1.0.0](https://github.com/deepnovacore/NovaPersonalAgent/releases/tag/v1.0.0)** — **端侧原生闭环，边干活边聊天，越聊越懂你：** 支持单设备多空间、手机电脑互联、手机原生任务执行、重写 Workbench、加入更多执行器（coding、computer-use、mobile-use）。[发布说明](docs/releases/v1.0.0.md)。
 - **2026-08-31 · [v0.1.0](https://github.com/deepnovacore/NovaPersonalAgent/releases/tag/v0.1.0)** — **常驻语音助手，前后双脑协作：** 前台持续对话，后台 Agent 执行，途中随时补充需求。
@@ -59,8 +56,18 @@
 - **主动而克制。** 识别真正重要的信号并主动开口，邮件与回复只落草稿箱，绝不越权代发。
 - **可审计的长期记忆。** 时间线、个人画像与日记随对话持续生长；每条记忆自带原文出处，随时可查、可改、可一键遗忘。
 - **全双工语音优先。** 前后双脑解耦：边打电话聊天、边在后台推进复杂任务，途中随时插话改需求。
-- **真正的本地优先。** 手机端即可独立完成运行时闭环；想让手机和电脑共用一个 Space，每台设备都保存完整数据，经只存密文的端到端加密同步服务器保持一致（默认用官方服务器，也可自建）。Mac 端同样支持一条 Docker 命令本地跑起 ASR、LLM 与 TTS（[部署说明](docs/zh-CN/deployment/mac-local-voice.md)）。
+- **真正的本地优先。** 手机端即可独立完成运行时闭环；想让手机和电脑共用一个 Space，每台设备都保存完整数据，经端到端加密同步服务器保持一致：服务器读不到内容，只能看到设备数、记录大小、上传时间等元数据（默认用官方服务器，也可自建）。Mac 端同样支持一条 Docker 命令本地跑起 ASR、LLM 与 TTS（[部署说明](docs/zh-CN/deployment/mac-local-voice.md)）。
 
+### v1.2 新增
+
+- **多设备共用一个 Space。** 每台设备保存完整数据，经端到端加密同步服务器保持一致，服务器读不到内容（能看到的元数据见[隐私政策](PRIVACY.md)）；扫码或邀请链接加入，合并冲突逐项确认。后台工作、定时任务和「@设备」请求指定一台设备执行，任务可以在手机和电脑之间交接，审批在任一设备上完成。
+- **主动消息统一出口。** 每条都带来源和开口理由；按早、午、晚三个时段成组送达，不打断进行中的文字或语音对话，长按可反馈是否有用。
+- **提醒。** 「提醒我」是带提醒时间的待办，到点时 Space 内的设备发出提醒（需允许通知）：Android 用闹钟，App 关闭也会响，系统不允许精确闹钟时可能晚几分钟；iOS 用系统本地通知；电脑只在桌面 App 运行时提醒，睡眠或关机时错过的不补响。详见[提醒](docs/zh-CN/reminders.md)。
+- **朝暮页与小组件。** 按天排列计划和时间线卡片；iOS（含锁屏）与 Android 桌面小组件。
+- **时间线与画像增量更新。** 只重写有新来源的话题组；共享 Space 里由一台设备负责生成，其他设备只同步结果。
+- **模型与无头服务。** 订阅账号登录、每个模型单独的思考档位；`nearside-server` 提供 onboard、后台服务（launchd / `systemd --user`），可在无界面主机上创建 Space 并邀请手机加入。
+
+完整变更见 [v1.2.0 发布说明](docs/releases/v1.2.0.md)。
 
 ## 2. Gallery
 
@@ -108,17 +115,33 @@ nearside doctor
 
 如需运行桌面端编码任务，请提前安装并登录所选编码 Agent（默认 Codex；仅在使用 Codex 后端时需要安装）。
 
+**无头服务（不装桌面 App，跑在服务器或常开的电脑上）**，支持 Ubuntu 22.04+ x64 与 Apple 芯片 macOS：
+
+```bash
+npm install --global nova-personal-agent-server@latest
+# 配置语音与密钥，注册后台服务（launchd / systemd --user）
+nearside-server onboard
+# 查看服务状态；改配置后用 gateway restart
+nearside-server gateway status
+# 开启同步并显示一次恢复码（onboard 时跳过了同步才需要；地址换成你的同步服务器）
+nearside-server space create https://your-hub.example
+# 显示二维码，手机扫码加入同一个 Space
+nearside-server space invite
+```
+
+更多命令见 [server-cli/README.md](server-cli/README.md)。
+
 **升级与数据目录：** 退出 NearSide 后重新执行安装命令即可升级，设置和数据都会保留。新安装的数据存放在 `~/.nova-personal-agent`；已有的 `~/.nova-audio-agent` 会继续使用，可选用 `nearside migrate-data [--dry-run]` 迁移（[详情](docs/zh-CN/configuration.md#本地数据位置)）。要固定某个版本，安装 `nova-personal-agent@1.2.0`。状态文件带版本号，降级前请先备份并运行 `nearside reset-state`。从 1.2.0 起不再提供 `npa`、`novapersonal` 和 `novaaudio` 命令，请改用 `nearside`。
 
-**多设备空间：** 手机与电脑默认各自独立运行。想让几台设备共用一个空间，在「设置 › 设备」点「添加设备」，另一台设备扫码或粘贴邀请链接加入。默认使用官方加密同步服务器（只存密文），也可以在设备页的「同步服务器」一行换成自建服务器（先换服务器，再添加设备）。详见[多设备](docs/zh-CN/multi-device.md)与[自建同步服务器](docs/zh-CN/deployment/self-hosted-hub.md)。
+**多设备空间：** 手机与电脑默认各自独立运行。想让几台设备共用一个空间，在「设置 › 设备」点「添加设备」，另一台设备扫码或粘贴邀请链接加入。默认使用官方加密同步服务器（读不到内容），也可以在设备页的「同步服务器」一行换成自建服务器（先换服务器，再添加设备）。详见[多设备](docs/zh-CN/multi-device.md)与[自建同步服务器](docs/zh-CN/deployment/self-hosted-hub.md)。
 
 ### 3.2 从源码开发
 
 **桌面端与 Runtime（源码运行）：**
 
 ```bash
-git clone https://github.com/deepnovacore/NovaPersonalAgent.git nova-personal-agent
-cd nova-personal-agent
+git clone https://github.com/deepnovacore/NovaPersonalAgent.git
+cd NovaPersonalAgent
 npm ci && cp .env.example .env
 # 在 .env 中填入 DASHSCOPE_API_KEY
 ```
@@ -130,27 +153,22 @@ npm ci && cp .env.example .env
 npm run start:client
 # 本次直接打开 Workbench，覆盖已保存的启动偏好
 npm run start:workbench
-# 构建、诊断或运行本地演示
-npm run build --workspace @nova-personal-agent/runtime
-node runtime/dist/src/cli.js diagnose --json
-node runtime/dist/src/cli.js demo all
 ```
 
 桌面客户端内置麦克风、音频、设置与外部 MCP 面板。
 
-**iPhone 版 NearSide（源码编译）：**
+**手机端（源码编译）：**
 
 ```bash
-git clone https://github.com/deepnovacore/NovaPersonalAgent.git
-cd NovaPersonalAgent
-xcodebuild -downloadComponent MetalToolchain        # MLX 需要 Metal 工具链
-export NOVA_LINUX_ROOT="$HOME/build/nearside/ios"   # 构建产物放在本机内置存储
-python3 clients/flutter/tool/linux/ios/build_runtime.py --output-root "$NOVA_LINUX_ROOT" --sdk iphoneos
 cd clients/flutter && flutter pub get
-open ios/Runner.xcworkspace                         # 选你的 team，传入 NOVA_LINUX_ROOT，装到 iOS 17+ 真机
+# Android：先编译 Linux 运行时（需要 Docker 与 Android NDK），再打 arm64 包侧载安装
+python3 tool/linux/android/build_runtime.py --session-root "$HOME/build/nearside/android" --ndk "$ANDROID_SDK_ROOT/ndk/<版本>"
+export NOVA_ANDROID_LINUX_RUNTIME="$HOME/build/nearside/android/android/linux-runtime"
+flutter build apk --release --target-platform android-arm64
+open ios/Runner.xcworkspace        # iOS：先编译 iSH 运行时并选好签名团队
 ```
 
-编译 iSH 运行时需要预先准备 Meson、Ninja、`ld.lld` 与 libarchive（[详情](clients/flutter/tool/linux/ios/README.md)）。TestFlight 发布归档脚本位于 `tool/ios/archive_testflight.sh`。真机签名、Android 构建与测试流程见[移动端文档](docs/zh-CN/iphone.md)。
+Android 与 iOS 的完整步骤（Docker 固定镜像、Linux / iSH 运行时、Metal 工具链、签名）见[移动端文档 · 从源码构建](docs/zh-CN/iphone.md#从源码构建)。
 
 ### 3.3 支持矩阵
 
@@ -169,18 +187,7 @@ open ios/Runner.xcworkspace                         # 选你的 team，传入 NO
 | 编码 Agent | Codex、OpenCode、CodeBuddy、Pi、DeepSeek Harness |
 | 数据源 | 本地文件夹、Google（经 Composio）、Apple 邮件与日历（macOS）、飞书 |
 
-各模型、凭据与服务商限制见[支持矩阵](docs/zh-CN/support-matrix.md)。
-
-### 3.4 自己申请 Key
-
-**火山语音（中文推荐的语音识别）**：在火山引擎豆包语音控制台开通「豆包流式语音识别模型 2.0」和「豆包语音合成模型 2.0」，想让听写更准就再开通[「大模型录音文件识别极速版」](https://www.volcengine.com/docs/6561/1631584)，然后在「API Key 管理」里建一个 Key。识别、合成、极速版听写都用这一个 Key（桌面 `DOUBAO_BIGMODEL_API_KEY`，手机在语音设置里选「火山语音」后粘贴）。极速版没开通也不影响，听写会自动用流式。
-
-**高德地图（手机端「连接器 → 高德」用自己的 Key）**：
-
-1. 登录[高德控制台](https://console.amap.com/dev/key/app)，在「我的应用」里点「创建新应用」，名称和类型随意。
-2. 在这个应用上点「添加 Key」。
-3. 服务平台改选 **「Web 服务」**。表单默认选的是 Android；也别选旁边的「Web端(JS API)」，名字像，但那是网页地图用的 Key，这里用不了（Android、iOS 还会要求填 SHA1、Bundle ID）。建好后列表里「绑定服务」一栏应显示「Web服务」，显示「Web端」就是选错了。
-4. 填个名称，IP 白名单留空，勾选同意后提交，把 Key 粘贴到 App 里。App 会先试连一次，能用才保存；如果误用了别的平台的 Key，会直接提示你换成 Web 服务 Key。
+各模型、凭据与服务商限制见[支持矩阵](docs/zh-CN/support-matrix.md)；火山语音、高德等 Key 的申请步骤见[资料来源与连接器](docs/zh-CN/sources-and-connectors.md#自己申请-key火山语音高德)。
 
 ## 4. 文档
 
@@ -189,7 +196,7 @@ open ios/Runner.xcworkspace                         # 选你的 team，传入 NO
 | [文档首页](docs/zh-CN/README.md) | 完整文档地图 |
 | [上手指南](docs/zh-CN/getting-started.md) | 安装、凭据配置与源码运行 |
 | [多设备](docs/zh-CN/multi-device.md) · [自建同步服务器](docs/zh-CN/deployment/self-hosted-hub.md) · [NearSide 手机端](docs/zh-CN/iphone.md) | 多设备空间与同步服务器 |
-| [朝暮与小组件](docs/zh-CN/days-and-widgets.md) · [主动消息](docs/zh-CN/proactive-messages.md) · [提醒](docs/zh-CN/reminders.md) · [体验码](docs/zh-CN/experience-code.md) | 1.2.0 新功能 |
+| [朝暮与小组件](docs/zh-CN/days-and-widgets.md) · [主动消息](docs/zh-CN/proactive-messages.md) · [提醒](docs/zh-CN/reminders.md) | 1.2.0 新功能 |
 | [Workbench](docs/zh-CN/workbench.md) · [任务](docs/zh-CN/tasks.md) · [个人记忆](docs/zh-CN/personal-memory.md) | 主窗口、交办的任务与记忆管理 |
 | [执行器](docs/zh-CN/executors/overview.md) · [编码 Agent](docs/zh-CN/executors/coding.md) · [资料来源与连接器](docs/zh-CN/sources-and-connectors.md) | NearSide 能做什么、能读取哪些资料 |
 | [支持矩阵](docs/zh-CN/support-matrix.md) · [设置](docs/zh-CN/settings.md) | 服务商、模型与配置 |
@@ -200,9 +207,11 @@ open ios/Runner.xcworkspace                         # 选你的 team，传入 NO
 
 ```bash
 npm ci && npm run check && npm run build && npm test
+# 手机端
+cd clients/flutter && flutter analyze && flutter test
 ```
 
-安全问题见 [SECURITY.md](SECURITY.md)，贡献规则见 [CONTRIBUTING.md](CONTRIBUTING.md)。
+公开分支与内部分支、角色素材发布的规则见 [AGENTS.md](AGENTS.md)。安全问题见 [SECURITY.md](SECURITY.md)，贡献规则见 [CONTRIBUTING.md](CONTRIBUTING.md)。
 
 ## 6. 许可证
 

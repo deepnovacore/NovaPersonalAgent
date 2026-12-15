@@ -1,4 +1,4 @@
-import test,{afterEach} from 'node:test'
+import test,{afterEach,mock} from 'node:test'
 import assert from 'node:assert/strict'
 import React from 'react'
 import {JSDOM} from 'jsdom'
@@ -167,9 +167,9 @@ test('a fresh profile meets the assistant first: four characters, rename in plac
  v.unmount();old.unmount()
 })
 
-test('with no model the welcome offers the experience code first, the own-key window, local models and later',async()=>{
+test('with no model the welcome offers the experience code first once revealed, the own-key window, local models and later',async()=>{
  const view:any={profile:{assistantName:'NearSide',permissionsSeen:true,meetSeen:true},defaultAvatar:'data:image/png;base64,',permissions:{}},apiHost=hostApi(view),opened:any[]=[]
- const api={welcome:{localModels:true,get:async()=>view,onChanged:apiHost.onChanged,save:async()=>view},experience:{list:async()=>({available:true})},setup:{open:()=>opened.push('setup')},orbMenu:{openSettings:(category:string)=>opened.push(category)},windowControls:{}}
+ const api={welcome:{localModels:true,get:async()=>view,onChanged:apiHost.onChanged,save:async()=>view},experience:{list:async()=>({available:true,revealed:true})},setup:{open:()=>opened.push('setup')},orbMenu:{openSettings:(category:string)=>opened.push(category)},windowControls:{}}
  const v=render(<WelcomeScreen api={api} startup={{stage:'failed',code:'configuration_required'}} onProfile={()=>{}} onVisible={()=>{}}/>)
  await waitFor(()=>assert.ok(v.container.querySelector('[data-choice="code"]')))
  assert.deepEqual([...v.container.querySelectorAll('.welcome-model-choice')].map(n=>n.getAttribute('data-choice')),['code','key','local'])
@@ -183,6 +183,26 @@ test('with no model the welcome offers the experience code first, the own-key wi
  await waitFor(()=>assert.ok(w.container.querySelector('[data-choice="code"]')))
  assert.deepEqual([...w.container.querySelectorAll('.welcome-model-choice')].map(n=>n.getAttribute('data-choice')),['code','key'],'no local choice where local models cannot run')
  w.unmount()
+})
+
+test('the experience code stays hidden until the model title is held for five seconds',async()=>{
+ const view:any={profile:{assistantName:'NearSide',permissionsSeen:true,meetSeen:true},defaultAvatar:'data:image/png;base64,',permissions:{}},apiHost=hostApi(view),opened:any[]=[]
+ let revealed=0
+ const api={welcome:{get:async()=>view,onChanged:apiHost.onChanged,save:async()=>view},experience:{list:async()=>({available:true,revealed:false}),reveal:async()=>{revealed++;return {available:true,revealed:true}}},setup:{open(){}},orbMenu:{openSettings:(category:string)=>opened.push(category)},windowControls:{}}
+ const v=render(<WelcomeScreen api={api} startup={{stage:'failed',code:'configuration_required'}} onProfile={()=>{}} onVisible={()=>{}}/>)
+ await waitFor(()=>assert.ok(v.container.querySelector('[data-welcome-model-title]')))
+ assert.equal(v.container.querySelector('[data-choice="code"]'),null)
+ assert.equal(v.container.textContent?.includes('没想好就先用体验码'),false)
+ const title=v.container.querySelector('[data-welcome-model-title]')!
+ mock.timers.enable({apis:['setTimeout']})
+ try{
+  fireEvent.pointerDown(title,{button:0});mock.timers.tick(4900);fireEvent.pointerUp(title)
+  mock.timers.tick(1000);assert.equal(revealed,0,'a shorter hold does nothing')
+  fireEvent.pointerDown(title,{button:0});mock.timers.tick(5000)
+ }finally{mock.timers.reset()}
+ assert.equal(revealed,1)
+ await waitFor(()=>assert.deepEqual(opened,['experience']))
+ v.unmount()
 })
 
 test('inside an experience Space the startup screen shows no private name or portrait, and activating one leaves the model step',async()=>{

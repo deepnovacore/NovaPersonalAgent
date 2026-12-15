@@ -9,6 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:nova_mobile/ui/home_header.dart';
 import 'package:nova_mobile/conversation/local_chat_panel.dart';
 import 'package:nova_mobile/conversation/local_conversation_store.dart';
+import 'package:nova_mobile/experience/experience_reveal.dart';
 import 'package:nova_mobile/experience/experience_session.dart';
 import 'package:nova_mobile/experience/persona.dart';
 import 'package:nova_mobile/space/native_scope.dart';
@@ -46,6 +47,7 @@ void main() {
               ? DateTime.utc(2026, 1, 1)
               : null,
         );
+        ExperienceReveal.reset();
         SharedPreferences.setMockInitialValues({
           'language': 'en',
           'notifications_requested_v1': true,
@@ -204,13 +206,33 @@ void main() {
         expect(panel.widget.host.experienceModel, isNotNull);
         await tester.tap(find.byKey(const ValueKey('home.settings')));
         await tester.pumpAndSettle();
-        expect(find.text('Experience code'), findsOneWidget);
+        // Hidden until the 模型 heading is held for five seconds: neither the
+        // top row nor the redeemed row at the bottom (「Experience code ·
+        // Active」) shows.
+        final settingsScroll = tester
+            .state<ScrollableState>(
+              find.descendant(
+                of: find.byKey(const ValueKey('settings.list')),
+                matching: find.byType(Scrollable),
+              ),
+            )
+            .position;
+        settingsScroll.jumpTo(settingsScroll.maxScrollExtent);
+        await tester.pumpAndSettle();
+        expect(find.text('Privacy and data'), findsOneWidget);
+        expect(find.textContaining('Experience code'), findsNothing);
+        settingsScroll.jumpTo(0);
+        await tester.pumpAndSettle();
         // Keys live inside Model services.
         expect(find.text('Configure keys'), findsNothing);
         // The conversation model lives under Model services only.
         expect(find.text('Conversation model'), findsNothing);
         expect(find.text('Model services'), findsOneWidget);
-        await tester.tap(find.text('Experience code'));
+        final hold = await tester.startGesture(
+          tester.getCenter(find.text('Model')),
+        );
+        await tester.pump(const Duration(seconds: 5));
+        await hold.up();
         await tester.pumpAndSettle();
         // The experience code page, closed without redeeming anything.
         expect(find.byTooltip('Close'), findsOneWidget);

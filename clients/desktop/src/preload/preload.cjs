@@ -42,6 +42,7 @@ contextBridge.exposeInMainWorld('novaPersonalAgentDesktop', Object.freeze({
     list:()=>ipcRenderer.invoke('nova:experience:list'),
     select:id=>ipcRenderer.invoke('nova:experience:select',id),
     redeem:code=>ipcRenderer.invoke('nova:experience:redeem',code),
+    reveal:()=>ipcRenderer.invoke('nova:experience:reveal'),
     send:request=>ipcRenderer.invoke('nova:experience:send',request),
     onChanged:callback=>{const listener=(_event,value)=>callback(value);ipcRenderer.on('nova:experience:changed',listener);return()=>ipcRenderer.removeListener('nova:experience:changed',listener)},
   }),

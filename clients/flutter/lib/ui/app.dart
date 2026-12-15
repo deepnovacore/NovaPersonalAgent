@@ -10,6 +10,7 @@ import '../persona/user_name_editor.dart';
 import '../persona/persona_page.dart';
 import '../persona/profile_remark.dart';
 import '../space/space_root.dart';
+import '../experience/experience_reveal.dart';
 import '../experience/persona.dart';
 import '../experience/persona_sources.dart';
 import '../experience/experience_session.dart';
@@ -1118,6 +1119,8 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     super.initState();
     NovaAppLayer.instance.show(_approvalLayer);
     _redeemed;
+    ExperienceReveal.revealed.addListener(_revealChanged);
+    unawaited(ExperienceReveal.load());
     OnDeviceDot.openModels = () => unawaited(_openSetting('chat_model'));
     WidgetsBinding.instance.addObserver(_resumed);
     unawaited(AutoRead.load());
@@ -3962,6 +3965,19 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
   /// or [_conversationModelLabel] changed.
   final _settingsChanges = _Changes();
 
+  /// Settings and 我的 show the way to redeem once it is revealed.
+  void _revealChanged() {
+    if (!mounted) return;
+    setState(() {});
+    _settingsChanges.changed();
+  }
+
+  /// Whether this phone shows the way to redeem a code, or the row of one
+  /// already redeemed.
+  bool get _showExperience =>
+      _canUseExperience &&
+      (_experienceEnrolled == true || ExperienceReveal.revealed.value);
+
   void _readExperienceEnrolled() {
     if (!_canUseExperience) return;
     unawaited(() async {
@@ -4081,7 +4097,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
           ),
       ],
       onConnectors: () => unawaited(_openConnectors()),
-      onExperienceCode: _canUseExperience
+      onExperienceCode: _showExperience
           ? () => unawaited(
               _openExperienceCode().whenComplete(_readExperienceEnrolled),
             )
@@ -4933,6 +4949,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     voiceDelegates?.removeListener(_agentChanged);
     _releaseRtcCall();
     unawaited(_redeemed.cancel());
+    ExperienceReveal.revealed.removeListener(_revealChanged);
     _avatarAvailability.removeListener(_avatarChanged);
     _avatarAvailability.dispose();
     _avatarZoom.dispose();
@@ -5890,7 +5907,10 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                                                     _openLocalChatModels(),
                                                   )
                                                 : null,
-                                            onExperienceCode: _canUseExperience
+                                            // Like 我的: only once revealed or
+                                            // redeemed; otherwise the error
+                                            // points at setting up a model.
+                                            onExperienceCode: _showExperience
                                                 ? _openExperienceCode
                                                 : null,
                                             onResumeExperience:

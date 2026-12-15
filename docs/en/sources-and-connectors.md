@@ -69,4 +69,15 @@ Processing consent is off by default. With it, open items where someone else req
 
 A connection is bound to the numeric GitHub account. If the credential changes to another account, sync pauses rather than mixing data, and repositories cannot be listed or sync resumed. Deleting local data also clears the repository choice and processing consent, so reconnecting starts over. GitHub Enterprise, phones and any write operation are not supported.
 
+## Getting your own keys (Volcengine speech, Amap)
+
+**Volcengine speech (recommended recognition for Chinese)**: in the Volcengine Doubao speech console, enable the streaming speech recognition 2.0 and speech synthesis 2.0 models, plus the [big-model recording-file recognition flash edition](https://www.volcengine.com/docs/6561/1631584) if you want more accurate dictation, then create a key under API Key management. Recognition, synthesis and flash dictation all use that one key (`DOUBAO_BIGMODEL_API_KEY` on desktop; on the phone pick Volcengine in voice settings and paste it). Without the flash edition, dictation simply streams.
+
+**Amap (the phone's Connectors → Amap with your own key)**:
+
+1. Sign in to the [Amap console](https://console.amap.com/dev/key/app) and choose Create App under My Apps; any name and type.
+2. On that app, choose Add Key.
+3. Switch the platform to **Web Service**. The form starts on Android. Don't pick Web (JS API) next to it either: it sounds alike but is a key for web maps and does not work here (Android and iOS also ask for a SHA1 or Bundle ID). In the key list, the bound service should read Web服务 (Web Service); Web端 means the wrong platform.
+4. Name the key, leave the IP allowlist empty, accept the terms, submit, and paste the key into the app. The app tries it once before saving, and tells you if you pasted a key for another platform by mistake.
+
 [Workbench](workbench.md) · [Tasks](tasks.md) · [Personal memory](personal-memory.md) · [Core configuration](configuration.md)

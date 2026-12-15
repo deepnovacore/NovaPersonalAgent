@@ -12,7 +12,8 @@ const assets={manifest:{version:1,personas:[{id:'sample-a',name:'Sample A',occup
 const codec={available:()=>true,encrypt:value=>Buffer.from('encrypted:'+value),decrypt:value=>value.toString().slice(10)}
 test('absent optional bundle leaves ordinary runtime untouched',async()=>{
  const service=new ExperienceSpaces({directory:'/unused',codec,loadAssets:async()=>null,loadRuntime:async()=>{throw Error('must not load')}})
- assert.deepEqual(await service.list(),{available:false,active:null,epoch:0,personas:[],snapshot:null})
+ assert.deepEqual(await service.list(),{available:false,revealed:false,active:null,epoch:0,personas:[],snapshot:null})
+ assert.equal((await service.reveal()).revealed,false)
 })
 test('persona uses separate host paths, gateway scope and encrypted install identity; selection survives restart',async()=>{
  const directory=await mkdtemp(join(tmpdir(),'experience-service-')),hosts=[],requests=[],changes=[]
@@ -31,6 +32,37 @@ test('persona uses separate host paths, gateway scope and encrypted install iden
   await service.select('sample-b');assert.notEqual(hosts[0].path,hosts[1].path)
   await assert.rejects(service.send({id:'sample-a',epoch:before,frame:{type:'personal.command'}}),/experience_space_changed/)
   const restarted=make();assert.equal((await restarted.list()).active,'sample-b')
+ }finally{await rm(directory,{recursive:true,force:true})}
+})
+test('the way to redeem stays hidden until revealed, then survives restart',async()=>{
+ const directory=await mkdtemp(join(tmpdir(),'experience-reveal-')),changes=[]
+ const make=()=>new ExperienceSpaces({directory,codec,loadAssets:async()=>assets,loadRuntime:async()=>({createExperienceHost:async()=>({snapshot:()=>({}),close:async()=>{}})}),fetcher:async()=>Response.json({ok:true}),changed:value=>changes.push(value)})
+ try{
+  assert.equal((await make().list()).revealed,false)
+  const service=make();await service.list()
+  assert.equal((await service.reveal()).revealed,true)
+  assert.equal(changes.at(-1).type,'selection');assert.equal(changes.at(-1).revealed,true)
+  assert.equal((await make().list()).revealed,true)
+ }finally{await rm(directory,{recursive:true,force:true})}
+})
+test('a code tried here before counts as revealed',async()=>{
+ const directory=await mkdtemp(join(tmpdir(),'experience-tried-'))
+ const make=()=>new ExperienceSpaces({directory,codec,loadAssets:async()=>assets,loadRuntime:async()=>({createExperienceHost:async()=>({snapshot:()=>({}),close:async()=>{}})}),fetcher:async()=>Response.json({ok:true})})
+ try{
+  const service=make();await service.list();await service.redeem('sample-code')
+  assert.equal((await make().list()).revealed,true)
+ }finally{await rm(directory,{recursive:true,force:true})}
+})
+test('redeeming inside an experience Space keeps the way in after switching back to the personal Space',async()=>{
+ const directory=await mkdtemp(join(tmpdir(),'experience-redeem-switch-')),changes=[]
+ const service=new ExperienceSpaces({directory,codec,loadAssets:async()=>assets,loadRuntime:async()=>({createExperienceHost:async()=>({snapshot:()=>({}),close:async()=>{}})}),fetcher:async()=>Response.json({ok:true}),changed:value=>changes.push(value)})
+ try{
+  await service.list();await service.select('sample-a')
+  assert.equal(service.view().revealed,false,'an active Space alone shows the page, not a reveal')
+  await service.redeem('sample-code')
+  assert.equal(changes.at(-1).type,'selection');assert.equal(changes.at(-1).revealed,true,'open windows hear of it at once')
+  const back=await service.select(null)
+  assert.equal(back.active,null);assert.equal(back.revealed,true)
  }finally{await rm(directory,{recursive:true,force:true})}
 })
 test('late async model completion is fenced after switching persona',async()=>{

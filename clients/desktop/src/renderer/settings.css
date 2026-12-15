@@ -1828,6 +1828,8 @@ label.toggle-row:last-child,
 @media (max-width: 640px) {
   .settings-nav .nav-group { display: contents; }
   .settings-nav .nav-group-label { display: none; }
+  /* The 「模型」 heading stays while holding it is the way to reveal 体验码. */
+  .settings-nav .nav-group-label[data-hold] { display: block; flex: none; align-self: center; padding: 4px 8px; }
 }
 
 /* Shown only while saved settings wait for a backend restart. */

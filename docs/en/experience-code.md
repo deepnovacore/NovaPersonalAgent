@@ -4,9 +4,21 @@ Before you have model keys of your own, an experience code lets NearSide use a s
 
 ## Redeeming
 
-- **Phone:** **Settings › Model › Experience code** (before you redeem, this row leads the list and says **Get trial access**). Enter the code and tap **Redeem code**. Every Space on this device can then use it; the row moves to the bottom of Settings and says **Active**.
-- **Computer:** **Settings › Experience code**, then redeem.
-- No code yet? Tap **No code yet? Join the waitlist** and leave an email address; we write when places open.
+Experience codes are handed out at official events, and the way to redeem one is hidden by default: **hold a title for 5 seconds** to show it. From then on the experience code shows on that device. A device that has already redeemed a code keeps its row; no need to hold anything.
+
+**Phone**
+
+- Hold the **Connect a model** title when you first start, or the **Model** heading in **Settings**: the redeem dialog opens. Afterwards **Experience code** leads **Settings › Model** (saying **Get trial access**) and also appears on the **Me** page.
+- The 6-character short codes handed out at events (without 0, O, 1, I or L) ignore case, spaces and hyphens; the code is redeemed as soon as you type the sixth character, or tap **Paste**. Older, longer codes are entered exactly as given, then tap **Redeem code**.
+- Every standalone Space on this phone can then use it; the row moves to the bottom of Settings and says **Active**, or **Paused** once you pause the trial model on this phone.
+- No code yet? In the redeem dialog, tap **No code yet? Join the waitlist** and leave an email address; we write when places open.
+
+**Computer**
+
+- Only official builds that ship the experience service can reveal it; holding the title does nothing in a build run from source.
+- Holding the **Connect a model** title on the welcome screen opens Settings on the **Experience code** page; holding the **Models** heading in the Settings sidebar goes there too, and **Experience code** stays in the sidebar from then on.
+- Enter the code on that page and click **Verify**. There is no waitlist form on the computer.
+- The sidebar also shows **Experience code** if a code was tried on this computer before, or while an experience Space is in use.
 
 ## What it covers
 
