@@ -36,4 +36,16 @@ for s in 16 22 24 32 44 48 64 128 256 512; do
 done
 ```
 
+The Windows/Linux tray uses the full-bleed icon with rounded corners, since the macOS grid's margin is too small at
+tray sizes. `clients/desktop/scripts/make-icons.mjs` copies it from `resources/tray-source` into `resources/tray`;
+the macOS menu bar uses its own one-colour template (`resources/tray-source/tray*Template.svg`).
+
+```bash
+T=clients/desktop/resources/tray-source
+magick $A/AppIcon.png \( -size 1024x1024 xc:none -fill white -draw "roundrectangle 0,0 1023,1023 230,230" \) \
+  -compose CopyOpacity -composite PNG32:/tmp/tray-full.png
+for s in 16 22 32 44 64; do magick /tmp/tray-full.png -filter Lanczos -resize ${s}x${s} -strip PNG32:$T/${s}x${s}.png; done
+npm --prefix clients/desktop run icons
+```
+
 The README header (`assets/brand/npa-header.svg`) embeds `AppIcon.png` at 384px as its only base64 image.

@@ -3,8 +3,12 @@
 // The approved raster mark is committed as a size-specific PNG ladder under
 // resources/icon-source. Keeping the resampling step outside the build makes
 // packaging deterministic without adding a native image dependency: Node only
-// copies the exact PNG for Linux and the tray, wraps the Windows sizes in an
-// ICO container, and lets macOS iconutil assemble the same pixels into ICNS.
+// copies the exact PNG for Linux, wraps the Windows sizes in an ICO container,
+// and lets macOS iconutil assemble the same pixels into ICNS.
+//
+// The app icon follows Apple's macOS grid (a rounded square with a transparent
+// margin), which is too small at tray sizes. The Windows/Linux tray copies its
+// own full-bleed ladder from resources/tray-source instead.
 
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
@@ -91,6 +95,7 @@ async function allPresent(paths) {
 export async function makeIcons({
   outputDir = resolve(dirname(fileURLToPath(import.meta.url)), '..'),
   sourceDir = resolve(dirname(fileURLToPath(import.meta.url)), '../resources/icon-source'),
+  traySourceDir = resolve(dirname(fileURLToPath(import.meta.url)), '../resources/tray-source'),
   icns = process.platform === 'darwin',
   ifMissing = false,
   runIcnsTool = defaultRunIcnsTool,
@@ -110,14 +115,13 @@ export async function makeIcons({
   }
 
   const cache = new Map()
-  const pngFor = size => {
-    if (!cache.has(size)) {
-      cache.set(size, readFile(resolve(sourceDir, `${size}x${size}.png`)))
-    }
-    return cache.get(size)
+  const pngFor = (size, dir = sourceDir) => {
+    const file = resolve(dir, `${size}x${size}.png`)
+    if (!cache.has(file)) cache.set(file, readFile(file))
+    return cache.get(file)
   }
 
-  for (const { file, size } of paths.tray) await write(file, await pngFor(size))
+  for (const { file, size } of paths.tray) await write(file, await pngFor(size, traySourceDir))
   for (const [index, size] of ICON_SIZES.entries()) await write(paths.icons[index], await pngFor(size))
   await write(paths.ico, encodeIco(await Promise.all(
     ICO_SIZES.map(async size => ({ size, png: await pngFor(size) })),
