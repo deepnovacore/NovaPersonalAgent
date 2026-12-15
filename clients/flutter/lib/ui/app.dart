@@ -6326,39 +6326,125 @@ class _ResumeObserver with WidgetsBindingObserver {
 /// clear behind the top half of the pet and coming in over
 /// [novaScrollEdgeLength] points down to just above the header's bottom
 /// edge. At rest the page's top padding sits there, so nothing shows; only
-/// what scrolls up fades. Only opacity is masked; nothing moves.
+/// what scrolls up fades. Nothing moves.
+///
+/// The fade is the app's ground painted over that strip, opaque at the top
+/// and clear at its foot, in the ground's own colour at each height. A mask
+/// over the whole page would cost an offscreen layer the size of the screen
+/// on every scrolled frame; this strip is drawn once and cached.
 class _UnderHeaderFade extends StatelessWidget {
   const _UnderHeaderFade({required this.enabled, required this.child});
   final bool enabled;
   final Widget child;
 
-  // Always a ShaderMask, so turning the fade off never remounts the pages
-  // (and every tab's scroll and state with them); off, the mask is opaque.
+  // Always the same Stack, so turning the fade off never remounts the pages
+  // (and every tab's scroll and state with them); off, the strip paints
+  // nothing.
   @override
   Widget build(BuildContext context) {
     final bottom = MediaQuery.paddingOf(context).top;
-    return ShaderMask(
-      blendMode: BlendMode.dstIn,
-      shaderCallback: (bounds) {
-        if (!enabled) {
-          return const LinearGradient(
-            colors: [Color(0xFF000000), Color(0xFF000000)],
-          ).createShader(bounds);
+    final height = math.max(0.0, bottom - 8);
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        child,
+        Positioned(
+          left: 0,
+          top: 0,
+          right: 0,
+          height: height,
+          child: IgnorePointer(
+            child: RepaintBoundary(
+              child: CustomPaint(
+                painter: _GroundFadePainter(
+                  enabled: enabled,
+                  screen: MediaQuery.sizeOf(context).height,
+                  cool: Nova.groundCool,
+                  page: Nova.page,
+                  warm: Nova.groundWarm,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// The ground of [novaBackground] (in every mode, high contrast too) over a
+/// strip at the top of the screen, fading from opaque to clear over its last
+/// [novaScrollEdgeLength] points with the curve [novaScrollEdgeStops] gives
+/// a mask, so the page looks as it did under that mask.
+class _GroundFadePainter extends CustomPainter {
+  _GroundFadePainter({
+    required this.enabled,
+    required this.screen,
+    required this.cool,
+    required this.page,
+    required this.warm,
+  });
+  final bool enabled;
+  final double screen;
+  final Color cool, page, warm;
+
+  /// The ground's colour [y] points from the top of the screen.
+  Color _groundAt(double y) {
+    final t = screen <= 0 ? 0.0 : (y / screen).clamp(0.0, 1.0);
+    return t <= .46
+        ? Color.lerp(cool, page, t / .46)!
+        : Color.lerp(page, warm, (t - .46) / .54)!;
+  }
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (!enabled || size.height <= 0) return;
+    final h = size.height;
+    // The mask's alpha, inverted: what the mask hid, the ground now covers.
+    final (masks, maskStops) = novaScrollEdgeStops(h, h - novaScrollEdgeLength);
+    // The mask's alpha at [s] (0–1 down the strip), linear between its stops.
+    double cover(double s) {
+      for (var i = 1; i < maskStops.length; i++) {
+        if (s <= maskStops[i]) {
+          final span = maskStops[i] - maskStops[i - 1];
+          final t = span <= 0 ? 1.0 : (s - maskStops[i - 1]) / span;
+          return 1 - (masks[i - 1].a + (masks[i].a - masks[i - 1].a) * t);
         }
-        final (colors, stops) = novaScrollEdgeStops(
-          bounds.height,
-          bottom - novaScrollEdgeLength - 8,
-        );
-        return LinearGradient(
+      }
+      return 1 - masks.last.a;
+    }
+
+    // The mask's stops plus the ground's own bend, when it falls in the
+    // strip (a short window), so both curves are followed exactly.
+    final bend = screen * .46 / h;
+    final stops = <double>{
+      0,
+      ...maskStops.skip(1),
+      if (bend > 0 && bend < 1) bend,
+    }.toList()..sort();
+    final colors = [
+      for (final s in stops)
+        _groundAt(s * h).withValues(alpha: s == 0 ? 1 : cover(s)),
+    ];
+    canvas.drawRect(
+      Offset.zero & size,
+      Paint()
+        ..shader = LinearGradient(
           begin: Alignment.topCenter,
           end: Alignment.bottomCenter,
           colors: colors,
           stops: stops,
-        ).createShader(bounds);
-      },
-      child: child,
+        ).createShader(Offset.zero & size),
     );
   }
+
+  @override
+  bool shouldRepaint(_GroundFadePainter old) =>
+      old.enabled != enabled ||
+      old.screen != screen ||
+      old.cool != cool ||
+      old.page != page ||
+      old.warm != warm;
 }
 
 /// A bare change signal.
