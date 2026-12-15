@@ -57,11 +57,12 @@ test('forgotten profile entries stay hidden on read and never come back in a lat
   const generator=process({action:'profile'}) as {draft:Draft}
   assert.deepEqual(generator.draft.interests.map(item=>item.label),['读书'])
 
-  // An append that finds it again does not bring it back, and nothing else is lost.
+  // An append that finds it again does not bring it back, and nothing else is lost; what it adds waits for a compaction.
   add('b','周末又去夜跑了，还在学摄影')
   publish(1,ref=>({about:null,work:[],interests:[{label:'夜跑',detail:'',refs:[ref]},{label:'摄影',detail:'',refs:[ref]}]}),'append')
   draft=products().draft!
-  assert.deepEqual(draft.interests.map(item=>item.label).sort(),['摄影','读书'])
+  assert.deepEqual(draft.interests.map(item=>item.label),['读书'])
+  assert.deepEqual((process({action:'profile'}) as {draft:Draft}).draft.interests.map(item=>item.label).sort(),['摄影','读书'])
   const stored=JSON.stringify(db.prepare('SELECT payload_json FROM processing_profiles').all())
   assert.equal(stored.includes('夜跑'),false,'the next publication drops it from storage too')
 
