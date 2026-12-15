@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import '../context/local_publication.dart';
@@ -454,7 +455,143 @@ class ProfileRepository {
   }
 
   Future<void> _tail = Future.value();
+
+  /// The last [value] and [displayValue], with what they were derived from.
+  /// Both are read many times per frame (every page, every header) and
+  /// recomputing them fingerprints every cited original, so they are kept
+  /// until one of their inputs moves.
+  _Derived? _valueMemo, _displayMemo;
+
+  /// While computing: the earliest moment a cited Feishu original expires,
+  /// after which the result would differ.
+  int? _expiryFloor;
+
+  void _noteExpiry(Iterable<Map> originals) {
+    for (final original in originals) {
+      if (isLocalEvidence(original['evidence_id'])) continue;
+      final at = sourceAccessExpiry(original).millisecondsSinceEpoch;
+      final floor = _expiryFloor;
+      if (floor == null || at < floor) _expiryFloor = at;
+    }
+  }
+
+  /// This phone's own originals behind [ids], as compared text: they live
+  /// in stores with no change signal of their own, so they are read and
+  /// compared each time (a handful, unlike the Feishu messages).
+  Object _localDigest(Iterable<Object?> ids) {
+    final local = {
+      for (final id in ids)
+        if (isLocalEvidence(id)) id,
+    };
+    if (local.isEmpty) return '';
+    try {
+      return jsonEncode(hub.byIds(local, feishuAllowed: false));
+    } catch (_) {
+      // Not plain JSON: never equal, so nothing is kept.
+      return Object();
+    }
+  }
+
+  static Iterable<Object?> _citedIds(Map<String, dynamic>? stored) sync* {
+    for (final entry in stored?['entries'] as List? ?? const []) {
+      if (entry is Map && entry['evidence_ids'] is List) {
+        yield* entry['evidence_ids'] as List;
+      }
+    }
+  }
+
+  /// The current turn of the event loop: one build reads [value] several
+  /// times, and nothing this phone stores can change in between.
+  Object get _turn => _currentTurn ??= () {
+    scheduleMicrotask(() => _currentTurn = null);
+    return Object();
+  }();
+  Object? _currentTurn;
+
+  /// A kept result while [key] (cheap to compare) and [local] (this phone's
+  /// own originals the result cites, read once a turn) are unchanged and nothing it cites
+  /// expired.
+  Map<String, dynamic>? _kept(
+    _Derived? memo,
+    Object key,
+    Object Function(Map<String, dynamic>? result) local,
+    Map<String, dynamic>? Function() compute,
+    void Function(_Derived) keep,
+  ) {
+    final now = sources.now().millisecondsSinceEpoch;
+    final turn = _turn;
+    Object? digest;
+    if (memo != null &&
+        memo.key == key &&
+        (memo.validUntil == null || now < memo.validUntil!)) {
+      if (identical(memo.turn, turn)) return memo.value;
+      digest = local(memo.value);
+      if (digest == memo.local) {
+        keep((
+          key: key,
+          local: digest,
+          value: memo.value,
+          validUntil: memo.validUntil,
+          turn: turn,
+        ));
+        return memo.value;
+      }
+    }
+    final outer = _expiryFloor;
+    _expiryFloor = null;
+    try {
+      // Shared by every reader from now on, so nobody may change it.
+      final result = _frozen(compute());
+      keep((
+        key: key,
+        // The local originals the result actually cites.
+        local: local(result),
+        value: result,
+        validUntil: _expiryFloor,
+        turn: turn,
+      ));
+      return result;
+    } finally {
+      final inner = _expiryFloor;
+      _expiryFloor = outer == null || (inner != null && inner < outer)
+          ? inner
+          : outer;
+    }
+  }
+
+  static Map<String, dynamic>? _frozen(Map<String, dynamic>? result) {
+    Object? freeze(Object? item) => switch (item) {
+      Map() => Map<String, dynamic>.unmodifiable({
+        for (final entry in item.entries)
+          entry.key as String: freeze(entry.value),
+      }),
+      List() => List<dynamic>.unmodifiable(item.map(freeze)),
+      _ => item,
+    };
+    return result == null ? null : freeze(result) as Map<String, dynamic>;
+  }
+
+  /// The stored result as this phone may show it now. Kept between reads
+  /// and shared by every reader, so it is read-only all the way down.
   Map<String, dynamic>? get value {
+    final stored = _value;
+    return _kept(
+      _valueMemo,
+      (
+        stored,
+        // Read only once it can publish: before that they are unset.
+        publication.canPublish
+            ? (publication.spaceId, publication.deviceId)
+            : null,
+        sources.contentToken,
+      ),
+      (_) => _localDigest(_citedIds(stored)),
+      _computeValue,
+      (memo) => _valueMemo = memo,
+    );
+  }
+
+  Map<String, dynamic>? _computeValue() {
     final current = _value;
     if (!publication.canPublish ||
         current == null ||
@@ -505,6 +642,7 @@ class ProfileRepository {
       for (final m in hub.byIds(refs, feishuAllowed: evidenceAllowed))
         if (m['status'] == 'available') m['evidence_id']: m,
     };
+    _noteExpiry(originals.values);
     final available = refs
         .where(
           (id) =>
@@ -572,7 +710,24 @@ class ProfileRepository {
     final own = value;
     if (own != null && (ownsHere || runHere)) return own;
     if (derived == null || ownerDevice == null) return own;
-    return _derivedValue(derived, ownerDevice, ownerName) ?? own;
+    return _kept(
+          _displayMemo,
+          (
+            own,
+            derived,
+            derived.revision,
+            ownerDevice,
+            ownerName,
+            _value,
+            sources.contentToken,
+          ),
+          // Every local original the shown result cites, cards and
+          // profile items alike.
+          (result) => _localDigest(_citedIds(result)),
+          () => _derivedValue(derived, ownerDevice, ownerName),
+          (memo) => _displayMemo = memo,
+        ) ??
+        own;
   }
 
   Map<String, dynamic>? _derivedValue(
@@ -680,10 +835,12 @@ class ProfileRepository {
     final refs = {
       for (final entry in entries) ...entry['evidence_ids'] as List,
     };
-    final available = [
+    final originals = [
       for (final m in hub.byIds(refs))
-        if (m['status'] == 'available') m['evidence_id'],
+        if (m['status'] == 'available') m,
     ];
+    _noteExpiry(originals);
+    final available = [for (final m in originals) m['evidence_id']];
     final at = derived.updatedAt(owner);
     return _withoutSuppressed({
       'read_only': true,
@@ -1341,3 +1498,12 @@ class ProfileRepository {
     return result;
   }
 }
+
+/// A result kept with the inputs it came from and when it stops holding.
+typedef _Derived = ({
+  Object key,
+  Object local,
+  Map<String, dynamic>? value,
+  int? validUntil,
+  Object turn,
+});

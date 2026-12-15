@@ -315,16 +315,7 @@ class _TimelineBriefsState extends State<TimelineBriefs> {
     // Generated cards, completed todos and the overdue nothing brought back
     // share the pages; the other open todos are always shown and never take
     // a place on a page.
-    final open = <Map<String, dynamic>>[], history = <Map>[];
-    for (final row in rows) {
-      final item = todoItem(row);
-      if (_openTodo(row) && !_past(item, _today)) {
-        open.add(row);
-      } else {
-        history.add(item);
-      }
-    }
-    final paged = _ordered([...entries, ...history]);
+    final (open, paged) = _split(rows, todoItem);
     // Only a card on screen takes in the todos it cites, so nothing shows
     // twice and nothing hides behind a card that is not shown. When several
     // cards on screen cite one todo, the first one shown takes it.
@@ -394,6 +385,31 @@ class _TimelineBriefsState extends State<TimelineBriefs> {
           ),
       ],
     );
+  }
+
+  /// The open todos and the paged order, kept while the cards, the todos
+  /// and the day are the same: a page rebuilds far more often than they
+  /// change, and the order is the costly part.
+  (List<Map<String, dynamic>>, List<Map>)? _splitKept;
+  Object? _splitKey;
+
+  (List<Map<String, dynamic>>, List<Map>) _split(
+    List<Map<String, dynamic>> rows,
+    Map Function(Map<String, dynamic>) todoItem,
+  ) {
+    final key = (entries, rows, _today);
+    if (_splitKept case final kept? when _splitKey == key) return kept;
+    final open = <Map<String, dynamic>>[], history = <Map>[];
+    for (final row in rows) {
+      final item = todoItem(row);
+      if (_openTodo(row) && !_past(item, _today)) {
+        open.add(row);
+      } else {
+        history.add(item);
+      }
+    }
+    _splitKey = key;
+    return _splitKept = (open, _ordered([...entries, ...history]));
   }
 
   String sourceTime(Object? value) =>

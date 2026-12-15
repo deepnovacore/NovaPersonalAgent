@@ -328,11 +328,7 @@ class LocalProfileResults extends StatelessWidget
     }
     // The owner's results are read here, never acted on.
     final readOnly = value['read_only'] == true;
-    final entries = (value['entries'] as List)
-        .cast<Map>()
-        .where((e) => kind == 'all' || (e['kind'] ?? 'profile') == kind)
-        .where((e) => !photoOnlyTimelineEntry(e))
-        .toList();
+    final entries = _shownEntries(value['entries'] as List, kind);
     if (entries.isEmpty) {
       if (generation != null) return _withTail(_emptyStatus());
       return kind == 'timeline'
@@ -379,7 +375,11 @@ class LocalProfileResults extends StatelessWidget
               // Inside the Timeline page the page names this section.
               if (kind == 'all') ListTile(title: Text(t('近况', 'Updates'))),
               TimelineBriefs(
-                entries: entries.where((e) => e['kind'] == section).toList(),
+                entries: _shownEntries(
+                  value['entries'] as List,
+                  kind,
+                  section: section,
+                ),
                 language: language,
                 sourceCaption: (entry) => timelineSourceCaption(
                   EvidenceHub(host.sources),
@@ -1040,6 +1040,9 @@ class _LocalProfileScopeState extends State<LocalProfileScope> {
   bool failed = false;
   int readGeneration = 0;
   Object? _lastScope;
+
+  /// The result [expiry] was set for.
+  Map<String, dynamic>? _expiryOf;
   Object get _scope => (
     profile.revision,
     widget.host.sources.revision,
@@ -1117,6 +1120,9 @@ class _LocalProfileScopeState extends State<LocalProfileScope> {
   }
 
   void _expired() {
+    // Look up the next deadline again, even if the result stays the same:
+    // a citation that was already gone may have been the one that fired.
+    _expiryOf = null;
     if (mounted) setState(() {});
   }
 
@@ -1128,24 +1134,30 @@ class _LocalProfileScopeState extends State<LocalProfileScope> {
     final value = widget.host.restored
         ? shownProfileValue(profile, widget.ownerGate, widget.derived)
         : null;
-    expiry?.cancel();
-    if (value != null) {
-      final now = widget.host.sources.now();
-      final refs = (value['entries'] as List)
-          .expand((e) => e['evidence_ids'] as List)
-          .toSet();
-      final dates =
-          widget.host.sources
-              .messagesByEvidenceIds(refs)
-              .map((m) => sourceAccessExpiry(m).millisecondsSinceEpoch)
-              .where((deadline) => deadline > now.millisecondsSinceEpoch)
-              .toList()
-            ..sort();
-      if (dates.isNotEmpty) {
-        final end = DateTime.fromMillisecondsSinceEpoch(
-          dates.first,
-        ).add(const Duration(milliseconds: 1));
-        expiry = Timer(end.difference(now), _expired);
+    // The next citation to expire, looked up again only when the result
+    // changed: the result is kept as long as its sources are unchanged.
+    if (!identical(value, _expiryOf)) {
+      _expiryOf = value;
+      expiry?.cancel();
+      expiry = null;
+      if (value != null) {
+        final now = widget.host.sources.now();
+        final refs = (value['entries'] as List)
+            .expand((e) => e['evidence_ids'] as List)
+            .toSet();
+        final dates =
+            widget.host.sources
+                .messagesByEvidenceIds(refs)
+                .map((m) => sourceAccessExpiry(m).millisecondsSinceEpoch)
+                .where((deadline) => deadline > now.millisecondsSinceEpoch)
+                .toList()
+              ..sort();
+        if (dates.isNotEmpty) {
+          final end = DateTime.fromMillisecondsSinceEpoch(
+            dates.first,
+          ).add(const Duration(milliseconds: 1));
+          expiry = Timer(end.difference(now), _expired);
+        }
       }
     }
     return widget.builder(
@@ -1168,6 +1180,22 @@ class _LocalProfileScopeState extends State<LocalProfileScope> {
     widget.derived?.removeListener(_expired);
     super.dispose();
   }
+}
+
+/// The entries a page shows, per stored list: the repository keeps one
+/// result until its sources change, so the same list comes back build after
+/// build and the cards below it can keep what they worked out from it.
+final _entriesShown = Expando<Map<String, List<Map>>>('entries shown');
+
+List<Map> _shownEntries(List stored, String kind, {String? section}) {
+  final lists = _entriesShown[stored] ??= {};
+  return lists['$kind|$section'] ??= [
+    for (final e in stored.cast<Map>())
+      if ((kind == 'all' || (e['kind'] ?? 'profile') == kind) &&
+          !photoOnlyTimelineEntry(e) &&
+          (section == null || e['kind'] == section))
+        e,
+  ];
 }
 
 /// [ProfileRepository.displayValue] for this device as [gate] sees it;

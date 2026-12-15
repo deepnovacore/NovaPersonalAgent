@@ -105,11 +105,38 @@ void main() {
                   [f.ref],
                 ],
         );
-        value['entries'][0]['text'] = 'mutated caller copy';
+        // Every reader shares one result: it cannot be changed in place.
+        expect(
+          () => value['entries'][0]['text'] = 'mutated caller copy',
+          throwsUnsupportedError,
+        );
         expect(f.profile.value!['entries'][0]['text'], 'Grounded event');
       },
     );
   }
+
+  test('value is kept until a source write or an expiry changes it', () async {
+    final f = _Fixture();
+    await f.open();
+    addTearDown(f.dispose);
+    final first = f.profile.value!;
+    final lookups = f.sources.lookups.length;
+    // Read again and again, as a page's build does: no new lookups.
+    for (var i = 0; i < 5; i++) {
+      expect(identical(f.profile.value, first), isTrue);
+    }
+    expect(f.sources.lookups.length, lookups);
+    // A write to the sources (here consent withdrawn) is a new result.
+    await f.sources.grantProcessing('p', 'profile', false);
+    final withdrawn = f.profile.value!;
+    expect(identical(withdrawn, first), isFalse);
+    expect(withdrawn['available_evidence_ids'], isEmpty);
+    await f.sources.grantProcessing('p', 'profile', true);
+    expect(f.profile.value!['available_evidence_ids'], [f.ref]);
+    // Thirty days after it was read the original expires: not kept past it.
+    f.now = f.now.add(const Duration(days: 30, seconds: 1));
+    expect(f.profile.value!['available_evidence_ids'], isEmpty);
+  });
 
   test(
     'narrow lookup matches old selection and returns defensive copies',

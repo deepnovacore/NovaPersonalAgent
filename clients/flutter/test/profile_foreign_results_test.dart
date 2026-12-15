@@ -166,6 +166,28 @@ void main() {
     pub.dispose();
   });
 
+  test(
+    'the owner\'s results are kept until they or the owner change',
+    () async {
+      final (:profile, sources: _, :pub) = await _repository();
+      final derived = await _derived();
+      Map<String, dynamic>? shown({String name = 'Mac'}) =>
+          profile.displayValue(
+            derived: derived,
+            ownerDevice: publisher,
+            ownerName: name,
+            ownsHere: false,
+          );
+      final first = shown()!;
+      expect(identical(shown(), first), isTrue);
+      expect(shown(name: 'iMac')!['publisher_name'], 'iMac');
+      // The computer's results went away: the page follows at once.
+      derived.clear();
+      expect(shown(), isNull);
+      pub.dispose();
+    },
+  );
+
   testWidgets('the Timeline shows the owner\'s cards without actions', (
     tester,
   ) async {
