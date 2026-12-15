@@ -31,7 +31,7 @@ import type {UsageContext} from '../usage/context.js'
 import {identityContext, withIdentityContext} from './identity-context.js'
 import {soulRoleContext} from './soul-context.js'
 import {acceptanceReadExistingOnly} from '../desktop/workbench-acceptance.js'
-import {memoryStatus, resolveMemoryExtractionConnection, resolveEmbeddingConnection, type Settings} from '../config/config.js'
+import {memoryStatus, resolveMemoryExtractionConnection, resolveMemoryExtractionProtocol, resolveEmbeddingConnection, type Settings} from '../config/config.js'
 import type {ToolAcceptance,ToolCallReady} from '../realtime/bridge.js'
 import type {ScheduleAgentController} from '../personal-agent/schedule-agent.js'
 import {admitIntakeTask} from '../personal-agent/intake-task.js'
@@ -103,6 +103,7 @@ const USER_AWAITED_TOOL = {kind: 'realtime_tool', priority: USER_PRIORITY, routi
 import {intakeModels, type IntakeModels} from '../executors/coding/intake-model.js'
 import type {IntakeAdmission, IntakeOptions, IntakeSettings, IntakeSession} from '../executors/coding/intake.js'
 import {unconfiguredModelGateway,OpenAIModelGateway,type OpenAIGatewayOptions,type ModelGateway} from '../model/model-gateway.js'
+import {ResponsesModelGateway} from '../model/responses-model-gateway.js'
 import {RealClock} from '../core/clock.js'
 import type {PersonalMemoryResource} from '../memory/personal-memory.js'
 import {RemotePersonalMemoryResource} from '../memory/remote-personal-memory.js'
@@ -1932,7 +1933,9 @@ export function filterDisabledCoding<T extends AssemblyOptions & Pick<RealtimeAs
 }
 
 /** Local extraction and Profile share one explicitly configured model transport. */
-export const createLocalMemoryGateway=(options:OpenAIGatewayOptions)=>new OpenAIModelGateway({...options,...(options.baseUrl==='https://dashscope.aliyuncs.com/compatible-mode/v1'?{thinkingControl:'qwen' as const}:{})})
+export const createLocalMemoryGateway=(options:OpenAIGatewayOptions,protocol:'chat-completions'|'responses'='chat-completions'):ModelGateway=>
+ protocol==='responses'?new ResponsesModelGateway({baseUrl:options.baseUrl,apiKey:options.apiKey,...(options.onUsage?{onUsage:options.onUsage}:{}),...(options.fetch?{fetch:options.fetch}:{})})
+ :new OpenAIModelGateway({...options,...(options.baseUrl==='https://dashscope.aliyuncs.com/compatible-mode/v1'?{thinkingControl:'qwen' as const}:{})})
 
 /** Whether this computer's memory learns (extracts) at all: the devices page notice and the Space device entry say the
  * same. An isolated Space without memory models runs the full resource with extraction off. */
@@ -1976,7 +1979,7 @@ export function composeRealtime(
   const backgroundAllowed = (work: BackgroundWork) => backgroundAllows(spaceDirectory, work)
   const sharedEmbedding=core.knowledge?.embedding??(local?new DashScopeEmbeddingProvider({...(options.onUsage?{onUsage:options.onUsage}:{}),baseUrl:local.embedding.baseUrl,apiKey:local.embedding.apiKey,model:local.embedding.model}):undefined)
   const extraction=local?.extraction??(()=>{const connection=resolveMemoryExtractionConnection(options.settings);return {baseUrl:connection.baseUrl,apiKey:connection.apiKey}})()
-  const memoryGateway=local?(extraction.apiKey.trim()?createLocalMemoryGateway({...(options.onUsage?{onUsage:options.onUsage}:{}),...extraction,clock:new RealClock()}):unconfiguredModelGateway):core.gateway
+  const memoryGateway=local?(extraction.apiKey.trim()?createLocalMemoryGateway({...(options.onUsage?{onUsage:options.onUsage}:{}),...extraction,clock:new RealClock()},resolveMemoryExtractionProtocol(options.settings)):unconfiguredModelGateway):core.gateway
   const isolatedSpace=spaceConfig!==undefined&&spaceConfig.data_mode!=='existing'
   const localLedger = useLocalLedger({knowledge: core.knowledge !== undefined, createPersonalMemory: options.createPersonalMemory, ...(options.memoryComposition ? {memoryComposition: options.memoryComposition} : {}), ...(spaceConfig ? {spaceConfig} : {}), ...(options.spaceLedger ? {spaceLedger: true} : {})})
   const createPersonalMemory = localLedger ? () => {

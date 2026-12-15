@@ -980,6 +980,16 @@ export function resolveMemoryExtractionConnection(settings: Settings): MemoryExt
   return {...primary, model: settings.fast_model}
 }
 
+/**
+ * The wire protocol the extraction connection speaks: the one the conversation provider speaks, unless an explicit
+ * fast route names another provider. Only an OpenAI-compatible endpoint can be Responses-only (the ChatGPT account's
+ * local proxy serves nothing else), so every other provider stays on chat completions.
+ */
+export function resolveMemoryExtractionProtocol(settings: Settings): 'chat-completions' | 'responses' {
+  const provider = settings.model_routes.fast?.provider ?? effectiveTextProvider(settings)
+  return provider === 'openai-compatible' && settings.openai_compatible_protocol === 'responses' ? 'responses' : 'chat-completions'
+}
+
 export function requirePersonalMemory(settings: Settings): PersonalMemoryConfig | null {
   const connection = resolveMemoryConnection(settings)
   if (connection === 'disabled') return null

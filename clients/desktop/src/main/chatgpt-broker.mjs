@@ -41,7 +41,8 @@ export async function createChatGptBroker({accounts,fetcher=fetch}) {
       if(controller.signal.aborted)throw Error('aborted')
       const upstream=await fetcher('https://api.openai.com/v1/responses',{method:'POST',redirect:'error',signal:controller.signal,
         headers:{authorization:`Bearer ${token}`,'content-type':'application/json',accept:'text/event-stream'},body:JSON.stringify(body)})
-      response.writeHead(upstream.status,{'content-type':upstream.headers.get('content-type')??'application/json','cache-control':'no-store',...(upstream.headers.get('x-request-id')?{'x-request-id':upstream.headers.get('x-request-id')}:{})})
+      // The request is always streamed, and ChatGPT's answer to it can arrive without an event-stream type; the runtime's Responses client rejects a stream it cannot tell from JSON.
+      response.writeHead(upstream.status,{'content-type':upstream.ok?'text/event-stream':upstream.headers.get('content-type')??'application/json','cache-control':'no-store',...(upstream.headers.get('x-request-id')?{'x-request-id':upstream.headers.get('x-request-id')}:{})})
       if(upstream.body)for await(const chunk of upstream.body){if(!response.write(chunk))await once(response,'drain',{signal:controller.signal})}
       response.end()
     }catch(error){if(response.headersSent)response.destroy();else{response.writeHead(error.message==='unsupported_tools'?400:503,{'content-type':'application/json'});response.end(JSON.stringify({error:{code:'chatgpt_request_failed',message:'ChatGPT request unavailable. Check sign-in, permissions and usage in settings.'}}))}}

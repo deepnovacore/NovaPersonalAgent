@@ -68,6 +68,13 @@ test('broker authenticates local caller and forwards only to official endpoint w
  assert.match(await response.text(),/response.completed/);assert.equal(calls,1)
 })
 
+test('broker labels a successful stream as an event stream even when the upstream sends no such type',async t=>{
+ const broker=await createChatGptBroker({accounts:{accessToken:async()=> 't',view:()=>({model:'chosen'})},fetcher:async()=>new Response('data: {"type":"response.completed"}\n\n',{headers:{'content-type':'application/json'}})})
+ t.after(()=>broker.close())
+ const call=()=>fetch(`${broker.baseUrl}/responses`,{method:'POST',headers:{authorization:`Bearer ${broker.secret}`},body:JSON.stringify({model:'old',input:[]})})
+ assert.equal((await call()).headers.get('content-type'),'text/event-stream')
+})
+
 test('switching accounts keeps ChatGPT routing enabled and invalid patches are atomic',async t=>{
  const dir=await mkdtemp(join(tmpdir(),'nova-chatgpt-switch-'));t.after(()=>rm(dir,{recursive:true,force:true}))
  const file=join(dir,'accounts.enc')
