@@ -9,6 +9,7 @@ import '../persona/persona.dart';
 import '../persona/user_name.dart';
 import '../space/notice_prefs.dart';
 import 'background_owner.dart';
+import 'feishu_sync.dart';
 import 'op_log.dart';
 import 'owner_prefs.dart';
 import 'task_mode.dart';
@@ -33,30 +34,26 @@ const syncedSettings = {
   extractionOwnerKey,
   taskModeKey,
   feishuChatsKey,
+  feishuSyncKey,
+  feishuEstimateKey,
 };
 
 /// space-source-sync §2.1: which Feishu chats the Space collects,
-/// `{chats: [chat_id…], all_history}`, on whichever device pulls. With
+/// `{chats: [chat_id…]}`, on whichever device pulls; how far back is
+/// `feishu.sync`'s ([feishuSyncKey]). With
 /// `all_accessible: true` it is every chat the login reads, `chats` being
 /// those found so far: the device that pulls takes up chats joined later
 /// too, except the `excluded` ones (removed or paused).
 const feishuChatsKey = 'feishu.chats';
 
-/// The chats and history mode of a `feishu.chats` value; null for a shape
-/// this phone cannot read.
+/// The chats of a `feishu.chats` value; null for a shape this phone cannot
+/// read. An older value's `all_history` is ignored.
 /// A Feishu chat id as the desktop takes it (runtime feishuSyncedChats).
 final feishuChatId = RegExp(r'^oc_[A-Za-z0-9_-]{1,128}$');
 
-({
-  List<String> chats,
-  bool allHistory,
-  bool allAccessible,
-  List<String> excluded,
-})?
+({List<String> chats, bool allAccessible, List<String> excluded})?
 feishuChatsFrom(Object? v) {
-  if (v is! Map || v['chats'] is! List || v['all_history'] is! bool) {
-    return null;
-  }
+  if (v is! Map || v['chats'] is! List) return null;
   bool ids(Object? list) =>
       list is List &&
       list.length <= 1000 &&
@@ -67,7 +64,6 @@ feishuChatsFrom(Object? v) {
   }
   return (
     chats: (v['chats'] as List).cast<String>(),
-    allHistory: v['all_history'] as bool,
     allAccessible: all == true,
     excluded: (excluded as List).cast<String>(),
   );
@@ -335,7 +331,13 @@ bool validSettingOp(Json op) {
           TaskMode.parse(op['value']) != null) &&
       (op['key'] != feishuChatsKey ||
           op['value'] == null ||
-          feishuChatsFrom(op['value']) != null);
+          feishuChatsFrom(op['value']) != null) &&
+      (op['key'] != feishuSyncKey ||
+          op['value'] == null ||
+          feishuSyncFrom(op['value']) != null) &&
+      (op['key'] != feishuEstimateKey ||
+          op['value'] == null ||
+          feishuEstimateFrom(op['value']) != null);
 }
 
 /// Key order does not matter: both ends compare sorted JSON.
@@ -457,10 +459,14 @@ class SettingsSyncModel implements LogModel {
   static bool pushes(Object? push, String key) =>
       pushedKey(key) && (push == true || (push is List && push.contains(key)));
 
-  // The Space's own choices (owners, task mode) are not one device's
-  // settings: joining never pushes them.
+  // The Space's own choices (owners, task mode, the Feishu switch) are not
+  // one device's settings: joining never pushes them.
   static bool pushedKey(String key) =>
-      !_ownerKey(key) && key != taskModeKey && !key.startsWith(deviceKeyPrefix);
+      !_ownerKey(key) &&
+      key != taskModeKey &&
+      key != feishuSyncKey &&
+      key != feishuEstimateKey &&
+      !key.startsWith(deviceKeyPrefix);
 
   /// Runs [change]; if it fails the state is as before, so the engine can
   /// apply the same ops again.
@@ -585,6 +591,7 @@ class PhoneSettingsBinding implements SettingsBinding {
     this.owners,
     this.taskMode,
     this.feishu,
+    this.feishuSync,
   ]);
   final UserNameStore userName;
   final PersonaStore persona;
@@ -598,6 +605,9 @@ class PhoneSettingsBinding implements SettingsBinding {
 
   /// The Feishu collection whose chats `feishu.chats` mirrors.
   final FeishuCollection? feishu;
+
+  /// The Space's Feishu switch and estimate as this phone keeps them.
+  final FeishuSyncStore? feishuSync;
 
   /// A `feishu.chats` value that arrived before this phone could hold it
   /// (not signed in, or its chats not bound yet): read back as it is until
@@ -651,7 +661,6 @@ class PhoneSettingsBinding implements SettingsBinding {
     if (chats.isEmpty) return null;
     return {
       'chats': chats,
-      'all_history': _allHistory(f, chats),
       // Every chat: the computer that pulls finds chats joined later too,
       // never one removed or paused here.
       if (sources.allAccessible) ...{
@@ -668,18 +677,9 @@ class PhoneSettingsBinding implements SettingsBinding {
     };
   }
 
-  /// Whether every one of [chats] reads its whole history.
-  static bool _allHistory(FeishuCollection f, Iterable<String> chats) =>
-      chats.every((id) {
-        final c = f.ingest.sources.checkpoint(id);
-        final from = DateTime.tryParse(
-          (c['history_from'] ?? c['from']) as String? ?? '',
-        );
-        return from != null && !from.isAfter(DateTime.utc(1970, 1, 2));
-      });
-
-  /// Makes this phone collect what [value] names: those chats alone, from
-  /// the start or the last 14 days as the computer does.
+  /// Makes this phone collect what [value] names: those chats alone, each
+  /// from the start of the Space's window (`feishu.sync`, as the computer
+  /// does). A chat already held keeps what it read.
   static Future<void> _applyFeishu(FeishuCollection f, Object? value) async {
     final want = feishuChatsFrom(value);
     if (want == null) return;
@@ -690,13 +690,8 @@ class PhoneSettingsBinding implements SettingsBinding {
         if (sources.checkpoint(id)['paused'] != true) id,
     };
     final wanted = want.chats.toSet();
-    if (setEquals(active, wanted) &&
-        (wanted.isEmpty || _allHistory(f, wanted) == want.allHistory)) {
-      return;
-    }
-    final from = want.allHistory
-        ? DateTime.utc(1970)
-        : f.ingest.now().subtract(const Duration(days: 14));
+    if (setEquals(active, wanted)) return;
+    final from = f.ingest.historyFrom();
     if (sources.allAccessible) await sources.setAllAccessible(false);
     for (final id in sources.sources) {
       if (!wanted.contains(id)) await sources.remove(id);
@@ -709,9 +704,6 @@ class PhoneSettingsBinding implements SettingsBinding {
       if (sources.checkpoint(id)['paused'] == true) {
         await sources.pause(id, false);
       }
-      if (_allHistory(f, [id]) != want.allHistory) {
-        await sources.select(id, from, updateRange: true);
-      }
     }
   }
 
@@ -720,13 +712,7 @@ class PhoneSettingsBinding implements SettingsBinding {
   /// paused itself stays paused.
   static Future<void> _applyFeishuAll(
     FeishuCollection f,
-    ({
-      List<String> chats,
-      bool allHistory,
-      bool allAccessible,
-      List<String> excluded,
-    })
-    want,
+    ({List<String> chats, bool allAccessible, List<String> excluded}) want,
   ) async {
     final sources = f.ingest.sources;
     if (!sources.allAccessible) await sources.setAllAccessible(true);
@@ -737,9 +723,7 @@ class PhoneSettingsBinding implements SettingsBinding {
         await sources.remove(id);
       }
     }
-    final from = want.allHistory
-        ? DateTime.utc(1970)
-        : f.ingest.now().subtract(const Duration(days: 14));
+    final from = f.ingest.historyFrom();
     for (final id in want.chats) {
       if (!excluded.contains(id) &&
           !sources.excluded(id) &&
@@ -779,8 +763,13 @@ class PhoneSettingsBinding implements SettingsBinding {
         hasFeishu = feishuChats != null;
       }
     }
+    final sync = feishuSync;
     return {
       if (hasFeishu) feishuChatsKey: feishuChats,
+      // Never set here or by the Space: nothing is sent. The estimate is the
+      // reading computer's to write.
+      if (sync != null && sync.loaded && sync.policyValue != null)
+        feishuSyncKey: sync.policyValue,
       // Auto reads as null, so an untouched phone sends nothing.
       if (taskMode case final m?)
         taskModeKey: m.value == TaskMode.auto ? null : m.value.wire,
@@ -832,6 +821,14 @@ class PhoneSettingsBinding implements SettingsBinding {
         } else {
           _feishuWaiting = value;
         }
+      }
+    }
+    if (feishuSync case final f?) {
+      if (values.containsKey(feishuSyncKey)) {
+        await f.setPolicy(values[feishuSyncKey]);
+      }
+      if (values.containsKey(feishuEstimateKey)) {
+        await f.setEstimate(values[feishuEstimateKey]);
       }
     }
     if (taskMode case final m? when values.containsKey(taskModeKey)) {

@@ -8,7 +8,7 @@ import type {ProcessingGrant} from '../src/memory-substrate/source-state.js'
 
 async function fixture(){
  const directory=await mkdtemp(join(tmpdir(),'nova-feishu-scope-'))
- let account='ou_first',authorized=true
+ let account='ou_first',authorized=true,scoped=true
  const calls:{ids:string[];grant:ProcessingGrant}[]=[],grants=new Map<string,ProcessingGrant>()
  const connector=new FeishuConnector({executable:'unused',credentialRoot:directory,statePath:join(directory,'state.json'),
   ingest:()=>Promise.resolve(),deleteSource:()=>Promise.resolve(),onAction:()=>Promise.resolve(),
@@ -16,14 +16,14 @@ async function fixture(){
   onProcessingConsent:(ids,grant)=>{calls.push({ids:[...ids],grant});for(const id of ids)if((grants.get(id)?.revision??0)<grant.revision)grants.set(id,grant);return Promise.resolve()},
   run:args=>{
    if(args[0]==='--version')return Promise.resolve('1.0.69')
-   if(args[1]==='status')return Promise.resolve(JSON.stringify({appId:'cli_fixture',verified:authorized,identities:{user:{openId:account,status:authorized?'authenticated':'expired',scopes:FEISHU_SCOPES}}}))
+   if(args[1]==='status')return Promise.resolve(JSON.stringify({appId:'cli_fixture',verified:authorized,identities:{user:{openId:account,status:authorized?'authenticated':'expired',scopes:scoped?FEISHU_SCOPES:[]}}}))
    if(args[1]==='+chat-list')return Promise.resolve(JSON.stringify({items:[{chat_id:'oc_a'},{chat_id:'oc_b'}],has_more:false}))
    if(args[1]==='+chat-messages-list')return Promise.resolve(JSON.stringify({items:[],has_more:false}))
    return Promise.resolve('{}')
   }})
  await connector.open();await connector.listChats()
  const select=async(chats:string[])=>{await connector.configure(chats,true);await connector.sync();await connector.setProcessingConsent(true)}
- return {connector,calls,grants,select,switchAccount(){account='ou_second'},expire(){authorized=false},async close(){await connector.close();await rm(directory,{recursive:true,force:true})}}
+ return {connector,calls,grants,select,switchAccount(){account='ou_second'},expire(){authorized=false},unscope(){scoped=false},restore(){authorized=true;scoped=true},async close(){await connector.close();await rm(directory,{recursive:true,force:true})}}
 }
 
 test('re-consent grants only selected chats while revocation includes retained removed sources',async()=>{
@@ -57,13 +57,31 @@ test('switching accounts never restores old evidence even after consent revision
  }finally{await f.close()}
 })
 
-test('authorization loss revokes processing for every retained source before reporting unauthorized',async()=>{
+test('authorization loss keeps processing for every source; only another account revokes it',async()=>{
  const f=await fixture();try{
-  await f.select(['oc_a','oc_b']);const original=f.calls.at(-1)!.ids
-  await f.select(['oc_b']);f.expire();await f.connector.status()
+  await f.select(['oc_a','oc_b']);const original=f.calls.at(-1)!.ids,calls=f.calls.length
+  f.expire();await f.connector.status()
   assert.equal(f.connector.snapshot().state,'unauthorized')
-  assert.deepEqual(new Set(f.calls.at(-1)!.ids),new Set(original))
-  assert.equal(f.calls.at(-1)!.grant.extraction_provider,null)
-  for(const id of original)assert.equal(f.grants.get(id)?.extraction_provider,null)
+  assert.equal(f.calls.length,calls,'an expired login is no withdrawal')
+  for(const id of original)assert.equal(f.grants.get(id)?.extraction_provider,'model')
+ }finally{await f.close()}
+})
+
+test('another account that verified without every scope is a switch, not a lapse: the old consent goes',async()=>{
+ const f=await fixture();try{
+  await f.select(['oc_a']);const old=f.calls.at(-1)!.ids[0]!
+  f.switchAccount();f.unscope();await f.connector.status()
+  assert.equal(f.connector.snapshot().state,'unauthorized')
+  assert.equal(f.grants.get(old)?.extraction_provider,null)
+ }finally{await f.close()}
+})
+
+test('history deleted while the login lapsed is consented anew at the next sign-in',async()=>{
+ const f=await fixture();try{
+  await f.select(['oc_a']);const calls=f.calls.length
+  f.expire();await f.connector.status();assert.equal(f.calls.length,calls)
+  await f.connector.deleteHistory();await f.connector.status()
+  f.restore();await f.connector.status();await f.connector.listChats();await f.connector.configure(['oc_a'],true)
+  assert.equal(f.calls.at(-1)!.grant.extraction_provider,null,'the deleted generation is not resumed')
  }finally{await f.close()}
 })

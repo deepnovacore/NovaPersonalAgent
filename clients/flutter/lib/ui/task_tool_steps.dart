@@ -23,6 +23,12 @@ List<ToolStep> taskStepsToToolSteps(
     _toolStep(step, last: i == steps.length - 1, end: end, language: language),
 ];
 
+/// What the model said before each step (board task-narration-1213 B), by
+/// place: a paragraph above the steps from there on.
+List<String?> taskStepLeads(List<TaskStep> steps) => [
+  for (final step in steps) step.narration,
+];
+
 ToolStep _toolStep(
   TaskStep step, {
   required bool last,

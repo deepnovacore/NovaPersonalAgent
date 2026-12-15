@@ -39,6 +39,54 @@ export function foldRepeatedAlerts(inputs:readonly TimelineInput[]):FoldedAlerts
  return {inputs:[...folded.values()].map(row=>row.keep),repeats}
 }
 
+/** Words that make a notification a state change of its own (a failure, a timeout, a recovery): it folds only with its own kind. */
+const NOTIFICATION_STATE=/(?:失败|超时|取消|恢复|告警|故障|错误|异常|中断|驳回|拒绝|通过|\b(?:failed|failure|timeout|cancelled|canceled|error|oom|killed|recovered|resolved|rejected|approved)\b)/giu
+/** How much of a notification's masked first line names its template; the rest (job names, people, amounts) varies. */
+const NOTIFICATION_TEMPLATE_CHARS=40
+/** The first line of an app notification with every number and identifier masked: its template, not its instance. */
+export function notificationTemplate(text:string):string{
+ const line=text.normalize('NFKC').split(/\r?\n/u).find(part=>part.trim())??''
+ return line.replace(/[0-9a-f]{8,}|[a-z]+_[0-9a-z]{6,}|\d+/giu,'#').replace(/\s+/gu,' ').trim().slice(0,NOTIFICATION_TEMPLATE_CHARS)
+}
+/** The state words of a notification's first line, sorted: a failure never folds into a stream of routine starts. */
+const notificationState=(text:string):string=>[...new Set((text.normalize('NFKC').split(/\r?\n/u).find(part=>part.trim())??'').toLowerCase().match(NOTIFICATION_STATE)??[])].sort().join(',')
+export interface FoldedNotifications {
+ readonly inputs:TimelineInput[]
+ /** Kept notification id -> the ids folded into it (excluding itself). */
+ readonly members:ReadonlyMap<string,readonly string[]>
+ /** Kept notification id -> time of the newest folded copy. Only counts and times travel: a card cites the kept notification
+  * alone, so no folded copy's words may reach its prose (a copy withdrawn later could otherwise outlive itself in a card). */
+ readonly last_at:ReadonlyMap<string,string>
+}
+/**
+ * Routine app notifications (a scheduler's job mails, a monitor's alerts, an approval bot) are folded per stream and day: same
+ * conversation, same app sender, same template and state words, same local day. The first of each stream's day stays as the
+ * evidence; later copies only add to its count. Keeping the first (not the newest) keeps the stream's id stable as copies
+ * arrive, so its topic, group and cached replies stay valid. A person's message is never folded.
+ */
+export function foldNotificationStreams(inputs:readonly TimelineInput[],timezone:string):FoldedNotifications{
+ const day=(at:string)=>{const ms=Date.parse(at);if(!Number.isFinite(ms))return '';try{return new Date(ms).toLocaleDateString('en-CA',{timeZone:timezone})}catch{return new Date(ms).toISOString().slice(0,10)}}
+ const streams=new Map<string,TimelineInput[]>(),order:(string|TimelineInput)[]=[]
+ for(const input of inputs){
+  const system=input.author?.kind!=='person'&&(input.author?.kind==='system'||input.relation==='system')
+  if(!system||!input.group){order.push(input);continue}
+  const key=[input.group,input.author?.key??'',notificationTemplate(input.text),notificationState(input.text),day(input.observed_at)].join('\u0000')
+  const rows=streams.get(key)
+  if(rows)rows.push(input);else{streams.set(key,[input]);order.push(key)}
+ }
+ const members=new Map<string,string[]>(),lastAt=new Map<string,string>()
+ const kept=order.map(entry=>{
+  if(typeof entry!=='string')return entry
+  const rows=[...streams.get(entry)!].sort(byTime),first=rows[0]!
+  if(rows.length>1){
+   members.set(first.id,rows.slice(1).map(row=>row.id))
+   lastAt.set(first.id,rows.at(-1)!.observed_at)
+  }
+  return first
+ })
+ return {inputs:kept,members,last_at:lastAt}
+}
+
 const NEIGHBOUR_WINDOW=6
 /** Old evidence may not exceed half of the new evidence, and never drops below this floor. */
 const MIN_BUDGET_CHARS=8000

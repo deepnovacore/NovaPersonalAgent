@@ -85,7 +85,7 @@ test('timeline distinguishes pending generation, timeout, and an actual empty re
  }finally{await brief.close();await rm(dir,{recursive:true,force:true})}
 })
 
-test('superseded generation restarts after debounce instead of a five minute failure backoff',async(t)=>{
+test('superseded generation restarts after a minute instead of a five minute failure backoff or at once',async(t)=>{
  const dir=await mkdtemp(join(await realpath(tmpdir()),'timeline-reschedule-'));let calls=0
  const brief=new TimelineBrief(join(dir,'timeline.json'),()=>++calls===1?new Promise(()=>{/* This fixture deliberately has no side effects. */}):Promise.resolve({cards:[]}),()=>undefined)
  try{
@@ -94,8 +94,22 @@ test('superseded generation restarts after debounce instead of a five minute fai
   t.mock.timers.enable({apis:['setTimeout']});brief.startGeneration()
   brief.invalidate();brief.update([{...input,version:'v2'}],'2026-10-17','Asia/Shanghai');await old
   assert.equal(brief.snapshot().status,'queued');t.mock.timers.tick(1000)
-  assert.equal(brief.snapshot().status,'working','the superseding input starts promptly')
+  assert.equal(brief.snapshot().status,'queued','a run stopped by changed inputs is not restarted at once: changes often come in bursts')
+  t.mock.timers.tick(60_000)
+  assert.equal(brief.snapshot().status,'working','the superseding input starts a minute later')
   await brief.refresh();assert.equal(calls,2);assert.equal(brief.snapshot().status,'ready');assert.equal(brief.snapshot().cards.length,0)
+ }finally{t.mock.timers.reset();await brief.close();await rm(dir,{recursive:true,force:true})}
+})
+
+test('a stream of updates does not keep pushing a due run back',async(t)=>{
+ const dir=await mkdtemp(join(await realpath(tmpdir()),'timeline-burst-'))
+ const brief=new TimelineBrief(join(dir,'timeline.json'),()=>new Promise(()=>{/* stays working */}),()=>undefined)
+ try{
+  await brief.open();t.mock.timers.enable({apis:['setTimeout']});brief.startGeneration()
+  // A new message every half second: each update reschedules, but the first run's one-second timer must still fire.
+  const arrived=[input]
+  for(let i=0;i<6;i++){arrived.push({...input,id:'m'+i});brief.update([...arrived],'2026-10-17','Asia/Shanghai');t.mock.timers.tick(500)}
+  assert.equal(brief.snapshot().status,'working','the run started within the burst instead of after it')
  }finally{t.mock.timers.reset();await brief.close();await rm(dir,{recursive:true,force:true})}
 })
 
@@ -494,7 +508,7 @@ test('snapshot separates active and archived cards and keeps the page key stable
 test('refresh hands the cache, the current account scope and the force flag to the generator',async()=>{
  const dir=await mkdtemp(join(await realpath(tmpdir()),'timeline-run-options-'))
  const runs:{cache:unknown;scope:string;force:boolean}[]=[]
- const cache={open:()=>Promise.resolve(),beginRun:()=>({getTopics:()=>[],getScreened:()=>[],appendBatchResult:()=>undefined,getStage:()=>undefined,putStage:()=>undefined,deleteStage:()=>undefined,commit:()=>Promise.resolve()}),clear:()=>Promise.resolve(),flush:()=>Promise.resolve()}
+ const cache={open:()=>Promise.resolve(),beginRun:()=>({getTopics:()=>[],getScreened:()=>[],appendBatchResult:()=>undefined,getStage:()=>undefined,putStage:()=>undefined,deleteStage:()=>undefined,commit:()=>Promise.resolve()}),forget:()=>Promise.resolve(),clear:()=>Promise.resolve(),flush:()=>Promise.resolve()}
  const brief=new TimelineBrief(join(dir,'timeline.json'),(_inputs,_context,_signal,_progress,run)=>{if(run)runs.push({cache:run.cache,scope:run.scope,force:run.force});return Promise.resolve(reply)},()=>undefined,{cache})
  try{
   await brief.open();brief.update([input],'2026-10-17','UTC',{scope:'account-a',allowed:true,legacy_refs:[input.id]})

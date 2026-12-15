@@ -508,7 +508,13 @@ class FeishuAuth extends ChangeNotifier {
       'expires_at': credential['expires_at'],
       'refresh_token': credential['refresh_token'],
       'refresh_expires_at': credential['refresh_expires_at'],
-      'scopes': [...(credential['scope'] as List? ?? const [])],
+      // Only the scopes this connector reads with: a token answer names every
+      // scope the app was ever granted, and the family must stay within the
+      // credentials log's value limit to reach the computer.
+      'scopes': [
+        for (final scope in feishuReadScopes)
+          if ((credential['scope'] as List? ?? const []).contains(scope)) scope,
+      ],
     };
   }
 

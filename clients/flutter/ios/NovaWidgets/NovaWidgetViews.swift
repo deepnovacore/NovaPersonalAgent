@@ -100,6 +100,9 @@ private struct TodoRow: View {
       Circle().fill(due?.urgent == true ? NovaColor.star : NovaColor.accent).frame(width: 7, height: 7)
       Text(todo.title).font(.system(size: 13)).foregroundStyle(NovaColor.text).lineLimit(1)
       Spacer(minLength: 4)
+      if let bell = entry.copy.remind(todo.remind, now: entry.date) {
+        Label(bell, systemImage: "bell.fill").labelStyle(.titleAndIcon).font(.system(size: 11)).foregroundStyle(NovaColor.tertiary)
+      }
       if let due {
         Text(due.text).font(.system(size: 11, weight: due.urgent ? .semibold : .regular))
           .foregroundStyle(due.urgent ? NovaColor.amber : NovaColor.tertiary)
@@ -167,6 +170,207 @@ private struct Quote: View {
   }
 }
 
+// MARK: - Fallbacks
+
+/// A fallback's heading: what it is, and for earlier briefs their day.
+private struct FallbackLabel: View {
+  let text: String
+  var chip: String? = nil
+  var body: some View {
+    HStack(spacing: 5) {
+      Text(text).font(.system(size: 11, weight: .bold)).kerning(0.3).foregroundStyle(NovaColor.tertiary)
+      if let chip {
+        Text(chip).font(.system(size: 10, weight: .semibold)).foregroundStyle(NovaColor.secondary)
+          .padding(.horizontal, 6).padding(.vertical, 1)
+          .background(RoundedRectangle(cornerRadius: 6).fill(NovaColor.inset))
+      }
+    }
+  }
+}
+
+private struct ScheduleCard: View {
+  let schedule: NovaSchedule
+  let entry: NovaEntry
+  var body: some View {
+    HStack(alignment: .top, spacing: 9) {
+      RoundedRectangle(cornerRadius: 7).fill(NovaColor.voice.opacity(0.14)).frame(width: 22, height: 22)
+        .overlay(Image(systemName: "alarm").font(.system(size: 11, weight: .semibold)).foregroundStyle(NovaColor.voice))
+      VStack(alignment: .leading, spacing: 2) {
+        Text(schedule.title).font(.system(size: 13, weight: .semibold)).foregroundStyle(NovaColor.text).lineLimit(1)
+        Text(entry.copy.when(schedule.date, now: entry.date)).font(.system(size: 11)).foregroundStyle(NovaColor.secondary).lineLimit(1)
+      }
+      Spacer(minLength: 0)
+    }
+    .padding(.horizontal, 10).padding(.vertical, 8)
+    .background(RoundedRectangle(cornerRadius: 12).fill(NovaColor.card))
+  }
+}
+
+private struct GoalProgress: View {
+  let goal: NovaGoal
+  var body: some View {
+    GeometryReader { geo in
+      ZStack(alignment: .leading) {
+        Capsule().fill(NovaColor.inset)
+        Capsule().fill(NovaColor.ok).frame(width: geo.size.width * CGFloat(goal.done) / CGFloat(max(goal.total, 1)))
+      }
+    }
+    .frame(height: 5)
+  }
+}
+
+/// "2 / 5 · 下一步：…"; nil when the goal has neither.
+private func goalLine(_ goal: NovaGoal, _ copy: NovaCopy) -> String? {
+  var parts: [String] = []
+  if goal.total > 0 { parts.append("\(goal.done) / \(goal.total)") }
+  if let next = goal.next { parts.append(copy.nextStep(next)) }
+  return parts.isEmpty ? nil : parts.joined(separator: " · ")
+}
+
+private struct GoalCard: View {
+  let goal: NovaGoal
+  let copy: NovaCopy
+  var body: some View {
+    VStack(alignment: .leading, spacing: 0) {
+      Text(goal.title).font(.system(size: 13, weight: .semibold)).foregroundStyle(NovaColor.text).lineLimit(1)
+      if goal.total > 0 { GoalProgress(goal: goal).padding(.top, 5) }
+      if let line = goalLine(goal, copy) {
+        Text(line).font(.system(size: 11)).foregroundStyle(NovaColor.secondary).lineLimit(1).padding(.top, 3)
+      }
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .padding(.horizontal, 10).padding(.vertical, 8)
+    .background(RoundedRectangle(cornerRadius: 12).fill(NovaColor.card))
+  }
+}
+
+private struct NewsCard: View {
+  let item: NovaNews
+  let entry: NovaEntry
+  var body: some View {
+    VStack(alignment: .leading, spacing: 2) {
+      Text(item.title).font(.system(size: 13, weight: .semibold)).foregroundStyle(NovaColor.text).lineLimit(1)
+      if let line = entry.copy.newsLine(item, now: entry.date) {
+        Text(line).font(.system(size: 11)).foregroundStyle(NovaColor.secondary).lineLimit(1)
+      }
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .padding(.horizontal, 10).padding(.vertical, 8)
+    .background(RoundedRectangle(cornerRadius: 12).fill(NovaColor.card))
+  }
+}
+
+/// A fallback as cards, for the medium widget's right side and the large
+/// widget's body: [room] is how many cards fit.
+private struct FallbackCards: View {
+  let fallback: NovaFallback
+  let entry: NovaEntry
+  let room: Int
+
+  var body: some View {
+    let copy = entry.copy
+    VStack(alignment: .leading, spacing: 6) {
+      switch fallback {
+      case let .past(day, briefs):
+        FallbackLabel(text: copy.latestBriefs, chip: copy.dayLabel(day, today: entry.date))
+        // Earlier days read a little quieter than today's.
+        ForEach(Array(briefs.prefix(room)), id: \.self) { BriefCard(brief: $0).opacity(0.78) }
+      case let .schedule(schedule):
+        FallbackLabel(text: copy.upNext)
+        ScheduleCard(schedule: schedule, entry: entry)
+      case let .goals(goals):
+        FallbackLabel(text: copy.goalsLabel)
+        ForEach(Array(goals.prefix(room)), id: \.self) { GoalCard(goal: $0, copy: copy) }
+        if goals.count > room {
+          Text(copy.moreGoals(goals.count - room)).font(.system(size: 11)).foregroundStyle(NovaColor.tertiary)
+        }
+      case let .news(items):
+        FallbackLabel(text: copy.newsLabel)
+        ForEach(Array(items.prefix(room)), id: \.self) { NewsCard(item: $0, entry: entry) }
+      }
+    }
+    .frame(maxWidth: .infinity, alignment: .topLeading)
+  }
+}
+
+/// A fallback in the small widget: one item under its label.
+private struct SmallFallback: View {
+  let fallback: NovaFallback
+  let entry: NovaEntry
+
+  var body: some View {
+    let copy = entry.copy
+    VStack(alignment: .leading, spacing: 0) {
+      switch fallback {
+      case let .past(day, briefs):
+        let label = copy.dayLabel(day, today: entry.date)
+        FallbackLabel(text: label)
+        if let brief = briefs.first {
+          HStack(spacing: 9) {
+            RoundedRectangle(cornerRadius: 1.5).fill(NovaColor.kind(brief.kind)).frame(width: 3)
+            Text(brief.title).font(.system(size: 15, weight: .semibold)).foregroundStyle(NovaColor.text).lineLimit(3)
+          }
+          .fixedSize(horizontal: false, vertical: true)
+          .opacity(0.85)
+          .padding(.top, 4)
+        }
+        Spacer(minLength: 0)
+        if briefs.count > 1 {
+          Text(copy.dayBriefs(label, briefs.count)).font(.system(size: 11)).foregroundStyle(NovaColor.tertiary)
+        }
+      case let .schedule(schedule):
+        FallbackLabel(text: copy.upNext)
+        HStack(spacing: 9) {
+          RoundedRectangle(cornerRadius: 1.5).fill(NovaColor.voice).frame(width: 3)
+          VStack(alignment: .leading, spacing: 2) {
+            Text(copy.when(schedule.date, now: entry.date)).font(.system(size: 11, weight: .semibold)).foregroundStyle(NovaColor.voice)
+            Text(schedule.title).font(.system(size: 15, weight: .semibold)).foregroundStyle(NovaColor.text).lineLimit(2)
+          }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(.top, 4)
+        Spacer(minLength: 0)
+      case let .goals(goals):
+        let goal = goals[0]
+        FallbackLabel(text: copy.goalsLabel)
+        Text(goal.title).font(.system(size: 15, weight: .semibold)).foregroundStyle(NovaColor.text).lineLimit(2).padding(.top, 4)
+        if goal.total > 0 { GoalProgress(goal: goal).padding(.top, 5) }
+        if let line = goalLine(goal, copy) {
+          Text(line).font(.system(size: 11)).foregroundStyle(NovaColor.tertiary).lineLimit(2).padding(.top, 4)
+        }
+        Spacer(minLength: 0)
+      case let .news(items):
+        FallbackLabel(text: copy.newsLabel)
+        Text(items[0].title).font(.system(size: 14, weight: .semibold)).foregroundStyle(NovaColor.text).lineLimit(3).padding(.top, 4)
+        Spacer(minLength: 0)
+        if let line = copy.newsLine(items[0], now: entry.date) {
+          Text(line).font(.system(size: 11)).foregroundStyle(NovaColor.tertiary).lineLimit(1)
+        }
+      }
+    }
+    .padding(.top, 12)
+    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+  }
+}
+
+/// A fallback on the Lock Screen: a short heading and one title.
+private struct LockFallback: View {
+  let fallback: NovaFallback
+  let entry: NovaEntry
+
+  var body: some View {
+    let copy = entry.copy
+    let (head, title): (String, String) = switch fallback {
+    case let .past(day, briefs): (copy.briefsOf(copy.dayLabel(day, today: entry.date)), briefs.first?.title ?? "")
+    case let .schedule(schedule): (copy.when(schedule.date, now: entry.date), schedule.title)
+    case let .goals(goals): (goals[0].total > 0 ? "\(copy.goalsLabel) · \(goals[0].done) / \(goals[0].total)" : copy.goalsLabel, goals[0].title)
+    case let .news(items): (copy.newsLabel, items[0].title)
+    }
+    Text(head).font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary).lineLimit(1)
+    Text(title).font(.system(size: 15, weight: .semibold)).lineLimit(2).privacySensitive()
+  }
+}
+
 // MARK: - Today
 
 struct NovaTodayView: View {
@@ -184,7 +388,7 @@ struct NovaTodayView: View {
     }
     // A small widget is one tap target and ignores Link: an empty one asks
     // for plans, so it opens the chat. One showing briefs has no to-do to ask.
-    .widgetURL(family == .systemSmall && entry.content != .briefs && entry.next == nil ? NovaLink.chat(entry.space) : NovaLink.timeline(entry.space))
+    .widgetURL(smallLink)
     .containerBackground(for: .widget) {
       if family == .accessoryRectangular { AccessoryWidgetBackground() } else { NovaColor.ground }
     }
@@ -192,6 +396,16 @@ struct NovaTodayView: View {
 
   private var copy: NovaCopy { entry.copy }
   private var name: String { entry.snapshot.assistant }
+
+  /// The small widget's one link: what it shows, or the chat when it only
+  /// asks for plans.
+  private var smallLink: URL {
+    guard family == .systemSmall || family == .accessoryRectangular else { return NovaLink.timeline(entry.space) }
+    let showsToday = entry.smallShowsBriefs ? !entry.briefs.isEmpty || entry.opening != nil : entry.next != nil
+    if showsToday { return NovaLink.timeline(entry.space) }
+    if entry.fallback != nil { return entry.fallbackLink }
+    return entry.smallShowsBriefs ? NovaLink.timeline(entry.space) : NovaLink.chat(entry.space)
+  }
 
   private var header: some View {
     VStack(alignment: .leading, spacing: 3) {
@@ -216,6 +430,8 @@ struct NovaTodayView: View {
         if entry.briefs.count > 1 {
           Text(copy.briefsCount(0, entry.briefs.count)).font(.system(size: 11)).foregroundStyle(NovaColor.tertiary)
         }
+      } else if entry.opening == nil, let fallback = entry.fallback {
+        SmallFallback(fallback: fallback, entry: entry)
       } else {
         Text(entry.opening ?? copy.noBriefs).font(.system(size: 13)).foregroundStyle(NovaColor.secondary).lineLimit(3).padding(.top, 14)
         Spacer(minLength: 0)
@@ -225,7 +441,7 @@ struct NovaTodayView: View {
   }
 
   @ViewBuilder private var small: some View {
-    if entry.content == .briefs { smallBrief } else { smallTodo }
+    if entry.smallShowsBriefs { smallBrief } else { smallTodo }
   }
 
   private var smallTodo: some View {
@@ -233,10 +449,11 @@ struct NovaTodayView: View {
       header
       if let next = entry.next {
         let label = copy.nextLabel(next.due, today: entry.date)
+        let bell = copy.remind(next.remind, now: entry.date).map { " · 🔔 \($0)" } ?? ""
         HStack(spacing: 9) {
           RoundedRectangle(cornerRadius: 1.5).fill(label.urgent ? NovaColor.star : NovaColor.accent).frame(width: 3)
           VStack(alignment: .leading, spacing: 2) {
-            Text(label.text).font(.system(size: 11, weight: .semibold)).foregroundStyle(label.urgent ? NovaColor.amber : NovaColor.accent)
+            Text(label.text + bell).font(.system(size: 11, weight: .semibold)).foregroundStyle(label.urgent ? NovaColor.amber : NovaColor.accent)
             Text(next.title).font(.system(size: 15, weight: .semibold)).foregroundStyle(NovaColor.text).lineLimit(2)
           }
         }
@@ -246,6 +463,8 @@ struct NovaTodayView: View {
         if entry.moreToday > 0 {
           Text(copy.more(entry.moreToday)).font(.system(size: 11)).foregroundStyle(NovaColor.tertiary)
         }
+      } else if let fallback = entry.fallback {
+        SmallFallback(fallback: fallback, entry: entry)
       } else {
         Text(copy.free).font(.system(size: 13)).foregroundStyle(NovaColor.secondary).lineLimit(2).padding(.top, 14)
         Spacer(minLength: 0)
@@ -268,7 +487,21 @@ struct NovaTodayView: View {
   private var medium: some View {
     let briefsLead = entry.lead == .briefs
     return Group {
-      if briefsLead ? entry.briefs.isEmpty : entry.todos.isEmpty {
+      if briefsLead ? entry.briefs.isEmpty : entry.todos.isEmpty, let fallback = entry.fallback {
+        HStack(alignment: .top, spacing: 14) {
+          VStack(alignment: .leading, spacing: 0) {
+            Eyebrow(text: copy.eyebrow)
+            Text(copy.date(entry.date)).font(.system(size: 15, weight: .semibold)).foregroundStyle(NovaColor.text).lineLimit(1).padding(.top, 3)
+            Text(entry.shownOpening ?? fallbackLine(fallback)).font(.system(size: 12)).foregroundStyle(NovaColor.secondary).lineLimit(3).padding(.top, 6)
+            Spacer(minLength: 0)
+            AskPill(placeholder: copy.ask(name), space: entry.space)
+          }
+          .frame(width: 122)
+          Link(destination: entry.fallbackLink) {
+            FallbackCards(fallback: fallback, entry: entry, room: fallbackRoom(fallback, medium: true))
+          }
+        }
+      } else if briefsLead ? entry.briefs.isEmpty : entry.todos.isEmpty {
         VStack(alignment: .leading, spacing: 0) {
           Eyebrow(text: copy.eyebrow)
           Text(copy.date(entry.date)).font(.system(size: 15, weight: .semibold)).foregroundStyle(NovaColor.text).padding(.top, 3)
@@ -301,6 +534,22 @@ struct NovaTodayView: View {
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
   }
 
+  /// The line under the date beside a fallback: what today lacks.
+  private func fallbackLine(_ fallback: NovaFallback) -> String {
+    if entry.content == .todos { return copy.allDone }
+    if case .past = fallback { return copy.noBriefs }
+    return copy.nothingToday
+  }
+
+  /// How many cards of [fallback] fit.
+  private func fallbackRoom(_ fallback: NovaFallback, medium: Bool) -> Int {
+    switch fallback {
+    case .past, .news: return medium ? 2 : 3
+    case .goals: return medium ? 1 : 2
+    case .schedule: return 1
+    }
+  }
+
   /// The line under the date: the opening where briefs are shown, else a
   /// count of what is shown.
   private var mediumLine: String? {
@@ -327,6 +576,7 @@ struct NovaTodayView: View {
     let room = content == .todos ? 8 : max(2, 6 - briefs.count * 2 - (opening == nil ? 0 : 1))
     let todos = content == .briefs ? [] : Array(entry.todos.prefix(room))
     let todosFirst = entry.lead == .todos
+    let fallback = entry.fallback
     let briefBlock = VStack(alignment: .leading, spacing: 0) {
       if let opening { Quote(text: opening).padding(.top, 10) }
       if !briefs.isEmpty {
@@ -350,21 +600,33 @@ struct NovaTodayView: View {
         Text(summary).font(.system(size: 12)).foregroundStyle(NovaColor.secondary).padding(.top, 3)
       }
       if todosFirst { todoBlock; briefBlock } else { briefBlock; todoBlock }
-      if todos.isEmpty && briefs.isEmpty && opening == nil {
+      if todos.isEmpty && briefs.isEmpty, let fallback {
+        if opening == nil {
+          Text(fallbackLine(fallback)).font(.system(size: 12)).foregroundStyle(NovaColor.secondary).padding(.top, 3)
+        }
+        Link(destination: entry.fallbackLink) {
+          FallbackCards(fallback: fallback, entry: entry, room: fallbackRoom(fallback, medium: false))
+        }
+        .padding(.top, 10)
+      } else if todos.isEmpty && briefs.isEmpty && opening == nil {
         Text(nothing).font(.system(size: 13)).foregroundStyle(NovaColor.secondary).padding(.top, 12)
       }
       Spacer(minLength: 8)
-      AskPill(placeholder: entry.empty ? copy.tellToday(name) : copy.ask(name), space: entry.space)
+      AskPill(placeholder: entry.empty && fallback == nil ? copy.tellToday(name) : copy.ask(name), space: entry.space)
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
   }
 
   private var lock: some View {
     VStack(alignment: .leading, spacing: 1) {
-      if entry.content == .briefs {
+      if entry.smallShowsBriefs, entry.briefs.isEmpty, entry.opening == nil, let fallback = entry.fallback {
+        LockFallback(fallback: fallback, entry: entry)
+      } else if entry.smallShowsBriefs {
         Text(copy.date(entry.date)).font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
         if let brief = entry.briefs.first {
           Text(brief.title).font(.system(size: 15, weight: .semibold)).lineLimit(2).privacySensitive()
+        } else if let opening = entry.opening {
+          Text(opening).font(.system(size: 15, weight: .semibold)).lineLimit(2).privacySensitive()
         } else {
           Text(copy.noBriefs).font(.system(size: 15, weight: .semibold)).lineLimit(2)
         }
@@ -375,6 +637,8 @@ struct NovaTodayView: View {
         // The Lock Screen shows to anyone holding the phone: the title is
         // redacted until it is unlocked.
         Text(next.title).font(.system(size: 15, weight: .semibold)).lineLimit(2).privacySensitive()
+      } else if let fallback = entry.fallback {
+        LockFallback(fallback: fallback, entry: entry)
       } else {
         Text(copy.date(entry.date)).font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
         Text(copy.free).font(.system(size: 15, weight: .semibold)).lineLimit(2)

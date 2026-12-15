@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {mkdtemp,readFile,rm,writeFile,realpath} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
-import {TimelineCache,type TimelineCachePort} from '../src/personal-agent/timeline-cache.js'
+import {TimelineCache,TIMELINE_CACHE_MAX_SCREENED,TIMELINE_CACHE_MAX_TOPICS,type TimelineCachePort} from '../src/personal-agent/timeline-cache.js'
 
 const directory=async(name:string)=>mkdtemp(join(await realpath(tmpdir()),name))
 const file=async(path:string)=>JSON.parse(await readFile(path,'utf8')) as {version:number;topics:{scope:string;title:string;members:{id:string;version:string}[]}[];screened:{scope:string;id:string;version:string}[];stages:{key:string;kind:string;payload:unknown}[]}
@@ -96,13 +96,14 @@ test('topic and screened indexes keep only their newest bounded entries',async()
   const cache=new TimelineCache(path)
   await cache.open()
   const run=cache.beginRun('local')
-  run.appendBatchResult({topics:Array.from({length:1100},(_,i)=>topic('topic '+i,['m'+i])),screened:Array.from({length:5000},(_,i)=>({id:'s'+i,version:'v1'}))})
-  assert.equal(run.getTopics().length,1024)
-  assert.equal(run.getScreened().length,4096)
+  const topics=TIMELINE_CACHE_MAX_TOPICS,screened=TIMELINE_CACHE_MAX_SCREENED
+  run.appendBatchResult({topics:Array.from({length:topics+76},(_,i)=>topic('topic '+i,['m'+i])),screened:Array.from({length:screened+904},(_,i)=>({id:'s'+i,version:'v1'}))})
+  assert.equal(run.getTopics().length,topics)
+  assert.equal(run.getScreened().length,screened)
   assert.equal(run.getTopics()[0]!.title,'topic 76','the oldest topics are evicted first')
   await run.commit()
   const saved=await file(path)
-  assert.equal(saved.topics.length,1024);assert.equal(saved.screened.length,4096)
+  assert.equal(saved.topics.length,topics);assert.equal(saved.screened.length,screened)
  }finally{await rm(dir,{recursive:true,force:true})}
 })
 
@@ -110,7 +111,7 @@ test('a write that cannot fit drops the oldest staged replies instead of growing
  const dir=await directory('timeline-cache-bytes-'),path=join(dir,'cache.json')
  const payload=()=>({text:'x'.repeat(35*1024)})
  try{
-  const cache=new TimelineCache(path)
+  const cache=new TimelineCache(path,{maxWriteBytes:3*1024*1024})
   await cache.open()
   const run=cache.beginRun('local')
   for(let i=0;i<128;i++)run.putStage('stage-'+i,'select',payload())
@@ -130,7 +131,7 @@ test('a write that cannot fit drops the oldest staged replies instead of growing
 test('an index too large to write keeps its newest topics instead of leaving the old file',async()=>{
  const dir=await directory('timeline-cache-index-bytes-'),path=join(dir,'cache.json')
  try{
-  const cache=new TimelineCache(path)
+  const cache=new TimelineCache(path,{maxWriteBytes:3*1024*1024})
   await cache.open()
   const first=cache.beginRun('local')
   first.appendBatchResult({topics:[topic('earlier',['old'])],screened:[]})

@@ -45,11 +45,12 @@ for(const invalid of ['foreign','valid-then-foreign','valid-then-wrong-kind','va
  }finally{await f.close()}
 })
 
-test('observeSource still extracts all validated evidence from one source under its explicit consent',async()=>{
+// Option A (12-13): Feishu evidence is material, so observing it settles it without a memory model call.
+test('observeSource settles all validated evidence from one source under its explicit consent, without making memory of it',async()=>{
  const f=await fixture()
  try{
   await f.memory.observeSource({source_ref:{type:'im',ref:f.source,observed_at:f.at},content:'requested source',evidence_ids:[f.first,f.second],processing_consent:f.memory.processingGrant(true,2)})
-  assert.equal(f.calls,2)
+  assert.equal(f.calls,0)
   assert.deepEqual(await f.grant(f.source),f.memory.processingGrant(true,2))
   assert.deepEqual(await f.grant(f.victim),f.memory.processingGrant(false,1))
  }finally{await f.close()}

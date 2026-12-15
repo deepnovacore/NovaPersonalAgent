@@ -82,7 +82,7 @@ test('refresh: decided first, then one token request, and the new token is writt
   const order: string[] = []
   const {calls, fetch} = server(call => {
     order.push(call.url.pathname)
-    if (call.url.pathname === '/oauth/v3/token') return {body: {code: 0, access_token: 'u-2', refresh_token: 'r-2', expires_in: 7200, refresh_token_expires_in: 604800, scope: 'offline_access im:chat:read im:message:readonly', token_type: 'Bearer'}}
+    if (call.url.pathname === '/oauth/v3/token') return {body: {code: 0, access_token: 'u-2', refresh_token: 'r-2', expires_in: 7200, refresh_token_expires_in: 604800, scope: 'offline_access im:chat:read im:message:readonly ' + Array.from({length: 600}, (_, i) => `contact:user.employee_id:readonly_${i}`).join(' '), token_type: 'Bearer'}}
     return {body: {code: 0, data: {items: [], has_more: false}}}
   })
   const run = createFeishuDirectRunner({credential: s, fetch, now: () => NOW, refresh: async () => { order.push('decide'); return 'refresh' }})
@@ -95,6 +95,8 @@ test('refresh: decided first, then one token request, and the new token is writt
   assert.deepEqual(Object.fromEntries(new URLSearchParams(token.body!)), {grant_type: 'refresh_token', refresh_token: 'r-1', client_id: 'cli_app', client_secret: 'secret'})
   assert.equal(s.writes.length, 1)
   assert.deepEqual({...s.current}, {...login(), access_token: 'u-2', refresh_token: 'r-2', expires_at: NOW + 7_200_000, refresh_expires_at: NOW + 604_800_000})
+  // Every scope the app was ever granted would push the family past the credentials log's value limit: only the read scopes stay.
+  assert.deepEqual(s.current.scopes, ['offline_access', 'im:chat:read', 'im:message:readonly'])
   assert.ok(calls.filter(call => call.url.pathname.startsWith('/open-apis')).every(call => call.auth === 'Bearer u-2'))
 })
 

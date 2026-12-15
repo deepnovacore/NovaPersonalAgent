@@ -26,7 +26,7 @@ nearside-server gateway run               # foreground instead of the service
 
 On Linux the log goes to the user journal, which rotates it. On macOS launchd appends to `~/.nearside-server/logs/gateway.log` without rotating it; when it grows too large run `nearside-server gateway stop`, delete the file and `nearside-server gateway start`.
 
-Use `--home DIR` or `NEARSIDE_SERVER_HOME` for another home; each home installs its own service (`nearside-server.gateway` / `nearside-server-gateway.service` for `~/.nearside-server`, a name with a short hash of the path otherwise), so give each instance its own `SERVER_PORT`. The gateway listens on loopback (port 19876 unless `SERVER_PORT` is set); the service does not read desktop settings. Configuration is the home's `server.env`: re-run `onboard` or use `nearside-server config set`, then `nearside-server gateway restart`.
+Use `--home DIR` or `NEARSIDE_SERVER_HOME` for another home; each home installs its own service (`nearside-server.gateway` / `nearside-server-gateway.service` for `~/.nearside-server`, a name with a short hash of the path otherwise), so give each instance its own `SERVER_PORT`. The gateway listens on loopback (port 19876 unless `SERVER_PORT` is set); apart from the language below, the service does not read desktop settings. Configuration is the home's `server.env`: re-run `onboard` or use `nearside-server config set`, then `nearside-server gateway restart`.
 
 The npm package is still called `nova-personal-agent-server`; the command it installs is `nearside-server`.
 
@@ -52,3 +52,5 @@ The `novapersonal-server` command is gone; nothing forwards to it. To move an ex
 5. Replace `novapersonal-server --env-file FILE start` with `nearside-server gateway run` (or the service), `novapersonal-server token-init` with nothing (the gateway creates its token), and `novapersonal-server --env-file FILE space …` with `nearside-server space …`.
 
 Install or update with `npm install --global nova-personal-agent-server@latest`, or pin `nova-personal-agent-server@1.2.0`. Run `nearside-server gateway stop` and back up `~/.nearside-server` before upgrading, then `nearside-server gateway restart`; installing a different version changes the executable, not the persisted data.
+
+Terminal messages and the assistant's replies are in Chinese or English: `PROMPT_LANGUAGE` (`zh-CN` / `en`) if set (`nearside-server config set PROMPT_LANGUAGE en`), else the language in this machine's NearSide desktop app settings, else the system locale (`LC_ALL`, `LC_MESSAGES`, `LANG`; anything but `zh` is English). A background service usually has no locale, so without a desktop app `onboard` writes the language into `server.env`; with neither, the assistant replies in Chinese as before. A running service picks up a change after `gateway restart`.

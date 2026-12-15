@@ -1621,14 +1621,22 @@ async function localSpaceCredentials({direct = false} = {}) {
   const chatgpt = existsSync(chatGptFile()) ? (await getChatGptAccounts()).syncRecords() : []
   return localCredentials({secrets, githubAuth: currentSettings.githubAuth, chatgpt})
 }
-/** Tells the runtime this desktop's synced credentials; `answer` answers one of its writes ({ack} or {failed}). */
+/**
+ * Tells the runtime this desktop's synced credentials; `answer` answers one of its writes ({ack} or {failed}). True once
+ * the runtime took them: until then its credentials log does not sync at all.
+ */
 async function pushSpaceCredentials(answer = {}) {
   const control = backendControl
-  if (!control || !spaceCredentialsEnabled) return
-  try { await control.request('space.credentials.local', {values: await localSpaceCredentials(), unmanaged: unmanagedCredentials({githubAuth: currentSettings.githubAuth}), ...answer}) }
-  catch { console.error('[desktop-diagnostic] space_credentials_push_failed') }
+  if (!control || !spaceCredentialsEnabled) return false
+  let ok = false
+  try {
+    const reply = await control.request('space.credentials.local', {values: await localSpaceCredentials(), unmanaged: unmanagedCredentials({githubAuth: currentSettings.githubAuth}), ...answer})
+    ok = reply?.ok === true
+  } catch { /* reported below */ }
+  if (!ok) console.error('[desktop-diagnostic] space_credentials_push_failed')
   // A rotated token or a sign-out must reach the service's snapshot too, or a takeover would publish the old one.
   if (currentSettings?.backgroundHandoff) void refreshHandoff()
+  return ok
 }
 /**
  * `beforeLaunch`: the backend is not running yet (the handoff import), so the keys are written straight to the settings
@@ -2018,7 +2026,20 @@ async function launchBackend(smokeChannel, onExit) {
     // After the import, so the snapshot carries what the service received while the desktop was closed.
     void refreshHandoff()
     spaceCredentialsEnabled = credentialsKey !== null
-    let credentialsAnnounced = false
+    // Tell the runtime this desktop's credentials once per launch (17 §5), retried until it took them: a first push lost
+    // to a busy control port or a keychain prompt would otherwise keep the Space's credentials from syncing all launch.
+    let credentialsAnnounced = false, credentialsRetry = null
+    const announceCredentials = (delay = 2000) => {
+      if (credentialsAnnounced || launchGeneration !== generation) return
+      credentialsAnnounced = true
+      void pushSpaceCredentials().then(ok => {
+        if (ok || backend !== spawnedBackend || launchGeneration !== generation) return
+        credentialsAnnounced = false
+        clearTimeout(credentialsRetry)
+        credentialsRetry = setTimeout(() => announceCredentials(Math.min(delay * 2, 60_000)), delay)
+        credentialsRetry.unref?.()
+      })
+    }
     // The tool profile and engine address follow the local-model settings only, never an inherited environment.
     delete spec.env.CONVERSATION_TOOL_PROFILE
     delete spec.env.LOCAL_ENGINE_BASE_URL
@@ -2068,8 +2089,8 @@ async function launchBackend(smokeChannel, onExit) {
       void writeSpaceCredentials(request)
     }, onStatus: status => {
       if (backend !== spawnedBackend || launchGeneration !== generation) return
-      // The runtime's control port is up: tell it this desktop's credentials once per launch (17 §5).
-      if (!credentialsAnnounced) { credentialsAnnounced = true; void pushSpaceCredentials() }
+      // The runtime's control port is up.
+      announceCredentials()
       refreshRuntimeUsage()
       diagnostic.pushCapabilityStatus(status)
       runtimeCapabilities = {...status, generation, diskGeneration, state: backendStatus.state === 'connected' ? 'running' : status.state}
@@ -2885,7 +2906,7 @@ async function startSelectedCamera(camera, smokeChannel) {
   })
   ipcMain.handle('nova:settings:feishu', async (event, payload) => {
     if (!settingsWindow || event.sender !== settingsWindow.webContents) throw new Error('IM request rejected')
-    const allowed = ['notifications.status', 'notifications.configure', 'notifications.retry', 'feishu.notification.login', 'feishu.notification.configure', 'feishu.status', 'feishu.app.start', 'feishu.app.status', 'feishu.app.cancel', 'feishu.app.bind', 'feishu.login', 'feishu.complete', 'feishu.chats', 'feishu.configure', 'feishu.consent', 'feishu.sync', 'feishu.pause', 'feishu.resume', 'feishu.disconnect', 'feishu.delete', 'feishu.bot.configure']
+    const allowed = ['notifications.status', 'notifications.configure', 'notifications.retry', 'feishu.notification.login', 'feishu.notification.configure', 'feishu.status', 'feishu.app.start', 'feishu.app.status', 'feishu.app.cancel', 'feishu.app.bind', 'feishu.login', 'feishu.complete', 'feishu.chats', 'feishu.configure', 'feishu.consent', 'feishu.sync', 'feishu.sync.configure', 'feishu.pause', 'feishu.resume', 'feishu.disconnect', 'feishu.delete', 'feishu.bot.configure']
     if (!payload || Object.getPrototypeOf(payload) !== Object.prototype || Object.keys(payload).sort().join(',') !== 'method,params'
       || !allowed.includes(payload.method) || !payload.params || Object.getPrototypeOf(payload.params) !== Object.prototype
       || JSON.stringify(payload.params).length > 16384) throw new Error('IM request rejected')

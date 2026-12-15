@@ -16,11 +16,19 @@ class FeishuChatDiscovery {
 }
 
 class FeishuIngest {
-  FeishuIngest(this.auth, this.sources, {DateTime Function()? now})
+  FeishuIngest(this.auth, this.sources, {DateTime Function()? now, this.window})
     : now = now ?? DateTime.now;
   final FeishuAuth auth;
   final SourceStore sources;
   final DateTime Function() now;
+
+  /// Where the Space's window starts at a given instant.
+  final DateTime Function(DateTime now)? window;
+
+  /// Board feishu-scope-1213: where a newly taken chat starts reading, the
+  /// Space's window (`feishu.sync`); 14 days unless told otherwise.
+  DateTime historyFrom() =>
+      window?.call(now()) ?? now().subtract(const Duration(days: 14));
   bool _busy = false;
   void _check(int generation, String? identity, int authorizationEpoch) {
     if (!auth.authorized ||
@@ -115,7 +123,7 @@ class FeishuIngest {
     if (fresh.isEmpty) return;
     await sources.selectMany(
       fresh,
-      DateTime.utc(1970),
+      historyFrom(),
       expectedIdentity: identity,
       expectedGeneration: generation,
       authorize: () => _check(generation, identity, authorizationEpoch),

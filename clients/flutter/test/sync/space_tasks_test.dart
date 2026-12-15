@@ -727,9 +727,17 @@ void main() {
           'status': 'failed',
           'index': 3,
           'detail': 'npm test',
+          'narration': '  先跑一遍测试。 ',
         },
         // Junk in the structured fields is dropped, the line kept.
-        {'text': '查看目录', 'tool': 7, 'status': 'bogus', 'index': -1.5},
+        {
+          'text': '查看目录',
+          'tool': 7,
+          'status': 'bogus',
+          'index': -1.5,
+          'narration': '  ',
+        },
+        {'text': '长', 'narration': 'x' * 3000},
       ],
     })!;
     expect(
@@ -743,8 +751,10 @@ void main() {
           'status': 'failed',
           'index': 3,
           'detail': 'npm test',
+          'narration': '先跑一遍测试。',
         },
         {'text': '查看目录'},
+        {'text': '长', 'narration': 'x' * 2000},
       ],
     );
   });
@@ -769,6 +779,7 @@ void main() {
         status: 'running',
         index: 0,
         detail: 'npm test',
+        narration: '先跑一遍测试。',
       ),
     );
     final started = mac.tasks.progressOf(task)!.last.at;
@@ -790,5 +801,8 @@ void main() {
       [('旧', null, null), ('运行命令：npm test', 'done', 0), ('写入文件', 'running', 1)],
     );
     expect(steps[1].at, started);
+    // The finished report says nothing of the narration: the step keeps it.
+    expect(steps[1].narration, '先跑一遍测试。');
+    expect(steps[2].narration, isNull);
   });
 }

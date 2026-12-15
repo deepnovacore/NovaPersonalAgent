@@ -571,7 +571,8 @@ test('structured steps: a later status replaces its step in place; older plain l
     await mac.round()
     const run = mac.executor!.runs[0]!
     run.input.progress('旧格式的一步')
-    run.input.progress({text: '运行命令：npm test', tool: 'shell_execute', status: 'running', index: 3, detail: 'npm   test'})
+    run.input.progress({text: '运行命令：npm test', tool: 'shell_execute', status: 'running', index: 3, detail: 'npm   test', narration: '先跑一遍测试。'})
+    // A later status that says nothing of the narration keeps the one the step started with.
     run.input.progress({text: '运行命令：npm test', tool: 'shell_execute', status: 'failed', index: 3, detail: 'npm test'})
     run.input.progress({text: '写入文件：/tmp/a.txt', tool: 'file_write', status: 'running', index: 4, detail: '/tmp/a.txt'})
     // Junk in the structured fields is dropped, the line itself kept.
@@ -579,7 +580,7 @@ test('structured steps: a later status replaces its step in place; older plain l
     const steps = mac.tasks.progressOf(task)!.steps
     assert.deepEqual(steps.map(({at: _at, ...rest}) => rest), [
       {text: '旧格式的一步'},
-      {text: '运行命令：npm test', tool: 'shell_execute', status: 'failed', index: 3, detail: 'npm test'},
+      {text: '运行命令：npm test', tool: 'shell_execute', status: 'failed', index: 3, detail: 'npm test', narration: '先跑一遍测试。'},
       {text: '写入文件：/tmp/a.txt', tool: 'file_write', status: 'running', index: 4, detail: '/tmp/a.txt'},
       {text: '查看目录', tool: 'file_list'},
     ])

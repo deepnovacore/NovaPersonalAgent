@@ -119,7 +119,7 @@ export async function packServer({root = resolve(import.meta.dirname, '..'), des
     const result = spawnSync(process.platform === 'win32' ? 'npm.cmd' : 'npm', ['pack', stage, '--ignore-scripts', '--pack-destination', output, '--json'], {encoding: 'utf8'})
     if (result.status !== 0) throw new Error(result.stderr || 'server npm pack failed')
     const [{filename, files}] = JSON.parse(result.stdout)
-    const allowed = new Set(['package.json', 'README.md', 'LICENSE', 'bin/nearside-server.mjs', ...['command', 'home', 'service', 'doctor', 'onboard'].map(name => `src/${name}.mjs`),
+    const allowed = new Set(['package.json', 'README.md', 'LICENSE', 'bin/nearside-server.mjs', ...['command', 'home', 'i18n', 'service', 'doctor', 'onboard'].map(name => `src/${name}.mjs`),
       'runtime/scripts/pair-device.mjs', 'runtime/scripts/space-device.mjs', 'runtime/dist/src/news/sources.json', ...expected,
       ...['LICENSE', 'NOTICE.md', 'PATCH-NOTICE.md'].map(name => `runtime/dist/src/memory/voicemem-sdk/${name}`),
       'node_modules/@nova-personal-agent/relay/package.json'])

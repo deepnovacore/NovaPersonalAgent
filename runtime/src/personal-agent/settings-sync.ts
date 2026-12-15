@@ -8,17 +8,49 @@ import {deviceUsage, type DeviceUsage} from '../usage/device-usage.js'
 
 /** 14 §3.1. Everything else stays on the device (§3.2). */
 /**
- * docs/specs/space-source-sync.md Phase 2: the Feishu chats the phone chose, `{chats: [chat_id…], all_history}`. The
- * computer that pulls with the phone's synced login reads them; only the phone writes them.
+ * docs/specs/space-source-sync.md Phase 2: the Feishu chats the phone chose, `{chats: [chat_id…]}`. The computer that
+ * pulls with the phone's synced login reads them; only the phone writes them. How far back is `feishu.sync`'s.
  */
 export const FEISHU_CHATS_KEY = 'feishu.chats'
 const feishuChats = (v: unknown): boolean => {
   const o = v as Record<string, unknown> | null
-  return o !== null && typeof o === 'object' && !Array.isArray(o) && Array.isArray(o.chats) && o.chats.every(id => typeof id === 'string') && typeof o.all_history === 'boolean'
+  return o !== null && typeof o === 'object' && !Array.isArray(o) && Array.isArray(o.chats) && o.chats.every(id => typeof id === 'string')
+}
+/**
+ * Board feishu-scope-1213: the Space's Feishu switch, written by any device. `{enabled, history_days, organize}`:
+ * `history_days` 14, 30 or 0 (every message); `organize` is the user's 「开始整理」 after seeing the estimate. Unset
+ * reads as off, 14 days, not organized.
+ */
+export const FEISHU_SYNC_KEY = 'feishu.sync'
+export interface FeishuSyncPolicy {enabled: boolean, history_days: 0 | 14 | 30, organize: boolean}
+export const FEISHU_SYNC_DEFAULT: FeishuSyncPolicy = {enabled: false, history_days: 14, organize: false}
+export const feishuSyncPolicy = (v: unknown): FeishuSyncPolicy | null => {
+  const o = v as Record<string, unknown> | null
+  if (o === null || typeof o !== 'object' || Array.isArray(o) || typeof o.enabled !== 'boolean' || typeof o.organize !== 'boolean'
+    || (o.history_days !== 0 && o.history_days !== 14 && o.history_days !== 30)) return null
+  return {enabled: o.enabled, history_days: o.history_days, organize: o.organize}
+}
+/**
+ * What organizing the Feishu messages read so far would cost, written by the device that pulls so the others can show
+ * it: `{messages, chats, low, high, daily_low, daily_high, model, at}`, amounts in CNY; null amounts when the model has
+ * no known price.
+ */
+export const FEISHU_ESTIMATE_KEY = 'feishu.estimate'
+export interface FeishuEstimate {messages: number, chats: number, low: number | null, high: number | null, daily_low: number | null, daily_high: number | null, model: string, at: string, reading?: true}
+/** Nothing waits to be organized (switched off, or organizing): written instead of clearing, so the others hear it. */
+export const FEISHU_ESTIMATE_SETTLED: FeishuEstimate = {messages: 0, chats: 0, low: 0, high: 0, daily_low: 0, daily_high: 0, model: '', at: '1970-01-01T00:00:00.000Z'}
+const count = (v: unknown): boolean => Number.isSafeInteger(v) && (v as number) >= 0
+const amount = (v: unknown): boolean => v === null || (typeof v === 'number' && Number.isFinite(v) && v >= 0)
+export const feishuEstimate = (v: unknown): FeishuEstimate | null => {
+  const o = v as Record<string, unknown> | null
+  if (o === null || typeof o !== 'object' || Array.isArray(o) || !count(o.messages) || !count(o.chats) || !['low', 'high', 'daily_low', 'daily_high'].every(key => amount(o[key]))
+    || typeof o.model !== 'string' || o.model.length > 128 || typeof o.at !== 'string' || !Number.isFinite(Date.parse(o.at)) || (o.reading !== undefined && o.reading !== true)) return null
+  return {messages: o.messages as number, chats: o.chats as number, low: o.low as number | null, high: o.high as number | null,
+    daily_low: o.daily_low as number | null, daily_high: o.daily_high as number | null, model: o.model, at: o.at, ...(o.reading ? {reading: true as const} : {})}
 }
 export const SYNCED_SETTINGS = new Set(['user_name', 'assistant_name', 'persona', 'quiet_hours', 'briefing', 'proactive_daily_cap',
   'voice_message_frequency', 'diary_enabled', 'discovery', 'news_rank_fallback', 'background.owner', 'background.owner.extraction', 'task.mode',
-  FEISHU_CHATS_KEY])
+  FEISHU_CHATS_KEY, FEISHU_SYNC_KEY, FEISHU_ESTIMATE_KEY])
 /** S7 owner chooser: `auto` or a member device id. This one covers the diary, schedules, news and profile. */
 export const BACKGROUND_OWNER_KEY = 'background.owner'
 /** The same for memory extraction alone. */
@@ -119,8 +151,9 @@ export const deviceUsageKey = (key: string): string | null => {
 /** The device that alone may write [key], for per-device entries. */
 export const keyOwner = (key: string): string | null => deviceKey(key)?.device ?? devicePushKey(key) ?? deviceUsageKey(key)
 // The Space's own choices (owners, task mode) are not one device's settings: joining never pushes them.
-// Nor the phone's Feishu chats: a computer never chooses them.
-const pushedKey = (key: string): boolean => !ownerKey(key) && key !== TASK_MODE_KEY && key !== FEISHU_CHATS_KEY && !key.startsWith(DEVICE_KEY_PREFIX)
+// Nor the phone's Feishu chats: a computer never chooses them. Nor the Feishu switch and its estimate: joining never
+// turns Feishu on for the whole Space.
+const pushedKey = (key: string): boolean => !ownerKey(key) && key !== TASK_MODE_KEY && key !== FEISHU_CHATS_KEY && key !== FEISHU_SYNC_KEY && key !== FEISHU_ESTIMATE_KEY && !key.startsWith(DEVICE_KEY_PREFIX)
 const pushes = (push: boolean | string[] | undefined, key: string): boolean => pushedKey(key) && (push === true || (Array.isArray(push) && push.includes(key)))
 
 /** 14 §3.3: the persona's portable part, which both kinds of device keep. */
@@ -222,7 +255,9 @@ export class SettingsSyncModel implements LogModel {
     return (entry === null || op.value === null || (entry.tools ? deviceTools(op.value) : deviceInfo(op.value)) !== null) &&
       (!ownerKey(op.key) || op.value === null || typeof op.value === 'string') &&
       (op.key !== TASK_MODE_KEY || op.value === null || taskMode(op.value) !== null) &&
-      (op.key !== FEISHU_CHATS_KEY || op.value === null || feishuChats(op.value))
+      (op.key !== FEISHU_CHATS_KEY || op.value === null || feishuChats(op.value)) &&
+      (op.key !== FEISHU_SYNC_KEY || op.value === null || feishuSyncPolicy(op.value) !== null) &&
+      (op.key !== FEISHU_ESTIMATE_KEY || op.value === null || feishuEstimate(op.value) !== null)
   }
   /** Every member's name and model, by device id. */
   get deviceNames(): Record<string, DeviceInfo> {

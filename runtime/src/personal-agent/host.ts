@@ -1,3 +1,4 @@
+import {withUsageContext} from '../usage/context.js'
 import type {OwnerGatePort} from './owner-gate.js'
 import type {PeerToolAccess} from './peer-tools.js'
 import type {DesktopConversations} from './conversation-sync.js';
@@ -33,7 +34,7 @@ import {explicitMemoryTurn,isPreferredNameEntry,preferredNameTextSchema,type Exp
 import {DailyWorkbench} from './daily-workbench.js'
 import type {WorkbenchGenerator} from './workbench-evidence.js'
 import {timelineContextInputs} from './timeline-inputs.js'
-import {TimelineBrief,type TimelineGenerator,type TimelineInput} from './timeline-brief.js'
+import {TimelineBrief,timelineAgedOut,type TimelineGenerator,type TimelineInput} from './timeline-brief.js'
 import {TimelineCache} from './timeline-cache.js'
 import type {StopRevoker} from '../device/port.js';
 import {SourceProcessingAgent} from './source-processing-agent.js';
@@ -1737,8 +1738,13 @@ export class PersonalAgentHost {
       },code=>options.onDiagnostic?.(code));
       this.#timelineCache=new TimelineCache(options.path+'.timeline-cache.json');
       this.timeline=new TimelineBrief(options.path+'.timeline.json',options.generateTimeline?async(inputs,context,signal,progress,run)=>{
-        // The cache is cleared only when a source really left: after a version that merely moved (a rescan), its entries no longer match and are never reused.
-        const authorize=async()=>{signal.throwIfAborted();const allowed=new Map((await this.#timelineInputs()).map(current=>[current.id,current.version]));signal.throwIfAborted();if(inputs.some(input=>allowed.get(input.id)!==input.version)){this.#timelineInvalidated();this.timeline.invalidate();if(inputs.some(input=>!allowed.has(input.id)))void this.#timelineCache.clear();throw Error('processing_consent_required')}}
+        // An original missing from the current window may only have aged out of it (the window slides every minute); it is read
+        // again by id, which skips the window but not the permission and deletion checks. Only one that cannot be read at all left:
+        // the cache forgets what depends on it. A version that merely moved (a rescan) leaves entries that never match again.
+        const authorize=async()=>{signal.throwIfAborted();const allowed=new Map((await this.#timelineInputs()).map(current=>[current.id,current.version]));signal.throwIfAborted()
+          const absent=inputs.filter(input=>!allowed.has(input.id)).map(input=>input.id)
+          if(absent.length){for(const current of await this.#timelineInputs(false,absent))if(absent.includes(current.id))allowed.set(current.id,current.version);signal.throwIfAborted()}
+          if(inputs.some(input=>allowed.get(input.id)!==input.version)){this.#timelineInvalidated();this.timeline.invalidate();const gone=inputs.filter(input=>!allowed.has(input.id)).map(input=>input.id);if(gone.length)void this.#timelineCache.forget(gone);throw Error('processing_consent_required')}}
         // A model call may wait behind foreground work, and not every withdrawal announces itself (a paused folder, an expired
         // retention). A call that waited is therefore always checked against what may be read now, before it is sent. One that
         // did not wait is checked only when a source or connection event arrived since the last check.
@@ -1751,7 +1757,7 @@ export class PersonalAgentHost {
           while(this.#timelineEpoch!==checked)await check().done
         }
         await stillAuthorized();const result=await options.generateTimeline!(inputs,context,signal,async partial=>{await authorize();return progress?.(partial)},{...(run??{scope:'local',force:false}),beforeModelCall:stillAuthorized});await authorize();return result
-      }:undefined,()=>this.#notify(),{cache:this.#timelineCache,job:()=>this.jobs.job('timeline',{maxCalls:Number.MAX_SAFE_INTEGER,maxTokens:Number.MAX_SAFE_INTEGER,backoff:failures=>Math.min(TIMELINE_FAILURE_BACKOFF_MAX_MS,60000*2**Math.min(failures-1,6))}),foregroundBusy:()=>this.sourceProcessingForegroundBusy(),...(this.#timelineProfileAllowed?{allowed:this.#timelineProfileAllowed}:{})}); this.notifications=new NotificationService({path:options.path+'.notifications.json',userScope:options.userScope,adapters:[novaNotificationAdapter(message=>this.#presentNotification(message)),...(options.notificationAdapters??[])],now:()=>this.#now().getTime(),valid:message=>this.notificationValidity(message),changed:()=>this.#notify()}); this.profileRemark=new ProfileRemark(options.path+'.profile-remark.json',options.writeProfileRemark,()=>this.#notify()); this.profileWarmup=new ProfileWarmup(options.path+'.profile-draft.json',!options.memory()?.sourceProcessing&&options.generateProfile&&(!acceptanceEnabled()||acceptanceProfileGenerationEnabled())?async(entries,signal)=>{
+      }:undefined,()=>this.#notify(),{cache:this.#timelineCache,job:()=>this.jobs.job('timeline',{maxCalls:Number.MAX_SAFE_INTEGER,maxTokens:Number.MAX_SAFE_INTEGER,backoff:failures=>Math.min(TIMELINE_FAILURE_BACKOFF_MAX_MS,60000*2**Math.min(failures-1,6))}),foregroundBusy:()=>this.sourceProcessingForegroundBusy(),agedOut:input=>timelineAgedOut(input),...(this.#timelineProfileAllowed?{allowed:this.#timelineProfileAllowed}:{})}); this.notifications=new NotificationService({path:options.path+'.notifications.json',userScope:options.userScope,adapters:[novaNotificationAdapter(message=>this.#presentNotification(message)),...(options.notificationAdapters??[])],now:()=>this.#now().getTime(),valid:message=>this.notificationValidity(message),changed:()=>this.#notify()}); this.profileRemark=new ProfileRemark(options.path+'.profile-remark.json',options.writeProfileRemark,()=>this.#notify()); this.profileWarmup=new ProfileWarmup(options.path+'.profile-draft.json',!options.memory()?.sourceProcessing&&options.generateProfile&&(!acceptanceEnabled()||acceptanceProfileGenerationEnabled())?async(entries,signal)=>{
           const authorize=async()=>{signal.throwIfAborted();const memory=this.#productMemory(),current=await this.#generationMemories(entries.map(e=>e.id));const allowed=[...await this.authorizedGenerationEntries(current.filter((e):e is MemoryEntry=>e!==null)),...(this.#sources?.contextEntries?.()??[]),...await memory?.profileSources?.(entries.filter(entry=>entry.source?.kind).map(entry=>entry.id))??[]],digests=new Map(profileInputsFromDigests(this.projectDigests.digests()).map(input=>[input.id,input]));if(entries.some(e=>{const digest=digests.get(e.id);return digest?digest.version!==e.version||digest.refs.some(ref=>!allowed.some(a=>a.id===ref.entry_id&&a.version===ref.version)):!allowed.some(a=>a.id===e.id&&a.version===e.version)}))throw Error('processing_consent_required');};
           await authorize();signal.throwIfAborted();appendAcceptanceCounts('profile_model',{source_entries:entries.filter(entry=>!!entry.source).length,stated_entries:entries.filter(entry=>entry.origin==='stated').length,model_calls:1});
           const result=await withModelPurpose('profile',()=>options.generateProfile!(entries,signal));
@@ -2669,8 +2675,9 @@ export class PersonalAgentHost {
         if(!this.#sourceReady||!this.#memoryReady)return false;
         const timezone=dailyBriefSettings(this.#state.settings).timezone,today=this.#now().toLocaleDateString('en-CA',{timeZone:timezone});
         const syncedToday=(at:string|number|null|undefined)=>at!==null&&at!==undefined&&Number.isFinite(new Date(at).getTime())&&new Date(at).toLocaleDateString('en-CA',{timeZone:timezone})>=today;
-        const feishu=this.#feishu?.snapshot() as {state?:string;last_sync?:string;chats?:{selected:boolean}[];processing_consent_required?:boolean}|undefined;
-        if(feishu?.state==='ready'&&!feishu.processing_consent_required&&feishu.chats?.some(chat=>chat.selected)&&!syncedToday(feishu.last_sync))return false;
+        const feishu=this.#feishu?.snapshot() as {state?:string;last_sync?:string;chats?:{selected:boolean}[];processing_consent_required?:boolean;sync?:{enabled:boolean}}|undefined;
+        // Switched off: Feishu reads nothing, so nothing waits for it.
+        if(feishu?.state==='ready'&&feishu.sync?.enabled!==false&&!feishu.processing_consent_required&&feishu.chats?.some(chat=>chat.selected)&&!syncedToday(feishu.last_sync))return false;
         const connectors=this.#connectors?.snapshot() as {connections?:{state:string;processing_allowed?:boolean;has_pending?:boolean;last_complete?:number|null;error?:string|null}[]}|undefined;
         return !(connectors?.connections??[]).some(connection=>connection.state==='connected'&&connection.processing_allowed&&!connection.error&&(connection.has_pending===true||!syncedToday(connection.last_complete)));
     }
@@ -2884,8 +2891,8 @@ export class PersonalAgentHost {
     }
     /** A read-only join of existing sources: the name, reply_style slot and contact settings are never copied into a second store. */
     #soulView(){const s=this.#state.settings,b=dailyBriefSettings(s),persona=this.#persona();return {available:true,role:persona.style,version:persona.version,updated_at:null,...(persona.preset?{preset:persona.preset}:{}),...(persona.avatar?{avatar:persona.avatar}:{}),strength:personaStrength(persona),scopes:[...personaScopes(persona)],assistant_name:this.identity().assistant_name,reply_style:this.#soul?.reply_style??null,contact:{daily_cap:s.proactive_daily_cap,quiet_start:b.quiet_start,quiet_end:b.quiet_end,briefs_on:b.briefing_outlook_enabled||b.briefing_review_enabled,discovery_on:s.discovery_enabled}}}
-    async #timelineInputs(retainHistory=false):Promise<TimelineInput[]>{
-        const history=[...(retainHistory?this.timeline.retainedEvidenceIds():[]),...(this.workbenchContext instanceof DailyWorkbench?this.workbenchContext.retainedEvidenceIds():[])],stated=this.#stated.map(entry=>entry.id);
+    async #timelineInputs(retainHistory=false,also:readonly string[]=[]):Promise<TimelineInput[]>{
+        const history=[...(retainHistory?this.timeline.retainedEvidenceIds():[]),...also,...(this.workbenchContext instanceof DailyWorkbench?this.workbenchContext.retainedEvidenceIds():[])],stated=this.#stated.map(entry=>entry.id);
         const messages=await this.#productMemory()?.timelineEvidence?.(history)??[];
         const retained=await this.#productMemory()?.profileSources?.(this.#profileExternal.map(input=>input.id))??[];
         const memories=await this.authorizedGenerationEntries((await this.#generationMemories([...new Set([...stated,...history.filter(id=>id.startsWith('memory:')).map(id=>id.slice(7))])])).filter((entry):entry is MemoryEntry=>!!entry&&memoryEligibleForDiscovery(entry)));
@@ -2896,7 +2903,8 @@ export class PersonalAgentHost {
     async #retireDeletedTimelineMessages():Promise<void>{
         const missing=this.timeline.missingMessageRefs();if(!missing.length)return
         const gone=await this.#productMemory()?.timelineRetired?.(missing).catch(()=>[] as string[])??[]
-        if(gone.length)await this.timeline.retire(new Set(gone))
+        // The indexes may hold the deleted message's words too (a topic title, a group title): forget it there as well.
+        if(gone.length){await this.timeline.retire(new Set(gone));await this.#timelineCache.forget(gone)}
     }
     #timelineScope():string{const account=(this.#feishu?.snapshot() as {account_id?:string}|undefined)?.account_id;return account?'feishu:'+account:'local'}
     #timelineInvalidated():void{this.#timelineEpoch++;this.#timelineFresh=undefined}
@@ -3538,7 +3546,7 @@ export class PersonalAgentHost {
             data = this.snapshot();
         }
         else if(command.method==='owner_gate.run_here'){const q=z.object({on:z.boolean()}).strict().parse(p);if(!this.options.ownerGate)throw Error('owner_gate_unavailable');await this.options.ownerGate.setRunHere(q.on);if(q.on){void this.timeline.refresh({force:false})}this.#notify();data={accepted:true}}
-        else if(command.method==='timeline.refresh'){const q=z.object({force:z.boolean().optional()}).strict().parse(p);await this.refreshTimeline();void this.timeline.refresh({force:q.force!==false});data={accepted:true}}
+        else if(command.method==='timeline.refresh'){const q=z.object({force:z.boolean().optional()}).strict().parse(p);await withUsageContext({trigger:'manual'},async()=>{await this.refreshTimeline();void this.timeline.refresh({force:q.force!==false})});data={accepted:true}}
         else if(command.method==='timeline.dismiss'){const q=z.object({id:z.string().min(1).max(128)}).strict().parse(p);await this.timeline.dismiss(q.id);data={ok:true}}
         else if(command.method==='context.refresh'){const q=z.object({force:z.boolean().optional()}).strict().parse(p);if(this.workbenchContext instanceof DailyWorkbench)void this.workbenchContext.refresh(false,q.force===true);else void this.workbenchContext.refresh();data={accepted:true}}
         else if(command.method==='context.undo'){const q=z.object({id:z.string().min(1).max(128)}).strict().parse(p);if(!(this.workbenchContext instanceof DailyWorkbench))throw Error('unavailable');await this.workbenchContext.undo(q.id);await this.#pruneGoalProgress();data={ok:true}}
@@ -3560,7 +3568,7 @@ export class PersonalAgentHost {
             await this.workbenchContext.dismiss(card.id)
         }
         else if(command.method==='context.dismiss'){const q=z.object({id:z.string().min(1).max(128)}).strict().parse(p);await this.workbenchContext.dismiss(q.id);data={ok:true}}
-        else if(command.method==='profile.refresh'){z.object({}).strict().parse(p);if(this.sourceProcessingAgent.enabled)await this.sourceProcessingAgent.refresh();else void this.profileWarmup.refresh(true);data={ok:true};}
+        else if(command.method==='profile.refresh'){z.object({}).strict().parse(p);await withUsageContext({trigger:'manual'},async()=>{if(this.sourceProcessingAgent.enabled)await this.sourceProcessingAgent.refresh();else void this.profileWarmup.refresh(true)});data={ok:true};}
         else if(command.method==='profile.suppress'){const q=z.object({section:z.enum(['about','work','interests','keywords']),names:z.array(z.string().trim().min(1).max(5000)).min(1).max(20)}).strict().parse(p);if(!this.sourceProcessingAgent.enabled)throw Error('unsupported');await this.sourceProcessingAgent.suppressProfile(q.section,q.names);data={ok:true};}
         else if(command.method==='profile.about'){const q=z.object({about:z.string().max(5000),expected_version:z.number().int().nonnegative()}).strict().parse(p);if(!this.sourceProcessingAgent.enabled)throw Error('unsupported');data=await this.sourceProcessingAgent.writeAbout(q.about,q.expected_version);}
         else if(command.method==='profile.history'){const q=z.object({limit:z.number().int().min(1).max(20).optional()}).strict().parse(p);data=this.sourceProcessingAgent.enabled?await this.sourceProcessingAgent.profileHistory(q.limit):{items:[]};}
@@ -3588,7 +3596,7 @@ export class PersonalAgentHost {
             data = await this.#feishu.command(command.method, p);
             // Ingestion/deletion callbacks refresh evidence. Connection controls must
             // remain usable when the unrelated discovery model is unavailable.
-            if(['feishu.consent','feishu.configure','feishu.disconnect','feishu.delete'].includes(command.method))await Promise.all([this.#refreshDiaries(),this.#refreshExternalProfile()]);
+            if(['feishu.consent','feishu.configure','feishu.sync.configure','feishu.disconnect','feishu.delete'].includes(command.method))await Promise.all([this.#refreshDiaries(),this.#refreshExternalProfile()]);
             this.connectionChanged();
         }
         else if (command.method === 'memory.evidence') {
@@ -3598,7 +3606,12 @@ export class PersonalAgentHost {
         else if (command.method === 'memory.reextract') {
             const q=z.object({id:z.string().min(1).max(256)}).strict().parse(p);
             if (!m?.reextract) throw Error('unsupported');
-            await m.reextract(q.id);await this.revalidate();await this.refreshMemory();
+            await withUsageContext({trigger:'manual'},()=>m.reextract!(q.id));await this.revalidate();await this.refreshMemory();
+        }
+        else if (command.method === 'memory.restore_external') {
+            z.object({}).strict().parse(p);
+            if (!m?.restoreExternal) throw Error('unsupported');
+            data={restored:await m.restoreExternal()};await this.revalidate();await this.refreshMemory();
         }
         else if (command.method === 'memory.diaries') {
             const q=z.object({before:z.string().date().optional()}).strict().parse(p);

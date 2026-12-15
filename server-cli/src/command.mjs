@@ -3,8 +3,9 @@ import {existsSync} from 'node:fs'
 import {join} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {
-  composeEnvironment, ensureDataDefaults, ensureHome, homePaths, mask, readEnvFile, representable, resolveHome, sharedHost, updateEnvFile, userHome, validKey,
+  composeEnvironment, ensureDataDefaults, ensureHome, homePaths, languageOf, mask, readEnvFile, representable, resolveHome, sharedHost, updateEnvFile, userHome, validKey,
 } from './home.mjs'
+import {translator} from './i18n.mjs'
 
 export const HELP = `Usage: nearside-server [--home DIR] <command>
 
@@ -27,6 +28,30 @@ export const HELP = `Usage: nearside-server [--home DIR] <command>
 Home: --home, NEARSIDE_SERVER_HOME, or ~/.nearside-server (server.env, token, data/, logs/).
 Shared desktop data: \`config set NEARSIDE_SHARED_HOST 1\` runs on the desktop app's data whenever the app is closed
 (settings come from handoff.env, which the app writes), then \`gateway install\`.
+Language (zh-CN / en): PROMPT_LANGUAGE if set, else the desktop app's setting, else the system locale.
+`
+export const HELP_ZH = `用法：nearside-server [--home DIR] <命令>
+
+  onboard                    交互式初始配置：凭据、语音管线、后台服务、手机
+  gateway run                在前台运行网关
+  gateway install|uninstall  注册或移除后台服务（launchd / systemd --user）
+  gateway start|stop|restart 控制后台服务
+  gateway status             服务状态，以及端口是否响应
+  logs [-f]                  查看（或持续跟踪）网关日志
+  config path|list           配置文件位置 / 全部取值（密钥打码）
+  config get KEY             读取一项（密钥打码）
+  config set KEY VALUE       修改一项；之后运行 \`gateway restart\`
+  config unset KEY           删除一项
+  doctor                     检查配置并给出修复办法
+  space status               查看本机的 Space 和设备
+  space create [HUB_URL]     在同步服务器上开启同步（默认 NOVA_HUB_URL）；恢复码只显示一次
+  space invite               显示手机扫码加入的二维码，六位数字一致后放行
+  space remove DEVICE        从 Space 移除一台设备
+
+家目录：--home、NEARSIDE_SERVER_HOME 或 ~/.nearside-server（server.env、token、data/、logs/）。
+共享桌面数据：\`config set NEARSIDE_SHARED_HOST 1\` 后，桌面 App 关闭期间直接使用它的数据
+（设置来自 App 写出的 handoff.env），然后运行 \`gateway install\`。
+语言（zh-CN / en）：优先 PROMPT_LANGUAGE，其次桌面 App 的设置，最后按系统语言。
 `
 const modules = {
   entry: '../runtime/dist/src/server-entry.js',
@@ -72,13 +97,17 @@ export async function main(argv, {
   platform = process.platform, arch = process.arch,
 } = {}) {
   const parsed = parse(argv)
-  if (!parsed) { write(HELP); return 2 }
-  if (parsed.command === 'help') { write(HELP); return 0 }
+  // A mistyped command still answers in the named home's language.
+  const home = resolveHome(parsed ? parsed.home : argv[0] === '--home' ? argv[1] : undefined, environment)
+  const language = languageOf(home, environment, {platform})
+  const t = translator(language)
+  const help = language === 'zh-CN' ? HELP_ZH : HELP
+  if (!parsed) { write(help); return 2 }
+  if (parsed.command === 'help') { write(help); return 0 }
   const {command, sub, rest} = parsed
-  const home = resolveHome(parsed.home, environment)
   const paths = homePaths(home)
   const target = TARGETS[`${platform}-${arch}`]
-  const service = () => createService({platform, home, bin: BIN, shared: sharedHost(home, environment)})
+  const service = () => createService({platform, home, bin: BIN, shared: sharedHost(home, environment), t})
 
   if (command === 'config') {
     if (sub === 'path') { write(`${paths.env}\n`); return 0 }
@@ -88,16 +117,22 @@ export async function main(argv, {
       return 0
     }
     const [key, value] = rest
-    if (!validKey(key)) { write(`无效的键名：${key}\n`); return 2 }
+    if (!validKey(key)) { write(t(`无效的键名：${key}\n`, `Invalid key name: ${key}\n`)); return 2 }
     if (sub === 'get') {
       if (!Object.hasOwn(values, key)) return 1
       write(`${mask(key, values[key])}\n`); return 0
     }
-    if (sub === 'set' && !representable(value)) { write('值不能含换行或 NUL，也不能同时含 \' " ` 三种引号。\n'); return 2 }
+    if (sub === 'set' && !representable(value)) {
+      write(t('值不能含换行或 NUL，也不能同时含 \' " ` 三种引号。\n', 'A value cannot contain a line break or NUL, or all three quotes \' " ` at once.\n'))
+      return 2
+    }
     ensureHome(home)
     try { updateEnvFile(paths.env, {[key]: sub === 'set' ? value : undefined}) }
-    catch (error) { if (error?.name !== 'ServerConfigurationError') throw error; write(`${error.message}。\n`); return 2 }
-    write(`已${sub === 'set' ? '设置' : '移除'} ${key}；运行 \`nearside-server gateway restart\` 生效。\n`)
+    catch (error) { if (error?.name !== 'ServerConfigurationError') throw error; write(t(`${error.zh ?? error.message}。\n`, `${error.message}.\n`)); return 2 }
+    // Answer in the language just chosen.
+    const say = translator(languageOf(home, environment, {platform}))
+    write(say(`已${sub === 'set' ? '设置' : '移除'} ${key}；运行 \`nearside-server gateway restart\` 生效。\n`,
+      `${sub === 'set' ? 'Set' : 'Removed'} ${key}; run \`nearside-server gateway restart\` to apply.\n`))
     return 0
   }
 
@@ -105,7 +140,7 @@ export async function main(argv, {
   // handoff.env (or a removed value) takes effect on the next turn without restarting the service.
   const original = {...environment}
   const shared = sharedHost(home, environment)
-  const composed = () => composeEnvironment(home, environment)
+  const composed = () => composeEnvironment(home, environment, {platform})
   /** Shared host: who holds the desktop's data root now. */
   const sharedState = async () => {
     const roots = await load('dataRoot')
@@ -115,8 +150,15 @@ export async function main(argv, {
     if (roots.ownerLockHeld(roots.desktopPresencePath(root))) return 'desktop'
     return 'idle'
   }
-  const SHARED_STATE = {running: '后台服务持有桌面数据（桌面 App 已关闭）', desktop: '待机：桌面 App 正在使用数据',
-    idle: '无人持有（服务未运行，或正在接管）', migration: '数据迁移未完成，两边都不会启动'}
+  const SHARED_STATE = {
+    running: t('后台服务持有桌面数据（桌面 App 已关闭）', 'the background service holds the desktop data (desktop app closed)'),
+    desktop: t('待机：桌面 App 正在使用数据', 'standby: the desktop app is using the data'),
+    idle: t('无人持有（服务未运行，或正在接管）', 'held by nobody (service not running, or taking over)'),
+    migration: t('数据迁移未完成，两边都不会启动', 'data migration unfinished; neither side will start')}
+  const serviceLine = (manager, installed, state) => t(
+    `服务：${installed ? `${manager.kind}，${state.running ? `运行中${state.pid ? `（pid ${state.pid}）` : ''}` : '已停止'}` : '未安装'}\n`,
+    `Service: ${installed ? `${manager.kind}, ${state.running ? `running${state.pid ? ` (pid ${state.pid})` : ''}` : 'stopped'}` : 'not installed'}\n`)
+  const unsupported = () => t('nearside-server gateway 仅支持 Linux x64 与 macOS arm64。\n', 'nearside-server gateway supports only Linux x64 and macOS arm64.\n')
   // Everything a configured home still needs before the gateway can start.
   const ensureToken = async env => {
     ensureHome(home)
@@ -126,7 +168,7 @@ export async function main(argv, {
   const space = async (env, args) => {
     const config = await load('config')
     const {terminalSpace} = await load('space')
-    return await terminalSpace(config.loadServerConfig(env), args, {environment: env})
+    return await terminalSpace(config.loadServerConfig(env), args, {environment: {...env, PROMPT_LANGUAGE: language}})
   }
 
   if (command === 'onboard') {
@@ -136,24 +178,35 @@ export async function main(argv, {
     })
   }
   if (shared && (command === 'doctor' || command === 'space')) {
-    if (command === 'space') { write('共享桌面数据模式下 Space 由桌面 App 管理：在桌面 App 的设置里操作。\n'); return 2 }
-    write(`共享桌面数据模式：${SHARED_STATE[await sharedState()]}\n`)
-    write(`交接配置：${existsSync(paths.handoff) ? paths.handoff : '缺少 handoff.env（在桌面 App 打开「退出后由后台服务接管」）'}\n`)
+    if (command === 'space') {
+      write(t('共享桌面数据模式下 Space 由桌面 App 管理：在桌面 App 的设置里操作。\n',
+        'With shared desktop data the desktop app manages the Space: use its settings.\n'))
+      return 2
+    }
+    const held = SHARED_STATE[await sharedState()]
+    write(t(`共享桌面数据模式：${held}\n`, `Shared desktop data: ${held}\n`))
+    const handoff = existsSync(paths.handoff) ? paths.handoff
+      : t('缺少 handoff.env（在桌面 App 打开「退出后由后台服务接管」）', 'handoff.env is missing (in the desktop app, turn on taking over with the background service after quitting)')
+    write(t(`交接配置：${handoff}\n`, `Handoff: ${handoff}\n`))
     return existsSync(paths.handoff) ? 0 : 1
   }
   if (command === 'doctor') {
     const config = await load('config')
-    return await runDoctor({home, environment: composed(), service: await service(), probe, target, write,
+    return await runDoctor({home, environment: composed(), service: await service(), probe, target, write, language,
       loadConfig: env => config.loadServerConfig(env)})
   }
   if (command === 'space') return await space(composed(), [sub, ...rest])
 
   if (command === 'gateway' && sub === 'run') {
-    if (target === undefined) { write('nearside-server gateway 仅支持 Linux x64 与 macOS arm64。\n'); return 2 }
-    if (!existsSync(paths.env)) { write(`尚未配置：先运行 \`nearside-server onboard\`（将创建 ${paths.env}）。\n`); return 2 }
+    if (target === undefined) { write(unsupported()); return 2 }
+    if (!existsSync(paths.env)) {
+      write(t(`尚未配置：先运行 \`nearside-server onboard\`（将创建 ${paths.env}）。\n`, `Not set up yet: run \`nearside-server onboard\` first (it creates ${paths.env}).\n`))
+      return 2
+    }
     const env = composed()
     if (env.NEARSIDE_SHARED_HOST === '1' && env.NEARSIDE_SHARED_TURN !== '1' && !existsSync(paths.handoff)) {
-      write(`共享桌面数据模式：还没有 ${paths.handoff}。在桌面 App 设置里打开「退出后由后台服务接管」后退出一次桌面即可生成。\n`)
+      write(t(`共享桌面数据模式：还没有 ${paths.handoff}。在桌面 App 设置里打开「退出后由后台服务接管」后退出一次桌面即可生成。\n`,
+        `Shared desktop data: ${paths.handoff} does not exist yet. In the desktop app's settings turn on taking over with the background service, then quit the app once.\n`))
     }
     ensureHome(home)
     await ensureToken(env)
@@ -167,7 +220,10 @@ export async function main(argv, {
   }
 
   const manager = await service()
-  if (manager === undefined) { write('当前平台不支持后台服务；用 `nearside-server gateway run` 前台运行。\n'); return 2 }
+  if (manager === undefined) {
+    write(t('当前平台不支持后台服务；用 `nearside-server gateway run` 前台运行。\n', 'No background service on this platform; run it in the foreground with `nearside-server gateway run`.\n'))
+    return 2
+  }
   if (command === 'logs') return manager.logs({follow: sub !== ''})
   if (sub === 'status') {
     const env = composed()
@@ -175,29 +231,34 @@ export async function main(argv, {
     const state = installed ? manager.state() : {running: false}
     if (shared) {
       const held = await sharedState()
-      write(`服务：${installed ? `${manager.kind}，${state.running ? `运行中${state.pid ? `（pid ${state.pid}）` : ''}` : '已停止'}` : '未安装'}\n`)
-      write(`数据：${SHARED_STATE[held]}\n`)
-      if (installed) write(`单元：${manager.file}\n`)
+      write(serviceLine(manager, installed, state))
+      write(t(`数据：${SHARED_STATE[held]}\n`, `Data: ${SHARED_STATE[held]}\n`))
+      if (installed) write(t(`单元：${manager.file}\n`, `Unit: ${manager.file}\n`))
       return state.running ? 0 : 1
     }
     const reachable = await probe(env.SERVER_PORT)
-    write(`服务：${installed ? `${manager.kind}，${state.running ? `运行中${state.pid ? `（pid ${state.pid}）` : ''}` : '已停止'}` : '未安装'}\n`)
-    write(`端口：127.0.0.1:${env.SERVER_PORT} ${reachable ? '可连接' : '无响应'}\n`)
-    write(`配置：${paths.env}${existsSync(paths.env) ? '' : '（不存在，先运行 nearside-server onboard）'}\n`)
-    if (installed) write(`单元：${manager.file}\n`)
+    write(serviceLine(manager, installed, state))
+    write(t(`端口：127.0.0.1:${env.SERVER_PORT} ${reachable ? '可连接' : '无响应'}\n`, `Port: 127.0.0.1:${env.SERVER_PORT} ${reachable ? 'reachable' : 'not responding'}\n`))
+    write(t(`配置：${paths.env}${existsSync(paths.env) ? '' : '（不存在，先运行 nearside-server onboard）'}\n`,
+      `Config: ${paths.env}${existsSync(paths.env) ? '' : ' (missing; run nearside-server onboard first)'}\n`))
+    if (installed) write(t(`单元：${manager.file}\n`, `Unit: ${manager.file}\n`))
     return reachable ? 0 : 1
   }
   if (sub === 'install') {
-    if (target === undefined) { write('nearside-server gateway 仅支持 Linux x64 与 macOS arm64。\n'); return 2 }
-    if (!existsSync(paths.env)) { write('尚未配置：先运行 `nearside-server onboard`。\n'); return 2 }
+    if (target === undefined) { write(unsupported()); return 2 }
+    if (!existsSync(paths.env)) { write(t('尚未配置：先运行 `nearside-server onboard`。\n', 'Not set up yet: run `nearside-server onboard` first.\n')); return 2 }
     await ensureToken(composed())
-    if (!manager.install()) { write('✗ 安装失败。\n'); return 1 }
-    write(`✓ 已安装并启动后台服务：${manager.file}\n`)
-    if (platform === 'linux') write('提示：若要登出后仍常驻，运行 `loginctl enable-linger`。\n')
+    if (!manager.install()) { write(t('✗ 安装失败。\n', '✗ Install failed.\n')); return 1 }
+    write(t(`✓ 已安装并启动后台服务：${manager.file}\n`, `✓ Background service installed and started: ${manager.file}\n`))
+    if (platform === 'linux') write(t('提示：若要登出后仍常驻，运行 `loginctl enable-linger`。\n', 'Tip: to keep it running after you log out, run `loginctl enable-linger`.\n'))
     return 0
   }
-  if (!manager.installed()) { write('后台服务未安装：先运行 `nearside-server gateway install`。\n'); return sub === 'uninstall' ? 0 : 2 }
+  if (!manager.installed()) {
+    write(t('后台服务未安装：先运行 `nearside-server gateway install`。\n', 'The background service is not installed: run `nearside-server gateway install` first.\n'))
+    return sub === 'uninstall' ? 0 : 2
+  }
   const ok = manager[sub]()
-  write(ok ? `✓ ${{uninstall: '已卸载', start: '已启动', stop: '已停止', restart: '已重启'}[sub]}\n` : `✗ ${sub} 失败，运行 \`nearside-server logs\` 查看。\n`)
+  const done = {uninstall: t('已卸载', 'Uninstalled'), start: t('已启动', 'Started'), stop: t('已停止', 'Stopped'), restart: t('已重启', 'Restarted')}
+  write(ok ? `✓ ${done[sub]}\n` : t(`✗ ${sub} 失败，运行 \`nearside-server logs\` 查看。\n`, `✗ ${sub} failed; see \`nearside-server logs\`.\n`))
   return ok ? 0 : 1
 }

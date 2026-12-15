@@ -8,12 +8,18 @@ const HOUR=60*60*1000
 const INDEX_TTL=14*24*HOUR
 /** Cached stage replies only describe one model/system/prompt triple; a day is long enough to absorb repeated runs. */
 const STAGE_TTL=24*HOUR
-/** A 30-day window screened day by day yields several hundred topics; all of them must survive between rounds. */
-const MAX_TOPICS=1024
-const MAX_SCREENED=4096
+/**
+ * Every screened original of the window must survive between rounds: an entry evicted by count is screened (and paid for)
+ * again, and its write evicts another, so a busy two weeks (5,000+ messages) would re-screen a fixed share every round.
+ */
+export const TIMELINE_CACHE_MAX_TOPICS=8192
+export const TIMELINE_CACHE_MAX_SCREENED=32768
+const MAX_TOPICS=TIMELINE_CACHE_MAX_TOPICS
+const MAX_SCREENED=TIMELINE_CACHE_MAX_SCREENED
 const MAX_STAGES=512
-/** Leave headroom below BoundedJsonStore's 4MB limit; a write that cannot fit is skipped instead of failing the run. */
-const MAX_WRITE_BYTES=3*1024*1024
+/** The store's own bound, and a write limit below it: a write that cannot fit is skipped instead of failing the run. */
+const STORE_BYTES=24*1024*1024
+const MAX_WRITE_BYTES=20*1024*1024
 const WRITE_DEBOUNCE_MS=1000
 
 const memberSchema=z.object({id:z.string(),version:z.string()})
@@ -68,6 +74,8 @@ export interface TimelineCachePort {
  open():Promise<void>
  beginRun(scope:string):TimelineCacheRun
  clear():Promise<void>
+ /** Drops only what depends on these originals (withdrawn or deleted); every other entry stays reusable. */
+ forget(ids:readonly string[]):Promise<void>
  flush():Promise<void>
 }
 /** Optional incremental cache wiring for one timeline generation. */
@@ -84,6 +92,8 @@ export interface TimelineRunOptions {
 }
 export interface TimelineCacheOptions {
  readonly now?:()=>number
+ /** The byte budget of one write; tests lower it to exercise eviction. */
+ readonly maxWriteBytes?:number
 }
 
 /**
@@ -96,14 +106,16 @@ export interface TimelineCacheOptions {
 export class TimelineCache implements TimelineCachePort {
  readonly #store:BoundedJsonStore<Document>
  readonly #now:()=>number
+ readonly #maxWriteBytes:number
  #document:Document=emptyDocument()
  #epoch=0
  #tail:Promise<void>=Promise.resolve()
  #timer:ReturnType<typeof setTimeout>|undefined
  #dirty=false
  constructor(readonly path:string,options:TimelineCacheOptions={}){
-  this.#store=new BoundedJsonStore(path,documentSchema)
+  this.#store=new BoundedJsonStore(path,documentSchema,STORE_BYTES)
   this.#now=options.now??Date.now
+  this.#maxWriteBytes=Math.min(options.maxWriteBytes??MAX_WRITE_BYTES,MAX_WRITE_BYTES)
  }
  /** Opening never throws: an unreadable cache is treated as empty. */
  async open():Promise<void>{
@@ -130,6 +142,30 @@ export class TimelineCache implements TimelineCachePort {
   this.#epoch++
   if(this.#timer!==undefined){clearTimeout(this.#timer);this.#timer=undefined}
   this.#document=emptyDocument()
+  this.#dirty=true
+  await this.#enqueue()
+ }
+ /**
+  * A withdrawn original leaves the indexes one entry at a time: topics that held it, its screening verdict and the group
+  * refs naming it (the group's source set then changes, so its card is written again without it, and its title, which the
+  * model may have written from it, is dropped). Stage replies are keyed
+  * by request hashes and may quote it anywhere, so they are dropped as a class; they only live a day. A run begun before
+  * read the original and is stopped by its caller; the epoch bump drops its later writes.
+  */
+ async forget(ids:readonly string[]):Promise<void>{
+  const gone=new Set(ids)
+  if(!gone.size)return
+  this.#epoch++
+  if(this.#timer!==undefined){clearTimeout(this.#timer);this.#timer=undefined}
+  const groupIndexes=this.#document.group_indexes?.map(entry=>{
+   const index=readTimelineGroupIndex(entry.index)
+   const groups=index.groups.flatMap(group=>{const refs=group.refs.filter(ref=>!gone.has(ref));return refs.length?[refs.length===group.refs.length?group:{...group,refs,title:''}]:[]})
+   return {...entry,index:{...index,groups}}
+  })
+  this.#document={version:1,
+   topics:this.#document.topics.filter(topic=>!topic.members.some(member=>gone.has(member.id))),
+   screened:this.#document.screened.filter(entry=>!gone.has(entry.id)),
+   stages:[],...(groupIndexes?.length?{group_indexes:groupIndexes}:{})}
   this.#dirty=true
   await this.#enqueue()
  }
@@ -225,19 +261,19 @@ export class TimelineCache implements TimelineCachePort {
    // Byte eviction is by oldest stage first, written batches before screening and grouping replies: those are small, and
    // losing one re-bills a whole screening pass or regroups every batch after it. The index keeps every reusable topic.
    let text=JSON.stringify({...document,stages})
-   while(Buffer.byteLength(text)>MAX_WRITE_BYTES&&stages.length){const batch=stages.findIndex(stage=>stage.kind==='batch');stages.splice(batch>=0?batch:0,1);text=JSON.stringify({...document,stages})}
+   while(Buffer.byteLength(text)>this.#maxWriteBytes&&stages.length){const batch=stages.findIndex(stage=>stage.kind==='batch');stages.splice(batch>=0?batch:0,1);text=JSON.stringify({...document,stages})}
    // An index too large on its own keeps its newest entries rather than leaving an old file on disk: an evicted topic or
    // screened message is screened again on a later run, never trusted from a stale copy.
    const topics=[...document.topics],screened=[...document.screened]
-   while(Buffer.byteLength(text)>MAX_WRITE_BYTES&&(topics.length||screened.length)){
+   while(Buffer.byteLength(text)>this.#maxWriteBytes&&(topics.length||screened.length)){
     if(topics.length>=screened.length/8)topics.splice(0,Math.max(1,topics.length>>3));else screened.splice(0,Math.max(1,screened.length>>3))
     text=JSON.stringify({...document,topics,screened,stages})
    }
    // Group indexes too large on their own are dropped rather than leaving older publication hashes on disk: the next run
    // regroups from scratch instead of trusting a stale copy.
    let groupIndexes=document.group_indexes
-   if(Buffer.byteLength(text)>MAX_WRITE_BYTES&&groupIndexes?.length){groupIndexes=undefined;const {group_indexes:_dropped,...rest}=document;text=JSON.stringify({...rest,topics,screened,stages})}
-   if(Buffer.byteLength(text)>MAX_WRITE_BYTES)return
+   if(Buffer.byteLength(text)>this.#maxWriteBytes&&groupIndexes?.length){groupIndexes=undefined;const {group_indexes:_dropped,...rest}=document;text=JSON.stringify({...rest,topics,screened,stages})}
+   if(Buffer.byteLength(text)>this.#maxWriteBytes)return
    if(groupIndexes===undefined&&document.group_indexes?.length){const {group_indexes:_dropped,...rest}=document;this.#document={...this.#document,group_indexes:[]};await this.#store.write({...rest,topics,screened,stages});return}
    await this.#store.write({...document,topics,screened,stages})
   }catch{/* the cache is optional; generation must not fail because the index could not be persisted */}

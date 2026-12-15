@@ -609,7 +609,18 @@ export class SyncLedger {
       }
       this.file.local = next
     }
-    this.save()
+    try {
+      this.save()
+    } catch (error) {
+      // Not on disk, so not written: ops kept in memory would be shown (and taken as sent) until a restart lost them.
+      // An erase stays, though: it already blanked text in pending ops and records, which must not go out again
+      // before the erase is retried (11 §9). The next save writes it.
+      if (!ops.some(isErase)) {
+        this.file = {...before, n: this.file.n}
+        this.cached = null
+      }
+      throw error
+    }
     return ops
   }
 

@@ -1,14 +1,14 @@
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
 import {spawnSync} from 'node:child_process'
-import {mkdtempSync, readFileSync, statSync, symlinkSync, writeFileSync, mkdirSync, chmodSync} from 'node:fs'
+import {mkdtempSync, readFileSync, statSync, symlinkSync, writeFileSync, mkdirSync, chmodSync, utimesSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {PassThrough} from 'node:stream'
 import {fileURLToPath} from 'node:url'
 import {main, parse} from '../src/command.mjs'
 import {parseEnv} from 'node:util'
-import {composeEnvironment, derivedDefaults, ensureHome, missingKeys, resolveHome, updateEnvText, userHome, writeEnvText} from '../src/home.mjs'
+import {composeEnvironment, derivedDefaults, ensureHome, languageOf, missingKeys, resolveHome, updateEnvText, userHome, writeEnvText} from '../src/home.mjs'
 import {readdirSync} from 'node:fs'
 import {userInfo} from 'node:os'
 import {createService, defaultRun, launchdPlist, serviceNames, systemdUnit} from '../src/service.mjs'
@@ -16,6 +16,19 @@ import {doctor} from '../src/doctor.mjs'
 import {onboard} from '../src/onboard.mjs'
 
 const scratch = () => mkdtempSync(join(tmpdir(), 'nearside-server-cli-'))
+// The desktop app's language is read from HOME: never this machine's own.
+const REAL_HOME = process.env.HOME
+process.env.HOME = scratch()
+delete process.env.XDG_CONFIG_HOME
+const ZH = {LANG: 'zh_CN.UTF-8'}
+const HAN = /\p{Script=Han}/u
+/** A desktop app profile under `userHome` with this language. */
+function desktopApp(userHome, language, {profile = 'Nova Personal Agent', platform = process.platform} = {}) {
+  const dir = join(userHome, platform === 'darwin' ? 'Library/Application Support' : '.config', profile)
+  mkdirSync(dir, {recursive: true})
+  writeFileSync(join(dir, 'ambient-orb-settings.json'), typeof language === 'string' ? JSON.stringify({language}) : '{broken')
+  return join(dir, 'ambient-orb-settings.json')
+}
 const collect = () => { const lines = []; return {write: text => lines.push(text), text: () => lines.join('')} }
 
 test('help and malformed arguments never load the runtime', async () => {
@@ -84,10 +97,13 @@ test('changing a key removes every duplicate, including a multi-line quoted one'
   const huge = `A="\n${'x\n'.repeat(200000)}"\n`
   assert.equal(updateEnvText(huge, {B: '1'}), `${huge}B=1\n`, 'a huge multi-line value does not overflow')
   // One that cannot be requoted (quotes plus a literal \n) stops the edit instead of losing what follows.
-  assert.throws(() => updateEnvText("NOTE='a`\\n\nSERVER_PORT=1\n", {NAME: 'two words'}), {name: 'ServerConfigurationError', message: /手工修正/u})
+  assert.throws(() => updateEnvText("NOTE='a`\\n\nSERVER_PORT=1\n", {NAME: 'two words'}), {name: 'ServerConfigurationError', message: /fix it by hand/u, zh: /手工修正/u})
 })
 
-test('an empty HOME falls back to the account home instead of the current directory', () => {
+test('an empty HOME falls back to the account home instead of the current directory', t => {
+  const scratchHome = process.env.HOME
+  process.env.HOME = REAL_HOME
+  t.after(() => { process.env.HOME = scratchHome })
   assert.equal(userHome({HOME: ''}), userInfo().homedir)
   assert.equal(resolveHome(undefined, {HOME: ''}), join(userInfo().homedir, '.nearside-server'))
 })
@@ -129,7 +145,7 @@ test('the home, data and logs directories end up private even when they already 
 
 test('config set/get/list/unset with secrets masked and a private file', async () => {
   const home = join(scratch(), 'home')
-  const options = {environment: {}, write: () => {}}
+  const options = {environment: {...ZH}, write: () => {}}
   assert.equal(await main(['--home', home, 'config', 'set', 'DASHSCOPE_API_KEY', 'sk-1234567890abcdef'], options), 0)
   assert.equal(await main(['--home', home, 'config', 'set', 'SERVER_PORT', '2000'], options), 0)
   assert.equal(statSync(join(home, 'server.env')).mode & 0o777, 0o600)
@@ -152,7 +168,7 @@ test('config set/get/list/unset with secrets masked and a private file', async (
 test('gateway run needs onboarding first, then reuses the runtime entry with a home-derived environment', async () => {
   const home = scratch()
   const out = collect()
-  const options = {environment: {}, ...out, platform: 'darwin', arch: 'arm64'}
+  const options = {environment: {...ZH}, ...out, platform: 'darwin', arch: 'arm64'}
   assert.equal(await main(['--home', home, 'gateway', 'run'], {...options, load: () => assert.fail('loaded')}), 2)
   assert.match(out.text(), /nearside-server onboard/u)
   writeFileSync(join(home, 'server.env'), 'DASHSCOPE_API_KEY=k\n', {mode: 0o600})
@@ -196,7 +212,7 @@ test('service lifecycle commands drive the platform manager', async () => {
     state: () => ({running: true, pid: 42}), logs: ({follow}) => { calls.push(['logs', follow]); return 0 },
   }
   const out = collect()
-  const options = {environment: {}, ...out, createService: async () => manager, probe: async () => true}
+  const options = {environment: {...ZH}, ...out, createService: async () => manager, probe: async () => true}
   assert.equal(await main(['--home', home, 'gateway', 'start'], options), 2)
   assert.equal(await main(['--home', home, 'gateway', 'install'], options), 0)
   assert.equal(await main(['--home', home, 'gateway', 'start'], options), 0)
@@ -301,7 +317,7 @@ test('launchd install waits for an asynchronous bootout and retries a bootstrap 
 
 test('launchd logs explain a missing log instead of failing in tail', () => {
   const userHome = scratch()
-  const manager = createService({platform: 'darwin', home: join(userHome, '.nearside-server'), bin: '/b', userHome, run: () => assert.fail('tail ran')})
+  const manager = createService({platform: 'darwin', home: join(userHome, '.nearside-server'), bin: '/b', userHome, run: () => assert.fail('tail ran'), t: zh => zh})
   const writes = [], write = process.stdout.write
   process.stdout.write = text => { writes.push(String(text)); return true }
   try { assert.equal(manager.logs({follow: true}), 0) } finally { process.stdout.write = write }
@@ -313,7 +329,7 @@ test('doctor names each problem with its fix', async () => {
   chmodSync(home, 0o700)
   writeFileSync(join(home, 'server.env'), '', {mode: 0o644})
   const out = collect()
-  const code = await doctor({home, environment: {PIPELINE_MODE: 'cascaded', SERVER_PORT: '1'}, target: 'darwin-arm64', write: out.write,
+  const code = await doctor({home, environment: {...ZH, PIPELINE_MODE: 'cascaded', SERVER_PORT: '1'}, target: 'darwin-arm64', write: out.write,
     service: {kind: 'launchd', installed: () => false}, probe: async () => false, nodeVersion: '22.14.0',
     loadConfig: () => ({port: 1})})
   assert.equal(code, 1)
@@ -334,7 +350,7 @@ function scripted(lines) {
   output.on('data', bytes => {
     const chunk = String(bytes)
     text += chunk
-    if (/(：|\] )$/u.test(chunk) && queue.length) { const line = queue.shift(); setImmediate(() => input.write(`${line}\n`)) }
+    if (/(：|: |\] )$/u.test(chunk) && queue.length) { const line = queue.shift(); setImmediate(() => input.write(`${line}\n`)) }
   })
   return {input, output, text: () => text}
 }
@@ -344,7 +360,7 @@ test('onboard writes a private configuration, installs the service and adds a ph
   const home = join(root, 'home')
   const io = scripted(['2', 'volc-key', 'ds-key', '', '', 'y', 'y', 'https://hub.example'])
   const events = []
-  const code = await onboard({home, environment: {}, ...io, legacyEnvPath: join(root, 'missing.env'),
+  const code = await onboard({home, environment: {...ZH}, ...io, legacyEnvPath: join(root, 'missing.env'),
     service: {install: () => events.push('install') > 0, start: () => assert.fail('install already (re)starts')},
     // Asynchronous like the real one: the service must not be installed before the token exists.
     ensureToken: async env => { await new Promise(resolve => setTimeout(resolve, 20)); events.push(['token', env.SERVER_TOKEN_FILE]) },
@@ -370,11 +386,11 @@ test('onboard stops before the service when creating the token fails', async () 
 })
 
 test('onboard uses NOVA_HUB_URL when set, and without one skips sync on an empty answer', async () => {
-  const base = {environment: {}, legacyEnvPath: undefined, service: {install: () => true}, ensureToken: () => {}, waitForPort: async () => true}
+  const base = {environment: {...ZH}, legacyEnvPath: undefined, service: {install: () => true}, ensureToken: () => {}, waitForPort: async () => true}
   const seen = []
   const space = async (_env, args) => { seen.push(args); return 0 }
   let io = scripted(['1', 'key', '', '', 'y', 'y'])
-  assert.equal(await onboard({...base, home: join(scratch(), 'home'), environment: {NOVA_HUB_URL: 'https://set.example'}, ...io, space}), 0, io.text())
+  assert.equal(await onboard({...base, home: join(scratch(), 'home'), environment: {...ZH, NOVA_HUB_URL: 'https://set.example'}, ...io, space}), 0, io.text())
   assert.deepEqual(seen, [['create', 'https://set.example'], ['invite']])
   io = scripted(['1', 'key', '', '', 'y', 'y', ''])
   assert.equal(await onboard({...base, home: join(scratch(), 'home'), ...io, space: () => assert.fail('space without a hub')}), 0, io.text())
@@ -385,7 +401,7 @@ test('onboard refuses a terminal whose output is redirected, so API keys are nev
   const home = join(scratch(), 'home')
   const input = Object.assign(new PassThrough(), {isTTY: true})
   const output = collect()
-  const code = await onboard({home, environment: {}, input, output: {write: output.write, isTTY: false}, legacyEnvPath: undefined,
+  const code = await onboard({home, environment: {...ZH}, input, output: {write: output.write, isTTY: false}, legacyEnvPath: undefined,
     service: undefined, ensureToken: () => assert.fail('token'), waitForPort: async () => true, space: async () => 0})
   assert.equal(code, 2)
   assert.match(output.text(), /交互终端/u)
@@ -395,7 +411,7 @@ test('onboard refuses a terminal whose output is redirected, so API keys are nev
 test('onboard asks again for a key that server.env cannot hold', async () => {
   const home = join(scratch(), 'home')
   const io = scripted(['1', `a'b"c\`d`, 'good-key', '', '', 'n'])
-  assert.equal(await onboard({home, environment: {}, ...io, legacyEnvPath: undefined, service: {install: () => true},
+  assert.equal(await onboard({home, environment: {...ZH}, ...io, legacyEnvPath: undefined, service: {install: () => true},
     ensureToken: () => {}, waitForPort: async () => true, space: async () => 0}), 0, io.text())
   assert.match(io.text(), /无法写入/u)
   assert.match(readFileSync(join(home, 'server.env'), 'utf8'), /DASHSCOPE_API_KEY=good-key/u)
@@ -408,7 +424,7 @@ test('onboard imports a legacy configuration and keeps its values', async () => 
   const home = join(root, 'home')
   mkdirSync(home)
   const io = scripted(['y', '1', '', '', '', 'n'])
-  const code = await onboard({home, environment: {}, ...io, legacyEnvPath: legacy,
+  const code = await onboard({home, environment: {...ZH}, ...io, legacyEnvPath: legacy,
     service: {}, ensureToken: () => {}, waitForPort: async () => true, space: async () => 0})
   assert.equal(code, 0, io.text())
   const text = readFileSync(join(home, 'server.env'), 'utf8')
@@ -421,7 +437,7 @@ test('onboard cancelled before writing leaves no configuration', async () => {
   const home = join(scratch(), 'home')
   const io = scripted([])
   setTimeout(() => io.input.end(), 50)
-  const code = await onboard({home, environment: {}, ...io, legacyEnvPath: undefined, service: undefined,
+  const code = await onboard({home, environment: {...ZH}, ...io, legacyEnvPath: undefined, service: undefined,
     ensureToken: () => {}, waitForPort: async () => true, space: async () => 0})
   assert.equal(code, 130)
   assert.throws(() => statSync(join(home, 'server.env')))
@@ -463,4 +479,98 @@ test('shared host service keeps the process alive and gives the drain time', () 
   assert.match(launchdPlist(input), /<key>SuccessfulExit<\/key>/u)
   assert.match(systemdUnit({...input, shared: true}), /Restart=always\nRestartSec=5\nTimeoutStopSec=45\n/u)
   assert.match(systemdUnit(input), /Restart=on-failure\nRestartSec=5\n\n/u)
+})
+
+test('language: PROMPT_LANGUAGE, then the desktop app, then the system locale', () => {
+  const user = scratch(), home = join(user, '.nearside-server')
+  const at = environment => languageOf(home, {HOME: user, ...environment})
+  assert.equal(at({}), 'en')
+  assert.equal(at({LANG: 'C'}), 'en')
+  assert.equal(at({LANG: 'zh_CN.UTF-8'}), 'zh-CN')
+  assert.equal(at({LANG: 'zh_CN.UTF-8', LC_ALL: 'en_US.UTF-8'}), 'en')
+  assert.equal(at({LC_MESSAGES: 'zh_TW.UTF-8', LANG: 'en_US.UTF-8'}), 'zh-CN')
+  const file = desktopApp(user, undefined)
+  assert.equal(at({LANG: 'zh_CN.UTF-8'}), 'zh-CN', 'a broken settings file is ignored')
+  writeFileSync(file, '{"language":"en"}')
+  assert.equal(at({LANG: 'zh_CN.UTF-8'}), 'en')
+  // The profile written last is the one in use.
+  const older = desktopApp(user, 'zh-CN', {profile: '@nova-audio-agent/ambient-orb'})
+  utimesSync(older, new Date(0), new Date(0))
+  assert.equal(at({}), 'en')
+  utimesSync(older, new Date(Date.now() + 60_000), new Date(Date.now() + 60_000))
+  assert.equal(at({}), 'zh-CN')
+  ensureHome(home)
+  writeFileSync(join(home, 'server.env'), 'PROMPT_LANGUAGE=en\n')
+  assert.equal(at({}), 'en', 'server.env wins over the app')
+  assert.equal(at({PROMPT_LANGUAGE: 'zh-CN'}), 'zh-CN', 'the process environment wins over server.env')
+})
+
+test('the gateway follows the desktop app unless a language is set', () => {
+  const user = scratch(), home = scratch()
+  assert.equal(composeEnvironment(home, {HOME: user, LANG: 'zh_CN.UTF-8'}).PROMPT_LANGUAGE, undefined)
+  desktopApp(user, 'en')
+  assert.equal(composeEnvironment(home, {HOME: user}).PROMPT_LANGUAGE, 'en')
+  desktopApp(user, 'en', {platform: 'linux'})
+  assert.equal(composeEnvironment(home, {HOME: user}, {platform: 'linux'}).PROMPT_LANGUAGE, 'en')
+  writeFileSync(join(home, 'server.env'), 'PROMPT_LANGUAGE=zh-CN\n')
+  assert.equal(composeEnvironment(home, {HOME: user}).PROMPT_LANGUAGE, 'zh-CN')
+})
+
+test('an English system sees no Chinese', async () => {
+  const user = scratch(), home = join(user, '.nearside-server')
+  const environment = () => ({HOME: user, LANG: 'en_US.UTF-8'})
+  const out = collect()
+  const manager = {kind: 'fake', file: '/units/fake', installed: () => true, state: () => ({running: true, pid: 1}),
+    start: () => true, stop: () => false, restart: () => true, uninstall: () => true, install: () => true}
+  const options = () => ({environment: environment(), ...out, platform: 'darwin', arch: 'arm64', createService: async () => manager, probe: async () => false,
+    load: async () => ({loadServerConfig: () => ({port: 1}), initializeServerToken: path => writeFileSync(path, 'x'), runServerEntry: async () => 0})})
+  for (const args of [['--help'], ['bad'], ['config', 'set', 'bad-key', 'x'], ['config', 'set', 'A', 'b'], ['config', 'unset', 'A'],
+    ['gateway', 'run'], ['gateway', 'install'], ['gateway', 'status'], ['gateway', 'start'], ['gateway', 'stop'], ['doctor']]) {
+    await main(args, options())
+  }
+  assert.match(out.text(), /Usage: nearside-server/u)
+  assert.doesNotMatch(out.text(), HAN)
+})
+
+test('the help and config replies follow a Chinese system, and a newly set language at once', async () => {
+  const user = scratch()
+  const out = collect()
+  assert.equal(await main(['--help'], {environment: {HOME: user, ...ZH}, ...out}), 0)
+  assert.match(out.text(), /用法：nearside-server/u)
+  const reply = collect()
+  assert.equal(await main(['config', 'set', 'PROMPT_LANGUAGE', 'en'], {environment: {HOME: user, ...ZH}, ...reply}), 0)
+  assert.match(reply.text(), /^Set PROMPT_LANGUAGE/u)
+})
+
+test('space speaks the language of the help, also when nothing is configured', async () => {
+  const user = scratch(), seen = []
+  const load = async () => ({loadServerConfig: () => ({port: 1, token: 't'}), terminalSpace: async (_c, _a, {environment}) => { seen.push(environment.PROMPT_LANGUAGE); return 0 }})
+  await main(['space', 'status'], {environment: {HOME: user, LANG: 'en_US.UTF-8'}, load, write: () => {}})
+  await main(['space', 'status'], {environment: {HOME: user, ...ZH, PROMPT_LANGUAGE: ' en '}, load, write: () => {}})
+  assert.deepEqual(seen, ['en', 'en'])
+})
+
+test('onboard keeps a language given on the command line, even beside a desktop app', async () => {
+  const user = scratch(), home = join(user, '.nearside-server'), io = scripted(['1', 'key', '', ''])
+  desktopApp(user, 'zh-CN')
+  assert.equal(await onboard({home, environment: {HOME: user, PROMPT_LANGUAGE: 'en'}, ...io, legacyEnvPath: undefined, service: undefined,
+    ensureToken: () => {}, waitForPort: async () => true, space: async () => 0}), 0, io.text())
+  assert.match(readFileSync(join(home, 'server.env'), 'utf8'), /PROMPT_LANGUAGE=en\n/u)
+})
+
+test('onboard writes the language down only when there is no desktop app to follow', async () => {
+  const run = async (user, lines) => {
+    const home = join(user, '.nearside-server'), io = scripted(lines)
+    assert.equal(await onboard({home, environment: {HOME: user, LANG: 'en_US.UTF-8'}, ...io, legacyEnvPath: undefined, service: undefined,
+      ensureToken: () => {}, waitForPort: async () => true, space: async () => 0}), 0, io.text())
+    return {text: readFileSync(join(home, 'server.env'), 'utf8'), screen: io.text()}
+  }
+  const headless = await run(scratch(), ['1', 'key', '', ''])
+  assert.match(headless.text, /PROMPT_LANGUAGE=en\n/u)
+  assert.doesNotMatch(headless.screen, HAN)
+  const user = scratch()
+  desktopApp(user, 'zh-CN')
+  const beside = await run(user, ['1', 'key', '', ''])
+  assert.doesNotMatch(beside.text, /PROMPT_LANGUAGE/u)
+  assert.match(beside.screen, /语音管线/u)
 })

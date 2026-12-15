@@ -15,7 +15,8 @@ import 'timeline_palette.dart' show timelineKind;
 enum HomeWidgetRoute {
   timeline,
   chat,
-  voice;
+  voice,
+  news;
 
   static HomeWidgetRoute? parse(Object? value) {
     if (value is! String) return null;
@@ -71,12 +72,16 @@ String _text(Object? value) => value is String ? value.trim() : '';
 Map<String, dynamic> homeWidgetSnapshot({
   required List todos,
   Map<String, dynamic>? timeline,
+  List goals = const [],
+  List schedules = const [],
+  List news = const [],
   required String assistantName,
   required String language,
   String? space,
   DateTime? now,
 }) {
-  final today = _day(now ?? DateTime.now());
+  final moment = now ?? DateTime.now();
+  final today = _day(moment);
   final open = <(String?, int, Map<String, dynamic>)>[];
   for (final (index, value) in todos.indexed) {
     if (value is! Map) continue;
@@ -86,10 +91,11 @@ Map<String, dynamic> homeWidgetSnapshot({
     final due = value['due'] is String && _isoDay.hasMatch(value['due'])
         ? value['due'] as String
         : null;
+    final remind = _millis(value['remind_at']);
     open.add((
       due,
       index,
-      {'id': '${value['id']}', 'title': title, 'due': ?due},
+      {'id': '${value['id']}', 'title': title, 'due': ?due, 'remind': ?remind},
     ));
   }
   // Soonest first; undated last, in the order they were made.
@@ -136,25 +142,60 @@ Map<String, dynamic> homeWidgetSnapshot({
       },
     ));
   }
-  // Today first, then coming days soonest first, then past days newest
-  // first, so the cut below never drops today's briefs for others; within a
-  // day attention first, then the newest.
+  // Today first, then past days newest first (the latest is what an empty
+  // day falls back to), then coming days soonest first, so the cut below
+  // never drops those for others; within a day attention first, then the
+  // newest.
   int bucket(String day) =>
-      day == today ? 0 : (day.compareTo(today) > 0 ? 1 : 2);
+      day == today ? 0 : (day.compareTo(today) < 0 ? 1 : 2);
   briefs.sort((a, b) {
     final ad = a.$2['day'] as String, bd = b.$2['day'] as String;
     if (ad != bd) {
       final ab = bucket(ad), bb = bucket(bd);
       if (ab != bb) return ab.compareTo(bb);
-      return ab == 1 ? ad.compareTo(bd) : bd.compareTo(ad);
+      return ab == 2 ? ad.compareTo(bd) : bd.compareTo(ad);
     }
     final ak = a.$2['kind'] == 'attention' ? 0 : 1;
     final bk = b.$2['kind'] == 'attention' ? 0 : 1;
     return ak != bk ? ak.compareTo(bk) : b.$1.compareTo(a.$1);
   });
 
+  final latestPast = briefs
+      .map((b) => b.$2['day'] as String)
+      .where((day) => day.compareTo(today) < 0)
+      .firstOrNull;
+
+  // The fallbacks, shown when today has nothing: the next scheduled tasks
+  // (a few, so the widget moves on to the next when one comes due), the
+  // goals under way, the top news.
+  final upcoming = [
+    for (final item in schedules.whereType<Map>())
+      if (item['enabled'] == true && _text(item['title']).isNotEmpty)
+        if (_millis((item['next_slot'] as Map?)?['scheduled_at']) case final at?
+            when at > moment.millisecondsSinceEpoch)
+          {'title': _text(item['title']), 'at': at},
+  ]..sort((a, b) => (a['at'] as int).compareTo(b['at'] as int));
+  final allTodos = todos.whereType<Map>().toList();
+  final goalRows = [
+    for (final goal in goals.whereType<Map>())
+      if ((goal['status'] ?? 'active') == 'active' &&
+          _text(goal['title']).isNotEmpty)
+        _goalRow(goal, allTodos),
+  ];
+  final newsRows = [
+    for (final item in news.whereType<Map>())
+      if (_text(item['title']).isNotEmpty)
+        {
+          'title': _text(item['title']),
+          'source': ?(_text(item['source_name']).isEmpty
+              ? null
+              : _text(item['source_name'])),
+          'at': ?_millis(item['published_at'] ?? item['first_seen']),
+        },
+  ];
+
   return {
-    'v': 1,
+    'v': 2,
     // Which Space this is: each keeps its own snapshot, so a widget can
     // be pinned to one while another is open.
     'space': ?space,
@@ -163,8 +204,73 @@ Map<String, dynamic> homeWidgetSnapshot({
     'todos': [for (final (_, _, row) in open.take(8)) row],
     if (opening.isNotEmpty && generated != null)
       'opening': {'text': opening, 'day': _day(generated)},
-    'briefs': [for (final (_, row) in briefs.take(6)) row],
+    // Today's, then a few of the latest earlier day (what an empty day falls
+    // back to) and of coming days (today's after midnight, if the app has
+    // not written since): neither crowds out the other.
+    'briefs': [
+      for (final (_, row) in briefs.where((b) => b.$2['day'] == today).take(6))
+        row,
+      for (final (_, row)
+          in briefs.where((b) => b.$2['day'] == latestPast).take(3))
+        row,
+      for (final (_, row)
+          in briefs
+              .where((b) => (b.$2['day'] as String).compareTo(today) > 0)
+              .take(3))
+        row,
+    ],
+    'schedules': upcoming.take(3).toList(),
+    'goals': goalRows.take(2).toList(),
+    'news': newsRows.take(2).toList(),
   };
+}
+
+/// [value], an ISO time, as epoch milliseconds: both platforms read that.
+int? _millis(Object? value) =>
+    value is String ? DateTime.tryParse(value)?.millisecondsSinceEpoch : null;
+
+/// One goal under way: its steps done of all, and the next open one.
+Map<String, dynamic> _goalRow(Map goal, List<Map> todos) {
+  final steps = todos
+      .where((t) => t['goal_id'] == goal['id'] && t['status'] != 'cancelled')
+      .toList();
+  final progress = goal['progress'] as Map?;
+  final done =
+      (progress?['done'] as num?)?.toInt() ??
+      steps.where((t) => t['status'] == 'done').length;
+  final total = (progress?['total'] as num?)?.toInt() ?? steps.length;
+  final next = goalNextStep(goal, todos);
+  return {
+    'title': _text(goal['title']),
+    'done': done,
+    'total': total,
+    'next': ?(next == null ? null : _text(next['title'])),
+  };
+}
+
+/// The next open step of [goal]: soonest due first, then oldest. The row
+/// itself, not a copy, so a caller can remove it from [todos].
+T? goalNextStep<T extends Map>(Map goal, List<T> todos) {
+  final open =
+      todos
+          .where(
+            (t) =>
+                t['goal_id'] == goal['id'] &&
+                !const ['done', 'cancelled'].contains(t['status']),
+          )
+          .toList()
+        ..sort((a, b) {
+          final ad = a['due'] as String?, bd = b['due'] as String?;
+          if (ad != bd) {
+            if (ad == null) return 1;
+            if (bd == null) return -1;
+            return ad.compareTo(bd);
+          }
+          return '${a['created_at'] ?? ''}'.compareTo(
+            '${b['created_at'] ?? ''}',
+          );
+        });
+  return open.firstOrNull;
 }
 
 final _isoDay = RegExp(r'^\d{4}-\d{2}-\d{2}$');

@@ -344,6 +344,11 @@ test('connector.feishu: the phone\'s value passes; malformed ones do not', () =>
     assert.equal(feishuSyncedValue({...feishuLogin(), ...bad}), null, JSON.stringify(bad))
   }
   assert.ok(Buffer.byteLength(canonCredential(feishuLogin())) <= CREDENTIAL_VALUE_MAX)
+  // A real login: its two JWT tokens are about 8 KB each, about 18 KB in all.
+  const real = feishuLogin('eyJ' + 'a'.repeat(8900))
+  assert.ok(Buffer.byteLength(canonCredential(real)) > 16 * 1024)
+  assert.ok(feishuSyncedValue(real))
+  assert.ok(Buffer.byteLength(canonCredential(real)) <= CREDENTIAL_VALUE_MAX)
 })
 
 test('a retained id lost on this device is taken again from the Space, never sent as a removal', async () => {

@@ -20,7 +20,9 @@ import {conversationRuntimeFactory} from '../personal-agent/conversation-runtime
 import {join} from 'node:path'
 import {FeishuConnector,type FeishuOptions,type FeishuSyncedSelection} from '../connectors/feishu/index.js'
 import {createFeishuDirectRunner} from '../connectors/feishu/direct.js'
-import {FEISHU_CREDENTIAL_ID,FeishuSyncedChatsSetting,FeishuSyncedCredential} from '../connectors/feishu/synced-credential.js'
+import {FEISHU_CREDENTIAL_ID,FeishuSpaceSettings,FeishuSyncedCredential} from '../connectors/feishu/synced-credential.js'
+import {feishuOrganizeEstimator} from '../connectors/feishu/estimate.js'
+import {FEISHU_CHATS_KEY,FEISHU_ESTIMATE_KEY,FEISHU_ESTIMATE_SETTLED,FEISHU_SYNC_KEY} from '../personal-agent/settings-sync.js'
 import {desktopCredentials,installCredentialSlot} from '../desktop/space-credentials.js'
 import {SubstrateMemoryResource} from '../memory-substrate/resource.js'
 import {z} from 'zod'
@@ -35,7 +37,7 @@ import {loadCapabilityRegistry} from '../config/capability-registry.js'
 import type {CodingBackendId} from '../config/coding-backends.js'
 import {prepareExternalMcp} from '../executors/mcp.js'
 import {overlaySpaceModelRoutes} from '../data-space/model-settings.js'
-import {describeMissingBlockingCredentials, loadSettings, memoryStatus, requireIntegratedRealtime, resolveToleratingMissingCredentials, withoutUncredentialedModules, type Settings} from '../config/config.js'
+import {describeMissingBlockingCredentials, loadSettings, memoryStatus, requireIntegratedRealtime, resolveModelRoute, resolveSelectedModelConnection, resolveToleratingMissingCredentials, withoutUncredentialedModules, type Settings} from '../config/config.js'
 import {requireSelectedCascadedLlmConfig, requireSelectedCascadedRealtimeConfig} from '../config/cascaded-realtime-config.js'
 import {remoteClientMedia} from '../server/server-config.js'
 import type {ClientMedia} from '../server/client-protocol.js'
@@ -331,8 +333,13 @@ export async function buildProductionComposition({token, stop, ownership, onDiag
   // log `feishu.chats`) let the computer that owns background work pull Feishu itself. Only with the credentials key.
   const credentialBridge=desktopCredentials()
   const syncedFeishu=credentialBridge?new FeishuSyncedCredential(host.path+'.feishu',credentialBridge.key):undefined
-  const syncedChats=new FeishuSyncedChatsSetting(host.path+'.feishu')
-  if(syncedFeishu){installCredentialSlot(FEISHU_CREDENTIAL_ID,syncedFeishu);host.setExtraSettings(syncedChats)}
+  // The phone's chat choice, the Space's Feishu switch and the estimate; the switch is read without a Space too.
+  const syncedChats=new FeishuSpaceSettings(host.path+'.feishu')
+  if(syncedFeishu)installCredentialSlot(FEISHU_CREDENTIAL_ID,syncedFeishu)
+  host.setExtraSettings(syncedChats)
+  // Organizing runs on the support lane (profile, sources); the estimate prices that model.
+  const supportRoute=resolveModelRoute(settings,'support')
+  const estimateFeishu=feishuOrganizeEstimator(supportRoute?.baseUrl??resolveSelectedModelConnection(settings)?.baseUrl,supportRoute?.model??settings.support_model)
   const feishu = new FeishuConnector({
     ...(syncedFeishu?{synced:()=>syncedFeishu.stored()!==null,pullsHere:()=>host.options.backgroundAllowed?.('all')!==false,
       // 17 §4: a Feishu refresh token works once, so the Space decides which device refreshes it.
@@ -340,7 +347,11 @@ export async function buildProductionComposition({token, stop, ownership, onDiag
     executable: environment.FEISHU_CLI_PATH ?? 'lark-cli',
     credentialRoot: join(host.path + '.feishu', 'credentials'),
     statePath: join(host.path + '.feishu', 'state.json'),
-    onChange:snapshot=>{host.connectionChanged();syncNotificationOnEdge(snapshot.notification_ready===true);composition.realtime.setFeishuPulling(feishu.pullingSynced)},
+    policy:()=>syncedChats.policy(),
+    estimate:estimateFeishu,
+    onChange:snapshot=>{host.connectionChanged();
+      // The device that reads tells the others what organizing would cost; settled or switched off, nothing.
+      if(snapshot.estimate||!snapshot.sync?.enabled||snapshot.sync.organize)void syncedChats.write({[FEISHU_ESTIMATE_KEY]:snapshot.estimate??FEISHU_ESTIMATE_SETTLED}).catch(()=>undefined);syncNotificationOnEdge(snapshot.notification_ready===true);composition.realtime.setFeishuPulling(feishu.pullingSynced)},
     processingGrant:(...args)=>composition.realtime.personalMemory?.processingGrant?.(...args),
     get processingConsentTransition():FeishuOptions['processingConsentTransition']{
       const memory=composition.realtime.personalMemory;
@@ -350,7 +361,7 @@ export async function buildProductionComposition({token, stop, ownership, onDiag
       const memory = composition.realtime.personalMemory
       if (!(memory instanceof SubstrateMemoryResource)) throw Error('请先启用本地记忆')
       signal.throwIfAborted()
-      const changed=await memory.ingestEvidenceBatch(messages.map(message => ({sourceId:message.source_id,locator:message.locator,text:message.raw_text,observedAt:message.observed_at,kind:'im',...(message.sender_id?{im:{sender_type:message.sender_type,sender_id:message.sender_id,account_id:message.account_id,provider:'feishu',message_id:message.message_id,chat_id:message.chat_id,recipient_id:message.recipient_id,sender_name:message.sender_name,mention_ids:message.mention_ids,thread_id:message.thread_id,parent_id:message.parent_id,root_id:message.root_id,upper_message_id:message.upper_message_id,source_url:message.source_url,mention:message.mention,auto_capture:message.auto_capture}}:{}),...(message.processing_consent?{processingConsent:message.processing_consent}:{}),retentionUntil:message.retention_until,senderId:message.sender_id,accountId:message.account_id})))
+      const changed=await memory.ingestEvidenceBatch(messages.map(message => ({sourceId:message.source_id,locator:message.locator,text:message.raw_text,observedAt:message.observed_at,kind:'im',...(message.sender_id?{im:{sender_type:message.sender_type,sender_id:message.sender_id,account_id:message.account_id,provider:'feishu',message_id:message.message_id,chat_id:message.chat_id,recipient_id:message.recipient_id,sender_name:message.sender_name,...(message.chat_type?{chat_type:message.chat_type}:{}),...(message.recipient_name?{recipient_name:message.recipient_name}:{}),mention_ids:message.mention_ids,thread_id:message.thread_id,parent_id:message.parent_id,root_id:message.root_id,upper_message_id:message.upper_message_id,source_url:message.source_url,mention:message.mention,auto_capture:message.auto_capture}}:{}),...(message.processing_consent?{processingConsent:message.processing_consent}:{}),retentionUntil:message.retention_until,senderId:message.sender_id,accountId:message.account_id})))
       signal.throwIfAborted()
       if(changed)await host.sourceChanged()
     },
@@ -382,10 +393,15 @@ export async function buildProductionComposition({token, stop, ownership, onDiag
     const chats=syncedChats.value()
     // 12-13: a login without a chat choice means every chat, as on the phone: this computer finds them itself and
     // keeps finding new ones, so it never waits on the phone's first scan.
-    const selection:FeishuSyncedSelection|null=syncedFeishu.stored()===null?null:chats??{chats:[],all_history:false,all_accessible:true,excluded:[]}
+    const selection:FeishuSyncedSelection|null=syncedFeishu.stored()===null?null:chats??{chats:[],all_accessible:true,excluded:[]}
     void feishu.adoptSynced(selection).catch(()=>{ /* Pending; the connector's tick tries again. */ })
   }
-  if(syncedFeishu){ownership.own(syncedFeishu.subscribe(adoptSyncedFeishu));ownership.own(syncedChats.subscribe(adoptSyncedFeishu))}
+  if(syncedFeishu)ownership.own(syncedFeishu.subscribe(adoptSyncedFeishu))
+  // Any of the Space's Feishu settings changed: the chat choice is adopted again, the switch applied.
+  ownership.own(syncedChats.subscribe(keys=>{
+    if(keys.has(FEISHU_CHATS_KEY))adoptSyncedFeishu()
+    if(keys.has(FEISHU_SYNC_KEY)){adoptSyncedFeishu();void feishu.policyChanged().catch(()=>undefined)}
+  }))
   const syncNotificationBinding=async()=>{
     const binding=feishu.notificationBinding(host.options.userScope)
     if(binding)await host.notifications.bind(binding)
@@ -396,7 +412,19 @@ export async function buildProductionComposition({token, stop, ownership, onDiag
     chatNames:()=>feishu.chatNames(),
     snapshot:()=>feishu.snapshot(),
     restore:()=>feishu.restore(),
-    command:async(method,params)=>{const result=await feishu.command(method,z.record(z.string(),z.unknown()).parse(params));await syncNotificationBinding();return result},
+    command:async(method,params)=>{
+      // Board feishu-scope-1213: the switch is the Space's, kept beside the connector; the change reaches the
+      // connector (and the other devices) through the setting.
+      if(method==='feishu.sync.configure'){
+        const change=z.object({enabled:z.boolean().optional(),history_days:z.union([z.literal(0),z.literal(14),z.literal(30)]).optional(),organize:z.boolean().optional()}).strict().parse(params)
+        await syncedChats.write({[FEISHU_SYNC_KEY]:{...syncedChats.policy(),...change}})
+        await feishu.policyChanged().catch(()=>undefined)
+        return feishu.snapshot()
+      }
+      const result=await feishu.command(method,z.record(z.string(),z.unknown()).parse(params));
+      // Deleted history (the cancelled round has ended): nothing waits to be organized, and the other devices hear it.
+      if(method==='feishu.delete')await syncedChats.write({[FEISHU_ESTIMATE_KEY]:FEISHU_ESTIMATE_SETTLED}).catch(()=>undefined)
+      await syncNotificationBinding();return result},
     open:async()=>{await feishu.open();adoptSyncedFeishu();await syncNotificationBinding();await host.notifications.migrate()},
     close:async()=>{await feishu.close()},
   })

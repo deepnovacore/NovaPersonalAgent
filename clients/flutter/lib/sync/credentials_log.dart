@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart' show debugPrint;
 
 import '../ledger/replay.dart' show Json;
 import 'op_log.dart';
@@ -15,8 +16,9 @@ import 'work_log.dart';
 
 final _id = RegExp(r'^([a-z_]{1,32})\.[A-Za-z0-9_-]{1,64}$');
 
-/// Largest value, as sorted UTF-8 JSON (17 §3).
-const credentialValueMax = 16 * 1024;
+/// Largest value, as sorted UTF-8 JSON (17 §3). A Feishu login is about
+/// 18 KB (its JWT tokens are long); one value still fits one hub entry.
+const credentialValueMax = 32 * 1024;
 
 /// What this device holds: credential id → its kind and value.
 typedef LocalCredential = ({String kind, Json value});
@@ -159,7 +161,10 @@ class CredentialsModel implements LogModel {
     final ops = <Json>[];
     final adopt = <String, LocalCredential?>{};
     for (final MapEntry(key: id, value: (:kind, :value)) in local.entries) {
-      if (credentialKind(id) != kind || _size(value) > credentialValueMax) {
+      if (credentialKind(id) != kind) continue;
+      if (_size(value) > credentialValueMax) {
+        // Never silent: the other devices would wait for it forever.
+        debugPrint('credentials: $id not sent (value_too_large)');
         continue;
       }
       final now = canonCredential(value);

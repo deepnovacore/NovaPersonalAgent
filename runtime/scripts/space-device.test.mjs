@@ -69,3 +69,18 @@ test('commands that show secrets refuse redirected output; a stopped host is nam
   assert.equal(await terminalSpace(config, ['status'], {...down, request: async () => { throw new Error('host_unreachable') }}), 1)
   assert.match(down.text(), /nearside-server gateway start/u)
 })
+
+test('an English host shows no Chinese', async () => {
+  const environment = {PROMPT_LANGUAGE: 'en'}
+  const io = terminal()
+  const request = async (_config, params) => {
+    if (params.action === 'status') return {mode: 'synced', hub: 'https://hub.example', device: 'me', members: ['me']}
+    if (params.action === 'invite') return {invitation: 'nova-space:invite'}
+    if (params.action === 'requests') { setImmediate(() => io.input.write('\n')); return {requests: [{device: 'phone', code: '123456'}]} }
+    return {mode: 'synced'}
+  }
+  for (const args of [['status'], ['remove', 'x'], ['create'], ['invite']]) await terminalSpace(config, args, {...io, request, pollMs: 1, environment})
+  await terminalSpace(config, ['status'], {...io, request: async () => { throw new Error('down') }, environment})
+  assert.match(io.text(), /Scan to join/u)
+  assert.doesNotMatch(io.text(), /\p{Script=Han}/u)
+})

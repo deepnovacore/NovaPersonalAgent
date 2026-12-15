@@ -788,6 +788,7 @@ body[data-presentation-mode="orb"] #shell:has(.personal-orb-task:not([hidden])) 
 .space-task-steps time{flex:none;font-variant-numeric:tabular-nums}
 .space-task-steps span{min-width:0;overflow-wrap:anywhere}
 .space-task-steps li:last-child{color:var(--ink)}
+.space-task-steps .space-task-said{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;color:var(--ink-dim)}
 .space-task-progress{margin-top:6px;padding-top:6px;border-top:1px solid var(--line,rgba(0,0,0,.08))}
 .space-task-meta{margin:4px 0 0;font-size:11.5px;color:var(--ink-faint);display:flex;align-items:center;gap:6px}
 .space-task-live{width:6px;height:6px;border-radius:50%;background:var(--success,#1e7a3a);box-shadow:0 0 0 3px color-mix(in srgb,var(--success,#1e7a3a) 15%,transparent)}
