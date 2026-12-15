@@ -355,11 +355,51 @@ const _kind = {
   'enum': ['todo', 'idea', 'goal'],
 };
 
+const _due = {
+  'type': 'string',
+  'description':
+      'Todo only: the day it is due, YYYY-MM-DD. A goal or idea has no due date; put a goal\'s time span (两个月, by March) in success_criteria.',
+};
+
+const _goalId = {
+  'type': 'string',
+  'description': 'Todo or idea only: the id of the goal it serves.',
+};
+
 const _remindAt = {
   'type': 'string',
   'description':
       'Todo only: when to remind, local time with offset to the second, e.g. 2026-12-08T15:00:00+08:00. In an update, an empty string removes the reminder.',
 };
+
+/// The argument a Life domain rule (a [reduceLife] error code) is about, or
+/// null when the code is not about the arguments (store_capacity, a store
+/// that is not ready).
+String? _lifeRuleField(String code, Map<String, dynamic> args) {
+  final kind = args['kind'];
+  return switch (code) {
+    'due_only_for_todo' => 'due',
+    'remind_only_for_todo' => 'remind_at',
+    'criteria_only_for_goal' => 'success_criteria',
+    'goal_cannot_parent' || 'goal_not_found' => 'goal_id',
+    'version_conflict' => 'expected_version',
+    'item_not_found' => 'id',
+    // life.update's field-not-for-this-kind rule.
+    'invalid_field' => [
+      if (kind != 'todo') ...['due', 'remind_at'],
+      if (kind != 'goal') 'success_criteria',
+      if (kind == 'goal') 'goal_id',
+    ].where(args.containsKey).firstOrNull,
+    'invalid_title' ||
+    'invalid_note' ||
+    'invalid_success_criteria' ||
+    'invalid_importance' ||
+    'invalid_due' ||
+    'invalid_remind_at' ||
+    'invalid_status' => code.substring('invalid_'.length),
+    _ => null,
+  };
+}
 
 /// Plain reminders are NearSide todos with a time: they ring on every device
 /// of the Space, with Done and Snooze on the notification. Not on the
@@ -1012,8 +1052,8 @@ class ToolRegistry {
                       'type': 'string',
                       'enum': ['normal', 'high'],
                     },
-                    'goal_id': _text,
-                    'due': _text,
+                    'goal_id': _goalId,
+                    'due': _due,
                     'remind_at': _remindAt,
                     'success_criteria': _text,
                   },
@@ -1035,8 +1075,8 @@ class ToolRegistry {
                       'type': 'string',
                       'enum': ['normal', 'high'],
                     },
-                    'goal_id': _text,
-                    'due': _text,
+                    'goal_id': _goalId,
+                    'due': _due,
                     'remind_at': _remindAt,
                     'success_criteria': _text,
                     'status': {
@@ -1324,10 +1364,22 @@ class ToolRegistry {
     if (definition.risk == 'write' && definition.name.startsWith('life.')) {
       if (hasConflict()) throw const AgentFailure('life_conflict');
       // Domain validation before approval, then LocalLife validates again at commit.
-      reduceLife(snapshot(), {
-        'op': definition.name.split('.').last,
-        ...arguments,
-      }, 'validation');
+      final state = snapshot();
+      try {
+        reduceLife(state, {
+          'op': definition.name.split('.').last,
+          ...arguments,
+        }, 'validation');
+      } on StateError catch (error) {
+        // An argument broke a Life rule and nothing ran: name the rule, so
+        // the model can correct the call. Store failures stay as they were.
+        final code = error.message;
+        final field = _lifeRuleField(code, arguments);
+        if (field == null) rethrow;
+        throw ToolArgumentsInvalid(wireName, [
+          ToolArgumentIssue(field, code, arguments[field]),
+        ]);
+      }
     }
     return definition;
   }

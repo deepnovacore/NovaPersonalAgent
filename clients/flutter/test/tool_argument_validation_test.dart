@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nova_mobile/agent_core/tool_registry.dart';
+import 'package:nova_mobile/personal/life_reducer.dart';
 import 'agent_core_test.dart' show MemoryPersistence;
 
 ToolRegistry _android({void Function()? onRun}) => ToolRegistry(
@@ -145,4 +146,145 @@ void main() {
       expect(description, contains('never a list'));
     });
   }
+
+  group('life_create domain rules', () {
+    List<String> lifeIssues(Map<String, dynamic> args) {
+      final registry = ToolRegistry(
+        snapshot: emptyLife,
+        mutate: (_, {required operationId}) async => {},
+        hasConflict: () => false,
+        fetch: (_) async => {},
+        automaticExecution: true,
+      );
+      try {
+        registry.resolve('life_create', args);
+      } on ToolArgumentsInvalid catch (failure) {
+        expect(failure.tool, 'life_create');
+        return failure.issues.map((e) => '$e').toList();
+      }
+      return [];
+    }
+
+    test(
+      'a goal with a due date names the rule instead of a bare rejection',
+      () {
+        expect(
+          lifeIssues({
+            'kind': 'goal',
+            'title': '两个月内每周跑步三次',
+            'due': '2027-02-13',
+            'success_criteria': '连续两个月，每周跑 3 次',
+          }),
+          ['due:due_only_for_todo(string)'],
+        );
+        expect(
+          lifeIssues({
+            'kind': 'idea',
+            'title': '跑步',
+            'remind_at': '2026-12-14T07:00:00+08:00',
+          }),
+          ['remind_at:remind_only_for_todo(string)'],
+        );
+        expect(
+          lifeIssues({'kind': 'todo', 'title': '跑步', 'goal_id': 'missing'}),
+          ['goal_id:goal_not_found(string)'],
+        );
+      },
+    );
+
+    test('a field this kind does not take on update is named', () {
+      final registry = ToolRegistry(
+        snapshot: () => {
+          ...emptyLife(),
+          'todos': [
+            {'id': 't1', 'version': 1, 'title': '跑步', 'status': 'open'},
+          ],
+        },
+        mutate: (_, {required operationId}) async => {},
+        hasConflict: () => false,
+        fetch: (_) async => {},
+        automaticExecution: true,
+      );
+      expect(
+        () => registry.resolve('life_update', {
+          'kind': 'todo',
+          'id': 't1',
+          'expected_version': 1,
+          'success_criteria': '',
+        }),
+        throwsA(
+          isA<ToolArgumentsInvalid>().having(
+            (e) => e.issues.map((i) => '$i').toList(),
+            'issues',
+            ['success_criteria:invalid_field(string)'],
+          ),
+        ),
+      );
+    });
+
+    test('a store failure is not reported as bad arguments', () {
+      final registry = ToolRegistry(
+        snapshot: () => {
+          ...emptyLife(),
+          'goals': [
+            for (var i = 0; i < 200; i++)
+              {'id': 'g$i', 'version': 1, 'title': '目标', 'status': 'active'},
+          ],
+        },
+        mutate: (_, {required operationId}) async => {},
+        hasConflict: () => false,
+        fetch: (_) async => {},
+        automaticExecution: true,
+      );
+      expect(
+        () => registry.resolve('life_create', {'kind': 'goal', 'title': '跑步'}),
+        throwsA(
+          isA<StateError>().having(
+            (e) => e.message,
+            'message',
+            'store_capacity',
+          ),
+        ),
+      );
+      expect(
+        () => ToolRegistry(
+          snapshot: () => throw StateError('local_store_not_ready'),
+          mutate: (_, {required operationId}) async => {},
+          hasConflict: () => false,
+          fetch: (_) async => {},
+          automaticExecution: true,
+        ).resolve('life_create', {'kind': 'goal', 'title': '跑步'}),
+        throwsA(isA<StateError>()),
+      );
+    });
+
+    test('the same goal without a due date resolves', () {
+      expect(
+        lifeIssues({
+          'kind': 'goal',
+          'title': '两个月内每周跑步三次',
+          'success_criteria': '连续两个月，每周跑 3 次',
+        }),
+        isEmpty,
+      );
+    });
+
+    test('the schema tells the model which kinds take due and goal_id', () {
+      final registry = ToolRegistry(
+        snapshot: emptyLife,
+        mutate: (_, {required operationId}) async => {},
+        hasConflict: () => false,
+        fetch: (_) async => {},
+      );
+      final create = registry.definitions.firstWhere(
+        (e) => e.name == 'life.create',
+      );
+      final props = create.parameters['properties'] as Map;
+      expect((props['due'] as Map)['description'], startsWith('Todo only'));
+      expect(
+        (props['goal_id'] as Map)['description'],
+        startsWith('Todo or idea only'),
+      );
+    });
+  });
 }
