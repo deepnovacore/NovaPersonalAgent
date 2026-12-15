@@ -97,9 +97,11 @@ test('a batch that only read GitHub keeps the Workbench items other sources alre
   const refs=add('notes')
   await compose({projects:[{id:'orchard',name:'Orchard',relation:'participating',status:'current',summary:'Orchard',as_of:null,refs}],suggestions:[{id:'review',kind:'action',title:'Review Orchard',body:'Review',project_id:'orchard',todo_id:null,due:null,refs}]})
   assert.deepEqual(read().suggestions.map(item=>item.id),['review'])
-  add('issue',true);const batch=await compose(undefined),after=read()
+  const shownAt=read().generated_at;assert.ok(shownAt)
+  add('issue',true);await compose(undefined);const after=read()
   assert.deepEqual(after.projects.map(item=>item.id),['orchard']);assert.deepEqual(after.suggestions.map(item=>item.id),['review'])
   assert.ok(after.draft.work.some(item=>item.title===prefix+'issue'),'Profile still learns from GitHub')
-  assert.equal(after.generated_at,batch.created_at)
+  // The entry is appended behind the last compaction: the profile shown, and the time it was generated, stay as they were.
+  assert.equal(after.generated_at,shownAt)
  }finally{db.close()}
 })

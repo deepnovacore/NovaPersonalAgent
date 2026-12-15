@@ -122,7 +122,7 @@ export interface FeishuOptions {
   statusTimeoutMs?: number;
   processingGrant?: (consent:boolean,revision:number,scopeRevision:number)=>ProcessingGrant | undefined;
   onProcessingConsent?: (sources:string[],grant:ProcessingGrant)=>Promise<void>;
-  processingConsentTransition?: ((mode:'suspend'|'reconcile'|'apply'|'activate',sources:string[],grant:ProcessingGrant,pending?:boolean)=>Promise<ProcessingGrant>) | undefined;
+  processingConsentTransition?: ((mode:'suspend'|'reconcile'|'apply'|'activate'|'rescope',sources:string[],grant:ProcessingGrant,pending?:boolean,options?:{removed?:string[];fit?:boolean})=>Promise<ProcessingGrant>) | undefined;
   ingest?: (message: FeishuMessage) => Promise<void>;
   ingestBatch?: (messages: readonly FeishuMessage[], signal: AbortSignal) => Promise<void>;
   deleteMessage?: (sourceId: string, locator: string) => Promise<void>;
@@ -399,7 +399,12 @@ export class FeishuConnector {
     if (this.view.state === 'unauthorized' || this.unverified) {
       // Fewer chats chosen while the login lapsed: the ones left out are withdrawn now, not at the next sign-in.
       const dropped = this.saved.selected.some(id => selection.all_accessible === true ? (selection.excluded ?? []).includes(id) : !selection.chats.includes(id));
-      if (this.saved.loginLapsed && dropped) { delete this.saved.loginLapsed; await this.setProcessingConsent(false, true); }
+      if (dropped) {
+        // Only the chats left out are withdrawn; the rest keep their consent for the next sign-in.
+        const kept = this.saved.selected.filter(id => selection.all_accessible === true ? !(selection.excluded ?? []).includes(id) : selection.chats.includes(id));
+        if (await this.rescopeProcessingConsent(kept)) { this.saved.selected = kept; await this.save(); }
+        else { delete this.saved.loginLapsed; await this.setProcessingConsent(false, true); this.saved.selected = kept; await this.save(); }
+      }
       this.publish(); return;
     }
     // Switched off: the login is kept for sending and for when it is switched on; nothing is read.
@@ -454,7 +459,7 @@ export class FeishuConnector {
     const found = this.view.chats.filter(chat => !selected.has(chat.id) && !excluded.has(chat.id)).map(chat => chat.id);
     if (found.length === 0) return;
     await this.applyConfiguration([...this.saved.selected, ...found]);
-    if (this.policy().organize) await this.setProcessingConsent(true);
+    if (this.policy().organize && this.snapshotConsentRequired()) await this.setProcessingConsent(true);
     this.publish();
   }
   snapshot(): FeishuSnapshot { const view = structuredClone(this.view);view.signed_in=this.saved.connected===true;if(this.syncedMode)view.login_from_phone=true;else delete view.login_from_phone;if(this.unverified)view.unverified=true;else delete view.unverified;if(this.saved.account)view.account_id=this.saved.account;else delete view.account_id;view.processing_consent_required=this.snapshotConsentRequired(); view.scope_configured = this.saved.scopeConfigured ?? this.saved.selected.length > 0; view.sync=this.policy(); const reading=this.saved.selected.some(id=>this.saved.backfills?.[id]); if(reading)view.reading=true; else delete view.reading; const estimate=this.estimateNow(); if(estimate)view.estimate=estimate; else delete view.estimate; const daily=this.dailyCostNow(); if(daily)view.daily_cost=daily; else delete view.daily_cost; view.chat_discovery_complete=!this.saved.chatDiscovery; view.history_complete=this.saved.selected.every(id=>!this.saved.backfills?.[id]); const counts:Partial<Record<UnsupportedReason,number>>={}; for(const reason of Object.values(this.saved.unsupportedMessageKeys??{}))counts[reason]=(counts[reason]??0)+1; view.unsupported_messages=counts; if (view.app_setup) delete view.app_setup.verification_url; return view; }
@@ -855,14 +860,19 @@ export class FeishuConnector {
     // Signed in again after the login lapsed, with the same chats: the consent given stays (a lapse is no withdrawal).
     // Any other configuration is consented anew.
     const next = new Set(chatIds), resumed = this.saved.loginLapsed === true && this.policy().organize && !modeChanged && next.size === previous.size && [...next].every(id => previous.has(id));
-    if (!resumed) await this.setProcessingConsent(false,true);
+    // Chats added or removed under the same models and window (found in every-chat mode, chosen besides, left out): the consent
+    // stays, added chats take it and removed ones are withdrawn. A fresh consent would re-stamp every message already organized
+    // and send it all through again.
+    // The grants change before the choice is saved: a failure leaves the old choice, so trying again fits it again.
+    const rescoped = !resumed && !modeChanged && (next.size !== previous.size || [...next].some(id => !previous.has(id))) && await this.rescopeProcessingConsent(chatIds);
+    if (!resumed && !rescoped) await this.setProcessingConsent(false,true);
     this.saved.scopeConfigured = true; this.saved.selected = [...new Set(chatIds)]; this.saved.connected = true; this.saved.paused = false; delete this.saved.pausedByDelete; delete this.saved.loginLapsed;
     delete this.saved.autoScope; delete this.saved.autoChatsLeftOut;
     this.saved.historyDays=days;
     // A newly authorized scope gets a complete window, including previously selected chats.
     if(modeChanged||chatIds.some(id=>!previous.has(id))){
       const backfills=this.saved.backfills??={};
-      for(const id of this.saved.selected)if(modeChanged||!backfills[id])backfills[id]={start:this.windowStart(days),end:since,order:'desc'};
+      for(const id of this.saved.selected)if(modeChanged||!backfills[id]&&(!rescoped||!previous.has(id)))backfills[id]={start:this.windowStart(days),end:since,order:'desc'};
     }
     this.saved.captureFrom = Object.fromEntries(this.saved.selected.map((id) => [id, previous.has(id) ? this.saved.captureFrom?.[id] ?? this.saved.mentionCaptureSince ?? since : since]));
     this.view.chats = this.view.chats.map((chat) => ({ ...chat, selected: chatIds.includes(chat.id) }));
@@ -870,12 +880,27 @@ export class FeishuConnector {
     for (const id of this.saved.selected) if (!this.view.chats.some(chat => chat.id === id)) this.view.chats.push({id, name: '飞书会话', selected: true});
     this.view.state = 'ready'; await this.save();
   }
+  /**
+   * Fits the active consent to `chats`: added chats take it, removed ones are withdrawn, each alone; the others keep their
+   * grant. False when there is no consent to fit (switched off, withdrawn or pending meanwhile, other models) or the scope no
+   * longer holds it: the caller then consents anew.
+   */
+  private rescopeProcessingConsent(chats:readonly string[]):Promise<boolean>{
+    const run=this.consentTail.then(async()=>{
+      const grant=this.saved.processingConsent,transition=this.options.processingConsentTransition;
+      if(!transition||!grant?.extraction_provider||this.saved.processingConsentPending||!this.policy().organize||this.snapshotConsentRequired())return false;
+      const sources=this.consentSources(chats),removed=this.consentSources().filter(id=>!sources.includes(id));
+      try{await transition('rescope',sources,grant,false,{removed});return true}
+      catch(error){const code=(error as {code?:unknown})?.code;if(code==='STORE_STALE_REVISION'||String((error as Error)?.message??error).includes('STORE_STALE_REVISION'))return false;throw error}
+    });
+    this.consentTail=run.then(()=>undefined,()=>undefined);return run;
+  }
   private consentTail:Promise<void>=Promise.resolve();
-  private consentSources():string[]{return this.saved.sources.filter(id=>this.saved.selected.some(chat=>id===`feishu:${this.saved.account}:${this.saved.generation}:${chat}`));}
+  private consentSources(chats:readonly string[]=this.saved.selected):string[]{return this.saved.sources.filter(id=>chats.some(chat=>id===`feishu:${this.saved.account}:${this.saved.generation}:${chat}`));}
   private async recoverProcessingConsent():Promise<void>{
     const transition=this.options.processingConsentTransition;if(!transition)return;
     const expected=this.saved.processingConsent??{revision:0,scope_revision:0,extraction_provider:null,embedding_provider:null,conversation_providers:[]};
-    const grant=await transition('reconcile',this.consentSources(),expected,this.saved.processingConsentPending===true);
+    const grant=await transition('reconcile',this.consentSources(),expected,this.saved.processingConsentPending===true,{fit:this.policy().organize});
     this.saved.processingConsent=grant;delete this.saved.processingConsentPending;
     if(!grant.extraction_provider)delete this.saved.consentSince;
     await this.save();await transition('activate',this.consentSources(),grant);
@@ -887,7 +912,8 @@ export class FeishuConnector {
   setProcessingConsent(consent:boolean,scopeChanged=false):Promise<void>{return this.serializeConsent(()=>this.applyProcessingConsent(consent,scopeChanged));}
   private async applyProcessingConsent(consent:boolean,scopeChanged:boolean):Promise<void>{
     const prior=this.saved.processingConsent;
-    let grant=this.options.processingGrant?.(consent,(prior?.revision??0)+1,(prior?.scope_revision??0)+Number(scopeChanged));
+    // Every full consent is a new epoch (`scope_revision`): only the epoch tells one consent from the last.
+    void scopeChanged;let grant=this.options.processingGrant?.(consent,(prior?.revision??0)+1,(prior?.scope_revision??0)+1);
     if(!grant)return;
     const sources=consent?this.consentSources():this.saved.sources,transition=this.options.processingConsentTransition;
     if(transition){

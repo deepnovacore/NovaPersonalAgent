@@ -120,3 +120,24 @@ test('a later retention on re-read keeps profile references valid and claims not
   assert.notEqual(process({action:'claim'}),null,'a lapsed text read again is processed again')
  }finally{db.close()}
 })
+
+test('a corrected project whose evidence was revoked drops out instead of failing every products read',()=>{
+ const db=new DatabaseSync(':memory:');initializeMemory(db)
+ const prefix='personal:corrected-revoked:',provider='fixture',now='2026-11-01T00:00:00.000Z'
+ const process=(q:Record<string,unknown>)=>memoryOperation(db,'source_processing',{prefix,provider,...q}) as {id:string;items:unknown[];projects:unknown[];draft:{about:{text:string}|null}}
+ try{
+  for(const key of ['about','project']){
+   const source_id=prefix+key,id=prefix+'e:'+key
+   memoryOperation(db,'append_evidence',{id,source_id,source_kind:'file',locator:key,raw_text:'Synthetic '+key+' evidence',hash:'v1',observed_at:now,recorded_at:now,trust:'untrusted_external'})
+   memoryOperation(db,'source_grant',{source_id,expected_revision:0,grant:{revision:1,scope_revision:0,extraction_provider:provider,embedding_provider:null}})
+  }
+  const batch=process({action:'claim'}),owner={batch_id:batch.id,task_id:'task',run_id:'run'}
+  process({action:'bind',...owner});process({action:'read',batch_id:batch.id})
+  const refs=[{entry_id:prefix+'e:project',version:'v1'}]
+  process({action:'publish',...owner,expected_revision:0,refs:batch.items,draft:{about:{text:'Synthetic portrait',refs:[{entry_id:prefix+'e:about',version:'v1'}]},work:[],interests:[]},products:{projects:[{id:'sample-project',name:'Sample',relation:'participating',status:'current',summary:'Test project',as_of:null,refs}],suggestions:[]}})
+  process({action:'correct_project',id:'sample-project',value:'historical'})
+  memoryOperation(db,'source_grant',{source_id:prefix+'project',expected_revision:1,grant:{revision:2,scope_revision:0,extraction_provider:null,embedding_provider:null,conversation_providers:[]}})
+  const products=process({action:'products'})
+  assert.deepEqual(products.projects,[]);assert.equal(products.draft.about?.text,'Synthetic portrait')
+ }finally{db.close()}
+})
