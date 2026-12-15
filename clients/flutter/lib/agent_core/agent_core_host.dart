@@ -1310,7 +1310,7 @@ class AgentCoreHost extends ChangeNotifier {
               'executed': false,
               'issues': [for (final issue in failure.issues) issue.toJson()],
               'message':
-                  'The arguments did not match this tool\'s schema, so the call was NOT executed and had no effect. This is not a permission, accessibility or system refusal.',
+                  'The call was refused before it ran: each issue names the argument and the rule it broke (a schema mismatch, a rule about the item\'s kind, or an item that changed or no longer exists). It was NOT executed and had no effect. This is not a permission, accessibility or system refusal.',
             };
           } catch (failure) {
             debugPrint(

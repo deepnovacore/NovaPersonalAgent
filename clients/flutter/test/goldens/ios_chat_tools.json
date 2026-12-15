@@ -284,10 +284,12 @@
             ]
           },
           "goal_id": {
-            "type": "string"
+            "type": "string",
+            "description": "Todo or idea only: the id of the goal it serves."
           },
           "due": {
-            "type": "string"
+            "type": "string",
+            "description": "Todo only: the day it is due, YYYY-MM-DD. A goal or idea has no due date; put a goal's time span (两个月, by March) in success_criteria."
           },
           "remind_at": {
             "type": "string",
@@ -342,10 +344,12 @@
             ]
           },
           "goal_id": {
-            "type": "string"
+            "type": "string",
+            "description": "Todo or idea only: the id of the goal it serves."
           },
           "due": {
-            "type": "string"
+            "type": "string",
+            "description": "Todo only: the day it is due, YYYY-MM-DD. A goal or idea has no due date; put a goal's time span (两个月, by March) in success_criteria."
           },
           "remind_at": {
             "type": "string",
