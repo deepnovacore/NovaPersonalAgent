@@ -25,11 +25,24 @@ const originalSchema=z.object({items:z.array(processingRefSchema.and(z.object({s
 /** The introduction the user wrote themself (empty text: cleared), and what each shown profile entry was read from. */
 export interface WrittenAbout {text:string;version:number;at:string}
 export type ItemSources=Record<string,{observed_at:string;type:string;provider?:string;text:string}[]>
+/**
+ * How often incoming messages are organized while they only trickle in (12-15: organizing one or two messages at a time ran
+ * the products and profile calls each time). A quiet stretch is organized at most once per `windowMs`, or as soon as
+ * `pendingChanges` source changes have piled up; once started it drains the queue, so a backlog keeps full speed. Anything
+ * the user wrote or asked for, a recipe change and a fresh start are never held.
+ */
+export const SOURCE_PROCESSING_CADENCE={windowMs:30*60_000,pendingChanges:50}
 export class SourceProcessingAgent{
  constructor(readonly host:PersonalAgentHost){}
  /** Budget of one batch, and the wait after consecutive failed batches: one minute doubling up to an hour. */
  get job():BackgroundJob{return this.host.jobs.job('source-processing',{maxCalls:8,maxTokens:64000,backoff:failures=>Math.min(3600000,60000*2**Math.min(failures-1,6))})}
  #products=emptyUnderstanding();#history:ProfileHistoryItem[]=[];#refreshPending=false;#revision=0;#error=false;#loaded=false;#lastGitCheck=0;#gitOffset=0
+ /** A drain under way (it runs until the queue is empty), and when the last one ended. */
+ #draining=false;#drainedAt=Number.NEGATIVE_INFINITY
+ #admit(status:{active_batch:ProcessingBatch|null;pending_changes?:number;immediate?:boolean}){
+  if(this.#draining||status.active_batch||status.immediate!==false||!status.pending_changes)return true
+  return status.pending_changes>=SOURCE_PROCESSING_CADENCE.pendingChanges||this.host.sourceProcessingNow()-this.#drainedAt>=SOURCE_PROCESSING_CADENCE.windowMs
+ }
  get enabled(){return !!this.host.options.memory()?.sourceProcessing}
  #source(item:UnderstandingProducts['suggestions'][number]){const anchor=item.anchor,ref=anchor&&item.refs.find(ref=>ref.entry_id===anchor.entry_id);return anchor?.quote&&ref?{candidate_id:item.id,refs:[{...ref,version:String(ref.version),quote:anchor.quote}]}:undefined}
  #captured(item:UnderstandingProducts['suggestions'][number]){
@@ -49,7 +62,7 @@ export class SourceProcessingAgent{
   try{const snapshot=await this.operation({action:'products',presentation:true,...(typeof account==='string'?{account_scope:account}: {})}) as UnderstandingSnapshot&{history?:ProfileHistoryItem[];refresh_pending?:boolean;written_about?:WrittenAbout|null;item_sources?:ItemSources};const current=this.#account();if(revision!==this.#revision||current!==account)return
    const {history,refresh_pending,written_about,item_sources,...products}=snapshot
    this.#writtenAbout=written_about??null;this.#itemSources=item_sources??{}
-   // Between compactions the stored profile may exceed the caps; presentation shows the newest entries of each kind.
+   // The store presents the last compacted profile; the caps here only guard what a never-compacted profile shows.
    this.#products={...products,draft:products.draft?visibleProfile(products.draft):products.draft,...(products.last_success?{last_success:{...products.last_success,draft:visibleProfile(products.last_success.draft)}}:{})};this.#history=Array.isArray(history)?history:[];this.#refreshPending=refresh_pending===true;this.#presentationAccount=typeof account==='string'?account:undefined;this.#error=false;this.#loaded=true
    if(products.news_cleanup_pending)try{await this.host.news.clearSeededInterests();await this.operation({action:'confirm_cleanup'});this.#products.news_cleanup_pending=false}catch{/* Durable marker survives a failed write; retry on the next wake. */}}
   catch{const current=this.#account();if(revision!==this.#revision)return;const sameAccount=(typeof current==='string'?current:undefined)===this.#presentationAccount,retained=sameAccount?this.#products.last_success:null;this.#products={...emptyUnderstanding(),last_success:retained??null};this.#history=sameAccount?this.#history:[];this.#refreshPending=false;this.#error=true;this.#loaded=false}
@@ -139,11 +152,20 @@ export class SourceProcessingAgent{
    // fenced and idempotent, so the run is settled from the ledger.
    for(const run of job.activeRuns())await this.#recover(run)
    if(job.stopped||this.host.sourceProcessingForegroundBusy()||!job.ready())return
-   const status=await this.operation({action:'status'}) as {active_batch:ProcessingBatch|null;reconciliation_required:boolean}
+   const status=await this.operation({action:'status',hold_below:SOURCE_PROCESSING_CADENCE.pendingChanges}) as {active_batch:ProcessingBatch|null;reconciliation_required:boolean;pending_changes?:number;immediate?:boolean}
    const active=status.active_batch
    if(active&&(status.reconciliation_required||active.task_id))await this.operation({action:'retire',batch_id:active.id,task_id:active.task_id,run_id:active.run_id,reason:active.task_id?'task_terminal':'no_task_dispatched'})
+   if(!this.#admit(status))return
    const batch=await this.operation({action:'claim',local_day:new Date().toLocaleDateString('en-CA',{timeZone:effectiveTimezone(this.host.snapshot().settings)})}) as ProcessingBatch|null
-   if(!batch||job.stopped)return
+   if(!batch){
+    // A claim scans a bounded number of pages: nothing organizable in them, but more beyond, is not a drained queue.
+    if((await this.operation({action:'status'}) as {pending_changes?:number}).pending_changes){this.#draining=true;processed=true;return}
+    // Drained (or held nothing this provider may organize): the round ends and the window starts.
+    if(this.#draining||status.pending_changes){this.#draining=false;this.#drainedAt=this.host.sourceProcessingNow()}
+    return
+   }
+   if(job.stopped)return
+   this.#draining=true
    processed=true;await this.#process(await job.start(batch.id,batch.provider))
   })
   // Detached: a tick never waits for a batch. A rejected admission is retried by the next tick.

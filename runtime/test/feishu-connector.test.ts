@@ -19,7 +19,9 @@ test('unsupported CLI stays unavailable on subsequent status requests without ac
 });
 import {abortable} from '../src/core/camera-session.js';
 import {feishuSyncedChats} from '../src/connectors/feishu/synced-credential.js';
-import { structuredMention, FEISHU_DIRECT_SCOPES, FEISHU_SCOPES, FeishuConnector, type FeishuMessage } from '../src/connectors/feishu/index.js';
+import {feishuOrganizeEstimator} from '../src/connectors/feishu/estimate.js'
+import type {FeishuSyncPolicy} from '../src/personal-agent/settings-sync.js';
+import { structuredMention, FEISHU_DIRECT_SCOPES, FEISHU_LOGIN_ON_PHONE, FEISHU_SCOPES, FeishuConnector, type FeishuMessage, type FeishuOptions } from '../src/connectors/feishu/index.js';
 
 test('saved account identity is restored without CLI or network initialization',async()=>{
  const directory=await mkdtemp(join(tmpdir(),'nova-feishu-restore-')),statePath=join(directory,'state.json');
@@ -352,7 +354,7 @@ test('selected chat ingestion, pagination, delete generations, private bot and d
       if (args[1] === 'status') return JSON.stringify({ appId: 'cli_fixture', verified: true, identities: { user: { openId: account, name: 'Fixture', status: 'authenticated', scopes: FEISHU_SCOPES } } });
       if (args[1] === 'login' && args.includes('--no-wait')) return JSON.stringify({ verification_url: 'https://accounts.feishu.cn/device', device_code: 'PRIVATE_DEVICE', expires_in: 900 });
       if (args[1] === '+chat-list') { assert.equal(args[args.indexOf('--sort') + 1], 'active_time'); }
-      if (args[1] === '+chat-list') return JSON.stringify({ data: { items: [{ chat_id: 'oc_selected', name: '项目' }], has_more: false } });
+      if (args[1] === '+chat-list') return JSON.stringify({ data: { items: [{ chat_id: 'oc_selected', name: '项目', chat_type: 'group' }], has_more: false } });
       if (args[1] === '+chat-messages-list') {
         pageCalls++;
         const second = args.includes('--page-token');
@@ -386,7 +388,7 @@ test('selected chat ingestion, pagination, delete generations, private bot and d
     assert(changes.length > 0);
     assert.equal(messages[1]!.raw_text, '评审\n周五前回复');
     assert.equal(messages[0]!.sender_id, 'ou_other'); assert.equal(messages[1]!.sender_id, 'ou_fixture');
-    assert.equal(messages[1]!.recipient_id,'ou_fixture');assert.equal(messages[1]!.chat_id,'oc_selected');assert.equal(messages[1]!.auto_capture,false);
+    assert.equal(messages[1]!.recipient_id,'ou_fixture');assert.equal(messages[0]!.chat_type,'group');assert.equal(messages[0]!.recipient_name,'Fixture');assert.equal(messages[1]!.chat_id,'oc_selected');assert.equal(messages[1]!.auto_capture,false);
     assert.equal(messages[0]!.source_kind, 'im');assert.equal(messages[0]!.parent_id,'om_parent');assert.equal(messages[0]!.thread_id,'omt_fixture');assert.equal(messages[0]!.root_id,'om_root');assert.equal(messages[0]!.upper_message_id,'om_container');
     assert.equal(messages[0]!.observed_at, '2026-09-12T08:00:00.000Z');
     assert.equal(messages[0]!.retention_until, '2026-10-12T12:00:00.000Z');
@@ -692,13 +694,14 @@ test('saved Feishu state accepts absent captureFrom and rejects malformed captur
   await rm(directory, {recursive: true, force: true});
 });
 
-test('all-history selection persists and keeps old imported messages for 30 days', async () => {
+test('the switch\'s every-message window persists and keeps old imported messages for 30 days', async () => {
   const directory=await mkdtemp(join(tmpdir(),'nova-feishu-all-history-'));
   const statePath=join(directory,'state.json');
   const now=new Date('2026-10-18T00:00:00Z');
   const messages:FeishuMessage[]=[];
   const starts:string[]=[];
-  const make=()=>new FeishuConnector({executable:'fixture',credentialRoot:directory,statePath,now:()=>now,
+  let policy:FeishuSyncPolicy={enabled:true,history_days:0,organize:false};
+  const make=()=>new FeishuConnector({executable:'fixture',credentialRoot:directory,statePath,now:()=>now,policy:()=>policy,
     ingest:message=>{messages.push(message);return Promise.resolve()},deleteSource:()=>Promise.resolve(),onAction:()=>Promise.resolve(),run: args=>{try{
       if(args[0]==='--version')return Promise.resolve('1.0.97');
       if(args[1]==='status')return Promise.resolve(JSON.stringify({appId:'fixture',identities:{user:{openId:'ou_self',status:'authenticated',scopes:FEISHU_SCOPES}}}));
@@ -712,8 +715,8 @@ test('all-history selection persists and keeps old imported messages for 30 days
   let connector=make();
   try {
     await connector.open();await connector.listChats();
-    await connector.command('feishu.configure',{chat_ids:['oc_a'],consent:true,all_history:true});
-    assert.equal(connector.snapshot().all_history,true);
+    await connector.command('feishu.configure',{chat_ids:['oc_a'],consent:true});
+    assert.equal(connector.snapshot().sync?.history_days,0);
     assert.equal(connector.snapshot().history_complete,false);
     await connector.sync();
     assert(starts.includes('1970-01-01T00:00:00.000Z'));
@@ -721,13 +724,14 @@ test('all-history selection persists and keeps old imported messages for 30 days
     assert.equal(messages[0]!.retention_until,'2026-11-17T00:00:00.000Z');
     assert.equal(connector.snapshot().history_complete,true);
     await connector.close();connector=make();await connector.open();
-    assert.equal(connector.snapshot().all_history,true);
-    await connector.listChats();
-    await assert.rejects(connector.command('feishu.configure',{chat_ids:['oc_a'],consent:true,all_history:'yes'}),/Invalid history mode/);
+    assert.equal(connector.snapshot().history_complete,true,'the window is kept across a restart');
+    // Narrowing keeps what was read and never reads the whole history again.
+    policy={...policy,history_days:14};await connector.policyChanged();
+    assert.equal(connector.snapshot().history_complete,true);
+    await connector.listChats();starts.length=0;
     await connector.command('feishu.configure',{chat_ids:['oc_a'],consent:true});
-    assert.equal(connector.snapshot().all_history,true);
-    await connector.command('feishu.configure',{chat_ids:['oc_a'],consent:true,all_history:false});
-    assert.equal(connector.snapshot().all_history,false);
+    await connector.sync();
+    assert(!starts.includes('1970-01-01T00:00:00.000Z'));
   } finally {await connector.close();await rm(directory,{recursive:true,force:true});}
 });
 
@@ -739,7 +743,7 @@ test('unsupported rows do not block accessible messages or history completion', 
   const longText='x'.repeat(100_001);
   const oversizedText='x'.repeat(2_000_001);
   let repaired=false;
-  const make=()=>new FeishuConnector({executable:'fixture',credentialRoot:directory,statePath,now:()=>now,
+  const make=()=>new FeishuConnector({executable:'fixture',credentialRoot:directory,statePath,now:()=>now,policy:()=>({enabled:true,history_days:0,organize:false}),
     ingest:message=>{messages.push(message);return Promise.resolve()},deleteSource:()=>Promise.resolve(),onAction:()=>Promise.resolve(),run: args=>{try{
       if(args[0]==='--version')return Promise.resolve('1.0.97');
       if(args[1]==='status')return Promise.resolve(JSON.stringify({appId:'fixture',identities:{user:{openId:'ou_self',status:'authenticated',scopes:FEISHU_SCOPES}}}));
@@ -757,7 +761,7 @@ test('unsupported rows do not block accessible messages or history completion', 
     }catch(error){return Promise.reject(error instanceof Error ? error : new Error('Non-Error fixture failure',{cause:error}))}}});
   let connector=make();
   try{
-    await connector.open();await connector.listChats();await connector.configure(['oc_a'],true,true);
+    await connector.open();await connector.listChats();await connector.configure(['oc_a'],true);
     await connector.sync();
     assert.equal(connector.snapshot().history_complete,true);
     assert.deepEqual(messages.map(message=>message.message_id),['om_good','om_long']);
@@ -893,14 +897,14 @@ test('verified Feishu status is bounded and a failed check without a login retur
 });
 
 // docs/specs/space-source-sync.md Phase 2: the phone's synced login.
-function syncedFixture(directory:string,options:{owner?:()=>boolean,direct?:(args:string[])=>Promise<string>|string,now?:()=>Date}={}){
+function syncedFixture(directory:string,options:{cli?:(args:string[])=>string|undefined,owner?:()=>boolean,direct?:(args:string[])=>Promise<string>|string,now?:()=>Date,policy?:()=>FeishuSyncPolicy,estimate?:FeishuOptions['estimate']}={}){
   const cli:string[][]=[],direct:string[][]=[],ingested:FeishuMessage[]=[];
   const connector=new FeishuConnector({executable:'unused',credentialRoot:directory,statePath:join(directory,'state.json'),
     ingestBatch:async messages=>{ingested.push(...messages)},deleteSource:()=>Promise.resolve(),onAction:()=>Promise.resolve(),
     processingGrant:(allowed,revision,scope_revision)=>({revision,scope_revision,extraction_provider:allowed?'mac-model':null,embedding_provider:null,conversation_providers:[]}),
-    pullsHere:options.owner??(()=>true),...(options.now?{now:options.now}:{}),
+    pullsHere:options.owner??(()=>true),...(options.now?{now:options.now}:{}),...(options.policy?{policy:options.policy}:{}),...(options.estimate?{estimate:options.estimate}:{}),
     // This computer's own CLI has no Feishu login.
-    run:async args=>{cli.push(args);if(args[0]==='--version')return '1.0.97';if(args[1]==='status')return JSON.stringify({appId:'cli_mac',identities:{}});if(args[1]==='logout')return '{}';throw Error('cli must not be used: '+args.join(' '))},
+    run:async args=>{cli.push(args);const own=options.cli?.(args);if(own!==undefined)return own;if(args[0]==='--version')return '1.0.97';if(args[1]==='status')return JSON.stringify({appId:'cli_mac',identities:{}});if(args[1]==='logout')return '{}';throw Error('cli must not be used: '+args.join(' '))},
     directRun:async args=>{direct.push(args);if(options.direct)return options.direct(args);
       if(args[0]==='--version')return '1.0.69 (direct)';
       if(args[1]==='status')return JSON.stringify({code:0,data:{appId:'cli_phone',identities:{user:{openId:'ou_self',tenantKey:'t1',name:'Me',scopes:FEISHU_DIRECT_SCOPES,status:'authenticated',tokenStatus:'valid',verified:true}}}});
@@ -912,13 +916,99 @@ function syncedFixture(directory:string,options:{owner?:()=>boolean,direct?:(arg
   return {connector,cli,direct,ingested};
 }
 
+test('with the phone\'s login, signing in here is refused before anything pauses, and the view says to sign in on the phone', async () => {
+  const directory=await mkdtemp(join(tmpdir(),'nova-feishu-phone-login-'));
+  const {connector,cli,direct}=syncedFixture(directory,{policy:()=>({enabled:true,history_days:14,organize:true})});
+  try{
+    await connector.open();
+    await connector.adoptSynced({chats:['oc_a']});
+    assert.equal(connector.snapshot().login_from_phone,true);
+    const paused=connector.snapshot().state;
+    for(const method of ['feishu.login','feishu.notification.login'])
+      await assert.rejects(connector.command(method),(error:Error)=>error.message===FEISHU_LOGIN_ON_PHONE);
+    assert.equal(connector.snapshot().state,paused,'a refused sign-in leaves reading as it was');
+    assert.ok(![...cli,...direct].some(args=>args[0]==='auth'&&args[1]==='login'),'no login command runs');
+    await connector.adoptSynced(null);
+    assert.equal(connector.snapshot().login_from_phone,undefined,'without the phone\'s login this computer signs in itself');
+  } finally {await connector.close();await rm(directory,{recursive:true,force:true});}
+});
+
+test('a sign-in started here is dropped when the phone\'s login arrives, so finishing it asks to start again', async () => {
+  const directory=await mkdtemp(join(tmpdir(),'nova-feishu-pending-login-'));
+  const {connector,direct}=syncedFixture(directory,{policy:()=>({enabled:true,history_days:14,organize:true}),
+    cli:args=>args[0]==='auth'&&args[1]==='login'?JSON.stringify({verification_url:'https://accounts.feishu.cn/verify',device_code:'dc',expires_in:600}):undefined});
+  try{
+    await connector.open();
+    assert.ok((await connector.beginLogin()).verification_url);
+    await connector.adoptSynced({chats:['oc_a']});
+    assert.equal(connector.snapshot().verification_url,undefined);
+    await assert.rejects(connector.completeLogin(),/请重新开始飞书登录/);
+    assert.ok(!direct.some(args=>args[0]==='auth'&&args[1]==='login'),'the phone\'s runner is never asked to sign in');
+  } finally {await connector.close();await rm(directory,{recursive:true,force:true});}
+});
+
+test('board feishu-scope-1213: switched off reads nothing; on reads two weeks without organizing; 「开始整理」 allows it', async () => {
+  const directory=await mkdtemp(join(tmpdir(),'nova-feishu-switch-'));
+  let policy:FeishuSyncPolicy={enabled:false,history_days:14,organize:false};
+  const clock=Date.parse('2026-12-13T08:00:00Z');
+  const {connector,direct,ingested}=syncedFixture(directory,{now:()=>new Date(clock),policy:()=>policy,
+    estimate:(pending,daily)=>({low:pending.messages,high:pending.messages*2,daily_low:daily.messages,daily_high:daily.messages,model:'m'})});
+  const starts=()=>direct.filter(args=>args[1]==='+chat-messages-list').map(args=>args[args.indexOf('--start')+1]);
+  try{
+    await connector.open();
+    await connector.adoptSynced({chats:['oc_a','oc_b']});
+    assert.ok(connector.snapshot().account_id,'the login is kept');
+    assert.equal(connector.snapshot().scope_configured,false);
+    await connector.sync();
+    assert.equal(starts().length,0,'nothing is read while off');
+    assert.deepEqual(await connector.fetchWindow({since:new Date(clock-86_400_000).toISOString(),before:new Date(clock).toISOString()},1000),{status:'unavailable',code:'sync_off'});
+    assert.equal(connector.snapshot().estimate,undefined);
+    // On: two weeks are read, not organized.
+    policy={...policy,enabled:true};
+    await connector.adoptSynced({chats:['oc_a','oc_b']});
+    assert.equal(connector.snapshot().processing_consent_required,true);
+    // Everything chosen, then two weeks again before the first round: the backfill stops at the new start.
+    policy={...policy,history_days:0};await connector.policyChanged();
+    policy={...policy,history_days:14};await connector.policyChanged();
+    await connector.sync();
+    assert.ok(starts().includes(new Date(clock-14*86400_000).toISOString()));
+    assert.ok(starts().every(start=>start!=='1970-01-01T00:00:00.000Z'));
+    assert.ok(ingested.length>0&&ingested.every(message=>message.processing_consent?.extraction_provider!=='mac-model'));
+    const estimate=connector.snapshot().estimate;
+    assert.equal(estimate?.reading,connector.snapshot().reading,'an estimate still growing says so');
+    assert.equal(estimate?.messages,ingested.length);assert.equal(estimate?.chats,2);assert.equal(estimate?.low,ingested.length);
+    // The next round reads the minute before its start again: counted once, and the estimate is not rewritten.
+    await connector.sync();
+    assert.equal(connector.snapshot().estimate?.messages,estimate?.messages);assert.equal(connector.snapshot().estimate?.at,estimate?.at);
+    // 「开始整理」: processing allowed with this computer's models; the estimate is settled.
+    policy={...policy,organize:true};await connector.policyChanged();
+    assert.equal(connector.snapshot().processing_consent_required,false);
+    assert.equal(connector.snapshot().estimate,undefined);
+    // Wider: each chat reads the stretch before what it holds.
+    policy={...policy,history_days:30};await connector.policyChanged();
+    assert.equal(connector.snapshot().reading,true);
+    const before=starts().length;await connector.sync();
+    assert.ok(starts().slice(before).includes(new Date(clock-30*86400_000).toISOString()));
+    assert.equal(connector.snapshot().processing_consent_required,false,'widening keeps the organizing already allowed');
+    // Off again: the next round reads nothing.
+    policy={...policy,enabled:false};await connector.policyChanged();const after=starts().length;await connector.sync();
+    assert.equal(starts().length,after);
+    // History deleted (which pauses), then switched on again: reading resumes.
+    await connector.deleteHistory();
+    assert.equal(connector.snapshot().state,'paused');
+    policy={...policy,enabled:true};await connector.policyChanged();
+    assert.notEqual(connector.snapshot().state,'paused');
+    await connector.sync();assert.ok(starts().length>after,'read again');
+  }finally{await connector.close();await rm(directory,{recursive:true,force:true});}
+});
+
 test('adoptSynced switches to the direct runner with its scopes and configures the chats with consent', async () => {
   const directory=await mkdtemp(join(tmpdir(),'nova-feishu-synced-'));
   const {connector,cli,direct,ingested}=syncedFixture(directory);
   try{
     await connector.open();
     assert.equal(connector.snapshot().state,'unauthorized');
-    await connector.adoptSynced({chats:['oc_a'],all_history:false});
+    await connector.adoptSynced({chats:['oc_a']});
     const view=connector.snapshot();
     // Without reactions:read the CLI's scope list would refuse this login.
     assert.equal(view.state,'ready');assert.equal(view.signed_in,true);assert.equal(view.processing_consent_required,false);
@@ -930,16 +1020,16 @@ test('adoptSynced switches to the direct runner with its scopes and configures t
     assert.ok(direct.some(args=>args[1]==='+chat-messages-list'));
     assert.ok(cli.every(args=>args[0]==='--version'||args[1]==='status'),'the CLI is only probed before the synced login arrives');
     // The same selection again (a refreshed token) changes nothing.
-    const before=direct.length;await connector.adoptSynced({chats:['oc_a'],all_history:false});
+    const before=direct.length;await connector.adoptSynced({chats:['oc_a']});
     assert.ok(direct.slice(before).every(args=>args[1]==='status'));
   }finally{await connector.close();await rm(directory,{recursive:true,force:true});}
 });
 
 test('feishu.chats reads every-chat mode and its exclusions, and an older value as an explicit list', () => {
-  assert.deepEqual(feishuSyncedChats({chats:['oc_a'],all_history:true}),{chats:['oc_a'],all_history:true,all_accessible:false,excluded:[]});
-  assert.deepEqual(feishuSyncedChats({chats:['oc_a','oc_a'],all_history:false,all_accessible:true,excluded:['oc_b']}),{chats:['oc_a'],all_history:false,all_accessible:true,excluded:['oc_b']});
-  assert.equal(feishuSyncedChats({chats:[],all_history:false,all_accessible:'yes'}),null);
-  assert.equal(feishuSyncedChats({chats:[],all_history:false,excluded:['bad']}),null);
+  assert.deepEqual(feishuSyncedChats({chats:['oc_a'],all_history:true}),{chats:['oc_a'],all_accessible:false,excluded:[]},'an older value still names its chats');
+  assert.deepEqual(feishuSyncedChats({chats:['oc_a','oc_a'],all_accessible:true,excluded:['oc_b']}),{chats:['oc_a'],all_accessible:true,excluded:['oc_b']});
+  assert.equal(feishuSyncedChats({chats:[],all_accessible:'yes'}),null);
+  assert.equal(feishuSyncedChats({chats:[],excluded:['bad']}),null);
 });
 
 test('every accessible chat chosen on the phone: the computer that pulls takes up chats joined later, never excluded ones', async () => {
@@ -956,7 +1046,7 @@ test('every accessible chat chosen on the phone: the computer that pulls takes u
   const selected=()=>connector.snapshot().chats.filter(chat=>chat.selected).map(chat=>chat.id).sort();
   try{
     await connector.open();
-    const choice={chats:['oc_a'],all_history:true,all_accessible:true,excluded:['oc_b']};
+    const choice={chats:['oc_a'],all_accessible:true,excluded:['oc_b']};
     await connector.adoptSynced(choice);
     assert.deepEqual(selected(),['oc_a']);
     await connector.discoverSynced();
@@ -977,7 +1067,7 @@ test('every accessible chat chosen on the phone: the computer that pulls takes u
     owner=false;chats=[...chats,'oc_e'];clock+=15*60_000;await connector.discoverSynced();
     assert.deepEqual(selected(),['oc_a','oc_d']);
     // An explicit list (not every chat) is taken as it is.
-    owner=true;await connector.adoptSynced({chats:['oc_a'],all_history:true});
+    owner=true;await connector.adoptSynced({chats:['oc_a']});
     clock+=15*60_000;await connector.discoverSynced();
     assert.deepEqual(selected(),['oc_a']);
   }finally{await connector.close();await rm(directory,{recursive:true,force:true});}
@@ -999,7 +1089,7 @@ test('a login with no chat choice reads every chat: found here, and a background
   try{
     await connector.open();
     // What the composition adopts for a login the phone chose no chats for.
-    await connector.adoptSynced({chats:[],all_history:false,all_accessible:true,excluded:[]});
+    await connector.adoptSynced({chats:[],all_accessible:true,excluded:[]});
     // A scheduled (non-interactive) read finds the chats itself rather than answering no_chats_chosen.
     assert.notDeepEqual(await connector.fetchWindow(window,10_000),{status:'unavailable',code:'no_chats_chosen'});
     assert.deepEqual(selected(),['oc_a','oc_b']);
@@ -1017,7 +1107,7 @@ test('a synced login pulls only while this computer owns background work', async
   let owner=false;
   const {connector,direct,ingested}=syncedFixture(directory,{owner:()=>owner});
   try{
-    await connector.open();await connector.adoptSynced({chats:['oc_a','oc_b'],all_history:false});
+    await connector.open();await connector.adoptSynced({chats:['oc_a','oc_b']});
     const before=direct.length;
     await connector.sync();
     assert.equal(direct.length,before,'a computer that does not own background work calls nothing');
@@ -1031,7 +1121,7 @@ test('a removed synced login disconnects locally and the CLI runner is back', as
   const directory=await mkdtemp(join(tmpdir(),'nova-feishu-synced-null-'));
   const {connector,cli,direct}=syncedFixture(directory);
   try{
-    await connector.open();await connector.adoptSynced({chats:['oc_a'],all_history:false});
+    await connector.open();await connector.adoptSynced({chats:['oc_a']});
     await connector.adoptSynced(null);
     const view=connector.snapshot();
     assert.equal(view.state,'disconnected');assert.equal(view.signed_in,false);assert.equal(connector.pullingSynced,false);
@@ -1056,12 +1146,40 @@ test('a synced login Feishu refused reads as expired; a network failure only fen
     return '{}';
   }});
   try{
-    await connector.open();await connector.adoptSynced({chats:['oc_a'],all_history:false});
+    await connector.open();await connector.adoptSynced({chats:['oc_a']});
     mode='offline';await connector.status();
     assert.equal(connector.snapshot().unverified,true);assert.equal(connector.snapshot().signed_in,true);
     mode='expired';await connector.status();
     const view=connector.snapshot();
     assert.equal(view.state,'unauthorized');assert.equal(view.auth_issue,'expired');assert.equal(connector.pullingSynced,false);
+  }finally{await connector.close();await rm(directory,{recursive:true,force:true});}
+});
+
+test('a synced login that lapsed keeps consent; chats the phone drops meanwhile are withdrawn at once', async () => {
+  const directory=await mkdtemp(join(tmpdir(),'nova-feishu-synced-lapse-'));
+  let expired=false;
+  const {connector}=syncedFixture(directory,{policy:()=>({enabled:true,history_days:14,organize:true}),direct:args=>{
+    if(args[0]==='--version')return '1.0.69 (direct)';
+    if(args[1]==='status')return expired?JSON.stringify({appId:'cli_phone',identities:{user:{openId:'',status:'expired',tokenStatus:'expired',verified:false}}})
+      :JSON.stringify({appId:'cli_phone',identities:{user:{openId:'ou_self',scopes:FEISHU_DIRECT_SCOPES,status:'authenticated',tokenStatus:'valid',verified:true}}});
+    if(args[1]==='+chat-list')return JSON.stringify({items:[{chat_id:'oc_a'},{chat_id:'oc_b'}],has_more:false});
+    return '{}';
+  }});
+  const consent=async()=>(JSON.parse(await readFile(join(directory,'state.json'),'utf8')) as {processingConsent?:{revision:number;extraction_provider:string|null}}).processingConsent;
+  try{
+    await connector.open();await connector.adoptSynced({chats:['oc_a','oc_b']});
+    const granted=await consent();assert.equal(granted?.extraction_provider,'mac-model');
+    expired=true;await connector.status();
+    assert.equal(connector.snapshot().state,'unauthorized');assert.deepEqual(await consent(),granted,'a lapse is no withdrawal');
+    // The phone signs in again with the same chats: organizing goes on under the same consent.
+    expired=false;await connector.adoptSynced({chats:['oc_a','oc_b']});
+    assert.equal(connector.snapshot().state,'ready');assert.deepEqual(await consent(),granted);
+    // Lapsed again, and the phone drops a chat meanwhile: withdrawn now.
+    expired=true;await connector.status();await connector.adoptSynced({chats:['oc_b']});
+    assert.equal((await consent())?.extraction_provider,null);
+    // Checked again while still lapsed: withdrawn once, not again on every retry.
+    const withdrawn=await consent();await connector.status();await connector.adoptSynced({chats:['oc_b']});
+    assert.deepEqual(await consent(),withdrawn);
   }finally{await connector.close();await rm(directory,{recursive:true,force:true});}
 });
 
@@ -1111,3 +1229,31 @@ test('the work reader admits a bot or app that mentions you, or any other bot in
     assert.deepEqual(unknown.messages.map(message=>message.message_id),['om_bot_mention','om_person']);
   }finally{await connector.close();await rm(directory,{recursive:true,force:true});}
 });
+
+test('board feishu-scope-1213: organizing is priced a request at a time, so a tiered price still has an amount', () => {
+  const estimate=feishuOrganizeEstimator('https://dashscope.aliyuncs.com/compatible-mode/v1','qwen-plus');
+  const many=estimate({messages:2000,chars:60_000},{messages:0,chars:0}),one=estimate({messages:40,chars:1200},{messages:0,chars:0});
+  assert.ok(many.low!==null&&many.high!==null,'priced');
+  assert.ok(Math.abs(many.low!-one.low!*50)<=5,'2,000 messages cost fifty 40-message requests');
+  assert.equal(estimate({messages:0,chars:0},{messages:0,chars:0}).daily_low,0);
+});
+
+test('chats chosen before their kind was kept learn it on the next sync, so a direct chat is marked direct',async()=>{
+  const directory=await mkdtemp(join(tmpdir(),'nova-feishu-kinds-'));let kinds=false;const received:FeishuMessage[]=[]
+  const make=()=>new FeishuConnector({executable:'fixture',credentialRoot:directory,statePath:join(directory,'state.json'),
+    ingest:message=>{received.push(message);return Promise.resolve()},deleteSource:()=>Promise.resolve(),onAction:()=>Promise.resolve(),
+    run:args=>{
+      if(args[0]==='--version')return Promise.resolve('1.0.97')
+      if(args[1]==='status')return Promise.resolve(JSON.stringify({appId:'cli_fixture',identities:{user:{openId:'ou_self',name:'王俊杰',status:'authenticated',scopes:FEISHU_SCOPES}}}))
+      if(args[1]==='+chat-list')return Promise.resolve(JSON.stringify({chats:[{chat_id:'oc_dm',...(kinds?{chat_type:'p2p'}:{})}],has_more:false}))
+      if(args[1]==='+chat-messages-list')return Promise.resolve(JSON.stringify({messages:[{message_id:'om_1',msg_type:'text',content:'我明天发你',create_time:new Date().toISOString(),sender:{id:'ou_other'},mentions:[]}],has_more:false}))
+      return Promise.resolve('{}')
+    }})
+  let connector=make()
+  try{
+    // An older listing carried no kind; the chat is chosen anyway.
+    await connector.open();await connector.listChats();await connector.configure(['oc_dm'],true);await connector.close()
+    kinds=true;connector=make();await connector.open();await connector.sync()
+    assert.equal(received.at(-1)?.chat_type,'p2p')
+  }finally{await connector.close();await rm(directory,{recursive:true,force:true})}
+})

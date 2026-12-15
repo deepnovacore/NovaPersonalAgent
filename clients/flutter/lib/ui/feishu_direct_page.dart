@@ -8,6 +8,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../connectors/feishu/browser.dart';
 import '../connectors/feishu/host.dart';
+import '../sync/feishu_sync.dart';
 import '../connectors/feishu/auth.dart';
 import '../connectors/feishu/api.dart';
 import '../agent_core/model_settings.dart';
@@ -69,7 +70,11 @@ class FeishuDirectPage extends StatefulWidget {
     this.generation,
     this.language = 'en',
     this.profilePage,
+    this.syncStore,
   });
+
+  /// The Space's Feishu switch; the app's own unless a test gives one.
+  final FeishuSyncStore? syncStore;
   final Future<Map<String, dynamic>> Function(Map<String, dynamic>, String)?
   adoptTodo;
   final String language;
@@ -119,11 +124,15 @@ class _FeishuDirectPageState extends State<FeishuDirectPage>
         onProgress: _changed,
       );
   FeishuHost get host => widget.host;
+  FeishuSyncStore get sync => widget.syncStore ?? host.syncStore;
+  bool _later = false;
+  int? _widen;
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     host.addListener(_changed);
+    sync.addListener(_changed);
     profile.addListener(_changed);
     widget.generation?.addListener(_changed);
     _modelChanges = widget.models.changes.listen((_) => _loadProvider());
@@ -412,7 +421,7 @@ class _FeishuDirectPageState extends State<FeishuDirectPage>
       context,
       mode: CupertinoDatePickerMode.date,
       language: widget.language,
-      initial: DateTime(1970),
+      initial: host.ingest.historyFrom().toLocal(),
       minimum: DateTime(1970),
       maximum: DateTime.now(),
     );
@@ -442,17 +451,24 @@ class _FeishuDirectPageState extends State<FeishuDirectPage>
     if (!mounted || provider == null) throw StateError('model_required');
     final selectedProvider = provider!;
     await _requireProvider(selectedProvider);
+    // Generating here is choosing to organize: the Space's switch says so too.
+    if (!sync.policy.organize) await sync.change(organize: true);
     await host.sources.grantProcessing(selectedProvider, 'profile', true);
   }
 
-  /// Grants on sync when a model is already chosen; without one the sync
-  /// still runs and generation grants later.
+  /// Grants on sync when a model is already chosen and the user chose
+  /// 「开始整理」 (board feishu-scope-1213: reading alone is no consent);
+  /// without one the sync still runs and generation grants later.
   Future<void> _grantOnSync() async {
-    if (processingAllowed) return;
+    if (processingAllowed || !sync.policy.organize) return;
     try {
       await _processing();
     } on StateError catch (error) {
-      if (error.message != 'model_required') rethrow;
+      // No model yet, or no chats yet to grant on: generation grants later.
+      if (error.message != 'model_required' &&
+          error.message != 'invalid_processing_grant') {
+        rethrow;
+      }
     }
   }
 
@@ -698,6 +714,241 @@ class _FeishuDirectPageState extends State<FeishuDirectPage>
       Text(unit, style: TextStyle(color: Nova.secondary, fontSize: 13)),
     ],
   );
+
+  /// 「开始整理」: the Space may organize, and this phone's model too once
+  /// one is chosen.
+  Future<void> _startOrganizing() async {
+    await sync.change(organize: true);
+    if (mounted) await _grantOnSync();
+  }
+
+  /// Board feishu-scope-1213: the Space's Feishu switch, the window read on
+  /// turning it on, and what organizing costs before 「开始整理」. The same
+  /// switch as the computer's; whichever device reads writes the estimate.
+  Widget _syncCard(int saved) {
+    final p = sync.policy;
+    final estimate = p.enabled && !p.organize ? sync.estimate : null;
+    final daily = sync.estimate;
+    String days(int d) => d == 0 ? t('全部', 'All') : t('$d 天', '$d days');
+    Future<void> turn(bool on) async {
+      await sync.change(enabled: on);
+      if (on && host.collection.pullsHere()) {
+        _run(_readScope);
+      } else if (!on && host.collection.running) {
+        host.collection.pause();
+      }
+    }
+
+    void choose(int next) {
+      final wider = next == 0
+          ? p.historyDays != 0
+          : p.historyDays != 0 && next > p.historyDays;
+      if (p.organize && wider) {
+        setState(() => _widen = next);
+        return;
+      }
+      unawaited(sync.change(historyDays: next));
+    }
+
+    final extra = _widen == 30 && p.historyDays == 14 && daily != null
+        ? yuanRange(
+            daily.dailyLow == null ? null : daily.dailyLow! * 16,
+            daily.dailyHigh == null ? null : daily.dailyHigh! * 16,
+          )
+        : null;
+    final small = TextStyle(color: Nova.tertiary, fontSize: 12, height: 1.45);
+    return NovaSection(
+      key: const ValueKey('feishu.sync'),
+      margin: const EdgeInsets.only(bottom: 16),
+      children: [
+        NovaSwitchRow(
+          title: t('飞书同步', 'Feishu sync'),
+          subtitle: t(
+            '读取飞书会话，用于时间线、画像与建议',
+            'Reads Feishu chats for the timeline, profile and suggestions',
+          ),
+          value: p.enabled,
+          onChanged: _busy ? null : (on) => unawaited(turn(on)),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (!p.enabled)
+                Text(
+                  t(
+                    '开启后先读取最近 14 天消息，整理前会显示预计花费。',
+                    'Turning it on reads the last 14 days first. The estimated cost is shown before organizing.',
+                  ),
+                  style: small,
+                )
+              else ...[
+                Text(t('回补范围', 'History'), style: small),
+                const SizedBox(height: 6),
+                SizedBox(
+                  width: double.infinity,
+                  child: CupertinoSlidingSegmentedControl<int>(
+                    key: const ValueKey('feishu.sync.history'),
+                    groupValue: _widen ?? p.historyDays,
+                    thumbColor: Nova.sheetCell,
+                    backgroundColor: Nova.inset,
+                    onValueChanged: (v) {
+                      if (v != null) choose(v);
+                    },
+                    children: {
+                      for (final d in const [14, 30, 0]) d: Text(days(d)),
+                    },
+                  ),
+                ),
+                if (_widen case final w?) ...[
+                  const SizedBox(height: 10),
+                  Text(
+                    t(
+                      '更早的消息读取后会直接整理。',
+                      'Older messages are organized as soon as they are read.',
+                    ),
+                    style: small,
+                  ),
+                  if (extra != null) Text(t('预计约 $extra', 'Estimated $extra')),
+                  Row(
+                    children: [
+                      TextButton(
+                        onPressed: () async {
+                          await sync.change(historyDays: w);
+                          if (mounted) setState(() => _widen = null);
+                        },
+                        child: Text(t('读取并整理', 'Read and organize')),
+                      ),
+                      TextButton(
+                        onPressed: () => setState(() => _widen = null),
+                        child: Text(t('取消', 'Cancel')),
+                      ),
+                    ],
+                  ),
+                ],
+                // This phone reads alone (no computer prices it): what was
+                // read, and the one step, priced at the chosen model.
+                if (estimate == null && !p.organize && saved > 0) ...[
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          t(
+                            '已读取 $saved 条消息，尚未整理。整理按所选模型计费。',
+                            '$saved messages read, not organized yet. Organizing is charged at the selected model\'s price.',
+                          ),
+                          style: small,
+                        ),
+                      ),
+                      TextButton(
+                        onPressed: host.collection.running
+                            ? null
+                            : () => unawaited(_startOrganizing()),
+                        child: Text(t('开始整理', 'Start organizing')),
+                      ),
+                    ],
+                  ),
+                ],
+                if (estimate != null) ...[
+                  const SizedBox(height: 12),
+                  if (_later)
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            t(
+                              '已读取 ${estimate.messages} 条消息，尚未整理。',
+                              '${estimate.messages} messages read, not organized yet.',
+                            ),
+                            style: small,
+                          ),
+                        ),
+                        TextButton(
+                          onPressed: estimate.reading || host.collection.running
+                              ? null
+                              : () => unawaited(_startOrganizing()),
+                          child: Text(t('开始整理', 'Start organizing')),
+                        ),
+                      ],
+                    )
+                  else
+                    Container(
+                      key: const ValueKey('feishu.sync.estimate'),
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: Nova.wash.withValues(alpha: Nova.dark ? .5 : .6),
+                        borderRadius: BorderRadius.circular(NovaRadius.panel),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Text(
+                            t(
+                              '已读取 ${estimate.messages} 条 · ${estimate.chats} 个会话',
+                              '${estimate.messages} messages · ${estimate.chats} chats',
+                            ),
+                            style: small,
+                          ),
+                          Text(
+                            switch (yuanRange(estimate.low, estimate.high)) {
+                              final r? => t(
+                                '整理预计约 $r',
+                                'Organizing is estimated at $r',
+                              ),
+                              null => t(
+                                '约 ${estimate.messages} 条消息待整理，按所选模型计费',
+                                'About ${estimate.messages} messages to organize, charged at the selected model\'s price',
+                              ),
+                            },
+                            style: TextStyle(
+                              color: Nova.text,
+                              fontSize: 20,
+                              fontWeight: FontWeight.w700,
+                              height: 1.3,
+                            ),
+                          ),
+                          if (yuanRange(estimate.dailyLow, estimate.dailyHigh)
+                              case final r?)
+                            Text(
+                              t(
+                                '之后每天约 $r · 按电脑上的模型计价',
+                                'Then about $r per day · priced for the computer\'s model',
+                              ),
+                              style: small,
+                            ),
+                          const SizedBox(height: 8),
+                          if (estimate.reading)
+                            Text(
+                              t(
+                                '电脑仍在读取，读完后可开始整理。',
+                                'The computer is still reading; organizing can start once it finishes.',
+                              ),
+                              style: small,
+                            ),
+                          FilledButton(
+                            onPressed:
+                                estimate.reading || host.collection.running
+                                ? null
+                                : () => unawaited(_startOrganizing()),
+                            child: Text(t('开始整理', 'Start organizing')),
+                          ),
+                          TextButton(
+                            onPressed: () => setState(() => _later = true),
+                            child: Text(t('暂不整理', 'Not now')),
+                          ),
+                        ],
+                      ),
+                    ),
+                ],
+              ],
+            ],
+          ),
+        ),
+      ],
+    );
+  }
 
   /// 聊天记录: what is on this phone, the sync while it runs, and the one
   /// action (sync or pause).
@@ -1447,7 +1698,8 @@ class _FeishuDirectPageState extends State<FeishuDirectPage>
               ],
             ),
           if (host.ready) ...[
-            _historyCard(counts),
+            _syncCard(counts.byStatus['available'] ?? 0),
+            if (sync.policy.enabled) _historyCard(counts),
             if (host.sources.sources.isNotEmpty) ...[
               _card(
                 icon: LucideIcons.sparkles,
@@ -1658,6 +1910,7 @@ class _FeishuDirectPageState extends State<FeishuDirectPage>
     unawaited(_modelChanges?.cancel());
     WidgetsBinding.instance.removeObserver(this);
     host.removeListener(_changed);
+    sync.removeListener(_changed);
     app.dispose();
     secret.dispose();
     _chatSearch.dispose();

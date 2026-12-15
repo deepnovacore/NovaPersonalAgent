@@ -133,7 +133,7 @@ const recallAuthorityMutations = new Set<MemoryOperation>([
   'commit_consolidation', 'life_load', 'life_mutate', 'life_capture_im', 'append_evidence', 'merge',
   'delete_source', 'forget', 'record_extraction', 'record_evidence_batch',
   'migrate_legacy', 'source_connection', 'source_apply_page', 'invalidate_evidence',
-  'source_grant', 'commit_extraction', 'space_ledger',
+  'source_grant', 'commit_extraction', 'space_ledger', 'expire_external', 'restore_external',
 ])
 
 export class MemoryLedgerClient {

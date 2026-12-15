@@ -2,7 +2,7 @@ import {randomBytes} from 'node:crypto'
 import {chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync} from 'node:fs'
 import {dirname} from 'node:path'
 import {canonical, type Json, type JsonObject} from './primitives.js'
-import {emptyCheckpoint, isCheckpoint, opEnvelope, replayFrom, withoutErased, type By, type Checkpoint, type LedgerState, type Op} from './replay.js'
+import {advance, advances, emptyCheckpoint, isCheckpoint, opEnvelope, replayFrom, withoutErased, type By, type Checkpoint, type LedgerState, type Op} from './replay.js'
 import {SyncLedger, type SyncFile, type SyncOptions} from './sync.js'
 import {hasJoinContent, type JoinPlan} from './join-merge.js'
 
@@ -203,6 +203,11 @@ export class SpaceLedger {
     const device = this.sync !== null ? this.syncSetup!.device : this.file!.device
     let n = this.sync !== null ? this.sync.nextN - 1 : this.file!.n
     let head = this.checkpoint()
+    // The head moves one op at a time. Ops that always change the state step a copy of it owned here in place
+    // (`advance`); the rest replay one step and compare canonical forms, the head's carried along. A backlog of
+    // hundreds of puts (a first open after memory moved in) so costs one copy of the state, not one per op.
+    let owned: Checkpoint | null = null
+    let shown: string | null = null
     const results: LedgerAppend[] = []
     const stored: Op[] = []
     for (const spec of specs) {
@@ -212,12 +217,30 @@ export class SpaceLedger {
         results.push({id: op.id, outcome: 'dropped', at})
         continue
       }
-      const next = replayFrom(head, [op])
+      if (advances(op.type)) {
+        owned ??= clone(head)
+        const step = advance(owned, op)
+        if (step === 'dropped') {
+          results.push({id: op.id, outcome: 'dropped', at})
+          continue
+        }
+        if (step === 'applied') {
+          head = owned
+          shown = null
+          n += 1
+          stored.push(op)
+          results.push({id: op.id, outcome: 'applied', at})
+          continue
+        }
+      }
+      let next = replayFrom(head, [op])
       if (next.state.dropped > head.state.dropped) {
         results.push({id: op.id, outcome: 'dropped', at})
         continue
       }
-      if (canonical(next.state as unknown as Json) === canonical(head.state as unknown as Json)) {
+      shown ??= canonical(head.state as unknown as Json)
+      let nextShown: string | null = canonical(next.state as unknown as Json)
+      if (nextShown === shown) {
         results.push({id: op.id, outcome: 'unchanged', at, ...this.receipt(head, op)})
         continue
       }
@@ -225,9 +248,15 @@ export class SpaceLedger {
         // 09 §5.4 writer's duty: a put rejected as final never reaches the disk with its text.
         const body = op.body as JsonObject
         const puts = (body.puts as JsonObject[]).filter(put => next.state.entries[put.entry as string]?.op === op.id)
-        if (puts.length !== (body.puts as JsonObject[]).length) op.body = {...body, puts}
+        if (puts.length !== (body.puts as JsonObject[]).length) {
+          op.body = {...body, puts}
+          next = replayFrom(head, [op])
+          nextShown = null
+        }
       }
-      head = replayFrom(head, [op])
+      head = next
+      owned = next
+      shown = nextShown
       n += 1
       stored.push(op)
       results.push({id: op.id, outcome: 'applied', at, ...this.receipt(head, op)})

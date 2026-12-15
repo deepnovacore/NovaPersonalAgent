@@ -36,7 +36,7 @@ object NovaWidgetBridge {
     private const val EXTRA_ROUTE = "com.nova.widget.ROUTE"
     /** The Space the tapped widget shows, so the tap opens that one. */
     private const val EXTRA_SPACE = "com.nova.widget.SPACE"
-    private val routes = setOf("timeline", "chat", "voice")
+    private val routes = setOf("timeline", "chat", "voice", "news")
 
     /** A tap not yet taken by Dart: its route, and the Space it came from. */
     @Volatile var pendingRoute: Map<String, String>? = null
@@ -186,8 +186,18 @@ object NovaWidgetBridge {
     }
 }
 
-internal data class WidgetTodo(val id: String, val title: String, val due: String?)
+internal data class WidgetTodo(val id: String, val title: String, val due: String?, val remind: Long? = null, val note: String? = null)
 internal data class WidgetBrief(val title: String, val detail: String?, val kind: String, val day: String)
+internal data class WidgetGoal(val title: String, val done: Int, val total: Int, val next: String?)
+internal data class WidgetNews(val title: String, val source: String?, val at: Long?)
+
+/** What a widget shows when today has nothing, the first there is: the latest day's briefs, the next scheduled task, goals, then the news. */
+internal sealed class WidgetFallback {
+    data class Past(val day: String, val briefs: List<WidgetBrief>) : WidgetFallback()
+    data class Schedule(val title: String, val at: Long) : WidgetFallback()
+    data class Goals(val goals: List<WidgetGoal>) : WidgetFallback()
+    data class News(val items: List<WidgetNews>) : WidgetFallback()
+}
 
 /** What the Days widget shows. Auto briefs first in the morning, to-dos first the rest of the day. */
 internal enum class WidgetContent { AUTO, TODOS, BRIEFS }
@@ -242,16 +252,101 @@ internal class WidgetState(context: Context, val settings: WidgetSettings = Widg
     val today = day(now)
     val todos = json.optJSONArray("todos").let { array ->
         (0 until (array?.length() ?: 0)).mapNotNull { i ->
-            array!!.optJSONObject(i)?.let { WidgetTodo(it.optString("id"), it.optString("title"), it.optString("due").ifEmpty { null }) }
+            array!!.optJSONObject(i)?.let {
+                WidgetTodo(it.optString("id"), it.optString("title"), it.optString("due").ifEmpty { null },
+                    if (it.has("remind")) it.optLong("remind") else null)
+            }
         }
     }
     val opening: String? = json.optJSONObject("opening")?.takeIf { it.optString("day") == today }?.optString("text")?.ifEmpty { null }
-    val briefs = json.optJSONArray("briefs").let { array ->
+    private val allBriefs = json.optJSONArray("briefs").let { array ->
         (0 until (array?.length() ?: 0)).mapNotNull { i ->
             array!!.optJSONObject(i)?.let {
                 WidgetBrief(it.optString("title"), it.optString("detail").ifEmpty { null }, it.optString("kind"), it.optString("day"))
             }
-        }.filter { it.day == today }
+        }
+    }
+    val briefs = allBriefs.filter { it.day == today }
+
+    /** What stands in for an empty widget; null when there is nothing at all. */
+    val fallback: WidgetFallback? by lazy {
+        allBriefs.map { it.day }.filter { it < today }.maxOrNull()?.let { day ->
+            return@lazy WidgetFallback.Past(day, allBriefs.filter { it.day == day })
+        }
+        // The next scheduled tasks, soonest first: the first still ahead.
+        json.optJSONArray("schedules")?.let { array ->
+            for (i in 0 until array.length()) {
+                val s = array.optJSONObject(i) ?: continue
+                val at = s.optLong("at")
+                if (s.optString("title").isNotEmpty() && at > now.time) return@lazy WidgetFallback.Schedule(s.optString("title"), at)
+            }
+        }
+        val goals = json.optJSONArray("goals").let { array ->
+            (0 until (array?.length() ?: 0)).mapNotNull { i ->
+                array!!.optJSONObject(i)?.let { WidgetGoal(it.optString("title"), it.optInt("done"), it.optInt("total"), it.optString("next").ifEmpty { null }) }
+            }
+        }
+        if (goals.isNotEmpty()) return@lazy WidgetFallback.Goals(goals)
+        val news = json.optJSONArray("news").let { array ->
+            (0 until (array?.length() ?: 0)).mapNotNull { i ->
+                array!!.optJSONObject(i)?.let { WidgetNews(it.optString("title"), it.optString("source").ifEmpty { null }, if (it.has("at")) it.optLong("at") else null) }
+            }
+        }
+        if (news.isNotEmpty()) WidgetFallback.News(news) else null
+    }
+
+    /** Where a tap on the fallback goes. */
+    val fallbackRoute get() = if (fallback is WidgetFallback.News) "news" else "timeline"
+
+    /** What the fallback is, as the label over it. */
+    fun fallbackLabel(f: WidgetFallback) = when (f) {
+        is WidgetFallback.Past -> t("最近简报 · ${dayLabel(f.day)}", "Latest briefs · ${dayLabel(f.day)}")
+        is WidgetFallback.Schedule -> t("接下来", "Up next")
+        is WidgetFallback.Goals -> t("目标", "Goals")
+        is WidgetFallback.News -> t("资讯", "News")
+    }
+
+    /** The line under the date beside a fallback: what today lacks. */
+    fun fallbackLine(f: WidgetFallback) = when {
+        content == WidgetContent.TODOS -> t("待办都完成了", "All done")
+        f is WidgetFallback.Past -> t("今天还没有简报", "No briefs yet today")
+        else -> t("今天没有待办", "No to-dos today")
+    }
+
+    /** The fallback as rows: a title and, where it has one, a note on the right. */
+    fun fallbackRows(f: WidgetFallback): List<WidgetTodo> = when (f) {
+        is WidgetFallback.Past -> f.briefs.map { WidgetTodo("", it.title, null) }
+        is WidgetFallback.Schedule -> listOf(WidgetTodo("", f.title, null, note = whenLabel(f.at)))
+        is WidgetFallback.Goals -> f.goals.map { g ->
+            val title = g.next?.let { t("${g.title} · 下一步：$it", "${g.title} · Next: $it") } ?: g.title
+            WidgetTodo("", title, null, note = g.total.takeIf { it > 0 }?.let { "${g.done} / $it" })
+        }
+        is WidgetFallback.News -> f.items.map { WidgetTodo("", it.title, null, note = it.source) }
+    }
+
+    /** An earlier day as a label: yesterday, else its date. */
+    fun dayLabel(day: String): String {
+        val date = runCatching { SimpleDateFormat("yyyy-MM-dd", Locale.US).parse(day) }.getOrNull() ?: return day
+        val days = Math.round((startOfDay(now).time - date.time) / 86_400_000.0).toInt()
+        return if (days == 1) t("昨天", "Yesterday") else SimpleDateFormat(if (zh) "M月d日" else "MMM d", locale).format(date)
+    }
+
+    /** A moment as "今天 15:00", "明天 8:00" or "12月20日 8:00". */
+    fun whenLabel(at: Long): String {
+        val date = Date(at)
+        val days = Math.round((startOfDay(date).time - startOfDay(now).time) / 86_400_000.0).toInt()
+        val clock = SimpleDateFormat("H:mm", locale).format(date)
+        return when (days) {
+            0 -> t("今天 $clock", "Today $clock")
+            1 -> t("明天 $clock", "Tomorrow $clock")
+            else -> SimpleDateFormat(if (zh) "M月d日" else "MMM d", locale).format(date) + " " + clock
+        }
+    }
+
+    /** A reminder's time beside its todo: the clock, today and still ahead. */
+    fun remind(at: Long?): String? {
+        if (at == null || at <= now.time || day(Date(at)) != today) return null
+        return "🔔 " + SimpleDateFormat("H:mm", locale).format(Date(at))
     }
     val dueNow get() = todos.filter { (it.due ?: "9999") <= today }
     val next get() = todos.firstOrNull()
@@ -259,14 +354,25 @@ internal class WidgetState(context: Context, val settings: WidgetSettings = Widg
     val avatar: Bitmap? = space?.let { File(NovaWidgetBridge.folder(context), "avatar-$it.png") }?.takeIf { it.exists() }
         ?.let { BitmapFactory.decodeFile(it.path) }?.let(::circle)
 
-    /** What leads: auto turns to the briefs in the morning, when there are any, and to the to-dos after. */
+    /**
+     * What leads: auto turns to the briefs in the morning, when there are any, and to the to-dos after;
+     * with no to-dos, to today's briefs or opening whenever there are, before any fallback.
+     */
     val lead: WidgetContent get() = when (content) {
         WidgetContent.AUTO -> {
             val hour = Calendar.getInstance().apply { time = now }.get(Calendar.HOUR_OF_DAY)
-            if (hour in 5 until 11 && (opening != null || briefs.isNotEmpty())) WidgetContent.BRIEFS else WidgetContent.TODOS
+            when {
+                hour in 5 until 11 && briefs.isNotEmpty() -> WidgetContent.BRIEFS
+                todos.isNotEmpty() -> WidgetContent.TODOS
+                opening != null || briefs.isNotEmpty() -> WidgetContent.BRIEFS
+                else -> WidgetContent.TODOS
+            }
         }
         else -> content
     }
+
+    /** The small widget has room for one thing: the next to-do, or a brief when that is chosen or all there is today. */
+    val smallShowsBriefs get() = content == WidgetContent.BRIEFS || content == WidgetContent.AUTO && next == null && lead == WidgetContent.BRIEFS
 
     /** What an empty widget says: with one kind chosen, that kind is what is missing. */
     val nothing: String get() = when (content) {
@@ -348,7 +454,9 @@ private fun RemoteViews.rows(state: WidgetState, todos: List<WidgetTodo>, slots:
         show(row, todo != null)
         if (sep != 0) show(sep, todo != null)
         if (todo == null) continue
-        val label = state.due(todo.due)
+        val bell = state.remind(todo.remind)
+        val label = state.due(todo.due)?.let { (text, hot) -> (listOfNotNull(bell, text).joinToString(" ")) to hot }
+            ?: (bell ?: todo.note)?.let { it to false }
         setTextViewText(title, todo.title)
         setImageViewResource(dot, if (label?.second == true) R.drawable.nova_widget_dot_star else R.drawable.nova_widget_dot_accent)
         setTextViewText(due, label?.first ?: "")
@@ -375,7 +483,7 @@ internal object WidgetViews {
     fun small(context: Context, state: WidgetState) = RemoteViews(context.packageName, R.layout.nova_widget_small).apply {
         header(this, state)
         setOnClickPendingIntent(R.id.root, NovaWidgetBridge.tap(context, "timeline", state.space))
-        if (state.content == WidgetContent.BRIEFS) {
+        if (state.smallShowsBriefs) {
             // The day's first brief, where the next to-do goes.
             val brief = state.briefs.firstOrNull()
             show(R.id.next_box, brief != null)
@@ -383,6 +491,8 @@ internal object WidgetViews {
             show(R.id.tell, false)
             show(R.id.more, brief != null && state.briefs.size > 1)
             if (brief == null) {
+                val fallback = state.fallback
+                if (state.opening == null && fallback != null) return@apply smallFallback(context, state, fallback)
                 setTextViewText(R.id.free, state.opening ?: state.t("今天还没有简报", "No briefs yet today"))
                 return@apply
             }
@@ -400,12 +510,14 @@ internal object WidgetViews {
         show(R.id.tell, next == null)
         show(R.id.more, next != null && state.moreToday > 0)
         if (next == null) {
+            state.fallback?.let { return@apply smallFallback(context, state, it) }
             setTextViewText(R.id.free, state.free)
             setTextViewText(R.id.tell, state.tellPlans())
             setOnClickPendingIntent(R.id.tell, NovaWidgetBridge.tap(context, "chat", state.space))
             return@apply
         }
-        val (label, urgent) = state.nextLabel(next.due)
+        val (due, urgent) = state.nextLabel(next.due)
+        val label = listOfNotNull(due, state.remind(next.remind)).joinToString(" · ")
         setTextViewText(R.id.next_label, label)
         setTextViewText(R.id.next_label_hot, label)
         show(R.id.next_label, !urgent)
@@ -415,8 +527,49 @@ internal object WidgetViews {
         setTextViewText(R.id.more, state.more(state.moreToday))
     }
 
+    /** The small widget's fallback, in the next to-do's place: its label above, one item, a note below. */
+    private fun RemoteViews.smallFallback(context: Context, state: WidgetState, fallback: WidgetFallback) {
+        setOnClickPendingIntent(R.id.root, NovaWidgetBridge.tap(context, state.fallbackRoute, state.space))
+        show(R.id.next_box, true)
+        show(R.id.free, false)
+        show(R.id.tell, false)
+        show(R.id.next_label, true)
+        show(R.id.next_label_hot, false)
+        val (label, title, note) = when (fallback) {
+            is WidgetFallback.Past -> Triple(state.dayLabel(fallback.day), fallback.briefs.first().title,
+                fallback.briefs.size.takeIf { it > 1 }?.let { state.t("${state.dayLabel(fallback.day)} $it 条简报", "$it briefs") })
+            is WidgetFallback.Schedule -> Triple(state.t("接下来 · ", "Up next · ") + state.whenLabel(fallback.at), fallback.title, null)
+            is WidgetFallback.Goals -> fallback.goals.first().let { g ->
+                Triple(state.t("目标", "Goal") + (if (g.total > 0) " · ${g.done} / ${g.total}" else ""), g.title,
+                    g.next?.let { state.t("下一步：$it", "Next: $it") })
+            }
+            is WidgetFallback.News -> Triple(state.t("资讯", "News"), fallback.items.first().title, fallback.items.first().source)
+        }
+        setImageViewResource(R.id.next_bar, if (fallback is WidgetFallback.Schedule) R.drawable.nova_widget_bar_voice else R.drawable.nova_widget_bar_accent)
+        setTextViewText(R.id.next_label, label)
+        setTextViewText(R.id.next_title, title)
+        show(R.id.more, note != null)
+        setTextViewText(R.id.more, note ?: "")
+    }
+
     fun medium(context: Context, state: WidgetState): RemoteViews {
         val briefsLead = state.lead == WidgetContent.BRIEFS
+        val fallback = state.fallback
+        if ((if (briefsLead) state.briefs.isEmpty() else state.todos.isEmpty()) && fallback != null) {
+            // The to-do layout, its rows holding the fallback under a line that names it.
+            return RemoteViews(context.packageName, R.layout.nova_widget_medium).apply {
+                header(this, state)
+                val opening = state.opening.takeIf { state.content != WidgetContent.TODOS }
+                // The label first: a long opening is what gets cut, never the label.
+                val line = state.fallbackLabel(fallback) + "\n" + (opening ?: state.fallbackLine(fallback))
+                // The layout is shared with the to-do list, which may have hidden it.
+                show(R.id.line, true)
+                setTextViewText(R.id.line, line)
+                setOnClickPendingIntent(R.id.root, NovaWidgetBridge.tap(context, state.fallbackRoute, state.space))
+                askPill(context, state, state.ask())
+                rows(state, state.fallbackRows(fallback), 4)
+            }
+        }
         if (if (briefsLead) state.briefs.isEmpty() else state.todos.isEmpty()) {
             return RemoteViews(context.packageName, R.layout.nova_widget_medium_empty).apply {
                 header(this, state)
@@ -447,7 +600,19 @@ internal object WidgetViews {
         setTextViewText(R.id.summary, summary ?: "")
         show(R.id.quote, opening != null)
         setTextViewText(R.id.quote_text, opening ?: "")
-        val briefs = if (content == WidgetContent.TODOS) emptyList() else state.briefs.take(2)
+        // Nothing today: the fallback fills the body as rows under its label.
+        val fallback = state.fallback.takeIf {
+            state.briefs.isEmpty() && state.todos.isEmpty() || content == WidgetContent.BRIEFS && state.briefs.isEmpty() ||
+                content == WidgetContent.TODOS && state.todos.isEmpty()
+        }
+        if (fallback != null) {
+            setOnClickPendingIntent(R.id.root, NovaWidgetBridge.tap(context, state.fallbackRoute, state.space))
+            if (opening == null) {
+                show(R.id.summary, true)
+                setTextViewText(R.id.summary, state.fallbackLine(fallback))
+            }
+        }
+        val briefs = if (fallback != null || content == WidgetContent.TODOS) emptyList() else state.briefs.take(2)
         for ((i, ids) in listOf(
             listOf(R.id.brief1, R.id.brief_bg1, R.id.brief_ic1, R.id.brief_title1, R.id.brief_detail1),
             listOf(R.id.brief2, R.id.brief_bg2, R.id.brief_ic2, R.id.brief_title2, R.id.brief_detail2),
@@ -470,17 +635,24 @@ internal object WidgetViews {
         }
         val room = 6 - briefs.size * 2 - (if (opening == null) 0 else 1)
         // Briefs only: those past the two cards go below as rows.
-        val todos = when (content) {
+        val todos = when {
+            fallback != null -> state.fallbackRows(fallback).take(5)
+            else -> when (content) {
             WidgetContent.BRIEFS -> state.briefRows().drop(2).take(5)
             WidgetContent.TODOS -> state.todos.take(5)
             WidgetContent.AUTO -> state.todos.take(maxOf(2, room).coerceAtMost(5))
+            }
         }
-        show(R.id.section, todos.isNotEmpty())
-        setTextViewText(R.id.section, if (content == WidgetContent.BRIEFS) state.t("更多简报", "More briefs") else state.t("我的安排", "My plans"))
-        show(R.id.free, todos.isEmpty() && briefs.isEmpty() && opening == null)
+        show(R.id.section, todos.isNotEmpty() || fallback != null)
+        setTextViewText(R.id.section, when {
+            fallback != null -> state.fallbackLabel(fallback)
+            content == WidgetContent.BRIEFS -> state.t("更多简报", "More briefs")
+            else -> state.t("我的安排", "My plans")
+        })
+        show(R.id.free, fallback == null && todos.isEmpty() && briefs.isEmpty() && opening == null)
         setTextViewText(R.id.free, state.nothing)
         rows(state, todos, 5)
-        askPill(context, state, if (state.todos.isEmpty() && briefs.isEmpty()) state.tellToday() else state.ask())
+        askPill(context, state, if (fallback == null && state.todos.isEmpty() && briefs.isEmpty()) state.tellToday() else state.ask())
     }
 
     fun ask(context: Context, state: WidgetState) = RemoteViews(context.packageName, R.layout.nova_widget_ask).apply {

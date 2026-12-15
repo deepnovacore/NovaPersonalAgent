@@ -21,6 +21,7 @@ import 'theme.dart';
 import 'todo_editor.dart';
 import 'nova_notice.dart';
 import 'goal_card.dart';
+import 'home_widgets.dart' show goalNextStep;
 import 'motion.dart';
 import '../persona/persona.dart' show named;
 
@@ -544,28 +545,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
   Map<String, dynamic>? _nextStep(
     Map<String, dynamic> goal,
     List<Map<String, dynamic>> todos,
-  ) {
-    final open =
-        todos
-            .where(
-              (t) =>
-                  t['goal_id'] == goal['id'] &&
-                  !['done', 'cancelled'].contains(t['status']),
-            )
-            .toList()
-          ..sort((a, b) {
-            final ad = a['due'] as String?, bd = b['due'] as String?;
-            if (ad != bd) {
-              if (ad == null) return 1;
-              if (bd == null) return -1;
-              return ad.compareTo(bd);
-            }
-            return '${a['created_at'] ?? ''}'.compareTo(
-              '${b['created_at'] ?? ''}',
-            );
-          });
-    return open.firstOrNull;
-  }
+  ) => goalNextStep(goal, todos);
 
   /// One goal as a [GoalCard]: the line says the next step (and when), or
   /// why there is none; the circle ticks that step off.

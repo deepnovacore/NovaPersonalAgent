@@ -82,6 +82,7 @@ void main() {
         },
         assistantName: '芽芽',
         language: 'en',
+        now: DateTime(2026, 12, 4, 12),
       );
       expect(snapshot['opening'], {
         'text': 'Report due today.',
@@ -128,10 +129,12 @@ void main() {
       );
       final keys = [for (final b in snapshot['briefs'] as List) b['key']];
       expect(keys.take(2), ['urgent', 'today']);
-      expect(keys, hasLength(6));
+      // Of earlier days only the latest is kept: an empty day falls back
+      // to it alone.
+      expect(keys, hasLength(3));
     });
 
-    test('briefs dated ahead never crowd out today\'s', () {
+    test('briefs dated ahead never crowd out today\'s or yesterday\'s', () {
       Map<String, dynamic> entry(String key, DateTime at) => {
         'key': key,
         'kind': 'timeline',
@@ -153,7 +156,143 @@ void main() {
         now: DateTime(2026, 12, 4, 12),
       );
       final keys = [for (final b in snapshot['briefs'] as List) b['key']];
-      expect(keys.take(3), ['today', 'ahead5', 'ahead6']);
+      // Yesterday's is what an empty day falls back to.
+      expect(keys.take(3), ['today', 'yesterday', 'ahead5']);
+    });
+
+    test('earlier briefs never crowd out tomorrow\'s', () {
+      Map<String, dynamic> entry(String key, DateTime at) => {
+        'key': key,
+        'kind': 'timeline',
+        'observed_at': at.toIso8601String(),
+        'brief': {'title': key, 'kind': 'insight'},
+      };
+      final snapshot = homeWidgetSnapshot(
+        todos: const [],
+        timeline: {
+          'entries': [
+            for (var h = 8; h < 16; h++)
+              entry('yesterday$h', DateTime(2026, 12, 3, h)),
+            entry('older', DateTime(2026, 12, 1, 9)),
+            entry('tomorrow', DateTime(2026, 12, 5, 9)),
+          ],
+        },
+        assistantName: 'NearSide',
+        language: 'zh',
+        now: DateTime(2026, 12, 4, 23),
+      );
+      final keys = [for (final b in snapshot['briefs'] as List) b['key']];
+      expect(keys, contains('tomorrow'));
+      expect(keys.where((k) => '$k'.startsWith('yesterday')), hasLength(3));
+      expect(keys, isNot(contains('older')));
+    });
+
+    test('carries the fallbacks: next task, goals under way, top news', () {
+      final now = DateTime(2026, 12, 15, 9);
+      final snapshot = homeWidgetSnapshot(
+        todos: [
+          {
+            'id': 't1',
+            'title': 'Report',
+            'status': 'open',
+            'remind_at': DateTime(2026, 12, 15, 15).toIso8601String(),
+          },
+          {'id': 's1', 'title': 'Run 10 km', 'status': 'done', 'goal_id': 'g1'},
+          {
+            'id': 's2',
+            'title': 'Run 15 km',
+            'status': 'open',
+            'goal_id': 'g1',
+            'due': '2026-12-20',
+          },
+          {'id': 's3', 'title': 'Old', 'status': 'cancelled', 'goal_id': 'g1'},
+        ],
+        goals: [
+          {'id': 'g1', 'title': 'Half marathon', 'status': 'active'},
+          {'id': 'g2', 'title': 'Paused', 'status': 'paused'},
+          {
+            'id': 'g3',
+            'title': 'Books',
+            'progress': {'done': 9, 'total': 12},
+          },
+          {'id': 'g4', 'title': 'Third', 'status': 'active'},
+        ],
+        schedules: [
+          {
+            'title': 'Later',
+            'enabled': true,
+            'next_slot': {'scheduled_at': '2026-12-17T00:00:00Z'},
+          },
+          {
+            'title': 'Paused',
+            'enabled': false,
+            'next_slot': {'scheduled_at': '2026-12-15T10:00:00Z'},
+          },
+          {
+            'title': 'Morning news',
+            'enabled': true,
+            'next_slot': {'scheduled_at': '2026-12-16T00:00:00Z'},
+          },
+          {
+            'title': 'Past',
+            'enabled': true,
+            'next_slot': {'scheduled_at': '2026-12-14T00:00:00Z'},
+          },
+        ],
+        news: [
+          {
+            'title': ' Benchmarks ',
+            'source_name': 'Feed',
+            'published_at': '2026-12-15T07:00:00Z',
+          },
+          {'title': ''},
+          {'title': 'Training'},
+          {'title': 'Third'},
+        ],
+        assistantName: 'NearSide',
+        language: 'en',
+        now: now,
+      );
+      expect(snapshot['v'], 2);
+      expect(
+        (snapshot['todos'] as List).firstWhere(
+          (t) => t['id'] == 't1',
+        )['remind'],
+        DateTime(2026, 12, 15, 15).millisecondsSinceEpoch,
+      );
+      expect(snapshot['schedules'], [
+        {
+          'title': 'Morning news',
+          'at': DateTime.utc(2026, 12, 16).millisecondsSinceEpoch,
+        },
+        {
+          'title': 'Later',
+          'at': DateTime.utc(2026, 12, 17).millisecondsSinceEpoch,
+        },
+      ]);
+      expect(snapshot['goals'], [
+        {'title': 'Half marathon', 'done': 1, 'total': 2, 'next': 'Run 15 km'},
+        {'title': 'Books', 'done': 9, 'total': 12},
+      ]);
+      expect(snapshot['news'], [
+        {
+          'title': 'Benchmarks',
+          'source': 'Feed',
+          'at': DateTime.utc(2026, 12, 15, 7).millisecondsSinceEpoch,
+        },
+        {'title': 'Training'},
+      ]);
+    });
+
+    test('leaves the fallbacks empty when there are none', () {
+      final snapshot = homeWidgetSnapshot(
+        todos: const [],
+        assistantName: 'NearSide',
+        language: 'en',
+      );
+      expect(snapshot['schedules'], isEmpty);
+      expect(snapshot['goals'], isEmpty);
+      expect(snapshot['news'], isEmpty);
     });
   });
 
