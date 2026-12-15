@@ -140,7 +140,7 @@ test('first sync of empty chats preserves consent across restart, but evidence w
 
 test('without atomic memory, dynamic connector capability still allows Feishu login and notification status',async()=>{
  const dir=await mkdtemp(join(tmpdir(),'nova-consent-no-memory-'))
- let capabilities:{feishuProcessingConsent?: (mode:'suspend'|'reconcile'|'apply'|'activate',sources:string[],value:ProcessingGrant,pending?:boolean)=>Promise<ProcessingGrant>}|undefined
+ let capabilities:{feishuProcessingConsent?: (mode:'suspend'|'reconcile'|'apply'|'activate'|'extend',sources:string[],value:ProcessingGrant,pending?:boolean)=>Promise<ProcessingGrant>}|undefined
  let versions=0
  const connector=new FeishuConnector({executable:'unused',credentialRoot:dir,statePath:join(dir,'state.json'),ingest:()=>Promise.resolve(),deleteSource:()=>Promise.resolve(),onAction:()=>Promise.resolve(),get processingConsentTransition(){return capabilities?.feishuProcessingConsent?.bind(capabilities)},run:args=>{if(args[0]==='--version'){versions++;return Promise.resolve('lark-cli 1.0.69')}return Promise.resolve(JSON.stringify({appId:'fixture',verified:true,identities:{user:{openId:'self',status:'authenticated',scopes:FEISHU_SCOPES}}}))}})
  try{
