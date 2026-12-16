@@ -115,7 +115,8 @@ try {
   // The Space commands reach the running host over loopback; showing a QR or recovery code needs a terminal.
   const space = run(['space', 'status'])
   assert.equal(space.status, 0, space.stdout + space.stderr)
-  assert.match(space.stdout, /未开启同步/u)
+  // The CLI speaks the desktop app's language, else the system locale; LANG=C.UTF-8 above means English.
+  assert.match(space.stdout, /Sync is off/u)
   assert.equal(run(['space', 'invite']).status, 2, 'redirected QR output must be rejected')
   assert.equal((await exchange(port, '/client/space-admin', {type: 'space.action', token: device.token, params: {action: 'status'}})).error, 'invalid_request')
   assert.equal((await exchange(port, '/client/v1', {type: 'hello', token: device.token, protocol_version: 1})).type, 'client.ready', 'Space commands must leave the host running')

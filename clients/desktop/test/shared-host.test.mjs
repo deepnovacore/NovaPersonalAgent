@@ -47,8 +47,11 @@ test('handoff file is private, atomic, and removable', () => {
     assert.equal(path, join(home, '.nearside-server', 'handoff.env'))
     assert.equal(handoffPath({NEARSIDE_SERVER_HOME: join(home, 'x')}, home), join(home, 'x', 'handoff.env'))
     writeHandoff(path, {K: 'v'})
-    assert.equal(statSync(path).mode & 0o777, 0o600)
-    assert.equal(statSync(join(home, '.nearside-server')).mode & 0o777, 0o700)
+    // Windows has no POSIX modes; there the profile folder's own access rules apply.
+    if (process.platform !== 'win32') {
+      assert.equal(statSync(path).mode & 0o777, 0o600)
+      assert.equal(statSync(join(home, '.nearside-server')).mode & 0o777, 0o700)
+    }
     assert.equal(parseEnv(readFileSync(path, 'utf8')).K, 'v')
     removeHandoff(path); removeHandoff(path)
     assert.equal(existsSync(path), false)
@@ -56,9 +59,9 @@ test('handoff file is private, atomic, and removable', () => {
 })
 
 test('runtime lock path follows BLACKBOARD_PATH, default under the root', () => {
-  assert.equal(runtimeLockPath('/r', {}, '/h'), '/r/blackboard.sqlite.personal.json.owner.sqlite')
-  assert.equal(runtimeLockPath('/r', {BLACKBOARD_PATH: '~/x/b.sqlite'}, '/h'), '/h/x/b.sqlite.personal.json.owner.sqlite')
-  assert.deepEqual(handoffLocks('/r', {}, '/h'), ['/r/shared-host.owner.sqlite', '/r/blackboard.sqlite.personal.json.owner.sqlite'])
+  assert.equal(runtimeLockPath('/r', {}, '/h'), join('/r', 'blackboard.sqlite.personal.json.owner.sqlite'))
+  assert.equal(runtimeLockPath('/r', {BLACKBOARD_PATH: '~/x/b.sqlite'}, '/h'), join('/h', 'x', 'b.sqlite.personal.json.owner.sqlite'))
+  assert.deepEqual(handoffLocks('/r', {}, '/h'), [join('/r', 'shared-host.owner.sqlite'), join('/r', 'blackboard.sqlite.personal.json.owner.sqlite')])
 })
 
 test('wait for runtime release: immediate when free, polls while draining, gives up at the deadline', async () => {

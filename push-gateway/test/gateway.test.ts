@@ -200,6 +200,9 @@ test('HTTP contract: register, wake, renew, unregister; old routes are gone', as
   }
 });
 
+// Changes the signature's first character, which always changes its bytes. Rewriting the last two characters did not:
+// the last one carries only two bits, so about one grant in 256 stayed valid.
+const tampered = (value: string) => {const at = value.indexOf('.') + 1; return value.slice(0, at) + (value[at] === 'A' ? 'B' : 'A') + value.slice(at + 1);};
 test('registration needs a valid grant from a trusted hub; one handle per subject', async () => {
   const f = fixture();
   const stranger = generateKeyPairSync('ed25519');
@@ -207,7 +210,7 @@ test('registration needs a valid grant from a trusted hub; one handle per subjec
     const now = Date.now();
     const input = {provider: 'fcm' as const, token: 't'};
     for (const bad of [undefined, '', 'x.y', grant({}, stranger.privateKey), grant({exp: now - 1}), grant({iat: now - 1_000, exp: now + 15 * 60_000}),
-      grant({iat: now + 120_000, exp: now + 300_000}), grant({v: 2}), grant({sub: 'short'}), grant({}).slice(0, -2) + 'AA']) {
+      grant({iat: now + 120_000, exp: now + 300_000}), grant({v: 2}), grant({sub: 'short'}), tampered(grant({}))]) {
       assert.throws(() => f.gateway.register({...input, grant: bad} as never), /invalid_grant/);
     }
     // A second trusted hub key is accepted too.

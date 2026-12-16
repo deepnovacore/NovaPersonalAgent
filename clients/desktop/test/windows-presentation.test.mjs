@@ -190,6 +190,7 @@ test('presentation acknowledgement follows the destination shell after switching
     presentationMode: 'background', settingsReady: false,
     wakeWord: {configure: () => {}},
     acceptanceWakeSettings: value => value, currentSettings: {}, acceptance: null,
+    presentationChanged: () => {}, resumeHiddenStartup: () => {},
   })
   context.setPersonalCollapsed = collapsed => { context.mainWindow = shells.select(collapsed) }
   runInContext(body, context)
