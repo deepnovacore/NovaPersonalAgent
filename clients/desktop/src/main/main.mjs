@@ -3257,11 +3257,12 @@ async function startSelectedCamera(camera, smokeChannel) {
     catch (error) {
       publishStartup('failed', reportStartupFailure(error))
       // A fresh profile meets the assistant first, so the progress cannot paint yet: the system resumes the start once
-      // the welcome screen moves on (resumeHiddenStartup). That is no startup failure, for the source smoke either.
+      // the welcome screen moves on (resumeHiddenStartup). That is no startup failure, for the smokes either.
       const resumable = startupFailureCode(error) === 'startup_presentation_required'
-      if ((sourceStartupSmoke && !resumable) || smokeChannel !== null || acceptance) throw error
-      // The smoke has no one to move the welcome screen on: it finishes the configuration the start would resume.
-      if (sourceStartupSmoke) await lifecycleCoordinator.run('startup', () => refreshDesktopConfiguration())
+      const unattended = sourceStartupSmoke || smokeChannel !== null
+      if ((unattended && !resumable) || acceptance) throw error
+      // A smoke has no one to move the welcome screen on: it finishes the configuration the start would resume.
+      if (unattended) await lifecycleCoordinator.run('startup', () => refreshDesktopConfiguration())
     }
   } else publishStartup('failed', 'settings_recovery_failed')
   if (sourceStartupSmoke) {
