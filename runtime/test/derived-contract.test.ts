@@ -6,11 +6,12 @@ import {initializeMemory, memoryOperation} from '../src/memory-substrate/store.j
 import {derivedResults, type DerivedSource} from '../src/personal-agent/derived-results.js'
 import {derivedOpSchema} from '../src/ledger-v2/derived-log.js'
 import {profileContract, timelineCardContract} from '../src/personal-agent/display-contract.js'
+import {repoFile} from './support/repo-file.js'
 
 // docs/specs/space-source-sync.md Phase 3 (D13): what the `derived` log carries is display text and cited ids only.
 
 /** Shared with clients/flutter/test/sync/derived_log_test.dart. */
-const derivedFixture = JSON.parse(readFileSync(new URL('../../../clients/flutter/test/sync/fixtures/derived-ops.json', import.meta.url), 'utf8')) as {from: string, ops: Record<string, unknown>[], later: Record<string, unknown>[]}
+const derivedFixture = JSON.parse(readFileSync(repoFile('clients/flutter/test/sync/fixtures/derived-ops.json'), 'utf8')) as {from: string, ops: Record<string, unknown>[], later: Record<string, unknown>[]}
 
 const hasQuote = (value: unknown): boolean => Array.isArray(value) ? value.some(hasQuote) :
   value !== null && typeof value === 'object' ? Object.entries(value).some(([key, item]) => key === 'quote' || hasQuote(item)) : false

@@ -15,6 +15,7 @@ import {OpLog, type LogModel, type LoggedOp, type Obj} from '../src/ledger-v2/op
 import {DerivedModel, derivedOpSchema} from '../src/ledger-v2/derived-log.js'
 import type {DerivedResults} from '../src/personal-agent/derived-results.js'
 import {FakeHub, FakeIdentity, Keyring} from './support/sync-fake-hub.js'
+import {repoFile} from './support/repo-file.js'
 
 // Review of the phone → desktop `sources` sync (docs/specs/space-source-sync.md): data loss and deadlock regressions.
 
@@ -116,7 +117,7 @@ test('a deleted or replaced phone fact counts as retired for the Timeline, so it
 })
 
 test('a timeline too large for one entry lists fewer cards, and every card sent is one it lists', async () => {
-  const fixture = JSON.parse(readFileSync(new URL('../../../clients/flutter/test/sync/fixtures/derived-ops.json', import.meta.url), 'utf8')) as {ops: Obj[]}
+  const fixture = JSON.parse(readFileSync(repoFile('clients/flutter/test/sync/fixtures/derived-ops.json'), 'utf8')) as {ops: Obj[]}
   const base = fixture.ops.find(op => op.type === 'derived.card.set')!
   const card = (id: string) => ({card_id: id, card: base.card, refs: [], feishu_refs: [], foreign_refs: 0})
   const cards = Array.from({length: 40}, (_, i) => card('card-' + String(i).padStart(3, '0') + '-' + 'x'.repeat(100)))
@@ -159,7 +160,7 @@ test('the receipt cap never stops a delete', () => {
 })
 
 test('a profile an older desktop published without feishu_refs still reads', () => {
-  const fixture = JSON.parse(readFileSync(new URL('../../../clients/flutter/test/sync/fixtures/derived-ops.json', import.meta.url), 'utf8')) as {ops: Obj[]}
+  const fixture = JSON.parse(readFileSync(repoFile('clients/flutter/test/sync/fixtures/derived-ops.json'), 'utf8')) as {ops: Obj[]}
   const op = structuredClone(fixture.ops.find(o => o.type === 'derived.profile.set')!)
   for (const section of ['work', 'interests', 'keywords']) for (const entry of (op.profile as Obj)[section] as Obj[]) delete entry.feishu_refs
   assert.equal(derivedOpSchema.safeParse(op).success, true)

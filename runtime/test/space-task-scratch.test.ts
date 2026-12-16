@@ -6,6 +6,7 @@ import {readFileSync} from 'node:fs'
 import {join} from 'node:path'
 import {inScratch, scratchDirs} from '../src/personal-agent/space-sandbox.js'
 import {fileOutsideProject, spaceCritical, spaceStep, spaceStepFailed, spaceStepOutcome} from '../src/personal-agent/workbench-runtime.js'
+import {repoFile} from './support/repo-file.js'
 
 test('on Windows only the temporary folder is scratch', () => {
   assert.deepEqual(scratchDirs('C:\\Users\\me\\AppData\\Local\\Temp', 'win32'), ['C:\\Users\\me\\AppData\\Local\\Temp'])
@@ -89,7 +90,7 @@ test('a command that answered but exited non-zero is done with a warning; a time
 test('a recorded desktop task reports each step as it really ended, with words for the Space\'s tools (feedback 12-10)', () => {
   // The calls of a delegated task as the desktop executor recorded them, and the steps it reported then: five memory
   // calls that answered `{accepted: true, code: 'ok' | 'empty'}` read as failed "执行操作".
-  const fixture = JSON.parse(readFileSync(new URL('../../test/fixtures/space-task-steps-1210.json', import.meta.url), 'utf8')) as {calls: {name: string, arguments: Record<string, unknown>, result: unknown}[], reported_steps: {tool: string, status: string}[]}
+  const fixture = JSON.parse(readFileSync(repoFile('runtime/test/fixtures/space-task-steps-1210.json'), 'utf8')) as {calls: {name: string, arguments: Record<string, unknown>, result: unknown}[], reported_steps: {tool: string, status: string}[]}
   const steps = fixture.calls.map((call, index) => spaceStep(call as never, spaceStepFailed(call.result) ? 'failed' : 'done', index) as {text: string, status: string})
   assert.deepEqual(fixture.reported_steps.filter(step => step.status === 'failed').map(step => step.tool),
     ['shell_execute', 'memory__lookup', 'memory__recall', 'memory__recall', 'memory__recall', 'memory__recall'], 'what the phone was sent')

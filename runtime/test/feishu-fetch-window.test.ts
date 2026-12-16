@@ -145,11 +145,14 @@ test('chats taken for a read are not collected in the background, keep their nam
   } finally { await connector.close(); await rm(directory, {recursive: true, force: true, maxRetries: 5, retryDelay: 50}) }
 })
 
-test('a read answers within its budget even while listing chats hangs, and a verification failure mid-read is named, not retried', async () => {
+test('a read answers within its budget even while listing chats hangs, and a verification failure mid-read is named, not retried', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'nova-feishu-fetch-'))
   let release: (value: string) => void = () => undefined
   const {make} = fixture({chatList: () => new Promise<string>(resolve => { release = resolve })})
   const connector = make(directory)
+  // The read budget timer is unref'd and the listing never settles: nothing else keeps this process alive.
+  const keepAlive = setInterval(() => undefined, 10)
+  t.after(() => clearInterval(keepAlive))
   try {
     await connector.open()
     const started = Date.now()

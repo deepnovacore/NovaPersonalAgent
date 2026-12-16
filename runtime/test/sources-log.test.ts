@@ -5,6 +5,7 @@ import {readFileSync} from 'node:fs'
 import {initializeMemory,memoryOperation} from '../src/memory-substrate/store.js'
 import {SourcesLogModel,SOURCE_RETENTION_MS,type SourceInputItem,type SourceScope,type SourcesHost} from '../src/ledger-v2/sources-log.js'
 import type {LoggedOp,Obj} from '../src/ledger-v2/op-log.js'
+import {repoFile} from './support/repo-file.js'
 
 // docs/specs/space-source-sync.md §1.2/§1.4: the desktop reads the `sources` log a phone writes. The ops below follow the
 // spec's shapes, as clients/flutter/lib/sync/sources_log.dart writes them.
@@ -98,7 +99,7 @@ test('a snapshot restored into a desktop that never saw it feeds memory from scr
 })
 
 // The ops the phone's writer produces (clients/flutter/test/sync/sources_log_test.dart reads the same file).
-const sharedOps=JSON.parse(readFileSync(new URL('../../../clients/flutter/test/sync/fixtures/sources-ops.json',import.meta.url),'utf8')) as Obj[]
+const sharedOps=JSON.parse(readFileSync(repoFile('clients/flutter/test/sync/fixtures/sources-ops.json'),'utf8')) as Obj[]
 
 test('the shared fixture: every op the phone writes is valid here and accepted by the ledger',async()=>{
  const db=new DatabaseSync(':memory:');initializeMemory(db)

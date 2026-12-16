@@ -17,6 +17,7 @@ import {FakeHub, FakeIdentity, Keyring} from './support/sync-fake-hub.js'
 import {OpLog} from '../src/ledger-v2/op-log.js'
 import {HubFailure} from '../src/ledger-v2/hub-client.js'
 import type {Hub} from '../src/ledger-v2/sync.js'
+import {repoFile} from './support/repo-file.js'
 
 // 14 on the desktop host: two personal hosts kept in step through SpaceLogs over the in-process hub.
 
@@ -668,7 +669,7 @@ test('derived: this desktop publishes its Timeline and profile only while it upd
   const root = await realpath(await mkdtemp(join(tmpdir(), 'nova-space-logs-')))
   const hubs = {conversations: new FakeHub('space-1'), settings: new FakeHub('space-1'), work: new FakeHub('space-1'), sources: new FakeHub('space-1'), derived: new FakeHub('space-1')}
   const d = await sourcesDesktop(root, log => hubs[log as keyof typeof hubs].as('mac'), () => new Set(['mac', 'phone']))
-  const fixture = JSON.parse(await readFile(new URL('../../../clients/flutter/test/sync/fixtures/derived-ops.json', import.meta.url), 'utf8')) as {ops: Record<string, unknown>[]}
+  const fixture = JSON.parse(await readFile(repoFile('clients/flutter/test/sync/fixtures/derived-ops.json'), 'utf8')) as {ops: Record<string, unknown>[]}
   const card = fixture.ops.find(op => op.type === 'derived.card.set')!
   let reads = 0
   let results: () => Promise<unknown> = async () => {

@@ -5,10 +5,11 @@ import {DerivedModel, derivedOpSchema, type PublisherState} from '../src/ledger-
 import {opBudget, OpLog, type LoggedOp, type Obj} from '../src/ledger-v2/op-log.js'
 import type {DerivedResults} from '../src/personal-agent/derived-results.js'
 import {FakeHub, FakeIdentity, Keyring} from './support/sync-fake-hub.js'
+import {repoFile} from './support/repo-file.js'
 
 // docs/specs/space-source-sync.md Phase 3: the desktop publishes its Timeline and profile to the `derived` log.
 
-const fixture = JSON.parse(readFileSync(new URL('../../../clients/flutter/test/sync/fixtures/derived-ops.json', import.meta.url), 'utf8')) as {from: string, ops: Obj[]}
+const fixture = JSON.parse(readFileSync(repoFile('clients/flutter/test/sync/fixtures/derived-ops.json'), 'utf8')) as {from: string, ops: Obj[]}
 const fixtureOp = (type: string): Obj => structuredClone(fixture.ops.find(op => op.type === type)!)
 const fixtureCard = fixtureOp('derived.card.set'), fixtureProfile = fixtureOp('derived.profile.set')
 
