@@ -425,3 +425,24 @@ test('sources withdrawn every minute stop the automatic run, which waits for the
   assert.equal(starts,3,'one run once they settle')
  },(request,signal)=>{if(request.phase==='extract')starts++;return new Promise((_resolve,reject)=>{signal.addEventListener('abort',()=>reject(Error('aborted')))})})
 })
+
+test('a message that ages out of the two-week window mid-run does not stop the run; a deleted one still does',async()=>{
+ for(const deleted of [false,true]){
+  const dir=await mkdtemp(join(await realpath(tmpdir()),'daily-workbench-'));const life=new LifeService(join(dir,'life.json'));await life.open()
+  // The host's read: the window keeps a message only while it is pinned by the run in flight; a deleted one is gone either way.
+  let aged=false;const calls:string[]=[];const old=input('old'),fresh={...input('fresh'),group:'chat:b'}
+  const daily=new DailyWorkbench({path:join(dir,'daily.json'),life:()=>life,scope:()=>'local',inputs:pinned=>Promise.resolve([fresh,...!aged||(!deleted&&pinned.includes(old.id))?[old]:[]]),timezone:()=>'Asia/Shanghai',now:()=>new Date('2026-10-18T03:00:00Z'),ready:()=>true,changed:()=>undefined,generate:async(r,s)=>{calls.push(r.phase);if(r.phase==='extract')aged=true;return generate(r,s)}})
+  try{
+   await daily.open();await daily.refresh(true)
+   if(deleted){assert.ok(!calls.includes('compose'));assert.equal(daily.snapshot().cards.length,0)}
+   else{assert.deepEqual(calls,['extract','reconcile','compose']);assert.equal(daily.snapshot().error,null);assert.ok(daily.snapshot().cards.length>0)}
+  }finally{await daily.close();await rm(dir,{recursive:true,force:true})}
+ }
+})
+
+test('an input that only leaves (ages out) keeps the reconciliation and its status cards; a new one still hides them',()=>fixture(async({daily,life,setInputs})=>{
+ await life.mutate({op:'create',kind:'goal',title:'助手成为每日工作入口'},'existing')
+ setInputs([input(),{...input('aged'),group:'chat:b'}]);await daily.refresh();const card=daily.snapshot().cards.find(c=>c.update);assert.ok(card)
+ setInputs([input()]);await daily.sync();assert.equal(daily.snapshot().cards.some(c=>c.id===card.id),true)
+ setInputs([input(),input('newer')]);await daily.sync();assert.equal(daily.snapshot().cards.some(c=>c.id===card.id),false)
+},(r,s)=>r.phase==='extract'?Promise.resolve({matters:r.inputs.filter(i=>i.id==='m1').map(i=>({...matter(i),state:'completed' as const}))}):generate(r,s)))

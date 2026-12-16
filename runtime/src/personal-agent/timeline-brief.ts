@@ -281,7 +281,10 @@ export class TimelineBrief {
  startGeneration(){this.#defer=false;this.#schedule()}
  #save(){const state=structuredClone(this.#state);const run=this.#tail.then(async()=>{await this.#store.write(state);this.#persisted=state});this.#tail=run.catch(()=>undefined);return run}
  /** IDs only: each cached citation must be re-read under current source permissions. */
- retainedEvidenceIds(){return [...new Set(this.#state.cards.filter(card=>!this.#dismissed(card)).flatMap(card=>card.refs))]}
+ /** Cards' sources, and while a synthesis runs its inputs: a message that only ages out of the two-week window
+  * mid-run is not a withdrawal (12-16: each minute one aged out and stopped the run). Deleted or unauthorized ones still drop. */
+ retainedEvidenceIds(){return [...new Set([...this.#state.cards.filter(card=>!this.#dismissed(card)).flatMap(card=>card.refs),...this.#pinned])]}
+ #pinned:readonly string[]=[]
  basis(id?:string){return structuredClone([...new Map(this.#visibleCards().filter(card=>(!id||card.id===id)&&this.#sourcesAvailable(card)).flatMap(card=>(card.evidence_basis??this.#state.basis).filter(input=>card.refs.includes(input.id))).map(input=>[input.id,input])).values()])}
  async clear(){this.#epoch++;this.#abort.abort();await this.#run;this.#abort=new AbortController();this.#state=empty();this.#inputs=[];await this.#save();this.#loadFailed=false;this.changed()}
  /** Counts every event after which previously read inputs may no longer be authorized; a cached read is reusable only within one epoch. */
@@ -525,6 +528,7 @@ export class TimelineBrief {
    return true
   }
   let end:Awaited<ReturnType<BackgroundJob['begin']>>|undefined,modelCalls=0,outcome:JobOutcome='cancelled'
+  this.#pinned=inputs.map(input=>input.id)
   const work=(async()=>{try{
    this.#state.last_attempt=Date.now();this.#state.failure=null;await this.#save();signal.throwIfAborted()
    end=await this.#job?.begin(key)
@@ -534,7 +538,7 @@ export class TimelineBrief {
    // Batches that failed leave their inputs uncovered: the run counts as failed, so the retry backs off instead of repeating at once.
    // Only a provider failure backs the job off; a batch whose reply was unusable is the writer's to retry or set aside.
    if(await publish(generated,true))outcome=this.#state.diagnostics?.failed_batches.some(failed=>failed.reason==='generation_failed')?'failed':'completed'
-  }catch(error){if(!cancel.aborted){if(error instanceof Error&&'diagnostics' in error){const parsed=timelineDiagnosticsSchema.safeParse(error.diagnostics);if(parsed.success)this.#state.diagnostics=parsed.data}this.#state.failure={name:error instanceof Error?error.name:'unknown',code:error instanceof Error&&['invalid_timeline_evidence','invalid_timeline_selection','timeline_batches_failed','processing_consent_required'].includes(error.message)?error.message:error instanceof Error&&'classification' in error&&typeof error.classification==='string'?error.classification:'unavailable',...(error instanceof z.ZodError?{issues:error.issues.map(issue=>({code:issue.code,path:issue.path.map(part=>typeof part==='number'?part:String(part)),...('maximum' in issue&&typeof issue.maximum==='number'?{maximum:issue.maximum}:{})}))}:{})};await this.#save().catch(()=>undefined)}if(cancel.aborted){this.#status=this.#inputs.length?'queued':'idle';this.#error=null;this.#state.last_attempt=0;this.#lastCancelled=Date.now();this.#settle.stopped()}else{outcome='failed';this.#status='failed';this.#error=timeout.aborted?'timeline_generation_timeout':'timeline_generation_failed'}}finally{await end?.(outcome,modelCalls);this.#lastFinished=Date.now();if(!cancel.aborted){this.#settle.finished();this.#pendingAfter=[this.#pendingAfter[1],this.#state.diagnostics?.pending_batches]}this.#run=undefined;this.changed();this.#schedule()}})()
+  }catch(error){if(!cancel.aborted){if(error instanceof Error&&'diagnostics' in error){const parsed=timelineDiagnosticsSchema.safeParse(error.diagnostics);if(parsed.success)this.#state.diagnostics=parsed.data}this.#state.failure={name:error instanceof Error?error.name:'unknown',code:error instanceof Error&&['invalid_timeline_evidence','invalid_timeline_selection','timeline_batches_failed','processing_consent_required'].includes(error.message)?error.message:error instanceof Error&&'classification' in error&&typeof error.classification==='string'?error.classification:'unavailable',...(error instanceof z.ZodError?{issues:error.issues.map(issue=>({code:issue.code,path:issue.path.map(part=>typeof part==='number'?part:String(part)),...('maximum' in issue&&typeof issue.maximum==='number'?{maximum:issue.maximum}:{})}))}:{})};await this.#save().catch(()=>undefined)}if(cancel.aborted){this.#status=this.#inputs.length?'queued':'idle';this.#error=null;this.#state.last_attempt=0;this.#lastCancelled=Date.now();this.#settle.stopped()}else{outcome='failed';this.#status='failed';this.#error=timeout.aborted?'timeline_generation_timeout':'timeline_generation_failed'}}finally{await end?.(outcome,modelCalls);this.#lastFinished=Date.now();if(!cancel.aborted){this.#settle.finished();this.#pendingAfter=[this.#pendingAfter[1],this.#state.diagnostics?.pending_batches]}this.#pinned=[];this.#run=undefined;this.changed();this.#schedule()}})()
   this.#run=work;await work
  }
  async dismiss(id:string){if(!this.snapshot().cards.some(card=>card.id===id))throw Error('stale_reference');this.#state.dismissed=[...new Set([...this.#state.dismissed,`${this.#access!.scope}:${id}`])];await this.#save();this.#loadFailed=false;this.changed()}

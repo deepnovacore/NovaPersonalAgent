@@ -12,6 +12,24 @@ const temporalGroupSchema=(maxMembers:number)=>z.object({
 export const temporalReplySchema=z.object({groups:z.array(temporalGroupSchema(512)).max(512)}).strict()
 /** The reconciled result of every shard together; persisted and resolved as one. */
 export const temporalResultSchema=z.object({groups:z.array(temporalGroupSchema(4096)).max(4096)}).strict()
+type ReplyGroup=z.infer<typeof temporalReplySchema>['groups'][number]
+/** A reply that breaks the coverage rules loses only its faulty groups: an unknown, repeated or already claimed member, or a
+ * current/basis outside the group. Their matters, and any the reply left out, stand alone at their own state, so one bad group no
+ * longer throws away a whole run's extraction (12-16: 57 calls lost to invalid_temporal_members). No merge is kept unchecked. */
+export function repairTemporalGroups(ids:readonly string[],stateOf:(id:string)=>ReplyGroup['state'],groups:readonly ReplyGroup[]):ReplyGroup[]{
+ const known=new Set(ids),seen=new Set<string>(),kept:ReplyGroup[]=[],closed=new Set<string>()
+ for(const g of groups){
+  if(new Set(g.members).size!==g.members.length||g.members.some(id=>!known.has(id)||seen.has(id))||!g.members.includes(g.current)||!g.basis.includes(g.current)||g.basis.some(id=>!g.members.includes(id))){
+   // A dropped group that held a completion or cancellation may have been closing its open members: alone they are uncertain,
+   // as when a review splits a closure, never resurrected as open.
+   if(g.members.some(id=>known.has(id)&&(stateOf(id)==='completed'||stateOf(id)==='cancelled')))for(const id of g.members)closed.add(id)
+   continue
+  }
+  for(const id of g.members)seen.add(id)
+  kept.push(g)
+ }
+ return [...kept.map(g=>g.state==='open'&&g.members.some(id=>closed.has(id))?{...g,state:'uncertain' as const}:g),...ids.filter(id=>!seen.has(id)).map(id=>{const state=stateOf(id);return {members:[id],state:state==='open'&&closed.has(id)?'uncertain' as const:state,current:id,basis:[id]}})]
+}
 export interface TemporalGroup {id:string;members:WorkbenchMatter[];state:WorkbenchMatter['state'];current:WorkbenchMatter;basis:WorkbenchMatter[]}
 /** Coverage and closure are code gates; semantic identity still requires evidence review. */
 export function resolveWorkbenchGroups(matters:readonly WorkbenchMatter[],raw:unknown):TemporalGroup[]{

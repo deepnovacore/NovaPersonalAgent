@@ -595,3 +595,20 @@ test('cached and prepared replyPreferences preserve legacy and user rows but exc
   assert.deepEqual((await resource.list()).entries.map(row=>row.content).sort(),[...texts].sort())
  }finally{await resource.close();await rm(root,{recursive:true,force:true})}
 })
+
+ test('a message read again under another id keeps the id it was first recorded under when its text is unchanged',async()=>{
+ const root=await mkdtemp(join(tmpdir(),'nova-reread-id-'));const client=new MemoryLedgerClient(join(root,'memory.sqlite'));
+ const memory=new SubstrateMemoryResource({memorySources:()=>true,client,userId:'reread',gateway:{async *stream(){/* admission test disables extraction */},complete:()=>Promise.resolve({text:'{"entries":[]}'})},model:'fixture',personalMemoryEnabled:false});
+ try{await memory.open();
+ const item={sourceId:'chat',locator:'message:1',text:'self 1',observedAt:new Date().toISOString(),kind:'im' as const,im:{sender_id:'self',recipient_id:'self',account_id:'account'},processingConsent:memory.processingGrant(true)};
+ await memory.ingestEvidenceBatch([item]);const [first]=await memory.profileSources();
+ const evidence=await client.memory('evidence',{id:first!.id}) as Record<string,unknown>,other=memory.prefix+'e:older-rule';
+ const result=await client.memory('append_evidence_batch',{items:[{...evidence,id:other,observed_at:new Date(Date.now()-1000).toISOString()}]}) as {records:{id:string}[];changed:boolean};
+ assert.equal(result.records[0]!.id,first!.id);assert.equal(result.changed,false);assert.equal(await client.memory('evidence',{id:other}),null,'no duplicate row');
+ const edited=await client.memory('append_evidence_batch',{items:[{...evidence,id:memory.prefix+'e:edited',raw_text:'self 1 edited',hash:'edited'}]}) as {records:{id:string}[];changed:boolean};
+ assert.equal(edited.records[0]!.id,memory.prefix+'e:edited','an edited message is a new version');assert.equal(edited.changed,true);
+ await client.memory('append_evidence_batch',{items:[{...evidence,id:memory.prefix+'e:lapsed',locator:'message:2',retention_until:new Date(Date.now()-1000).toISOString()}]});
+ const fresh=await client.memory('append_evidence_batch',{items:[{...evidence,id:memory.prefix+'e:reread',locator:'message:2',retention_until:new Date(Date.now()+86400000).toISOString()}]}) as {records:{id:string}[];changed:boolean};
+ assert.equal(fresh.records[0]!.id,memory.prefix+'e:reread','a lapsed head is not revived under its old id');assert.equal(fresh.changed,true);
+ }finally{await memory.close();await rm(root,{recursive:true,force:true})}
+});

@@ -864,3 +864,17 @@ test('after invalidate the timeline cannot tell which cards are current until it
   brief.update([],'2026-10-17','Asia/Shanghai');assert.notEqual(brief.snapshotFor('local'),null,'a read that finds nothing is still a read')
  }finally{await brief.close();await rm(dir,{recursive:true,force:true})}
 })
+test('a synthesis keeps its inputs retained while it runs, so one aging out of the window mid-run is not a withdrawal',async()=>{
+ const dir=await mkdtemp(join(await realpath(tmpdir()),'timeline-pinned-'));let release:(value:Awaited<ReturnType<TimelineGenerator>>)=>void=()=>undefined,started:()=>void=()=>undefined
+ const running=new Promise<void>(resolve=>{started=resolve})
+ const brief=new TimelineBrief(join(dir,'timeline.json'),()=>{started();return new Promise(resolve=>{release=resolve})},()=>undefined)
+ const fresh:TimelineInput={...input,id:'fresh',text:'Synthetic node restarted'}
+ try{
+  await brief.open();brief.update([input,fresh],'2026-10-17','Asia/Shanghai');const run=brief.refresh();await running
+  assert.ok(brief.retainedEvidenceIds().includes('message'),'the host reads a retained message past the window')
+  // The host's next read: 'message' is past the window but retained, so it still arrives and the run goes on.
+  brief.update([input,fresh],'2026-10-17','Asia/Shanghai');assert.equal(brief.snapshot().status,'working')
+  release(reply);await run
+  assert.equal(brief.snapshot().cards.length,1);assert.ok(!brief.retainedEvidenceIds().includes('fresh'),'nothing stays pinned after the run')
+ }finally{await brief.close();await rm(dir,{recursive:true,force:true})}
+})
