@@ -15,6 +15,10 @@ import {createService, defaultRun, launchdPlist, serviceNames, systemdUnit} from
 import {doctor} from '../src/doctor.mjs'
 import {onboard} from '../src/onboard.mjs'
 
+// The server runs on Linux and macOS only (it refuses Windows, tested below); these tests use the host's own file
+// modes, paths and signals, so on Windows they would test nothing the server does.
+const posixOnly = {skip: process.platform === 'win32' && 'the server runs on Linux and macOS'}
+
 const scratch = () => mkdtempSync(join(tmpdir(), 'nearside-server-cli-'))
 // The desktop app's language is read from HOME: never this machine's own.
 const REAL_HOME = process.env.HOME
@@ -198,7 +202,7 @@ test('space commands talk to the running gateway with the composed credentials',
   assert.deepEqual(seen, [[{port: 19876, token: 't'}, ['create', 'https://hub.example']]])
 })
 
-test('service lifecycle commands drive the platform manager', async () => {
+test('service lifecycle commands drive the platform manager', posixOnly, async () => {
   const home = scratch()
   writeFileSync(join(home, 'server.env'), '', {mode: 0o600})
   writeFileSync(join(home, 'token'), 'x')
@@ -226,7 +230,7 @@ test('service lifecycle commands drive the platform manager', async () => {
   assert.match(out.text(), /127\.0\.0\.1:19876 可连接/u)
 })
 
-test('launchd and systemd units run the gateway from this home and quote safely', () => {
+test('launchd and systemd units run the gateway from this home and quote safely', posixOnly, () => {
   const input = {node: '/n/node', bin: '/p/bin/nearside-server.mjs', home: '/h/a&b "c"$d', path: '/usr/bin:$X%'}
   const plist = launchdPlist(input)
   assert.match(plist, /<string>\/h\/a&amp;b "c"\$d<\/string>/u)
@@ -265,7 +269,7 @@ test('systemd manager restarts on install so a re-run picks up new configuration
   assert.deepEqual(commands, [])
 })
 
-test('Ctrl+C while following logs counts as success', () => {
+test('Ctrl+C while following logs counts as success', posixOnly, () => {
   assert.equal(defaultRun('sh', ['-c', 'kill -INT $$'], {inherit: true}).status, 0)
   assert.equal(defaultRun('sh', ['-c', 'kill -TERM $$'], {inherit: true}).status, 1)
   assert.equal(process.listenerCount('SIGINT'), 0)
@@ -355,7 +359,7 @@ function scripted(lines) {
   return {input, output, text: () => text}
 }
 
-test('onboard writes a private configuration, installs the service and adds a phone', async () => {
+test('onboard writes a private configuration, installs the service and adds a phone', posixOnly, async () => {
   const root = scratch()
   const home = join(root, 'home')
   const io = scripted(['2', 'volc-key', 'ds-key', '', '', 'y', 'y', 'https://hub.example'])
