@@ -2,7 +2,7 @@
 
 <div align="center">
 
-<img src="assets/brand/npa-header.svg" alt="NearSide — Always on your nearside. Never goes beyond your nearside." width="100%">
+<img src="assets/brand/npa-header.svg" alt="NearSide — Always on nearside. Never beyond nearside." width="100%">
 
 <a href="README.md"><ins>English</ins></a> | <a href="README.zh-CN.md"><ins>简体中文</ins></a>
 
@@ -17,7 +17,7 @@
 [![YouTube](https://img.shields.io/badge/YouTube-宣传片-FF0000?logo=youtube&logoColor=white)](https://youtu.be/YHziCK_cKbQ)
 
 
-**NearSide** 是一个开源、本地优先的个人 Agent。手机端（Flutter · iOS / Android）可以完全在本机跑通 Agent Loop：端侧大模型、离线语音通话、内置 Linux 沙箱、持久化浏览器和长期记忆；桌面端（Electron）与 TypeScript runtime 负责编码、电脑操控和资料来源。多台设备经端到端加密同步共用一个 Space。
+**NearSide** 是本地优先的 Personal Agent。Personal Agent 的所有组件都支持在本地跑通（PC 或手机），包括语音识别、大模型推理、语音合成、记忆提取、画像生成、Agent 编码和语音对话等全部模块；模型完全支持自定义，用量透明。支持自建中转，实现多台 PC、手机之间的无缝同步、定时任务推送、任务接力等。
 
 **[官网](https://deepnovacore.github.io/NovaPersonalAgent/) · [文档](docs/zh-CN/README.md) · [宣传片](https://youtu.be/YHziCK_cKbQ)**
 
@@ -48,7 +48,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/architecture/nova-overview.zh-CN.dark.svg">
-  <img src="assets/architecture/nova-overview.zh-CN.light.svg" alt="NearSide 架构：设备、Space、对话、任务协调与专长执行器" width="100%">
+  <img src="assets/architecture/nova-overview.zh-CN.light.svg" alt="NearSide 架构：设备、空间、对话、任务协调与专长执行器" width="100%">
 </picture>
 
 你的上下文驱动对话，前脑负责实时陪你聊，后脑在后台默默把活干完。NearSide 主动但克制，只在真正值得开口时提醒你。
@@ -56,7 +56,7 @@
 - **主动而克制。** 识别真正重要的信号并主动开口，邮件与回复只落草稿箱，绝不越权代发。
 - **可审计的长期记忆。** 时间线、个人画像与日记随对话持续生长；每条记忆自带原文出处，随时可查、可改、可一键遗忘。
 - **全双工语音优先。** 前后双脑解耦：边打电话聊天、边在后台推进复杂任务，途中随时插话改需求。
-- **真正的本地优先。** 手机端即可独立完成运行时闭环；想让手机和电脑共用一个 Space，每台设备都保存完整数据，经端到端加密同步服务器保持一致：服务器读不到内容，只能看到设备数、记录大小、上传时间等元数据（默认用官方服务器，也可自建）。Mac 端同样支持一条 Docker 命令本地跑起 ASR、LLM 与 TTS（[部署说明](docs/zh-CN/deployment/mac-local-voice.md)）。
+- **真正的本地优先。** 手机端即可独立完成运行时闭环；想让手机和电脑共用一个空间，每台设备都保存完整数据，经端到端加密同步服务器保持一致：服务器读不到内容，只能看到设备数、记录大小、上传时间等元数据（默认用官方服务器，也可自建）。Mac 端同样支持一条 Docker 命令本地跑起 ASR、LLM 与 TTS（[部署说明](docs/zh-CN/deployment/mac-local-voice.md)）。
 
 
 
@@ -90,19 +90,15 @@
 | iOS 17+ · NearSide | [TestFlight](https://testflight.apple.com/join/eQrtvXYJ) |
 | Android · arm64 · NearSide | [APK](https://github.com/deepnovacore/NovaPersonalAgent/releases/download/v1.2.0/nearside-1.2.0-android-arm64.apk) |
 
-**手机端上手：** 加入 TestFlight（iOS）或安装 APK（Android），新建独立 Space 后选一个大脑即可开聊——支持零配置端侧模型包，或直接接入 ChatGPT、OpenRouter 与你自己的 API Key。Android 如需开启 GUI 手机操控，按应用内引导打开无障碍服务并完成配对即可。
+**手机端上手：** 加入 TestFlight（iOS）或安装 APK（Android），新建独立空间后选一个大脑即可开聊——支持零配置端侧模型包，或直接接入 ChatGPT、OpenRouter 与你自己的 API Key。Android 如需开启 GUI 手机操控，按应用内引导打开无障碍服务并完成配对即可。
 
 **桌面端 CLI（npm 安装）**（1.2.0，需要 Node.js 22.13+；npm 包名仍是 `nova-personal-agent`，安装后的命令是 `nearside`）：
 
 ```bash
-# 全局安装
 npm install --global nova-personal-agent@latest
-# 启动客户端；语音功能需在设置中配置服务商
-nearside
-# 打开设置面板
-nearside config
-# 查看当前语音管线需要哪些密钥；加 --online 在线验证
-nearside doctor
+nearside          # 启动（语音需先在设置里配服务商）
+nearside config   # 打开设置
+nearside doctor   # 检查密钥，加 --online 在线验证
 ```
 
 如需运行桌面端编码任务，请提前安装并登录所选编码 Agent（默认 Codex；仅在使用 Codex 后端时需要安装）。
@@ -111,14 +107,10 @@ nearside doctor
 
 ```bash
 npm install --global nova-personal-agent-server@latest
-# 配置语音与密钥，注册后台服务（launchd / systemd --user）
-nearside-server onboard
-# 查看服务状态；改配置后用 gateway restart
-nearside-server gateway status
-# 开启同步并显示一次恢复码（onboard 时跳过了同步才需要；地址换成你的同步服务器）
-nearside-server space create https://your-hub.example
-# 显示二维码，手机扫码加入同一个 Space
-nearside-server space invite
+nearside-server onboard          # 配置语音与密钥，注册后台服务
+nearside-server gateway status   # 服务状态；改配置后 gateway restart
+nearside-server space create https://your-hub.example   # 开启同步（onboard 时跳过才需要）
+nearside-server space invite     # 显示二维码，手机扫码加入
 ```
 
 更多命令见 [server-cli/README.md](server-cli/README.md)。
@@ -134,8 +126,7 @@ nearside-server space invite
 ```bash
 git clone https://github.com/deepnovacore/NovaPersonalAgent.git
 cd NovaPersonalAgent
-npm ci && cp .env.example .env
-# 在 .env 中填入 DASHSCOPE_API_KEY
+npm ci && cp .env.example .env   # 在 .env 填入 DASHSCOPE_API_KEY
 ```
 
 获取 [DashScope](https://platform.qianwenai.com) API Key 并填入 `DASHSCOPE_API_KEY`——这一把 Key 即可跑通语音、记忆与联网搜索（默认走百炼搜索，配置 [Tavily](https://docs.tavily.com) 的 `TAVILY_API_KEY` 后可切换至 Tavily）。
@@ -143,8 +134,7 @@ npm ci && cp .env.example .env
 启动桌面应用：
 ```bash
 npm run start:client
-# 本次直接打开 Workbench，覆盖已保存的启动偏好
-npm run start:workbench
+npm run start:workbench   # 直接打开 Workbench
 ```
 
 桌面客户端内置麦克风、音频、设置与外部 MCP 面板。
@@ -153,8 +143,8 @@ npm run start:workbench
 
 ```bash
 cd clients/flutter && flutter pub get
-flutter build apk --release --target-platform android-arm64   # Android：需先编译 Linux 运行时
-open ios/Runner.xcworkspace                                    # iOS：需先编译 iSH 运行时并选好签名团队
+flutter build apk --release --target-platform android-arm64   # Android：先编译 Linux 运行时
+open ios/Runner.xcworkspace                                    # iOS：先编译 iSH 运行时、选签名团队
 ```
 
 Android 与 iOS 的完整步骤（Docker 固定镜像、Linux / iSH 运行时、Metal 工具链、签名）见[移动端文档 · 从源码构建](docs/zh-CN/iphone.md#从源码构建)。
@@ -163,9 +153,9 @@ Android 与 iOS 的完整步骤（Docker 固定镜像、Linux / iSH 运行时、
 
 | 平台 | 桌面应用 | 无头服务（`nearside-server`） | 手机 |
 |---|---|---|---|
-| macOS arm64 | ✅ 原生回声消除 | ✅ npm 包 | 加入同一个 Space，或单机使用 |
-| Windows x64 | ✅ | ❌ | 加入同一个 Space，或单机使用 |
-| Ubuntu 22.04+ x64 | ✅ | ✅ npm 包 | 加入同一个 Space，或单机使用 |
+| macOS arm64 | ✅ 原生回声消除 | ✅ npm 包 | 加入同一个空间，或单机使用 |
+| Windows x64 | ✅ | ❌ | 加入同一个空间，或单机使用 |
+| Ubuntu 22.04+ x64 | ✅ | ✅ npm 包 | 加入同一个空间，或单机使用 |
 
 | 层 | 可选服务 |
 |---|---|
@@ -196,7 +186,6 @@ Android 与 iOS 的完整步骤（Docker 固定镜像、Linux / iSH 运行时、
 
 ```bash
 npm ci && npm run check && npm run build && npm test
-# 手机端
 cd clients/flutter && flutter analyze && flutter test
 ```
 

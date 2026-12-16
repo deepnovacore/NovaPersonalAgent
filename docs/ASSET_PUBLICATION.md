@@ -280,7 +280,7 @@ On 2026-11-20 the project owner approved these files for the public website and 
 
 ## Desktop tray icons (2026-11-23)
 
-On 2026-11-23 the project owner reviewed and approved the desktop tray icons introduced in commit `bc7b2ee1` for the public repository and the v1.0.2 release. They replace the earlier crescent tray icon with the Eclipse ring on a dark square, derived from the approved Eclipse app icon. The approval covers these exact files; new sizes or edits need separate review.
+On 2026-11-23 the project owner reviewed and approved the desktop tray icons introduced in commit `bc7b2ee1` for the public repository and the v1.0.2 release. They replace the earlier crescent tray icon with the Eclipse ring on a dark square, derived from the approved Eclipse app icon. The approval covers these exact files; new sizes or edits need separate review. Later the same day the owner asked for two edits, recorded in the hashes below: the README teasers drop the "NearSide 1.1" label and the Chinese headline reads 完全本地闭环, and the header slogans read "Always on nearside" and "Never beyond nearside" with "Always on" in blue and "Never beyond" in the lighthouse orange, all set in Figtree like the 1.1.0 header.
 
 | File | SHA-256 |
 | --- | --- |
@@ -315,9 +315,9 @@ On 2026-12-15 the project owner reviewed local design boards and approved the li
 | `assets/brand/app-icon/icon-dark.svg` | `89b4269e6b87dc6d6376fc71499b76510e8a86119b651d04752913c61ee98987` |
 | `assets/brand/app-icon/icon-light.svg` | `66c83d087f4e86401aee75828dfd41e031aec654a4b5090ebf5a71d3ddd9fa1b` |
 | `assets/brand/app-icon/icon-macos.svg` | `42fe148f14fce3aa1a846e02052d27fe6bd4e1947cb328401f9cc3d034a918f4` |
-| `assets/brand/npa-header.svg` | `28d43b26da50f8bb822b1255433172fc0e3d1921b5fa7bc77d6210b625fe4fd3` |
-| `assets/brand/teaser-en.webp` | `8eea422369bcae5ced3c24bc744d37f1fca42a5927c1bd5f14ea834625801931` |
-| `assets/brand/teaser-zh.webp` | `3f9f784f1f29cc9c132b1ab19788fae459684dabf73533b073c6e1a6682713ea` |
+| `assets/brand/npa-header.svg` | `e4430b9c9eabb9ae08e17fbc90c566b200012ead490b370a4bf3ec569e5a3966` |
+| `assets/brand/teaser-en.webp` | `eac0ec3cf1b07342d01c7a11fc3734dea116836fa9c2d1d1f3e9b7da9623fd37` |
+| `assets/brand/teaser-zh.webp` | `986f40de05bd93cd5ab26255bae1fb0af6ccbce908515f6ef64a8f5b5e6c2ba0` |
 | `clients/desktop/resources/icon-source/1024x1024.png` | `91cbfff8eff6d6a9f9e475c4a4da2400b54a5d644e55ab6835052ca9efacf494` |
 | `clients/desktop/resources/icon-source/128x128.png` | `86abad4716f9f15679ffbe75f34082daf9569449cc6503f53f6b50927a7fab4d` |
 | `clients/desktop/resources/icon-source/16x16.png` | `a0178cc61d2e8701f7e0e30328d28a117c9679621528ee3d568fc7dd430aee2f` |
