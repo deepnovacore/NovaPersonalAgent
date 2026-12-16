@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {resolveWorkbenchGroups,temporalIndex,compactTemporalIndex} from '../src/personal-agent/workbench-temporal.js'
+import {resolveWorkbenchGroups,temporalIndex,compactTemporalIndex,repairTemporalGroups} from '../src/personal-agent/workbench-temporal.js'
 import type {WorkbenchMatter} from '../src/personal-agent/workbench-evidence.js'
 const m=(id:string,state:WorkbenchMatter['state']='open',kind:WorkbenchMatter['kind']='goal'):WorkbenchMatter=>({id,kind,state,title:'交付',summary:'原文说明',ownership:'user',assertion:'direct',due:null,due_quote:null,group:'chat:2026-10-18',observed_at:'2026-10-18T00:00:00Z',refs:[{entry_id:id,version:'1',quote:'原文说明'}]})
 test('compact temporal authors retain all quotation text, timestamps and attribution',()=>{
@@ -56,11 +56,25 @@ test('only proposed merges are reviewed, and unrelated work can be split without
  assert.equal(resolveWorkbenchGroups(rows,result).length,3);assert.equal(calls,2)
 })
 
-test('invalid review coverage cannot silently retain a proposed merge',async()=>{
+test('invalid review coverage cannot silently retain a proposed merge: the left-out matter stands alone',async()=>{
  const {createWorkbenchGenerator}=await import('../src/model/workbench-writer.js')
  let calls=0
+ const rows=[m('a'),m('b')]
  const writer=createWorkbenchGenerator({stream:()=>{throw Error('unused')},complete:()=>Promise.resolve({text:JSON.stringify({groups:[{members:++calls===1?['m0','m1']:['m0'],state:'open',current:'m0',basis:['m0']}]})})},'test')
- await assert.rejects(writer({phase:'reconcile',matters:[m('a'),m('b')],inputs:[],date:'2026-10-18',timezone:'Asia/Shanghai'},new AbortController().signal),/incomplete_temporal_coverage/u)
+ const groups=resolveWorkbenchGroups(rows,await writer({phase:'reconcile',matters:rows,inputs:[],date:'2026-10-18',timezone:'Asia/Shanghai'},new AbortController().signal))
+ assert.deepEqual(groups.map(g=>g.members.map(x=>x.id)),[['a'],['b']])
+})
+
+test('a reply with a faulty group keeps the valid ones and sets the rest apart instead of failing the run',async()=>{
+ const {createWorkbenchGenerator}=await import('../src/model/workbench-writer.js')
+ const rows=[m('a'),m('b'),m('c'),m('d','completed')]
+ const writer=createWorkbenchGenerator({stream:()=>{throw Error('unused')},complete:()=>Promise.resolve({text:JSON.stringify({groups:[
+  {members:['m0'],state:'open',current:'m0',basis:['m0']},
+  {members:['m0','m1'],state:'open',current:'m1',basis:['m1']},
+  {members:['m2','m9'],state:'open',current:'m2',basis:['m2']},
+ ]})})},'test')
+ const groups=resolveWorkbenchGroups(rows,await writer({phase:'reconcile',matters:rows,inputs:[],date:'2026-10-18',timezone:'Asia/Shanghai'},new AbortController().signal))
+ assert.deepEqual(groups.map(g=>[g.members.map(x=>x.id),g.state]),[[['a'],'open'],[['b'],'open'],[['c'],'open'],[['d'],'completed']])
 })
 
 test('splitting a possible closure cannot resurrect its earlier commitment',async()=>{
@@ -85,4 +99,13 @@ test('an oversized matter index is reconciled in bounded shards instead of faili
  assert.ok(sizes.length>=3&&sizes.every(n=>n<=400),'each model call is bounded: '+sizes.join(','))
  const groups=resolveWorkbenchGroups(rows,result)
  assert.equal(groups.length,900,'every matter is covered exactly once')
+})
+
+test('a dropped group that held a completion leaves its open members uncertain, not resurrected',()=>{
+ const groups=repairTemporalGroups(['m0','m1','m2'],id=>id==='m1'?'completed':'open',[{members:['m0','m1','m9'],state:'completed',current:'m1',basis:['m1']}])
+ assert.deepEqual(groups.map(g=>[g.members,g.state]),[[['m0'],'uncertain'],[['m1'],'completed'],[['m2'],'open']])
+})
+test('a kept group cannot reopen a commitment that a dropped group was closing',()=>{
+ const groups=repairTemporalGroups(['m0','m1'],id=>id==='m1'?'completed':'open',[{members:['m0'],state:'open',current:'m0',basis:['m0']},{members:['m0','m1'],state:'completed',current:'m1',basis:['m1']}])
+ assert.deepEqual(groups.map(g=>[g.members,g.state]),[[['m0'],'uncertain'],[['m1'],'completed']])
 })

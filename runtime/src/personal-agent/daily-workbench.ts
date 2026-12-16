@@ -25,9 +25,10 @@ const dropTodoState=(raw:unknown):unknown=>{
  const stale=(state.cards??[]).some(card=>card.tab==='todos'||todo(card.update))||(state.cache??[]).some(entry=>(entry.matters??[]).some(todo))||(state.recorded??[]).some(row=>todo(row.matter))
  return stale?{...state,temporal:null,compositions:[],cache:[],cards:[],key:'',updated_at:null,automatic_day:'',recorded:(state.recorded??[]).filter(row=>!todo(row.matter))}:raw
 }
-export const dailyWorkbenchStateSchema=z.preprocess(dropTodoState,z.object({version:z.literal(1),failure:z.string().nullable().default(null),temporal:z.object({key:z.string(),source_key:z.string().default(''),result:temporalResultSchema}).nullable().default(null),legacy_imported:z.boolean().default(false),legacy_dismissed:z.array(legacyDismissedSchema).default([]),automatic_day:z.string(),key:z.string(),updated_at:z.string().nullable(),cache:z.array(cacheSchema),compositions:z.array(z.object({key:z.string(),result:workbenchCompositionSchema})).default([]),cards:z.array(cardSchema),dismissed:z.array(z.string()),recorded:z.array(recordedSchema),
+export const dailyWorkbenchStateSchema=z.preprocess(dropTodoState,z.object({version:z.literal(1),failure:z.string().nullable().default(null),temporal:z.object({key:z.string(),source_key:z.string().default(''),sources:z.array(z.string()).default([]),result:temporalResultSchema}).nullable().default(null),legacy_imported:z.boolean().default(false),legacy_dismissed:z.array(legacyDismissedSchema).default([]),automatic_day:z.string(),key:z.string(),updated_at:z.string().nullable(),cache:z.array(cacheSchema),compositions:z.array(z.object({key:z.string(),result:workbenchCompositionSchema})).default([]),cards:z.array(cardSchema),dismissed:z.array(z.string()),recorded:z.array(recordedSchema),
  diagnostics:z.object({inputs:z.number(),cache_hits:z.number(),extraction_calls:z.number(),composition_calls:z.number(),received:z.number(),rejected:z.number(),recorded:z.number()}),history:z.array(historySchema).max(200).default([])}))
 type State=z.infer<typeof dailyWorkbenchStateSchema>
+const temporalSource=(input:{id:string;version:string})=>workbenchHash([input.id,input.version]).slice(0,24)
 const diagnostics=()=>({inputs:0,cache_hits:0,extraction_calls:0,composition_calls:0,received:0,rejected:0,recorded:0})
 const empty=():State=>({version:1,failure:null,temporal:null,legacy_imported:false,legacy_dismissed:[],automatic_day:'',key:'',updated_at:null,cache:[],compositions:[],cards:[],dismissed:[],recorded:[],diagnostics:diagnostics(),history:[]})
 const RECIPE='workbench-daily-v1'
@@ -40,7 +41,7 @@ function unresolvedWorkbenchReference(card:{title:string;body:string;why:string|
 }
 interface DailyWorkbenchOptions extends JobPort {
  path:string;legacyPath?:string;generate:WorkbenchGenerator;life:()=>LifeService;changed:()=>void;
- inputs:()=>Promise<TimelineInput[]>;inputsReady?:()=>boolean;scope?:()=>string;timezone:()=>string;now?:()=>Date;ready:()=>boolean;
+ inputs:(pinned:readonly string[])=>Promise<TimelineInput[]>;inputsReady?:()=>boolean;scope?:()=>string;timezone:()=>string;now?:()=>Date;ready:()=>boolean;
 }
 /** One daily interpretation shared by three tabs; this service never dispatches agent tasks. */
 export class DailyWorkbench {
@@ -50,6 +51,10 @@ export class DailyWorkbench {
  #validatedScope:string|undefined
  #scope(){return this.options.scope?.()??'local'}
  retainedEvidenceIds(){return [...new Set([...this.#state.cards,...this.#state.history].filter(card=>!this.#state.dismissed.includes(card.id)).flatMap(card=>card.refs.map(ref=>ref.entry_id)))]}
+ /** The inputs of the run in flight. They are read again with every sync, so a message that only ages out of the two-week
+  * window mid-run is not a withdrawal (12-16: one aged out each minute after midnight and stopped the run five times).
+  * Deleted or unauthorized ones still drop. Kept out of retainedEvidenceIds, which the timeline's inputs also carry. */
+ #pinned:readonly string[]=[]
  #now(){return this.options.now?.()??new Date()}
  #day(){return this.#now().toLocaleDateString('en-CA',{timeZone:this.options.timezone()})}
  #key(inputs=this.#inputs){return workbenchHash([RECIPE,TEMPORAL_RECIPE,this.options.timezone(),inputs.map(({id,version})=>[id,version]),this.#state.cache.flatMap(c=>c.matters).filter(m=>m.due).map(m=>[m.id,m.due!<this.#day()])])}
@@ -76,7 +81,7 @@ export class DailyWorkbench {
   if(this.#sync)return this.#sync
   const run=(async()=>{try{let revision:number,inputs:TimelineInput[]
    const scope=this.#scope();
-   do{revision=this.#inputRevision;inputs=await this.options.inputs()}while(revision!==this.#inputRevision&&this.#opened)
+   do{revision=this.#inputRevision;inputs=await this.options.inputs(this.#pinned)}while(revision!==this.#inputRevision&&this.#opened)
    if(scope!==this.#scope())return
    if(!this.#opened)return
    const next=inputs.filter(input=>input.text.trim()&&!workbenchSensitive(input.text)).sort((a,b)=>a.id.localeCompare(b.id))
@@ -98,7 +103,16 @@ export class DailyWorkbench {
  }
  #grounded(refs:readonly {entry_id:string;version:string|number}[]){return refs.every(ref=>this.#inputs.some(input=>input.id===ref.entry_id&&input.version===String(ref.version)))}
  sourcesForRefs(refs:readonly {entry_id:string;version:string|number}[]){return refs.flatMap(ref=>{const input=this.#inputs.find(input=>input.id===ref.entry_id&&input.version===String(ref.version));return input?.source?[input.source]:[]})}
- #temporalCurrent(){return this.#state.temporal?.source_key===workbenchHash(this.#inputs.map(i=>[i.id,i.version]))}
+ /** The reconciliation still stands while no input is new or changed since it ran. An input that left (aged out of the window,
+  * or deleted, which hides the cards citing it by itself) does not undo it: after each run one aged out within the minute and
+  * hid every goal card. A state saved before `sources` falls back to the exact set. */
+ #temporalCurrent(){
+  const temporal=this.#state.temporal;if(!temporal)return false
+  if(!temporal.sources.length)return temporal.source_key===workbenchHash(this.#inputs.map(i=>[i.id,i.version]))
+  if(this.#sourceSet?.[0]!==temporal)this.#sourceSet=[temporal,new Set(temporal.sources)]
+  const set=this.#sourceSet[1];return this.#inputs.every(i=>set.has(temporalSource(i)))
+ }
+ #sourceSet:[NonNullable<State['temporal']>,Set<string>]|undefined
  snapshot(){
   const life=this.options.life().snapshot()
   const cards=this.#state.cards.filter(card=>this.#validatedScope===this.#scope()&&card.scope===this.#scope()&&(card.tab==='ideas'||this.#temporalCurrent())&&(!card.update||life.goals.some(row=>row.id===card.update!.id&&row.version===card.update!.version&&row.status!==card.update!.status))&&!this.#pendingValidation&&!this.#state.dismissed.includes(card.id)&&this.#grounded(card.refs)&&!unresolvedWorkbenchReference(card)).map(card=>({...card,refs:card.refs.map(ref=>({...ref,label:ref.quote}))}))
@@ -123,7 +137,7 @@ export class DailyWorkbench {
    try{await this.#refresh(automatic,force)}catch(error){threw=true;throw error}
    finally{if(this.#interrupted)this.#settle.stopped();else if(this.#attempted)this.#settle.finished();const record=this.#record;this.#record=undefined;if(record)await (await record)(!threw&&this.#status!=='failed'?'completed':this.#interrupted?'cancelled':'failed',this.#modelCalls)}
   })();this.#run=work
-  try{await work}finally{this.#run=undefined;if(this.#rearm||this.#interrupted)this.#schedule();this.options.changed()}
+  try{await work}finally{this.#pinned=[];this.#run=undefined;if(this.#rearm||this.#interrupted)this.#schedule();this.options.changed()}
  }
  /** The record of the run in flight, opened by its first model call: a refresh answered from the cache is not a run. */
  #record:Promise<(outcome:JobOutcome,modelCalls?:number)=>Promise<void>>|undefined
@@ -143,6 +157,7 @@ export class DailyWorkbench {
   clearTimeout(this.#timer);this.#attempted=true;this.#status='working';this.#error=null;this.#state.failure=null
   // A full run includes bounded extraction, global review and multiple sequential composition batches.
   const cancel=this.#abort.signal,signal=AbortSignal.any([cancel,AbortSignal.timeout(1800000)]),inputs=structuredClone(this.#inputs),day=this.#day(),timezone=this.options.timezone(),scope=this.#scope(),spentDay=this.#state.automatic_day
+  this.#pinned=inputs.map(input=>input.id)
   const guard=()=>{signal.throwIfAborted();if(!this.#opened)throw Error('workbench_closed');if(scope!==this.#scope())throw Error('context_authorization_changed')}
   this.#state.diagnostics={...diagnostics(),inputs:inputs.length}
   try{
@@ -184,7 +199,7 @@ export class DailyWorkbench {
     temporal=temporalResultSchema.parse(await this.#model({phase:'reconcile',matters:extracted,inputs,date:day,timezone},signal));guard()
    }
    const resolved=resolveWorkbenchGroups(extracted,temporal)
-   this.#state.temporal={key:temporalKey,source_key:workbenchHash(inputs.map(i=>[i.id,i.version])),result:temporal};await this.#save()
+   this.#state.temporal={key:temporalKey,source_key:workbenchHash(inputs.map(i=>[i.id,i.version])),sources:inputs.map(temporalSource),result:temporal};await this.#save()
    const groupFor=new Map(resolved.flatMap(g=>g.members.map(m=>[m.id,g] as const))),capturedGroups=new Set<string>()
    const matters=extracted.map(m=>({...m,state:groupFor.get(m.id)!.state}))
    const cards:State['cards']=[],existing=this.#existing()

@@ -460,8 +460,14 @@ export function memoryOperation(db:LedgerDatabase,operation:MemoryOperation,inpu
       case 'append_evidence_batch': {
         const q=z.object({items:z.array(EvidenceRecordSchema).min(1).max(256)}).strict().parse(value)
         let changed=false
-        const records=q.items.map(item=>{
-          const head=['im','mail'].includes(item.source_kind)?db.prepare('SELECT evidence_id FROM memory_message_heads WHERE key=?').get(createHash('sha256').update(canonicalJson([item.source_id,item.locator])).digest('hex')):undefined
+        const records=q.items.map(read=>{
+          const head=['im','mail'].includes(read.source_kind)?db.prepare('SELECT evidence_id FROM memory_message_heads WHERE key=?').get(createHash('sha256').update(canonicalJson([read.source_id,read.locator])).digest('hex')) as {evidence_id:string}|undefined:undefined
+          // A message read again under another id (a source account rewritten, an older id rule) whose current text is the
+          // same is the same evidence: it keeps the id it was first recorded under instead of a duplicate row (12-15: 5074).
+          const current=head&&head.evidence_id!==read.id&&!evidence(db,read.id)?evidence(db,head.evidence_id):null
+          // Only a head whose text is still kept: a lapsed or cleared one is not revived under its old id, the read is new.
+          const live=current?.raw_text!=null&&(current.retention_until===null||Date.parse(current.retention_until)>Date.now())
+          const item=live&&current.hash===read.hash&&current.source_id===read.source_id&&current.locator===read.locator?{...read,id:current.id}:read
           if(!evidence(db,item.id)||(['im','mail'].includes(item.source_kind)&&head?.evidence_id!==item.id))changed=true
           return memoryOperation(db,'append_evidence',item,false)
         })
