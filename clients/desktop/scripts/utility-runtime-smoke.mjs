@@ -284,6 +284,10 @@ async function runCapabilityStatus() {
         // Cloud-only launch: no GitHub login, no local model engine, no quit in progress.
         githubAuth: {refresh: async () => {}, draft: async () => undefined}, quitDrain: null, localModels: () => ({llmEndpoint: async () => null}),
         configureLocalEnvironment: async () => {}, loadDataSpaceRuntime: async () => ({}), loadModelRuntime: async () => ({}),
+        // No shared-host handoff in the fixture: the root lock is a desktop-launch concern.
+        localDataRoot: null,
+        // No Space in the fixture: credentials are neither imported nor synced, and nothing is handed off.
+        spaceCredentialsKey: async () => null, spaceCredentialsKeyFile: () => resolve(root, 'space-credentials.key'), refreshHandoff: () => {}, pushSpaceCredentials: async () => {}, writeSpaceCredentials: async () => {}, setTimeout, clearTimeout,
         tray: null, resetTrayUnreadForBackend, clearTrayPreviews: () => {}, backendEverConnected: false, publishStartup: () => {}, startup: null,
         frontendUsage: {add: () => false}, settingsWindow: null,
         process: {env: environment, cwd: () => root}, app: {isPackaged: false, getAppPath: () => packageRoot, getPreferredSystemLanguages: () => ['en']}, packageRoot,
