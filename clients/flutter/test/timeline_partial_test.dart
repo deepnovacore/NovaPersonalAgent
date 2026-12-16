@@ -20,6 +20,7 @@ void main() {
           onPublish: (result) async {
             publications++;
             expect(result.partial, true);
+            return null;
           },
           complete: (stage, instructions, input) async {
             final response =
@@ -66,6 +67,7 @@ void main() {
         authorize: () async {},
         onPublish: (result) async {
           published = (jsonDecode(result.entries) as List).length;
+          return null;
         },
         complete: (stage, instructions, input) async {
           if (stage == 'timeline_select') {
@@ -112,6 +114,7 @@ void main() {
         onPublish: (result) async {
           published = true;
           last = result;
+          return null;
         },
         complete: (stage, instructions, input) async {
           if (stage == 'timeline_review') return {'timeline': []};

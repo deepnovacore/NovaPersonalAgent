@@ -678,8 +678,9 @@ class Ledger extends ChangeNotifier {
     final setup = syncSetup!;
     try {
       final data = jsonDecode(raw);
-      if (data is! Map<String, dynamic> || data['space'] != setup.hubSpace)
+      if (data is! Map<String, dynamic> || data['space'] != setup.hubSpace) {
         return false;
+      }
       final sync = SyncLedger.open(data, setup.options(_saver()));
       _adoptEngine(sync);
       return true;

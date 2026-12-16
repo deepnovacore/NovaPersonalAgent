@@ -4,7 +4,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nova_mobile/ledger/ledger.dart';
-import 'package:nova_mobile/ledger/replay.dart' show replay, replayFrom;
+import 'package:nova_mobile/ledger/replay.dart' show replayFrom;
 import 'package:nova_mobile/personal/life_reducer.dart';
 import 'package:nova_mobile/personal/local_diary.dart';
 import 'package:nova_mobile/personal/local_life.dart';

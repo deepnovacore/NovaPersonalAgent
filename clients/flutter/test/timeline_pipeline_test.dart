@@ -448,6 +448,7 @@ void pipelineIntegrationTests() {
         onPublish: (result) async {
           publications.add(result);
           if (pause) throw StateError('cancelled');
+          return null;
         },
         complete: (stage, instructions, input) async {
           requests.add(stage);
@@ -540,6 +541,7 @@ void pipelineIntegrationTests() {
         },
         onPublish: (_) async {
           published++;
+          return null;
         },
         complete: (stage, instructions, input) async {
           calls++;
@@ -975,6 +977,7 @@ void pipelineIntegrationTests() {
       authorize: () async {},
       onPublish: (_) async {
         published++;
+        return null;
       },
       complete: (stage, instructions, input) async {
         if (stage == 'timeline_select') {
@@ -1106,6 +1109,7 @@ void pipelineScopeTests() {
         },
         onPublish: (_) async {
           published++;
+          return null;
         },
         complete: (stage, instructions, input) async {
           calls++;

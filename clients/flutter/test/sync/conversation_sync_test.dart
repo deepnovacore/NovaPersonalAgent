@@ -97,7 +97,7 @@ class _Device {
   ];
 }
 
-Object? feedbackOf(_Device device, String id) =>
+Object? _feedbackOf(_Device device, String id) =>
     (device.store.conversation(ConversationStore.mainId)['messages'] as List)
         .firstWhere((m) => m['id'] == id)['feedback'];
 
@@ -717,7 +717,7 @@ void main() {
     await a.store.setFeedback(ConversationStore.mainId, reply, 'like');
     await a.round();
     await b.round();
-    expect(feedbackOf(b, reply), 'like');
+    expect(_feedbackOf(b, reply), 'like');
     await a.store.setFeedback(ConversationStore.mainId, reply, null);
     await a.round();
     for (final text in ['one', 'two', 'three']) {
@@ -736,13 +736,13 @@ void main() {
       'snapshot, not sent back', () async {
     final (a, b, reply) = await feedbackTakenBackWhileAway((_, _) async {});
     await b.round();
-    expect(feedbackOf(b, reply), isNull);
+    expect(_feedbackOf(b, reply), isNull);
     expect(
       (await b.log.model.changes()).where((op) => op['type'] == 'message.mark'),
       isEmpty,
     );
     await a.round();
-    expect(feedbackOf(a, reply), isNull);
+    expect(_feedbackOf(a, reply), isNull);
   });
 
   test('feedback changed on the away device before the snapshot is kept and '
@@ -752,9 +752,9 @@ void main() {
           b.store.setFeedback(ConversationStore.mainId, reply, 'dislike'),
     );
     await b.round();
-    expect(feedbackOf(b, reply), 'dislike');
+    expect(_feedbackOf(b, reply), 'dislike');
     await a.round();
-    expect(feedbackOf(a, reply), 'dislike');
+    expect(_feedbackOf(a, reply), 'dislike');
   });
 
   test('an edit past one record is split and arrives whole', () async {

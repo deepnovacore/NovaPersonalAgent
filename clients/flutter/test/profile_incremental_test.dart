@@ -121,6 +121,7 @@ void main() {
             final entries = jsonDecode(result.entries) as List;
             publications.add(entries);
             log.add('publish ${entries.length}');
+            return null;
           },
           complete: (stage, instructions, input) async {
             if (stage == 'timeline_review') {
