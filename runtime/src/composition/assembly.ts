@@ -337,8 +337,8 @@ export function buildAssembly(options: AssemblyOptions): Assembly {
   const compressorGateway = compressorRoute === null ? supportGateway : routeGateway(compressorRoute)
   const voiceRoute = resolveVoiceRoute(settings)
   // Falls back to the support model on any call-time failure, not only when the route is missing.
-  const voiceGateway = voiceRoute === null || voiceRoute.missing !== null ? supportGateway : fallbackModelGateway(routeGateway(voiceRoute), voiceRoute.model, supportGateway, routedSettings.support_model)
-  const voiceModel = voiceRoute === null || voiceRoute.missing !== null ? routedSettings.support_model : voiceRoute.model
+  const voiceGateway = voiceRoute?.missing !== null ? supportGateway : fallbackModelGateway(routeGateway(voiceRoute), voiceRoute.model, supportGateway, routedSettings.support_model)
+  const voiceModel = voiceRoute?.missing !== null ? routedSettings.support_model : voiceRoute.model
   const searchTransport: SearchTransport | undefined = !capabilities.modules.search.enabled ? undefined : options.searchTransport
     ?? (capabilities.modules.search.provider === 'mcp'
       ? new McpSearchTransport(capabilities.modules.search.mcp!)

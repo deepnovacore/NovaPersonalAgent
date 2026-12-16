@@ -22,6 +22,11 @@ export function exactKeys(value: Readonly<Record<string, unknown>>, expected: re
   return keys.length === expected.length && expected.every(key => Object.hasOwn(value, key))
 }
 
+/** Runs `run` at once and returns its result as a promise; a throw becomes a rejection, as it would in an async function. */
+export function asPromise<T>(run: () => T): Promise<T> {
+  return new Promise<T>(resolve => resolve(run()))
+}
+
 export function isErrno(error: unknown, code: string): boolean {
   return typeof error === 'object' && error !== null && Reflect.get(error, 'code') === code
 }

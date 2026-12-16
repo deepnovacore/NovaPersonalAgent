@@ -76,6 +76,16 @@ export default tseslint.config(
     rules: {
       // node:test owns the returned registration promise.
       '@typescript-eslint/no-floating-promises': 'off',
+      // Test doubles implement async ports without awaiting, stub callbacks with empty bodies and read
+      // loosely typed JSON payloads; the assertions, not the types, are what a test checks.
+      '@typescript-eslint/require-await': 'off',
+      '@typescript-eslint/no-empty-function': 'off',
+      '@typescript-eslint/no-explicit-any': 'off',
+      '@typescript-eslint/no-unsafe-member-access': 'off',
+      '@typescript-eslint/no-unsafe-assignment': 'off',
+      '@typescript-eslint/no-unsafe-argument': 'off',
+      '@typescript-eslint/no-unsafe-return': 'off',
+      '@typescript-eslint/no-unsafe-call': 'off',
     },
   },
 )

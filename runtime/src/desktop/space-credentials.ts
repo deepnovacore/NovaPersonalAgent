@@ -1,3 +1,4 @@
+import {asPromise} from '../core/guards.js'
 import {randomUUID} from 'node:crypto'
 import type {Obj} from '../ledger-v2/op-log.js'
 import {credentialKind, type CredentialBinding, type LocalCredentials} from '../ledger-v2/credentials-log.js'
@@ -32,7 +33,7 @@ export class DesktopCredentialBridge implements SpaceCredentials {
   constructor(readonly key: Buffer, private readonly post: (message: unknown) => void) {}
 
   readonly binding = {
-    read: async (): Promise<LocalCredentials> => structuredClone(this.#local ?? {}),
+    read: (): Promise<LocalCredentials> => asPromise(() => structuredClone(this.#local ?? {})),
     write: (values: Record<string, {kind: string, value: Obj} | null>): Promise<void> => new Promise((resolve, reject) => {
       const id = randomUUID()
       const timer = setTimeout(() => {

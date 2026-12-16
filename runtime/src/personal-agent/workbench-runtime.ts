@@ -37,7 +37,7 @@ function withoutPendingMemory(inputs:readonly CascadedLlmInput[]):CascadedLlmInp
 }
 const delegateArguments=z.object({goal:z.string().trim().min(1).max(4000),acceptance:z.array(z.string().trim().min(1).max(500)).max(16).default([]),title:z.string().trim().min(1).max(60).optional(),device:z.string().trim().min(1).max(200).optional()}).strict()
 /** 15 §P4: hand a confirmed task to another device of the Space; it runs there with that device's assistant. */
-function delegateTool(targets:ReadonlyArray<{name:string;kind:'desktop'|'phone'}>):CascadedLlmTool{
+function delegateTool(targets:readonly {name:string;kind:'desktop'|'phone'}[]):CascadedLlmTool{
  return {name:'space_delegate',description:'Hand a confirmed task to another of the user\'s devices; that device\'s own assistant runs it and the result comes back to this conversation later (it does not wait here). Use it only for work that needs that device, such as its system permissions (the phone\'s calendar, photos, contacts), or when the user names the device. If the device is offline the task waits until it comes online (24 hours at most). Devices: '+targets.map(t=>`${t.name} (${t.kind==='phone'?'phone':'computer'})`).join(', ')+'.',
   parameters:{type:'object',properties:{goal:{type:'string',minLength:1,maxLength:4000,description:'The complete, already confirmed task; the other device does not re-plan it.'},acceptance:{type:'array',items:{type:'string',minLength:1,maxLength:500},maxItems:16},title:{type:'string',minLength:1,maxLength:60,description:'A short name for the task card.'},device:{type:'string',enum:targets.map(t=>t.name)}},required:['goal'],additionalProperties:false}}
 }
@@ -479,7 +479,7 @@ export async function createWorkbenchRuntime(options:{contextConsumer?:string|nu
            call.result=recordDenial(call,klasses,false);call.state='completed';await save();return
          }
          signal.throwIfAborted();if(!host.localBuildAuthorized(conversation.id))throw Error('local_build_not_authorized')
-         if(scratchWrite&&await fileOutsideProject(conversation.build!.project,call.name,filePath!)){
+         if(scratchWrite&&await fileOutsideProject(conversation.build!.project,call.name,filePath)){
           call.result={status:'failed',code:'target_changed',message:'The target no longer resolves inside a temporary folder; nothing was written. Write to a fresh path inside the temporary folder or the project.'}
           call.state='completed';call.finished_at=new Date().toISOString();await save();return
          }

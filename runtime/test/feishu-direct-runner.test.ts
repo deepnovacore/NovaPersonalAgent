@@ -103,7 +103,7 @@ test('refresh: decided first, then one token request, and the new token is writt
 test('only an explicit rejection marks the login rejected; a network failure or a refresh nobody may make does not', async () => {
   // Network down: a plain failure, the login stays.
   const offline = slot(login())
-  const down = createFeishuDirectRunner({credential: offline, now: () => NOW, refresh: async () => 'refresh', fetch: (async () => { throw TypeError('fetch failed') }) as unknown as typeof fetch})
+  const down = createFeishuDirectRunner({credential: offline, now: () => NOW, refresh: async () => 'refresh', fetch: async () => { throw TypeError('fetch failed') }})
   await assert.rejects(down(['auth', 'status', '--json', '--verify']), /feishu_network_unavailable/)
   assert.equal(offline.rejected, false)
   // The Space could not decide: this round is skipped, nothing is requested.

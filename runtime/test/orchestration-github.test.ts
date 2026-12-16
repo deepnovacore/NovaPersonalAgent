@@ -46,7 +46,7 @@ test('poll persists ETag atomically and repeated events do not duplicate cards',
   store.admit({provider:'github',account:'test',event_id:'old-duplicate',payload:'{}'},oldDuplicate)
   const source=new GithubSource(store,()=>{ /* test observer */ },async(url,options)=>{
     await Promise.resolve()
-    const path=new URL(String(url)).pathname
+    const path=new URL(url instanceof Request?url.url:url).pathname
     if(path==='/user')return Response.json({login:'test'})
     paths.push(path)
     if(paths.filter(candidate=>candidate===path).length>1){

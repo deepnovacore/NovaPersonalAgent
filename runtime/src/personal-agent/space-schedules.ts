@@ -263,7 +263,7 @@ export class SpaceSchedules {
     const logs = this.options.logs(), work = logs?.work
     if (!run.slot || !work) return null
     const winner = work.claim(scheduleKey(run.schedule_id, run.slot.scheduled_at)).winner
-    return winner === null ? null : logs!.deviceName(winner)
+    return winner === null ? null : logs.deviceName(winner)
   }
 
   /** A terminal run this desktop won: its result to the log. Once per run. */

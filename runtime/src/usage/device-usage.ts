@@ -94,6 +94,8 @@ export function recentMonths(now: Date, count = 3): string[] {
 }
 
 const round6 = (n: number): number => Math.round(n * 1e6) / 1e6
+/** One month's totals while they are summed: overall, per vendor and model, per feature. */
+interface MonthTotals {total: UsageTotals, vendors: Map<string, {total: UsageTotals, models: Map<string, UsageTotals>}>, features: Map<string, UsageTotals>}
 const empty = (): UsageTotals => ({cny: 0, usd: 0, calls: 0, unpriced: 0})
 function add(into: UsageTotals, row: UsageRow): void {
   into.cny += row.costCny
@@ -111,7 +113,7 @@ const byCost = (a: UsageTotals, b: UsageTotals): number => b.cny - a.cny || b.us
  */
 export function buildDeviceUsage(rows: Iterable<readonly [string, UsageRow]>, now: Date = new Date()): DeviceUsage {
   const wanted = recentMonths(now)
-  const months = new Map<string, {total: UsageTotals, vendors: Map<string, {total: UsageTotals, models: Map<string, UsageTotals>}>, features: Map<string, UsageTotals>}>()
+  const months = new Map<string, MonthTotals>()
   for (const [key, row] of rows) {
     if (!key.startsWith(MONTH_PREFIX)) continue
     const month = key.slice(MONTH_PREFIX.length, MONTH_PREFIX.length + 7), kind = key.slice(MONTH_PREFIX.length + 7, MONTH_PREFIX.length + 10)
@@ -135,7 +137,7 @@ export function buildDeviceUsage(rows: Iterable<readonly [string, UsageRow]>, no
     }
   }
   const out: DeviceUsage = {v: 1, updatedAt: now.toISOString(), priceDate: PRICE_DATE, months: wanted.flatMap(month => {
-    const m = months.get(month) ?? {total: empty(), vendors: new Map(), features: new Map()}
+    const m: MonthTotals = months.get(month) ?? {total: empty(), vendors: new Map(), features: new Map()}
     const vendors = [...m.vendors].map(([id, v]) => ({id, ...v.total, models: [...v.models].map(([model, t]) => ({id: model, ...t})).sort(byCost).slice(0, 20).map(rounded)}))
       .sort(byCost).slice(0, 40).map(rounded)
     const features = [...m.features].map(([id, t]) => ({id, ...t})).sort(byCost).slice(0, 12).map(rounded)

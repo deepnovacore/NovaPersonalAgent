@@ -1,4 +1,4 @@
-/* eslint-disable @typescript-eslint/require-await */
+ 
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {createJevJudge} from '../src/understanding/jev.js'

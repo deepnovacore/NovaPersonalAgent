@@ -1,4 +1,4 @@
-/* eslint-disable @typescript-eslint/require-await -- deterministic injected loop ports preserve asynchronous contracts */
+ 
 import assert from 'node:assert/strict'
 import {mkdtemp,rm,realpath} from 'node:fs/promises'
 import {tmpdir} from 'node:os'

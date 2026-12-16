@@ -442,7 +442,7 @@ export class DesktopSpace {
         await this.round()
         return this.status()
       case 'call':
-        return {value: await this.callDevice(value.to, value.method, value.params as JsonValue, value.timeoutMs)}
+        return {value: await this.callDevice(value.to, value.method, value.params, value.timeoutMs)}
       case 'owner':
         if (value.preference !== 'auto' && this.sync?.chain.members.has(value.preference) !== true) return {error: 'not_a_member'}
         // A device without memory models cannot extract (S7): it is not offered, and not taken.
@@ -600,7 +600,7 @@ export class DesktopSpace {
    */
   private async resolveJoin(choices: Record<string, JoinSide>): Promise<JsonRecord> {
     const joined = this.joined
-    if (joined === null || joined.peeked === null) return {error: 'not_joining'}
+    if (joined?.peeked == null) return {error: 'not_joining'}
     if (!this.ledger.available) return {error: 'ledger_unavailable'}
     const mine = this.ledger.state()
     // This device may have written since an empty Space was read: it can take nothing then (as peekJoin says).

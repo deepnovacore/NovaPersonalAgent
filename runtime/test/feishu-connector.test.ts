@@ -1234,7 +1234,7 @@ test('board feishu-scope-1213: organizing is priced a request at a time, so a ti
   const estimate=feishuOrganizeEstimator('https://dashscope.aliyuncs.com/compatible-mode/v1','qwen-plus');
   const many=estimate({messages:2000,chars:60_000},{messages:0,chars:0}),one=estimate({messages:40,chars:1200},{messages:0,chars:0});
   assert.ok(many.low!==null&&many.high!==null,'priced');
-  assert.ok(Math.abs(many.low!-one.low!*50)<=5,'2,000 messages cost fifty 40-message requests');
+  assert.ok(Math.abs(many.low-one.low!*50)<=5,'2,000 messages cost fifty 40-message requests');
   assert.equal(estimate({messages:0,chars:0},{messages:0,chars:0}).daily_low,0);
 });
 

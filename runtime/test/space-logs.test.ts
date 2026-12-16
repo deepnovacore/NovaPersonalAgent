@@ -12,7 +12,7 @@ import {DesktopCredentialBridge, composeCredentials} from '../src/desktop/space-
 import {FEISHU_CREDENTIAL_ID, FeishuSpaceSettings, FeishuSyncedCredential} from '../src/connectors/feishu/synced-credential.js'
 import {randomBytes} from 'node:crypto'
 import {FileBindingStore, SpaceSync} from '../src/ledger-v2/space-sync.js'
-import {extractionOff, type DeviceInfo, type SettingsSyncModel} from '../src/personal-agent/settings-sync.js'
+import {extractionOff, type DeviceInfo} from '../src/personal-agent/settings-sync.js'
 import {FakeHub, FakeIdentity, Keyring} from './support/sync-fake-hub.js'
 import {OpLog} from '../src/ledger-v2/op-log.js'
 import {HubFailure} from '../src/ledger-v2/hub-client.js'
@@ -264,7 +264,7 @@ test('17: credentials ride the rounds once the binding is ready, and their engin
     const directory = join(root, name)
     const host = new PersonalAgentHost({path: join(directory, 'personal.json'), userScope: 'test', memory: () => undefined, pool: new SuggestionPool(), evidence: () => null})
     await host.open()
-    const posted: Array<{id: string, values: Record<string, unknown>}> = []
+    const posted: {id: string, values: Record<string, unknown>}[] = []
     const bridge: DesktopCredentialBridge = new DesktopCredentialBridge(randomBytes(32), message => {
       const m = message as {id: string, values: Record<string, {kind: string, value: Record<string, unknown>} | null>}
       posted.push(m)
@@ -381,7 +381,7 @@ test('after a recover gives this desktop a new device id, its device entry is wr
     device = 'new'
     await logs.round()
     assert.equal(logs.lastError, null)
-    assert.deepEqual(Object.keys((logs.settings as SettingsSyncModel).deviceNames).sort(), ['new', 'old'])
+    assert.deepEqual(Object.keys((logs.settings!).deviceNames).sort(), ['new', 'old'])
     await host.close()
   } finally {
     await rm(root, {recursive: true, force: true})

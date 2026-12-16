@@ -85,7 +85,7 @@ function chainHub(genesis: string, race?: () => string) {
   const records = [genesis]
   const reply = (status: number, value: unknown): Response => new Response(JSON.stringify(value), {status})
   const fetcher = (async (input: string | URL | Request, init?: RequestInit) => {
-    const url = new URL(String(input))
+    const url = new URL(input instanceof Request ? input.url : input)
     if (init?.method === 'GET' && url.pathname === '/v1/chain') {
       const after = Number(url.searchParams.get('after') ?? 0)
       return reply(200, {records: records.slice(after), length: records.length})
@@ -94,7 +94,7 @@ function chainHub(genesis: string, race?: () => string) {
       const pending = race
       race = undefined
       if (pending !== undefined) records.push(pending())
-      const record = (JSON.parse(String(init.body)) as {record: string}).record
+      const record = (JSON.parse(init.body as string) as {record: string}).record
       try {
         MemberChain.replay([...records, record])
       } catch (error) {

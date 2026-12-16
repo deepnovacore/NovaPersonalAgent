@@ -1,5 +1,5 @@
-/* eslint-disable @typescript-eslint/require-await -- deterministic fake host ports use Promise contracts */
-/* eslint-disable @typescript-eslint/no-empty-function -- inert fake callbacks and disabled providers */
+ 
+ 
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
 import {stat,mkdtemp,realpath,rm} from 'node:fs/promises'

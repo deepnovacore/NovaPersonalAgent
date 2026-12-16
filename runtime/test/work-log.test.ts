@@ -167,7 +167,7 @@ test('an op too large for one record is refused; a queued op survives a restart'
   assert.ok(saved)
   const file = saved as unknown as {model: Obj}
   const after = new WorkModel('a', structuredClone(file.model))
-  const again = OpLog.open({name: 'work', space: hub.space, model: after, options, file: structuredClone(saved) as never})
+  const again = OpLog.open({name: 'work', space: hub.space, model: after, options, file: structuredClone(saved)})
   await again.sync(hub.as('a'))
   assert.deepEqual(after.claim(scheduleKey('briefing', '2026-12-03T08:00:00.000Z')), {winner: 'a', standing: 'won'})
 })

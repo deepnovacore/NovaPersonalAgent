@@ -40,7 +40,7 @@ const desktopFeedback = (value: unknown): Feedback | null => value === 'like' ||
 function validMessage(m: unknown): m is Obj {
   if (typeof m !== 'object' || m === null) return false
   const v = m as Obj
-  return typeof v.id === 'string' && v.id.length > 0 && v.id.length <= 128 && ['user', 'assistant', 'tool'].includes(v.role) &&
+  return typeof v.id === 'string' && v.id.length > 0 && v.id.length <= 128 && typeof v.role === 'string' && ['user', 'assistant', 'tool'].includes(v.role) &&
     typeof v.text === 'string' && typeof v.at === 'string' &&
     (v.tool_calls === undefined || (Array.isArray(v.tool_calls) && v.tool_calls.every((c: Obj) => typeof c?.id === 'string' && typeof c.name === 'string' && typeof c.arguments === 'string'))) &&
     (v.tool_call_id === undefined || typeof v.tool_call_id === 'string') && (v.report === undefined || typeof v.report === 'string') && (v.feedback === undefined || v.feedback === null || typeof v.feedback === 'string')
@@ -91,7 +91,7 @@ function desktopMessage(conversation: string, synced: Obj): Message {
   // An invalid envelope is dropped, never a reason to refuse the message (14 §2.1).
   const envelope = proactiveEnvelopeSchema.safeParse(synced.proactive)
   return {
-    id: synced.id, conversation_id: conversation, role: synced.role as 'user' | 'assistant',
+    id: synced.id as string, conversation_id: conversation, role: synced.role as 'user' | 'assistant',
     text: clipPoints(synced.text as string, DESKTOP_TEXT_LIMIT), created_at: isoOrNow(synced.at as string),
     ...(synced.interrupted === true ? {delivery: 'interrupted' as const} : {}),
     ...(desktopFeedback(synced.feedback) ? {feedback: desktopFeedback(synced.feedback)!} : {}),
@@ -107,11 +107,11 @@ export class ConversationSyncModel implements LogModel {
     this.#state = (state as ModelState | undefined) ?? {sessions: {}, deleted: [], feedback_adopted: true}
   }
 
-  get state(): Obj { return this.#state as unknown as Obj }
+  get state(): Obj { return this.#state }
   valid(op: Obj): boolean { return validConversationOp(op) }
   /** The feedback adoption flag flipped without an op: it must reach the engine file, or a restart would adopt again over a local clear. */
   unsaved(): boolean { const value = this.#adopted; this.#adopted = false; return value }
-  erases(op: Obj): boolean { return op.type === 'session.delete' || (op.type === 'message.mark' && op.set?.removed === true) }
+  erases(op: Obj): boolean { return op.type === 'session.delete' || (op.type === 'message.mark' && (op.set as Obj | null | undefined)?.removed === true) }
 
   #session(id: string): SessionState {
     return this.#state.sessions[id] ??= {title: null, m: {}, o: [], x: {}}
@@ -157,7 +157,7 @@ export class ConversationSyncModel implements LogModel {
       }
       // Hidden messages are never "missing": the desktop does not show them.
       for (const id of Object.keys(session.m)) {
-        if (seen.has(id) || session.x[id] && !visible(session.x[id]!)) continue
+        if (seen.has(id) || session.x[id] && !visible(session.x[id])) continue
         ops.push({type: 'message.mark', session: item.id, message: id, set: {removed: true}})
         this.#forget(session, id)
       }
@@ -210,7 +210,7 @@ export class ConversationSyncModel implements LogModel {
     const pieces = cutText(synced.text as string, piece => utf8(piece) <= room)
     return [
       {type: 'message.append', session, message: {...synced, text: pieces[0]}},
-      ...pieces.slice(1).map(text => ({type: 'message.more', session, message: synced.id, text})),
+      ...pieces.slice(1).map(text => ({type: 'message.more', session, message: synced.id as string, text})),
     ]
   }
 
@@ -248,7 +248,7 @@ export class ConversationSyncModel implements LogModel {
 
   /** 14 §2.3 on the formal order: tool results follow their call, everything else goes last. */
   #place(conversation: Conversation | undefined, session: SessionState, synced: Obj): void {
-    const call = synced.tool_call_id
+    const call: unknown = synced.tool_call_id
     let at = session.o.length
     if (synced.role === 'tool' && typeof call === 'string') {
       const index = session.o.findIndex(id => {
@@ -299,7 +299,7 @@ export class ConversationSyncModel implements LogModel {
     switch (op.type) {
       case 'session.create': {
         if (this.#state.sessions[id]) return
-        const item = this.#conversation(state, id, id === MAIN ? null : op.title ?? null)
+        const item = this.#conversation(state, id, id === MAIN ? null : (op.title as string | null | undefined) ?? null)
         const session = this.#session(id)
         session.title = id === MAIN ? null : (op.title as string | null) ?? null
         if (id !== MAIN && session.title === null) session.p = item.title
@@ -394,8 +394,8 @@ export class ConversationSyncModel implements LogModel {
           }
           known[2] = (set.feedback as string | null) ?? null
         }
-        if (session.x[mid]) Object.assign(session.x[mid]!, set)
-        else if ('feedback' in set && set.feedback !== null && desktopFeedback(set.feedback) === null && message) session.x[mid] = {...syncedMessage(message), feedback: set.feedback}
+        if (session.x[mid]) Object.assign(session.x[mid], set)
+        else if ('feedback' in set && set.feedback !== null && desktopFeedback(set.feedback) === null && message) session.x[mid] = {...syncedMessage(message), feedback: set.feedback as unknown}
         return
       }
     }
@@ -425,7 +425,7 @@ export class ConversationSyncModel implements LogModel {
         if (!this.#state.deleted.includes(id)) this.#state.deleted.push(id)
       }
       for (const s of (snapshot.sessions as Obj[] | undefined) ?? []) {
-        const id = s.id
+        const id: unknown = s.id
         if (typeof id !== 'string' || this.#state.deleted.includes(id)) continue
         const existing = state.items.find(i => i.id === id)
         if (existing && !SYNCED_KINDS.has(existing.kind)) continue

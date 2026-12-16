@@ -27,15 +27,15 @@ function stubHub(t: TestContext) {
   let writeGate: Promise<void> = Promise.resolve()
   let openWrite = () => {}
   let writing = () => {}
-  let written: Promise<void> = new Promise(done => writing = done)
+  let written = new Promise<void>(done => writing = done)
   const joins: {device: string, signingPublicKey: Jwk, encryptionPublicKey: Jwk}[] = []
   const original = globalThis.fetch
   globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
-    const url = new URL(String(input))
+    const url = new URL(input instanceof Request ? input.url : input)
     const method = init?.method ?? 'GET'
     if (method === 'POST' && url.pathname.endsWith('/v1/chain/spaces')) return reply(200, {})
     if (method === 'POST' && url.pathname.endsWith('/v1/chain/requests')) {
-      joins.push(JSON.parse(String(init!.body)) as typeof joins[number])
+      joins.push(JSON.parse(init!.body as string) as typeof joins[number])
       return reply(200, {})
     }
     if (method === 'GET' && url.pathname.endsWith('/v1/chain') && url.searchParams.get('space') === chain.space) {
@@ -46,11 +46,11 @@ function stubHub(t: TestContext) {
     if (method === 'POST' && url.pathname.endsWith('/v1/chain')) {
       writing()
       await writeGate
-      records.push((JSON.parse(String(init!.body)) as {record: string}).record)
+      records.push((JSON.parse(init!.body as string) as {record: string}).record)
       return reply(200, {length: records.length})
     }
     return reply(404, {error: 'invalid_route'})
-  }) as typeof fetch
+  })
   t.after(() => {
     globalThis.fetch = original
   })

@@ -193,7 +193,7 @@ export function joinPlan(space: LedgerState, mine: LedgerState, choices: Record<
   if (entries.length > 0 || Object.keys(closed).length > 0) {
     body.diary = {...(entries.length > 0 ? {entries} : {}), ...(Object.keys(closed).length > 0 ? {closed} : {})}
   }
-  if (Object.keys(body).length > 0 && Object.keys(replace).length > 0) body.replace = replace as JsonObject
+  if (Object.keys(body).length > 0 && Object.keys(replace).length > 0) body.replace = replace
   return {merge: Object.keys(body).length === 0 ? null : body, forget, days: deleteDays}
 }
 

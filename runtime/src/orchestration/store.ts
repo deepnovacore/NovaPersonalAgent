@@ -6,7 +6,7 @@ import {BUILTIN_PLUGINS,orchCardSchema,orchPolicySchema,workerViewSchema,workerT
 
 export interface InboxEvent {provider:SourceKind;account:string;event_id:string;payload:string;occurred_at?:string}
 export type WorkspaceBinding=OrchWorkspace & {canonical_path:string;identity:{dev:number;ino:number}}
-type AutoRun={cardId:string;revision:string;expires:number;workspaceId?:string}
+interface AutoRun {cardId:string;revision:string;expires:number;workspaceId?:string}
 const live=new Set(['queued','working','waiting','unknown'])
 
 export class OrchestrationStore extends OrchDatabase {
@@ -49,7 +49,7 @@ export class OrchestrationStore extends OrchDatabase {
         !(item.kind==='pull'&&source.dedupe_key.includes(':issue:'))
     }).slice(-200).map(card=>{
       if(card.source.source_kind!=='feishu')return card
-      const worker=(card.worker_id&&workersById.get(card.worker_id))||latestFeishuWorker.get(card.id)
+      const worker=(card.worker_id?workersById.get(card.worker_id):undefined)??latestFeishuWorker.get(card.id)
       if(!worker)return card
       const {worker_id,state,started_at,updated_at}=worker
       return {...card,source:{...card.source,latest_worker:{worker_id,state,started_at,updated_at}}}
@@ -148,7 +148,8 @@ export class OrchestrationStore extends OrchDatabase {
       if((this.workspaceForCard(card)?.workspace_id??null)!==(workspace?.workspace_id??null))throw Error('workspace_chat_unbound')
       return
     }
-    if(!workspace||card.source.workspace_id!==workspace.workspace_id)throw Error('workspace_remote_mismatch')
+    if(!workspace)throw Error('workspace_remote_mismatch')
+    if(card.source.workspace_id!==workspace.workspace_id)throw Error('workspace_remote_mismatch')
     if(card.source.source_kind!=='github')return
     let repo:{owner:string;name:string}|undefined
     try {
@@ -191,7 +192,7 @@ export class OrchestrationStore extends OrchDatabase {
         // A paused or disconnected source stops its queued work too, not only new polling.
         const source=this.get<{state?:string;login?:string|null}>('config',policy.source)
         const live=policy.source==='feishu'?source?.state==='ready':policy.source==='github'?source?.state!=='disconnected'&&!!source?.login:true
-        if(!live||!workspace||policy.mode!=='auto'||!queued||queued.revision!==revision||queued.expires<=Date.now()||
+        if(!live||!workspace||policy.mode!=='auto'||queued?.revision!==revision||queued.expires<=Date.now()||
            (queued.workspaceId??card.source.workspace_id)!==workspaceId||
            queued.expires-600_000<Number(this.cursor(`auto_since:${policy.source}`)??Infinity)||
            card.worker_id||card.source.disposition!=='suggest'||used>=policy.daily_budget)throw Error('orch_auto_not_authorized')

@@ -865,7 +865,7 @@ function mergeReplay(list: unknown[], valid: (Op | null)[], base: Checkpoint): M
     const op = valid[index]
     // §3 step 2, §7.1: a merge whose id replay has already taken does nothing.
     const isMerge = op?.type === 'merge' && !seenHas(head.seen, op)
-    const body = isMerge ? op!.body as JsonObject : {}
+    const body = isMerge ? op.body as JsonObject : {}
     const memory = (body.memory ?? []) as JsonObject[]
     const diary = ((body.diary as JsonObject | undefined)?.entries ?? []) as JsonObject[]
     if (isMerge) {
@@ -879,12 +879,12 @@ function mergeReplay(list: unknown[], valid: (Op | null)[], base: Checkpoint): M
     const entries = head.state.entries, days = head.state.diary.entries
     const landedMemory = new Map<string, string>()
     for (const entry of memory) {
-      const id = entry.id as string, forked = `${id}~${op!.id}`
-      if (has(entries, id) && entries[id]!.op === op!.id) landedMemory.set(id, id)
-      else if (has(entries, forked) && entries[forked]!.op === op!.id) landedMemory.set(id, forked)
+      const id = entry.id as string, forked = `${id}~${op.id}`
+      if (has(entries, id) && entries[id]!.op === op.id) landedMemory.set(id, id)
+      else if (has(entries, forked) && entries[forked]!.op === op.id) landedMemory.set(id, forked)
     }
     const landedDays = new Set<string>()
-    for (const entry of diary) if (has(days, entry.day as string) && days[entry.day as string]!.op === op!.id) landedDays.add(entry.day as string)
+    for (const entry of diary) if (has(days, entry.day as string) && days[entry.day as string]!.op === op.id) landedDays.add(entry.day as string)
     out.landed.set(index, {memory: landedMemory, days: landedDays})
   }
   return out
@@ -895,7 +895,7 @@ function landing(state: LedgerState): string {
   const life = state.life
   return JSON.stringify({
     memory: Object.keys(state.entries).sort().map(id => [id, state.entries[id]!.op]),
-    life: (['todos', 'ideas', 'goals'] as const).map(key => (life[key] as JsonObject[]).map(row => row.id)),
+    life: (['todos', 'ideas', 'goals'] as const).map(key => (life[key]).map(row => row.id)),
     about: (life.profile as {version: number}).version,
     diary: Object.keys(state.diary.entries).sort().map(day => [day, state.diary.entries[day]!.op]),
   })
@@ -910,10 +910,10 @@ export function redact(ops: unknown, base: Checkpoint | Seen = {}): unknown[] {
   if (!Array.isArray(ops)) return []
   const list = ops as unknown[]
   // A checkpoint-shaped base that does not hold is the empty checkpoint; anything else is a `seen` (or none).
-  const state = isObject(base as Json) ? (base as JsonObject).state : undefined
+  const state = isObject(base) ? (base as JsonObject).state : undefined
   const space = isObject(state) ? state.space : undefined
   const checkpoint: Checkpoint = isObject(state)
-    ? typeof space === 'string' && isCheckpoint(space, base) ? base as Checkpoint : emptyCheckpoint('')
+    ? typeof space === 'string' && isCheckpoint(space, base) ? base : emptyCheckpoint('')
     : {state: emptyState(''), seen: isSeen(base as Json) ? base as Seen : {}}
   const seen = checkpoint.seen
   const valid = list.map(validOp)

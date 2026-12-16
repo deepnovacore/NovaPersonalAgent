@@ -30,7 +30,7 @@ function strings(value:unknown,out:string[]=[],depth=0):string[]|null {
   if(typeof value==='string'){if(value.length>4096)return null;out.push(value);return out}
   if(value===null||value===undefined||typeof value==='number'||typeof value==='boolean')return out
   if(depth>=6||typeof value!=='object')return null
-  const items=Object.values(value as object)
+  const items=Object.values(value)
   if(items.length>200)return null
   for(const item of items)if(!strings(item,out,depth+1))return null
   return out

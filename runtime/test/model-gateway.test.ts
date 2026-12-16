@@ -381,6 +381,6 @@ test('the fallback gateway retries a failed call on the second model, never a ca
  assert.deepEqual(seen,['a:gemini-4-hydrogen','b:deepseek-flash'])
  const controller=new AbortController();controller.abort()
  await assert.rejects(gateway.complete({model:'gemini-4-hydrogen',system:'s',prompt:'p',signal:controller.signal}))
- const deltas=[];for await (const delta of gateway.stream({model:'gemini-4-hydrogen',system:'s',prompt:'p'} as any))deltas.push(delta)
+ const deltas=[];for await (const delta of gateway.stream({model:'gemini-4-hydrogen',system:'s',prompt:'p'}))deltas.push(delta)
  assert.equal(deltas.length,1)
 })

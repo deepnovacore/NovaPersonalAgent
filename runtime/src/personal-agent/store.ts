@@ -191,7 +191,6 @@ export class PersonalStore {
         return {from: this.path, to};
     }
     async write(state: PersonalState): Promise<void> {
-        let text: string;
         let parsed: PersonalState;
         try {
             parsed = stateSchema.parse(state);
@@ -210,7 +209,7 @@ export class PersonalStore {
             this.#written.set(item.id, itemText);
         }
         const {items, ...rest} = parsed.conversations;
-        text = JSON.stringify({...parsed, conversations: {...rest, item_files: items.map(item => item.id)}});
+        const text = JSON.stringify({...parsed, conversations: {...rest, item_files: items.map(item => item.id)}});
         if (Buffer.byteLength(text) > MAX_STORE_BYTES)
             throw new PersonalStoreError('personal_store_capacity');
         preparePrivateDatabasePath(this.path);

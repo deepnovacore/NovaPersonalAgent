@@ -7,7 +7,7 @@ const prefix='personal:shown:',provider='fixture-provider'
 interface Item {evidence_id:string;stamp:string;start:number;end:number}
 interface Batch {id:string;items:Item[]}
 interface Draft {work:{id?:string;title:string}[]}
-type Ref={entry_id:string;version:string}
+interface Ref {entry_id:string;version:string}
 
 function setup(){
  const db=new DatabaseSync(':memory:');initializeMemory(db)

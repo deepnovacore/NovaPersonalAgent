@@ -184,7 +184,7 @@ export class NewsService{
     // A provider failure leaves the page unchecked for a later refresh and ends this pass.
     if((error instanceof NewsRankError?error.code:newsRankFailure(error))!=='invalid_response')return}
    if(signal.aborted)return
-   await this.#serial(async()=>{if(!current())return;const next=structuredClone(this.#state),row=next.items.find(i=>i.id===article.id);if(!row||row.content_hash!==article.content_hash)return
+   await this.#serial(async()=>{if(!current())return;const next=structuredClone(this.#state),row=next.items.find(i=>i.id===article.id);if(row?.content_hash!==article.content_hash)return
     row.body_checked=version
     // A score without a substance judgment cannot overturn the thin verdict, so it does not replace the ranking.
     const score=scores?.[0];if(score?.judgment)row.ranking={...score,profile_version:version,ready_at:this.#now().toISOString()};await this.#save(next)})

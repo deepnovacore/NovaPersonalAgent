@@ -297,7 +297,7 @@ export function memoryOperation(db:LedgerDatabase,operation:MemoryOperation,inpu
         const q=z.object({ids:z.array(id).max(20000)}).strict().parse(input)
         result=q.ids.filter(evidenceId=>{
           const record=evidence(db,evidenceId)
-          return !record||record.raw_text===null||!isCurrentEvidence(db,record.id,record.source_id)||(record.retention_until!==null&&Date.parse(record.retention_until)<=Date.now())
+          return record?.raw_text==null||!isCurrentEvidence(db,record.id,record.source_id)||(record.retention_until!==null&&Date.parse(record.retention_until)<=Date.now())
         })
         break
       }
@@ -532,7 +532,7 @@ export function memoryOperation(db:LedgerDatabase,operation:MemoryOperation,inpu
           for(const marked of db.prepare('SELECT entry_id,revision FROM memory_external_expiry WHERE prefix=?').all(q.entry_prefix)){
             const row=current(db,String(marked.entry_id))
             // Changed since (corrected, forgotten, written again): the user's later state stands.
-            if(!row||row.revision!==Number(marked.revision)||row.op==='tombstone'||isPermanentlyPurged(db,row.entry_id))continue
+            if(row?.revision!==Number(marked.revision)||row.op==='tombstone'||isPermanentlyPurged(db,row.entry_id))continue
             // Evidence the user has since corrected away or forgotten stays out, as the merge path would keep it.
             if(row.evidence_refs.some(ref=>{const record=evidence(db,ref);return !record||db.prepare('SELECT 1 FROM memory_suppressed WHERE hash=?').get(record.hash)!==undefined}))continue
             const prior=db.prepare('SELECT payload_json FROM memory_revisions WHERE entry_id=? AND revision=?').get(row.entry_id,row.revision-1)

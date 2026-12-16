@@ -130,6 +130,7 @@ import {distinctNames,mentionGoal,mentionReply,parseDeviceMention,type DeviceMen
 import {chatVoice,type ChatVoiceSource,type ChatVoiceWriter} from './chat-voice.js';
 import {identityContext} from '../composition/identity-context.js';
 import {handoffArmed,handoffSide,readHandoffRecord,recordInterrupted,requeueUnstarted,takeResumable,writeHandoffRecord} from './handoff-resume.js';
+import type {FeishuUserReader} from '../orchestration/feishu.js';
 /** Supplied only by an authenticated transport, never command params. */
 export interface PersonalCommandContext {client_id:string;can_takeover?:boolean;presentation_mode?:'background'|'workbench'|'orb'}
 export interface Evidence {
@@ -176,7 +177,7 @@ export interface PersonalSources {
 /** One connector's on-demand pull for a message window (12-11): fresh, partly done in time, or unavailable and why. */
 export interface MessageFetch { provider: string; status: 'fresh' | 'partial' | 'unavailable'; code?: string; chats_left_out?: number }
 export interface PersonalFeishu {
-    workReader?: import('../orchestration/feishu.js').FeishuUserReader;
+    workReader?: FeishuUserReader;
     /** Pull what the local cache is missing for this window; never throws. */
     fetchWindow?(window: { since: string; before: string }, budgetMs: number, options?: { interactive?: boolean }): Promise<({ status: 'fresh' | 'partial' } | { status: 'unavailable'; code: string }) & { chats_left_out?: number }>;
     /** Chat names as the user sees them, by chat id; kept across restarts. */
@@ -386,7 +387,7 @@ export class PersonalAgentHost {
     spaceDelegate:((input:{goal:string;acceptance:string[];title?:string|undefined;device?:string|undefined;conversation:string})=>{task:string;device:string}|{error:string})|undefined;
     /** Board space-task-progress-1207 C: a delegated task's state and latest steps, asked of its executor now. */
     spaceTaskProgress:((input:{conversation:string;task?:string})=>Promise<Record<string,unknown>>)|undefined;
-    spaceDelegateTargets:(()=>Array<{device:string;name:string;kind:'desktop'|'phone'}>)|undefined;
+    spaceDelegateTargets:(()=>{device:string;name:string;kind:'desktop'|'phone'}[])|undefined;
     /** The user's "@设备名 …" message, stored as completed; a reply only when it could not be handed over. */
     #handOffMention(id:string,text:string,mention:DeviceMention,requestId?:string,sourceTodo?:{id:string;version:number},context:ConversationTurnContext={}):Promise<void>{const references=context.references;return this.#serial(async()=>{
         // As a plain message's own step: closed, or the conversation cleared while this waited, nothing is handed over.
@@ -953,7 +954,7 @@ export class PersonalAgentHost {
         const writer=this.options.writeChatVoice;if(!writer)return;
         if(this.#voicedChat.has(id))return this.#voicedChat.get(id)??undefined;
         const main=this.#state.conversations.items.find(c=>c.id==='chat:main');
-        const recent=(main?.messages??[]).filter(m=>(m.role==='user'||m.role==='assistant')&&m.text.trim()).slice(-6).map(m=>({role:m.role as 'user'|'assistant',text:m.text}));
+        const recent=(main?.messages??[]).filter(m=>(m.role==='user'||m.role==='assistant')&&m.text.trim()).slice(-6).map(m=>({role:m.role,text:m.text}));
         const text=await chatVoice({...input,persona:identityContext(this.modelPersona('chat')),recent,language:/[\u3400-\u9fff]/u.test(input.report)?'zh-CN':'en'},writer,this.#voiceAbort.signal,
             code=>{try{this.options.onDiagnostic?.(`chat_voice_unavailable code=${code}`)}catch{/* diagnostics are optional */}});
         this.#voicedChat.set(id,text??null);if(this.#voicedChat.size>256)this.#voicedChat.delete(this.#voicedChat.keys().next().value!);
@@ -1773,9 +1774,9 @@ export class PersonalAgentHost {
      * interface per connector; readers stay provider-neutral and read the cache afterwards. Failures only degrade.
      */
     async refreshMessages(window: { since: string; before: string }, budgetMs: number, options: { interactive?: boolean } = {}): Promise<MessageFetch[]> {
-        const feishu = this.#feishu?.fetchWindow;
-        if (!feishu) return [];
-        const outcome = await feishu.call(this.#feishu, window, budgetMs, options).catch(() => ({ status: 'unavailable' as const, code: 'failed' }));
+        const feishu = this.#feishu;
+        if (!feishu?.fetchWindow) return [];
+        const outcome = await feishu.fetchWindow(window, budgetMs, options).catch(() => ({ status: 'unavailable' as const, code: 'failed' }));
         return [{ provider: 'feishu', ...outcome }];
     }
     /** Feishu chat names by chat id (empty without Feishu). */

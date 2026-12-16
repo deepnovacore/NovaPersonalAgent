@@ -1,6 +1,6 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {OpLog, type OpLogFile} from '../src/ledger-v2/op-log.js'
+import {OpLog} from '../src/ledger-v2/op-log.js'
 import {SettingsSyncModel, deviceKey, extractionOff, type DeviceTools, type SettingsBinding} from '../src/personal-agent/settings-sync.js'
 import {callPeerTool, peerToolEntries, peerToolName, type DeviceCaller} from '../src/personal-agent/peer-tools.js'
 import type {JsonValue} from '../src/core/events.js'
@@ -26,7 +26,7 @@ function member(hub: FakeHub, keys: Keyring, name: string, tools?: DeviceTools) 
   const settings = new MemorySettings()
   const model = new SettingsSyncModel(settings, null, name, {name: `${name} device`, model: 'x'})
   if (tools) model.tools = tools
-  const log = OpLog.open({name: 'settings', space: hub.space, model, options: {identity: new FakeIdentity(name, keys), save: (_: OpLogFile) => {}, maxEntryBytes: hub.maxEntryBytes}})
+  const log = OpLog.open({name: 'settings', space: hub.space, model, options: {identity: new FakeIdentity(name, keys), save: () => {}, maxEntryBytes: hub.maxEntryBytes}})
   return {settings, model, round: () => log.sync(hub.as(name))}
 }
 
@@ -61,12 +61,12 @@ test('a device that learns no memories says so in its entry, and the others read
   await phone.round()
   assert.deepEqual([...extractionOff(phone.model.state)], [])
   const model = new SettingsSyncModel(new MemorySettings())
-  assert.equal(model.valid({type: 'setting.set', key: 'device.d', value: {name: 'x', model: 'y', extraction: true}} as never), false)
+  assert.equal(model.valid({type: 'setting.set', key: 'device.d', value: {name: 'x', model: 'y', extraction: true}}), false)
 })
 
 test('tool entries are validated', () => {
   const model = new SettingsSyncModel(new MemorySettings())
-  const set = (key: string, value: unknown) => model.valid({type: 'setting.set', key, value} as never)
+  const set = (key: string, value: unknown) => model.valid({type: 'setting.set', key, value})
   assert.equal(set('device.a.tools', phoneTools), true)
   assert.equal(set('device.a.tools', null), true)
   assert.equal(set('device.a.tools', {kind: 'tv', tools: []}), false)

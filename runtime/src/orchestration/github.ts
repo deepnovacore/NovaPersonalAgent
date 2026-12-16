@@ -82,7 +82,7 @@ export class GithubSource {
           if(!workspace)return
           for(const raw of items){
             const item=record(raw),ref=typeof item.html_url==='string'?item.html_url:'',workItem=githubWorkItem(ref)
-            if(!workItem||workItem.kind!==kind||workItem.repo.toLowerCase()!==repo.toLowerCase()||kind==='issue'&&item.pull_request)continue
+            if(workItem?.kind!==kind||workItem.repo.toLowerCase()!==repo.toLowerCase()||kind==='issue'&&item.pull_request)continue
             const key=`${repo}:${kind}:${String(item.id)}`
             const revision=JSON.stringify([item.updated_at??'',item.status??'',item.conclusion??'',item.title,item.body])
             const card=eventCard('github',ref,key,revision,item.title,item.body,workspace.workspace_id)

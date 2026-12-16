@@ -1,5 +1,5 @@
-/* eslint-disable @typescript-eslint/require-await -- deterministic adapter and host fixture ports */
-/* eslint-disable @typescript-eslint/no-empty-function -- intentionally inert fixture callbacks */
+ 
+ 
 import {VirtualClock} from '../src/core/clock.js'
 import assert from 'node:assert/strict'
 import {mkdtemp,realpath,readFile,writeFile,rm} from 'node:fs/promises'

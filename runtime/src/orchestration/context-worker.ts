@@ -1,5 +1,5 @@
-import {WorkerTurns} from '../executors/acp/worker-turns.js'
-import type {CodexAppServerTransport} from '../executors/orchestration.js'
+import {asPromise} from '../core/guards.js'
+import {WorkerTurns, type CodexAppServerTransport} from '../executors/orchestration.js'
 
 export type ContextReply=(prompt:string,signal:AbortSignal)=>Promise<string>
 export type WorkerTransport=Pick<CodexAppServerTransport,'run'|'steer'|'close'> & Partial<Pick<CodexAppServerTransport,'preflight'>>
@@ -8,7 +8,7 @@ export type WorkerTransport=Pick<CodexAppServerTransport,'run'|'steer'|'close'> 
 export function contextWorker(reply:ContextReply,message:(text:string)=>void,idle:()=>void):WorkerTransport {
   const lifetime=new AbortController()
   let turn:AbortController|undefined
-  const turns=new WorkerTurns(async()=>{turn?.abort()},()=>{})
+  const turns=new WorkerTurns(()=>asPromise(()=>{turn?.abort()}),()=>{ /* no permission turn to invalidate */ })
   return {
     async run(input,_observer,deadline,completion) {
       const limit=completion??deadline
@@ -47,6 +47,6 @@ export function contextWorker(reply:ContextReply,message:(text:string)=>void,idl
       const written=await turns.input(input.instruction,signal)
       return {written,code:written?'accepted':'no_active_turn'}
     },
-    async close(){lifetime.abort();turns.close()},
+    close(){return asPromise(()=>{lifetime.abort();turns.close()})},
   }
 }

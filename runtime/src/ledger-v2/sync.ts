@@ -541,9 +541,7 @@ export class SyncLedger {
 
   /** 11 §2: the state shown = checkpoint, then confirmed, then pending. */
   state(): LedgerState {
-    if (this.cached === null) {
-      this.cached = replayFrom(replayFrom(this.file.checkpoint, this.file.confirmed), this.file.pending).state
-    }
+    this.cached ??= replayFrom(replayFrom(this.file.checkpoint, this.file.confirmed), this.file.pending).state
     return this.cached
   }
 
@@ -1153,7 +1151,7 @@ export class SyncLedger {
 
   private async loadSnapshot(hub: Hub): Promise<Reader | null> {
     const snapshot = await hub.getSnapshot()
-    if (snapshot === null || snapshot.space !== this.file.space || !this.identity.verifySnapshot(snapshot)) return null
+    if (snapshot?.space !== this.file.space || !this.identity.verifySnapshot(snapshot)) return null
     let text = ''
     for (const [k, part] of snapshot.parts.entries()) {
       const plain = this.identity.open(snapshot.epoch, snapshotAd(snapshot, k + 1), part)
@@ -1174,7 +1172,7 @@ export class SyncLedger {
       space: this.file.space,
       checkpoint: withoutErased(value.checkpoint),
       confirmed: [],
-      open: value.open as OpenGroup[],
+      open: value.open,
       cursor: snapshot.snapshotSeq,
       started: true,
       creator: this.identity.creator(),
@@ -1338,7 +1336,7 @@ export class SyncLedger {
     const scan = await rebuild(Infinity)
     if (scan === null || scan.clean === 0) return
     const at = scan.clean === scan.reader.cursor ? scan : await rebuild(scan.clean)
-    if (at === null || at.reader.cursor !== scan.clean || at.reader.open.length > 0) return
+    if (at?.reader.cursor !== scan.clean || at.reader.open.length > 0) return
     const checkpoint = replayFrom(at.reader.checkpoint, at.reader.confirmed)
     await this.putSnapshot(hub, {checkpoint, open: [], cursor: at.reader.cursor})
     // Nothing of the rebuilt plaintext is kept.

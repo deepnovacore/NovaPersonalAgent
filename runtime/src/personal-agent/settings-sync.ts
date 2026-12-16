@@ -1,3 +1,4 @@
+import {asPromise} from '../core/guards.js'
 import type {LogModel, LoggedOp, Obj} from '../ledger-v2/op-log.js'
 import type {PersonalSettings} from './contracts.js'
 import {personaScopesSchema, personaStrengthSchema} from '../persona/persona.js'
@@ -118,7 +119,7 @@ const isRecord = (v: unknown): v is Record<string, unknown> => v !== null && typ
 const peerTool = (v: unknown): v is PeerTool => isRecord(v) && typeof v.name === 'string' && TOOL_NAME.test(v.name) &&
   typeof v.title === 'string' && v.title.length >= 1 && v.title.length <= 40 && typeof v.description === 'string' && v.description.length <= 1000 && isRecord(v.parameters) && v.parameters.type === 'object' && typeof v.readonly === 'boolean'
 export const deviceTools = (v: unknown): DeviceTools | null => isRecord(v) && (v.kind === 'desktop' || v.kind === 'phone') && Array.isArray(v.tools) &&
-  v.tools.length <= MAX_TOOLS && v.tools.every(peerTool) && new Set(v.tools.map(t => (t as PeerTool).name)).size === v.tools.length ? v as unknown as DeviceTools : null
+  v.tools.length <= MAX_TOOLS && v.tools.every(peerTool) && new Set(v.tools.map(t => (t).name)).size === v.tools.length ? v as unknown as DeviceTools : null
 /** `device.<id>` or `device.<id>.tools` → `{device, tools}`; null for any other key. Device ids carry no dots. */
 export const deviceKey = (key: string): {device: string, tools: boolean} | null => {
   if (!key.startsWith(DEVICE_KEY_PREFIX)) return null
@@ -301,33 +302,35 @@ export class SettingsSyncModel implements LogModel {
   get extractionOwner(): string { const v = this.#state.settings[EXTRACTION_OWNER_KEY]; return typeof v === 'string' ? v : 'auto' }
   erases(): boolean { return false }
 
-  async changes(): Promise<Obj[]> {
-    const ops: Obj[] = []
-    const local = this.binding.read()
-    // The keys the join flow chose (or true for all), not whether there are any: `pushes` reads the list.
-    const push = this.#state.push
-    delete this.#state.push
-    if (this.device && this.self) local[DEVICE_KEY_PREFIX + this.device] = {...this.self}
-    if (this.device && this.tools) local[DEVICE_KEY_PREFIX + this.device + DEVICE_TOOLS_SUFFIX] = structuredClone(this.tools)
-    if (this.device && this.usage) local[DEVICE_KEY_PREFIX + this.device + DEVICE_USAGE_SUFFIX] = structuredClone(this.usage)
-    for (const [key, value] of Object.entries(local)) {
-      if (!syncedKey(key)) continue
-      // Only this device writes its own entries.
-      const owner = keyOwner(key)
-      if (owner !== null && owner !== this.device) continue
-      // An unset value is not pushed: it would clear what the Space has.
-      const now = canon(value), forced = pushes(push, key) && value != null
-      // This device's own entries say what it is now. If the Space holds something else for them (an op another
-      // process sent under this device id, or a snapshot from before the last change), they go out again even though
-      // `base` already matches: nobody else may correct them.
-      const stale = owner !== null && value != null && now !== canon(this.#state.settings[key])
-      if (this.#state.base[key] === now && !forced && !stale) continue
-      this.#state.base[key] = now
-      if (now === canon(this.#state.settings[key]) && !forced) continue
-      ops.push({type: 'setting.set', key, value: value ?? null})
-      this.#state.settings[key] = value ?? null
-    }
-    return ops
+  changes(): Promise<Obj[]> {
+    return asPromise(() => {
+      const ops: Obj[] = []
+      const local = this.binding.read()
+      // The keys the join flow chose (or true for all), not whether there are any: `pushes` reads the list.
+      const push = this.#state.push
+      delete this.#state.push
+      if (this.device && this.self) local[DEVICE_KEY_PREFIX + this.device] = {...this.self}
+      if (this.device && this.tools) local[DEVICE_KEY_PREFIX + this.device + DEVICE_TOOLS_SUFFIX] = structuredClone(this.tools)
+      if (this.device && this.usage) local[DEVICE_KEY_PREFIX + this.device + DEVICE_USAGE_SUFFIX] = structuredClone(this.usage)
+      for (const [key, value] of Object.entries(local)) {
+        if (!syncedKey(key)) continue
+        // Only this device writes its own entries.
+        const owner = keyOwner(key)
+        if (owner !== null && owner !== this.device) continue
+        // An unset value is not pushed: it would clear what the Space has.
+        const now = canon(value), forced = pushes(push, key) && value != null
+        // This device's own entries say what it is now. If the Space holds something else for them (an op another
+        // process sent under this device id, or a snapshot from before the last change), they go out again even though
+        // `base` already matches: nobody else may correct them.
+        const stale = owner !== null && value != null && now !== canon(this.#state.settings[key])
+        if (this.#state.base[key] === now && !forced && !stale) continue
+        this.#state.base[key] = now
+        if (now === canon(this.#state.settings[key]) && !forced) continue
+        ops.push({type: 'setting.set', key, value: value ?? null})
+        this.#state.settings[key] = value ?? null
+      }
+      return ops
+    })
   }
 
   apply(ops: LoggedOp[]): Promise<void> {
@@ -345,7 +348,7 @@ export class SettingsSyncModel implements LogModel {
     })
   }
 
-  snapshot(): Obj { return {settings: {...this.#state.settings}} as Obj }
+  snapshot(): Obj { return {settings: {...this.#state.settings}} }
 
   restore(snapshot: Obj): Promise<void> {
     return this.#guard(async () => {

@@ -1,4 +1,4 @@
-/* eslint-disable @typescript-eslint/require-await -- deterministic process fakes implement async owner contracts */
+ 
 import assert from 'node:assert/strict'
 import {spawn, type ChildProcess} from 'node:child_process'
 import {EventEmitter} from 'node:events'

@@ -42,7 +42,7 @@ export interface MessageDigestWindow {
  stats:{messages:number;folded:number;batches:number;cached:number;called:number;omitted:number}
 }
 
-const digest=(value:unknown)=>createHash('sha256').update(canonicalJson(value as JsonValue)).digest('hex')
+const digest=(value:unknown)=>createHash('sha256').update(canonicalJson(value)).digest('hex')
 const scrubber=new SensitiveContentPolicy()
 /** An opaque, stable label for a conversation; the model never sees the connector's identifiers. */
 export const conversationLabel=(group:string)=>'c'+digest(group).slice(0,8)

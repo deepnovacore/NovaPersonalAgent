@@ -3,8 +3,8 @@ import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {prepareManagedCodexMcp, managedMcpEnvironment, type ManagedCodexMcp} from '../src/executors/codex/managed-mcp.js'
 import {parseCapabilityRegistry} from '../src/config/capability-registry.js'
-/* eslint-disable @typescript-eslint/require-await -- deterministic fakes implement async host contracts */
-/* eslint-disable @typescript-eslint/no-empty-function -- inert fake callbacks model blocked/no-op resources */
+ 
+ 
 import assert from 'node:assert/strict'
 import {spawn as spawnChild} from 'node:child_process'
 import {PassThrough, Writable} from 'node:stream'

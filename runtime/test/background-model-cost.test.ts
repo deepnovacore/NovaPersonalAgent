@@ -28,7 +28,7 @@ const context=(previous:UnderstandingProducts):ProductGenerationContext=>({proje
 const NOW='2026-12-13T08:00:00.000Z'
 
 test('products prompt carries only the identity fields of the stored products, never the draft or source list',()=>{
- const lean=productPrompt(entries,context(fullProducts()),NOW),bloated=productPrompt(entries,context(bloatedSnapshot() as unknown as UnderstandingProducts),NOW)
+ const lean=productPrompt(entries,context(fullProducts()),NOW),bloated=productPrompt(entries,context(bloatedSnapshot()),NOW)
  assert.equal(bloated,lean,'extra snapshot fields never reach the prompt')
  const previous=JSON.parse(lean).previous as ReturnType<typeof previousForPrompt>
  assert.deepEqual(Object.keys(previous.projects[0]!).sort(),['id','name','relation','status','summary'])

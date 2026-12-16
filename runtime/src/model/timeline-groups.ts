@@ -116,7 +116,7 @@ export function validateTimelineReconcile(reply:unknown,groupCount:number,topicC
  // Canonical ids only (no leading zeros), so `n0` and `n00` cannot name one topic twice.
  const seen=new Set<string>(),topic=(id:unknown)=>typeof id==='string'&&/^n(?:0|[1-9]\d{0,5})$/u.test(id)&&Number(id.slice(1))<topicCount
  const out:{attach:{topic:string;to_group:string}[];new_groups:{members:string[]}[]}={attach:[],new_groups:[]}
- for(const row of attach){
+ for(const row of attach as unknown[]){
   if(!row||typeof row!=='object'||Array.isArray(row)||!only(row,['topic','to_group']))return {ok:false,reason:'row_schema'}
   const {topic:id,to_group:to}=row as Record<string,unknown>
   if(!topic(id))return {ok:false,reason:'unknown_topic'}
@@ -124,7 +124,7 @@ export function validateTimelineReconcile(reply:unknown,groupCount:number,topicC
   if(seen.has(id as string))return {ok:false,reason:'repeated_topic'}
   seen.add(id as string);out.attach.push({topic:id as string,to_group:to})
  }
- for(const row of created){
+ for(const row of created as unknown[]){
   const members=row&&typeof row==='object'&&!Array.isArray(row)&&only(row,['members'])?(row as Record<string,unknown>).members:undefined
   if(!Array.isArray(members))return {ok:false,reason:'row_schema'}
   if(!members.length)return {ok:false,reason:'empty_members'}

@@ -77,7 +77,7 @@ export function clipTimelineCard(card:unknown):unknown{
  for(const [field,max] of Object.entries(CARD_TEXT_LIMITS))if(field in out)out[field]=clip(out[field],max)
  for(const [field,limits] of Object.entries(PART_TEXT_LIMITS)){
   const parts=out[field];if(!Array.isArray(parts))continue
-  out[field]=parts.slice(0,PART_COUNT_LIMITS[field]).map(part=>{if(!part||typeof part!=='object'||Array.isArray(part))return part;const copy:Record<string,unknown>={...part as Record<string,unknown>};for(const [key,max] of Object.entries(limits))if(key in copy)copy[key]=clip(copy[key],max);return copy})
+  out[field]=(parts as unknown[]).slice(0,PART_COUNT_LIMITS[field]).map(part=>{if(!part||typeof part!=='object'||Array.isArray(part))return part;const copy:Record<string,unknown>={...part as Record<string,unknown>};for(const [key,max] of Object.entries(limits))if(key in copy)copy[key]=clip(copy[key],max);return copy})
  }
  return out
 }

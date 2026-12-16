@@ -87,7 +87,7 @@ async function chatUsage(options: {provider: 'qwen' | 'self-hosted', baseUrl: st
     onUsage: report => reports.push(report),
     fetchImpl: () => Promise.resolve(new Response(frames.map(f => 'data: ' + JSON.stringify(f) + '\n\n').join('') + 'data: [DONE]\n\n', {headers: {'content-type': 'text/event-stream'}}))})
   const session = factory.open()
-  try { for await (const _ of session.stream({inputs: [{kind: 'user_text', text: 'hi'}], tools: [], reasoning: options.reasoning, signal: new AbortController().signal})) { /* drain */ } }
+  try { for await (const frame of session.stream({inputs: [{kind: 'user_text', text: 'hi'}], tools: [], reasoning: options.reasoning, signal: new AbortController().signal})) void frame /* drain */ }
   finally { await session.close() }
   assert.equal(reports.length, 1)
   return reports[0]!

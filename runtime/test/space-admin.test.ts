@@ -26,7 +26,7 @@ test('space-admin forwards allowed Space actions with the master token only', {s
   const pairing = new ClientPairing(master, join(dir, 'devices.json'))
   const admin = new SpaceAdmin(master)
   pairing.routes.push(admin)
-  const server = new ClientServer({token: master, pairing, port: 0} as unknown as ConstructorParameters<typeof ClientServer>[0])
+  const server = new ClientServer({token: master, pairing, port: 0})
   t.after(async () => { await server.close(); rmSync(dir, {recursive: true, force: true}) })
   const {port} = await server.start()
 
