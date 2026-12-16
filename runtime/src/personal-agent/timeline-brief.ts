@@ -1,4 +1,5 @@
 import {selectTimelineInputs} from './timeline-inputs.js'
+import {InputSettle} from './input-settle.js'
 import {modelTemporalSchema,temporalSchema,resolvedTimeSchema,resolveTimelineTimeDetailed,effectiveTimelineAnchor} from './timeline-time.js'
 import {stripInternalIds} from './internal-ids.js'
 import {SensitiveContentPolicy} from '../memory/sensitivity.js'
@@ -368,7 +369,7 @@ export class TimelineBrief {
  update(inputs:readonly TimelineInput[],date:string,timezone:string,access:TimelineAccess={scope:'local',allowed:true,legacy_refs:inputs.map(input=>input.id)}){
   this.setAccess(access);this.#loaded=true
   const old=this.#key(),previous=this.#inputs,previousDate=this.#date,previousZone=this.#timezone,pending=this.#pendingValidation;this.#pendingValidation=false;const eligible=inputs.filter(input=>input.text.trim()&&!sensitive(input.text)),selected=selectTimelineInputs(eligible.filter(input=>!input.history_only)),selectedIds=new Set(selected.map(input=>input.id)),retained=new Set(this.retainedEvidenceIds());this.#inputs=[...selected,...eligible.filter(input=>retained.has(input.id)&&!selectedIds.has(input.id))];this.#date=date;this.#timezone=timezone
-  if(old!==this.#key()){const additionsOnly=previous.length>0&&this.#compatible(previous,previousDate,previousZone);if(!additionsOnly){this.#abort.abort();this.#abort=new AbortController()}this.#error=null;this.#status=this.#run&&additionsOnly?'working':this.#current()?'ready':this.#inputs.length?'queued':'idle';this.changed()}
+  if(old!==this.#key()){const additionsOnly=previous.length>0&&this.#compatible(previous,previousDate,previousZone);if(!additionsOnly){this.#settle.withdrawn();this.#abort.abort();this.#abort=new AbortController()}this.#error=null;this.#status=this.#run&&additionsOnly?'working':this.#current()?'ready':this.#inputs.length?'queued':'idle';this.changed()}
   else if(pending){if(this.#current())this.#status=this.#run?'working':'ready';this.changed()}
   // Bind legacy output only while every original reference can still prove its scope.
   const safe=new Set(access.legacy_refs);let migrated=false
@@ -383,7 +384,7 @@ export class TimelineBrief {
   const stop=()=>{clearTimeout(this.#timer);this.#timer=undefined}
   if(!this.#access?.allowed||this.#pendingValidation||this.#defer||!this.#opened||!this.generate||this.#run||!this.#inputs.some(input=>!input.history_only)||this.#key()===this.#state.checkpoint.generation&&this.#state.perspective_revision===1)return stop()
   const due=this.#scheduleDelay();if(due===undefined)return stop()
-  this.#arm(Math.max(due,this.#job?.retryIn()??0,this.#lastCancelled+TIMELINE_BACKLOG_SPACING_MS-Date.now()))
+  this.#arm(Math.max(due,this.#job?.retryIn()??0,this.#lastCancelled+TIMELINE_BACKLOG_SPACING_MS-Date.now(),this.#settle.wait()))
  }
  // A timer already due sooner stands: a stream of updates must not keep pushing a pending run back.
  #arm(delay:number){const at=Date.now()+delay;if(this.#timer!==undefined&&this.#timerAt<=at)return;clearTimeout(this.#timer);this.#timerAt=at;this.#timer=setTimeout(()=>{this.#timer=undefined;void this.refresh({force:false})},delay);this.#timer.unref()}
@@ -397,6 +398,8 @@ export class TimelineBrief {
  #lastFinished=0
  /** When a run was last stopped by changed inputs: the next one waits a minute instead of starting at once. */
  #lastCancelled=0
+ /** After a stop, the next automatic run waits for withdrawals to settle (see InputSettle). */
+ #settle=new InputSettle()
  /** Pending batches after the last two runs: a backlog that did not shrink falls back to the ordinary spacing. */
  #pendingAfter:[number|undefined,number|undefined]=[undefined,undefined]
  #scheduleDelay():number|undefined{
@@ -435,6 +438,8 @@ export class TimelineBrief {
   // A scheduled synthesis waits out the backoff after failed runs and never starts while the user is in a conversation;
   // one the user asked for does neither.
   if(!force&&this.#job&&!this.#job.ready()){this.#schedule();return}
+  // A timer armed before the latest withdrawal still fires: it re-arms for the settled time instead of starting.
+  if(!force&&this.#settle.wait()>0){this.#schedule();return}
   if(!force&&this.#foregroundBusy?.()){this.#arm(FOREGROUND_RETRY_MS);return}
   // A paused device checks again later: ownership moves after two days, or the user turns on updating here.
   if(!force&&this.#allowed?.()===false){this.#arm(NOT_OWNER_RETRY_MS);return}
@@ -529,7 +534,7 @@ export class TimelineBrief {
    // Batches that failed leave their inputs uncovered: the run counts as failed, so the retry backs off instead of repeating at once.
    // Only a provider failure backs the job off; a batch whose reply was unusable is the writer's to retry or set aside.
    if(await publish(generated,true))outcome=this.#state.diagnostics?.failed_batches.some(failed=>failed.reason==='generation_failed')?'failed':'completed'
-  }catch(error){if(!cancel.aborted){if(error instanceof Error&&'diagnostics' in error){const parsed=timelineDiagnosticsSchema.safeParse(error.diagnostics);if(parsed.success)this.#state.diagnostics=parsed.data}this.#state.failure={name:error instanceof Error?error.name:'unknown',code:error instanceof Error&&['invalid_timeline_evidence','invalid_timeline_selection','timeline_batches_failed','processing_consent_required'].includes(error.message)?error.message:error instanceof Error&&'classification' in error&&typeof error.classification==='string'?error.classification:'unavailable',...(error instanceof z.ZodError?{issues:error.issues.map(issue=>({code:issue.code,path:issue.path.map(part=>typeof part==='number'?part:String(part)),...('maximum' in issue&&typeof issue.maximum==='number'?{maximum:issue.maximum}:{})}))}:{})};await this.#save().catch(()=>undefined)}if(cancel.aborted){this.#status=this.#inputs.length?'queued':'idle';this.#error=null;this.#state.last_attempt=0;this.#lastCancelled=Date.now()}else{outcome='failed';this.#status='failed';this.#error=timeout.aborted?'timeline_generation_timeout':'timeline_generation_failed'}}finally{await end?.(outcome,modelCalls);this.#lastFinished=Date.now();if(!cancel.aborted)this.#pendingAfter=[this.#pendingAfter[1],this.#state.diagnostics?.pending_batches];this.#run=undefined;this.changed();this.#schedule()}})()
+  }catch(error){if(!cancel.aborted){if(error instanceof Error&&'diagnostics' in error){const parsed=timelineDiagnosticsSchema.safeParse(error.diagnostics);if(parsed.success)this.#state.diagnostics=parsed.data}this.#state.failure={name:error instanceof Error?error.name:'unknown',code:error instanceof Error&&['invalid_timeline_evidence','invalid_timeline_selection','timeline_batches_failed','processing_consent_required'].includes(error.message)?error.message:error instanceof Error&&'classification' in error&&typeof error.classification==='string'?error.classification:'unavailable',...(error instanceof z.ZodError?{issues:error.issues.map(issue=>({code:issue.code,path:issue.path.map(part=>typeof part==='number'?part:String(part)),...('maximum' in issue&&typeof issue.maximum==='number'?{maximum:issue.maximum}:{})}))}:{})};await this.#save().catch(()=>undefined)}if(cancel.aborted){this.#status=this.#inputs.length?'queued':'idle';this.#error=null;this.#state.last_attempt=0;this.#lastCancelled=Date.now();this.#settle.stopped()}else{outcome='failed';this.#status='failed';this.#error=timeout.aborted?'timeline_generation_timeout':'timeline_generation_failed'}}finally{await end?.(outcome,modelCalls);this.#lastFinished=Date.now();if(!cancel.aborted){this.#settle.finished();this.#pendingAfter=[this.#pendingAfter[1],this.#state.diagnostics?.pending_batches]}this.#run=undefined;this.changed();this.#schedule()}})()
   this.#run=work;await work
  }
  async dismiss(id:string){if(!this.snapshot().cards.some(card=>card.id===id))throw Error('stale_reference');this.#state.dismissed=[...new Set([...this.#state.dismissed,`${this.#access!.scope}:${id}`])];await this.#save();this.#loadFailed=false;this.changed()}

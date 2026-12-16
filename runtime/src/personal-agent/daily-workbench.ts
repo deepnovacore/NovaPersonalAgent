@@ -9,6 +9,7 @@ import type {ProjectDigest} from './project-digests.js'
 import type {LifeService} from './life.js'
 import {sourceTagSchema} from '../memory/provenance.js'
 import {automaticWorkbenchMatter,validWorkbenchMatter,workbenchBatches,workbenchCompositionSchema,workbenchExistingCandidates,workbenchHash,workbenchMatterSchema,workbenchRefSchema,workbenchSensitive,type WorkbenchExisting,type WorkbenchGenerator,type WorkbenchMatter} from './workbench-evidence.js'
+import {InputSettle} from './input-settle.js'
 
 const matterSchema=workbenchMatterSchema.extend({id:z.string(),group:z.string(),observed_at:z.string().default('')})
 const cardSchema=z.object({scope:z.string().optional(),id:z.string(),candidate_id:z.string(),tab:z.enum(['ideas','goals']),title:z.string(),body:z.string(),why:z.string().nullable(),next:z.string().nullable(),refs:z.array(workbenchRefSchema),sources:z.array(sourceTagSchema),update:z.object({id:z.string(),kind:z.literal('goal'),version:z.number(),status:z.string()}).optional()})
@@ -81,7 +82,7 @@ export class DailyWorkbench {
    const next=inputs.filter(input=>input.text.trim()&&!workbenchSensitive(input.text)).sort((a,b)=>a.id.localeCompare(b.id))
    // Only a withdrawn source invalidates an interpretation. A version bump is a message edit,
    // a rescan or a pause: it must not cancel a run that is already paying for model calls.
-   if(this.#inputs.some(old=>!next.some(input=>input.id===old.id))){this.#abort.abort();this.#abort=new AbortController()}
+   if(this.#inputs.some(old=>!next.some(input=>input.id===old.id))){this.#settle.withdrawn();this.#abort.abort();this.#abort=new AbortController()}
    this.#inputs=next;this.#validatedScope=scope;this.#pendingValidation=false;if(this.#error==='sources_unavailable')this.#error=null;
    const kept=this.#state.cache.filter(c=>c.basis.every(ref=>next.some(input=>input.id===ref.id&&input.version===ref.version)))
    if(kept.length!==this.#state.cache.length){this.#state.cache=kept;this.#state.compositions=[];this.#recordHistory(this.#state.cards,this.#state.updated_at??this.#now().toISOString());this.#state.cards=this.#state.cards.filter(card=>this.#grounded(card.refs));await this.#save()}
@@ -92,7 +93,8 @@ export class DailyWorkbench {
  #schedule(){clearTimeout(this.#timer);if(!this.#opened||this.#defer||this.#run||!this.#inputs.length||!this.options.ready()||this.#state.automatic_day>=this.#day()||this.#state.key===this.#key())return
   // The automatic run never starts while the user is in a conversation.
   const fire=()=>{if(this.options.foregroundBusy?.()){this.#timer=setTimeout(fire,this.options.foregroundRetryMs??FOREGROUND_RETRY_MS);this.#timer.unref();return}void this.refresh(true)}
-  this.#timer=setTimeout(fire,3000);this.#timer.unref()
+  // After a run stopped by withdrawn sources, wait for them to settle (InputSettle); each sync re-arms with the new wait.
+  this.#timer=setTimeout(fire,Math.max(3000,this.#settle.wait()));this.#timer.unref()
  }
  #grounded(refs:readonly {entry_id:string;version:string|number}[]){return refs.every(ref=>this.#inputs.some(input=>input.id===ref.entry_id&&input.version===String(ref.version)))}
  sourcesForRefs(refs:readonly {entry_id:string;version:string|number}[]){return refs.flatMap(ref=>{const input=this.#inputs.find(input=>input.id===ref.entry_id&&input.version===String(ref.version));return input?.source?[input.source]:[]})}
@@ -117,21 +119,28 @@ export class DailyWorkbench {
  async refresh(automatic=false,force=false):Promise<void>{
   if(this.#run)return this.#run
   // The run includes closing its record, so whoever joins it, and close(), wait for both.
-  const work=(async()=>{let threw=false;this.#modelCalls=0;this.#interrupted=false
+  const work=(async()=>{let threw=false;this.#modelCalls=0;this.#interrupted=false;this.#attempted=false;this.#rearm=false
    try{await this.#refresh(automatic,force)}catch(error){threw=true;throw error}
-   finally{const record=this.#record;this.#record=undefined;if(record)await (await record)(!threw&&this.#status!=='failed'?'completed':this.#interrupted?'cancelled':'failed',this.#modelCalls)}
+   finally{if(this.#interrupted)this.#settle.stopped();else if(this.#attempted)this.#settle.finished();const record=this.#record;this.#record=undefined;if(record)await (await record)(!threw&&this.#status!=='failed'?'completed':this.#interrupted?'cancelled':'failed',this.#modelCalls)}
   })();this.#run=work
-  try{await work}finally{this.#run=undefined;this.options.changed()}
+  try{await work}finally{this.#run=undefined;if(this.#rearm||this.#interrupted)this.#schedule();this.options.changed()}
  }
  /** The record of the run in flight, opened by its first model call: a refresh answered from the cache is not a run. */
  #record:Promise<(outcome:JobOutcome,modelCalls?:number)=>Promise<void>>|undefined
  #modelCalls=0;#interrupted=false
+ #settle=new InputSettle()
+ /** Whether this refresh got past its early returns and ran; only such a run ends a settle wait. */
+ #attempted=false
+ /** An automatic run that was held for settling, or stopped: arm the next one once this refresh is released. */
+ #rearm=false
  #model:WorkbenchGenerator=(request,signal)=>{this.#record??=this.options.job?.().begin(this.#key());this.#modelCalls++;return this.options.generate(request,signal)}
  async #refresh(automatic:boolean,force:boolean){
   await this.sync();if(!this.#opened||this.#defer||!this.#inputs.length||!this.options.ready()||this.#error==='sources_unavailable'||this.#error==='cache_invalid')return
   if(automatic&&!force&&this.#state.automatic_day>=this.#day())return
   const key=this.#key();if(!force&&key===this.#state.key){this.#status='ready';return}
-  clearTimeout(this.#timer);this.#status='working';this.#error=null;this.#state.failure=null
+  // The sync above may have found another withdrawal: an automatic run keeps waiting, and is re-armed once this one is released.
+  if(automatic&&!force&&this.#settle.wait()>0){this.#rearm=true;return}
+  clearTimeout(this.#timer);this.#attempted=true;this.#status='working';this.#error=null;this.#state.failure=null
   // A full run includes bounded extraction, global review and multiple sequential composition batches.
   const cancel=this.#abort.signal,signal=AbortSignal.any([cancel,AbortSignal.timeout(1800000)]),inputs=structuredClone(this.#inputs),day=this.#day(),timezone=this.options.timezone(),scope=this.#scope(),spentDay=this.#state.automatic_day
   const guard=()=>{signal.throwIfAborted();if(!this.#opened)throw Error('workbench_closed');if(scope!==this.#scope())throw Error('context_authorization_changed')}
