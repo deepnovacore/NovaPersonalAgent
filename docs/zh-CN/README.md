@@ -38,6 +38,7 @@
       <h3>1. 快速开始</h3>
       <ul>
         <li><a href="getting-started.md"><strong>上手指南</strong></a> — 安装、配置密钥与源码启动。</li>
+        <li><a href="upgrading.md"><strong>升级与数据目录</strong></a> — 升级、固定版本、迁移数据目录与降级。</li>
         <li><a href="features.md"><strong>功能概览</strong></a> — 核心能力、使用边界与交互方式。</li>
         <li><a href="support-matrix.md"><strong>支持矩阵</strong></a> — 集成与级联语音管线、大模型、视觉与连接器。</li>
         <li><a href="../releases/v1.2.0.md"><strong>v1.2.0 版本说明（英文）</strong></a> — 新版亮点与升级说明（更早：<a href="../releases/v1.1.0.md">v1.1.0</a>、<a href="../releases/v1.0.0.md">v1.0.0</a>、<a href="../releases/v0.4.0.md">v0.4.0</a>）。</li>

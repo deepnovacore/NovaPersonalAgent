@@ -38,6 +38,7 @@
       <h3>1. Start Here</h3>
       <ul>
         <li><a href="getting-started.md"><strong>Getting Started</strong></a> — Install, configure credentials, and run from source.</li>
+        <li><a href="upgrading.md"><strong>Upgrading</strong></a> — Upgrade, pin a release, move the data directory, downgrade.</li>
         <li><a href="features.md"><strong>Features</strong></a> — Core capabilities, limits, and interaction model.</li>
         <li><a href="support-matrix.md"><strong>Support Matrix</strong></a> — Integrated &amp; cascaded voice pipelines, LLMs, vision, and connectors.</li>
         <li><a href="../releases/v1.2.0.md"><strong>v1.2.0 Release Notes</strong></a> — Highlights and upgrade notes (earlier: <a href="../releases/v1.1.0.md">v1.1.0</a>, <a href="../releases/v1.0.0.md">v1.0.0</a>, <a href="../releases/v0.4.0.md">v0.4.0</a>).</li>

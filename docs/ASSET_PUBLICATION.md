@@ -304,6 +304,53 @@ On 2026-12-09 the project owner reviewed a local design board and approved optio
 | `clients/desktop/resources/tray/trayUnreadTemplate.png` | `ee50cdaee56d5511ec61729bec44f8fc8ed5cb557a07b2c799f446c84a8182e6` |
 | `clients/desktop/resources/tray/trayUnreadTemplate@2x.png` | `00575ca848b7d4b9ad0a07c57cc750800009ae5b6c031799fe8620e2383d288e` |
 
+## Lighthouse app icon, tray and menu-bar icons (2026-12-15)
+
+On 2026-12-15 the project owner reviewed local design boards and approved the lighthouse icon (a soft sky, one warm beam, the Nova star and a mid-blue sea) for the public repository and the v1.2.0 release. It replaces the Eclipse app icon, launcher icons, tray icons and macOS menu-bar template recorded above, and contains no character artwork. The masters are `assets/brand/app-icon/*.svg`; `assets/brand/app-icon/app-icon.mjs` and `clients/desktop/scripts/make-icons.mjs` derive the rasters. The approval covers these exact files; new sizes or edits need separate review.
+
+| File | SHA-256 |
+| --- | --- |
+| `assets/brand/app-icon/app-icon.mjs` | `ac0bb79f96ca38a18fe94157a6d4d9859adc0ab37d86aac86d089e50ea672903` |
+| `assets/brand/app-icon/icon-blue.svg` | `f888f0819cd1a3dfc6adaed7dd285183dece7a346a30ea3bdfc0c678dec66d92` |
+| `assets/brand/app-icon/icon-dark.svg` | `89b4269e6b87dc6d6376fc71499b76510e8a86119b651d04752913c61ee98987` |
+| `assets/brand/app-icon/icon-light.svg` | `66c83d087f4e86401aee75828dfd41e031aec654a4b5090ebf5a71d3ddd9fa1b` |
+| `assets/brand/app-icon/icon-macos.svg` | `42fe148f14fce3aa1a846e02052d27fe6bd4e1947cb328401f9cc3d034a918f4` |
+| `assets/brand/npa-header.svg` | `28d43b26da50f8bb822b1255433172fc0e3d1921b5fa7bc77d6210b625fe4fd3` |
+| `assets/brand/teaser-en.webp` | `8eea422369bcae5ced3c24bc744d37f1fca42a5927c1bd5f14ea834625801931` |
+| `assets/brand/teaser-zh.webp` | `3f9f784f1f29cc9c132b1ab19788fae459684dabf73533b073c6e1a6682713ea` |
+| `clients/desktop/resources/icon-source/1024x1024.png` | `91cbfff8eff6d6a9f9e475c4a4da2400b54a5d644e55ab6835052ca9efacf494` |
+| `clients/desktop/resources/icon-source/128x128.png` | `86abad4716f9f15679ffbe75f34082daf9569449cc6503f53f6b50927a7fab4d` |
+| `clients/desktop/resources/icon-source/16x16.png` | `a0178cc61d2e8701f7e0e30328d28a117c9679621528ee3d568fc7dd430aee2f` |
+| `clients/desktop/resources/icon-source/22x22.png` | `24900a0115493f7030c2f6abdc3c530741d919da79c6f978b57d709c21abce77` |
+| `clients/desktop/resources/icon-source/24x24.png` | `00ead0379369754807e841c79a6b666d213948efdcdb01b399995b8bce9dc633` |
+| `clients/desktop/resources/icon-source/256x256.png` | `c6b5cdf5e500c47d88e619fcac3f78c928a21eb7e51c4c1d1f30e01a1ad73f8a` |
+| `clients/desktop/resources/icon-source/32x32.png` | `2a60f44dbea7d8f2707135e2ecaf0aedd9a36fc067140b97d6a6c5b1b3a466d4` |
+| `clients/desktop/resources/icon-source/44x44.png` | `fba52b7b84e6d1aad95ac476230667121e61fea47bc934153343eabb08a32b40` |
+| `clients/desktop/resources/icon-source/48x48.png` | `fd88a9ed8a230e058f6c277ee990478ae20203695f006588e38d5e2f88a85f6c` |
+| `clients/desktop/resources/icon-source/512x512.png` | `ccd994cd4b5198da342af3dbf3b819f7358aa95f3e85e239103671926e2d997c` |
+| `clients/desktop/resources/icon-source/64x64.png` | `e0dbbb0cd60a6131052fd2623231bbb5c238f74987ddf0ec0be43b37f018186a` |
+| `clients/desktop/resources/tray-source/16x16.png` | `26fea15f2142243172247def7193ecf8eddb5035244cddf87f9562a4f33bba87` |
+| `clients/desktop/resources/tray-source/22x22.png` | `e73dade8622200bf206c33d5137fdd919a1832c12f52e92dde8dfaec6c6b40bf` |
+| `clients/desktop/resources/tray-source/32x32.png` | `6a67bcd5340594bec619adb99e60f9d023fb8dd09dffbd08e5d2563473dabc9f` |
+| `clients/desktop/resources/tray-source/44x44.png` | `f287fa8022fd1a4ed17c9f125042103a9c51073781b8d60c4d62023270b157bc` |
+| `clients/desktop/resources/tray-source/64x64.png` | `f15a845f11ed3063a17c2b3b80eb17ee92742c6b1204880bf05777a63884fef8` |
+| `clients/desktop/resources/tray-source/trayTemplate.svg` | `0235dd20a7bdda06abcbe6763f939ee7a4a4cfbd4138447e79d81f42ba5ebe37` |
+| `clients/desktop/resources/tray-source/trayUnreadTemplate.svg` | `73ae4ddde120e41730b428e1f5871520eda0fc7a6ddf24bc3059a86390719fc1` |
+| `clients/desktop/resources/tray/tray-16.png` | `26fea15f2142243172247def7193ecf8eddb5035244cddf87f9562a4f33bba87` |
+| `clients/desktop/resources/tray/tray-16@2x.png` | `6a67bcd5340594bec619adb99e60f9d023fb8dd09dffbd08e5d2563473dabc9f` |
+| `clients/desktop/resources/tray/tray-22.png` | `e73dade8622200bf206c33d5137fdd919a1832c12f52e92dde8dfaec6c6b40bf` |
+| `clients/desktop/resources/tray/tray-22@2x.png` | `f287fa8022fd1a4ed17c9f125042103a9c51073781b8d60c4d62023270b157bc` |
+| `clients/desktop/resources/tray/tray-32.png` | `6a67bcd5340594bec619adb99e60f9d023fb8dd09dffbd08e5d2563473dabc9f` |
+| `clients/desktop/resources/tray/tray-32@2x.png` | `f15a845f11ed3063a17c2b3b80eb17ee92742c6b1204880bf05777a63884fef8` |
+| `clients/desktop/resources/tray/trayTemplate.png` | `ca8ec77d23f9df08da1620c573bb5733a02fcd7022228a94de0629596df7b42c` |
+| `clients/desktop/resources/tray/trayTemplate@2x.png` | `1c1b41d25061b00d9c84e48819e516a3d461ab0f9c89157d72ce02bbfbb09655` |
+| `clients/desktop/resources/tray/trayUnreadTemplate.png` | `ef5b0767900e2d3dd8beba22422803418b2f5022e3446f98acaf59da5050a91d` |
+| `clients/desktop/resources/tray/trayUnreadTemplate@2x.png` | `03a8607b8b7d65a1751fc00b5d59a785d0aa544600d05bb630bdb6244bbd8fc1` |
+| `clients/flutter/android/app/src/main/res/mipmap-nodpi/ic_launcher.png` | `4ca9d4a601253ee87c4211c31a5a79868bd851354ca2a0e4e7896e46fb54e07b` |
+| `clients/flutter/ios/Runner/Assets.xcassets/AppIcon.appiconset/AppIcon-dark.png` | `80171d1b03d7374c46363b7fff782cd66d1f71e36a1e96c2ce96ce5536ff8491` |
+| `clients/flutter/ios/Runner/Assets.xcassets/AppIcon.appiconset/AppIcon-tinted.png` | `2c0a881d62b7910d8f8280360f4d80e358c3ebeecf4cc31802bbbc701db018ae` |
+| `clients/flutter/ios/Runner/Assets.xcassets/AppIcon.appiconset/AppIcon.png` | `4ca9d4a601253ee87c4211c31a5a79868bd851354ca2a0e4e7896e46fb54e07b` |
+
 ## Mobile call Star Beast clips (2026-11-23)
 
 On 2026-11-23 the project owner approved two animations of the already approved default Star Beast from the launch-film work, an idle loop and the chest star lighting up, as call-screen animations in the public mobile app. The files below are derived by `scripts/derive-pet-clips.py` (every second frame of the 480×480, 30 fps transparent PNG sequences, resized to 360×360, light green despill on soft edges, animated WebP at 15 fps). The app never adds motion to a user's own avatar; a portrait the user supplies that is already an animated WebP or GIF (picked from their library or imported in a persona file) plays as it is, only on that device, and is never bundled, uploaded or synced. The approval covers these exact bytes; re-encoded, retimed or new clips need separate review.

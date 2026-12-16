@@ -1,15 +1,11 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1020" width="1600" height="1020" font-family="-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Segoe UI','Microsoft YaHei',sans-serif" role="img" aria-label="Nova Personal Agent: Memory and proactivity are the baseline. Interaction, intent and local-first are our bet.">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1020" width="1600" height="1020" font-family="-apple-system,BlinkMacSystemFont,'PingFang SC','Hiragino Sans GB','Segoe UI','Microsoft YaHei',sans-serif" role="img" aria-label="NearSide: Memory and proactivity are the baseline. Interaction, intent and local-first are our bet.">
 <defs>
-<filter id="glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="10"/></filter>
-<filter id="soft" x="-200%" y="-200%" width="500%" height="500%"><feGaussianBlur stdDeviation="3"/></filter>
 <filter id="card" x="-20%" y="-20%" width="140%" height="160%"><feDropShadow dx="0" dy="8" stdDeviation="12" flood-color="rgba(0,0,0,.4)"/></filter>
-<radialGradient id="tile" cx=".5" cy="0" r="1.2"><stop offset="0" stop-color="#1f2733"/><stop offset=".7" stop-color="#0b0f16"/></radialGradient>
-<linearGradient id="lightdisk" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#c9d6ea"/></linearGradient>
 <marker id="arr" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1 L8 5 L1 9" fill="none" stroke="#7ea6f6" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></marker>
 <marker id="arrT" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1 L8 5 L1 9" fill="none" stroke="#62c3ab" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></marker>
 </defs>
 <rect width="1600" height="1020" fill="#0b0f16"/>
-<text x="64" y="78" font-size="34" font-weight="700" fill="#e7ecf4" text-anchor="start" letter-spacing="-0.5">Nova Personal Agent</text>
+<text x="64" y="78" font-size="34" font-weight="700" fill="#e7ecf4" text-anchor="start" letter-spacing="-0.5">NearSide</text>
 <text x="64" y="114" font-size="19" font-weight="400" fill="#a3afc1" text-anchor="start" >Memory and proactivity are the baseline. Interaction, intent and local-first are our bet.</text>
 <rect x="64" y="150" width="1110" height="830" rx="36" fill="#0f1622" stroke="#7ea6f6" stroke-opacity=".55" stroke-width="1.6" stroke-dasharray="2 7" stroke-linecap="round"/>
 <g transform="translate(98,173)" stroke="#7ea6f6" fill="none" stroke-width="1.8" stroke-linecap="round"><rect x="0" y="8" width="16" height="12" rx="3"/><path d="M3.5 8 V5 a4.5 4.5 0 0 1 9 0 V8"/></g>
@@ -20,9 +16,7 @@
 <path d="M858.0 536.7 A228 228 0 0 1 706.7 688.0" fill="none" stroke="#7ea6f6" stroke-width="2.4" stroke-linecap="round" marker-end="url(#arr)" opacity=".85"/>
 <path d="M573.3 688.0 A228 228 0 0 1 422.0 536.7" fill="none" stroke="#7ea6f6" stroke-width="2.4" stroke-linecap="round" marker-end="url(#arr)" opacity=".85"/>
 <path d="M422.0 403.3 A228 228 0 0 1 573.3 252.0" fill="none" stroke="#7ea6f6" stroke-width="2.4" stroke-linecap="round" marker-end="url(#arr)" opacity=".85"/>
-<rect x="565.0" y="381.0" width="150" height="150" rx="34.5" fill="url(#tile)" filter="url(#card)"/>
-<circle cx="642.2777777777778" cy="453.72222222222223" r="48.888888888888886" fill="#dfe8f6" opacity=".55" filter="url(#glow)"/><circle cx="642.2777777777778" cy="453.72222222222223" r="44" fill="url(#lightdisk)"/><circle cx="633.7222222222222" cy="462.27777777777777" r="44" fill="#05070b"/><circle cx="605.3769070438184" cy="429.75712804181865" r="4.888888888888888" fill="#fff" filter="url(#soft)"/><circle cx="605.3769070438184" cy="429.75712804181865" r="1.9555555555555553" fill="#fff"/>
-<text x="640" y="562" font-size="24" font-weight="700" fill="#e7ecf4" text-anchor="middle" >Nova</text>
+<text x="640" y="482" font-size="40" font-weight="700" fill="#e7ecf4" text-anchor="middle" letter-spacing="-0.5">Nova</text>
 <rect x="525.0" y="176.0" width="230" height="132" rx="20" fill="#131a25" stroke="#263142" stroke-width="1.2" filter="url(#card)"/>
 <text x="640" y="214.0" text-anchor="middle" font-size="25" font-weight="700" fill="#e7ecf4">Context</text>
 <text x="640" y="248.0" font-size="16" font-weight="400" fill="#a3afc1" text-anchor="middle" >Chats</text>
