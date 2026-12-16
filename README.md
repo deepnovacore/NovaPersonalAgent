@@ -2,7 +2,7 @@
 
 <div align="center">
 
-<img src="assets/brand/npa-header.svg" alt="NearSide — Always on your nearside. Never goes beyond your nearside." width="100%">
+<img src="assets/brand/npa-header.svg" alt="NearSide — Always on nearside. Never beyond nearside." width="100%">
 
 <a href="README.md"><ins>English</ins></a> | <a href="README.zh-CN.md"><ins>简体中文</ins></a>
 
@@ -16,7 +16,7 @@
 [![Website](https://img.shields.io/badge/Website-Project-222222?logo=github)](https://deepnovacore.github.io/NovaPersonalAgent/)
 [![YouTube](https://img.shields.io/badge/YouTube-Video-FF0000?logo=youtube&logoColor=white)](https://youtu.be/3qyZupBgOEs)
 
-**NearSide** is an open-source, local-first personal agent. The phone app (Flutter · iOS / Android) can run the whole agent loop on device: on-device LLMs, offline voice calls, an embedded Linux sandbox, a persistent browser and long-term memory. The desktop app (Electron) and the TypeScript runtime add coding, computer use and data sources. Devices share one Space through end-to-end encrypted sync.
+**NearSide** is a local-first personal agent. Every component of it can run locally, on a PC or a phone: speech recognition, LLM inference, speech synthesis, memory extraction, profile building, coding agents and voice conversation. Models are fully customizable and usage is transparent. A self-hosted relay keeps several PCs and phones in seamless sync, with scheduled-task push and task handoff between devices.
 
 **[Website](https://deepnovacore.github.io/NovaPersonalAgent/) · [Documentation](docs/en/README.md) · [Product film](https://youtu.be/3qyZupBgOEs)**
 
@@ -24,7 +24,7 @@
 
 </div>
 
-<img src="assets/brand/teaser-en.webp" alt="NearSide: Always on your near side. An open-source personal agent" width="100%">
+<img src="assets/brand/teaser-en.webp" alt="NearSide: a fully on-device personal agent" width="100%">
 
 | Capability | iOS | Android | Desktop |
 |---|---|---|---|
@@ -93,12 +93,9 @@ Your context shapes the conversation; the front brain talks with you in real tim
 
 ```bash
 npm install --global nova-personal-agent@latest
-# open the shipped app; configure a provider to enable voice
-nearside
-# open the settings panel in the app
-nearside config
-# list the keys your voice pipeline needs; --online tests them
-nearside doctor
+nearside          # launch (set a voice provider in Settings first)
+nearside config   # open Settings
+nearside doctor   # check keys; --online tests them
 ```
 
 For desktop coding tasks, install and sign in to your preferred coding agent (Codex by default — only needed when using the Codex backend).
@@ -107,14 +104,10 @@ For desktop coding tasks, install and sign in to your preferred coding agent (Co
 
 ```bash
 npm install --global nova-personal-agent-server@latest
-# set up voice and keys, register the background service (launchd / systemd --user)
-nearside-server onboard
-# service state; after changing configuration, gateway restart
-nearside-server gateway status
-# turn on sync and show the recovery code once (only if onboard skipped sync; use your sync server's address)
-nearside-server space create https://your-hub.example
-# show a QR code; scan it on the phone to join the same Space
-nearside-server space invite
+nearside-server onboard          # voice, keys and the background service
+nearside-server gateway status   # service state; gateway restart after config changes
+nearside-server space create https://your-hub.example   # turn on sync (if onboard skipped it)
+nearside-server space invite     # QR code for the phone to join
 ```
 
 More commands: [server-cli/README.md](server-cli/README.md).
@@ -137,8 +130,7 @@ Grab a [DashScope](https://platform.qianwenai.com) API key and set `DASHSCOPE_AP
 
 ```bash
 npm run start:client
-# Open Workbench for this launch, overriding the saved startup preference
-npm run start:workbench
+npm run start:workbench   # open Workbench directly
 ```
 
 The desktop client includes microphone, audio, settings, and external MCP controls.
@@ -191,7 +183,6 @@ Models, credentials and per-provider limits: [support matrix](docs/en/support-ma
 
 ```bash
 npm ci && npm run check && npm run build && npm test
-# phone app
 cd clients/flutter && flutter analyze && flutter test
 ```
 
