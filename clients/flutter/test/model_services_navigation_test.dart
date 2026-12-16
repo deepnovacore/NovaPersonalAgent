@@ -227,7 +227,11 @@ void main() {
       expect(find.text('Qwen3.5 2B'), findsNothing);
       expect(find.text('2 to choose from'), findsOneWidget);
       expect(find.textContaining('On-device models only chat'), findsOneWidget);
-      await tester.tap(find.byKey(const ValueKey('localModels.chatModels')));
+      // Below the fold since the chat voice row: scroll to it first.
+      final chatModels = find.byKey(const ValueKey('localModels.chatModels'));
+      await tester.ensureVisible(chatModels);
+      await tester.pumpAndSettle();
+      await tester.tap(chatModels);
       await tester.pumpAndSettle();
       expect(find.text('On-device chat models'), findsOneWidget);
       for (final name in ['Qwen3.5 2B', 'Qwen3.5 0.8B']) {

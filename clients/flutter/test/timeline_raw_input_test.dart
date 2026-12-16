@@ -410,6 +410,7 @@ void main() {
       final raw = List.generate(121, (i) => record('e$i', 'self', true));
       raw[0]['text'] = '接口核验完成${'甲' * 20000}';
       final stages = <String>{};
+      var longComposed = 0;
       final result = await TimelinePipeline(
         cacheScope: 'long-raw',
         authorize: () async {},
@@ -430,9 +431,15 @@ void main() {
             };
           }
           if (stage == 'timeline_reconcile') return {'groups': []};
+          // Each group is written in its own request: the one holding the
+          // 20k original gets it whole.
           final messages = input['messages'] as List;
-          expect(messages.first['text'], raw.first['text']);
-          expect((messages.first['text'] as String).length, greaterThan(20000));
+          for (final message in messages) {
+            if (message['evidence_id'] != 'e0') continue;
+            expect(message['text'], raw.first['text']);
+            expect((message['text'] as String).length, greaterThan(20000));
+            longComposed++;
+          }
           return {'timeline': []};
         },
       ).generate([], raw, historyComplete: true);
@@ -441,6 +448,7 @@ void main() {
         'timeline_reconcile',
         'timeline_compose',
       });
+      expect(longComposed, 1);
       expect(result.partial, false);
     },
   );

@@ -147,7 +147,10 @@ void main() {
     await tester.pumpWidget(panel(second));
     expect(host.error, 'model_settings_required');
     expect(find.text('还没有可用的模型，去设置里添加一个。'), findsNothing);
+    // Without the task bridge too: never another conversation's error.
     await tester.pumpWidget(panel(second, task: false));
+    expect(find.text('还没有可用的模型，去设置里添加一个。'), findsNothing);
+    await tester.pumpWidget(panel(first, task: false));
     expect(find.text('还没有可用的模型，去设置里添加一个。'), findsOneWidget);
     host.error = null;
     expect(host.errorConversationId, isNull);
@@ -288,46 +291,47 @@ void main() {
     host.dispose();
   });
 
-  testWidgets('task pre-store setup failure shows feedback and keeps the message', (
-    tester,
-  ) async {
-    final store = ConversationStore(MemoryPersistence());
-    await store.open();
-    final chat = await store.create();
-    final host = AgentCoreHost(store: store, settings: _MissingSettings());
-    final key = GlobalKey<LocalChatPanelState>();
-    var settingsOpened = 0;
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: LocalChatPanel(
-            key: key,
-            host: host,
-            conversationId: chat,
-            onTaskText: (text, approve) =>
-                host.send(chat, text, approve: approve),
-            onChooseModel: () async {
-              settingsOpened++;
-            },
+  testWidgets(
+    'task pre-store setup failure shows feedback and keeps the message',
+    (tester) async {
+      final store = ConversationStore(MemoryPersistence());
+      await store.open();
+      final chat = await store.create();
+      final host = AgentCoreHost(store: store, settings: _MissingSettings());
+      final key = GlobalKey<LocalChatPanelState>();
+      var settingsOpened = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: LocalChatPanel(
+              key: key,
+              host: host,
+              conversationId: chat,
+              onTaskText: (text, approve) =>
+                  host.send(chat, text, approve: approve),
+              onChooseModel: () async {
+                settingsOpened++;
+              },
+            ),
           ),
         ),
-      ),
-    );
-    key.currentState!.input.text = 'Continue task';
-    await tester.pump();
-    await tester.tap(find.byTooltip('发送'));
-    await tester.pumpAndSettle();
-    expect(host.error, 'model_settings_required');
-    expect(store.conversation(chat)['messages'], isEmpty);
-    // Never reached the chat: it stays there to resend.
-    expect(key.currentState!.input.text, isEmpty);
-    expect(find.widgetWithText(FailedSend, 'Continue task'), findsOneWidget);
-    expect(find.text('还没有可用的模型，去设置里添加一个。'), findsOneWidget);
-    await tester.tap(find.text('配置密钥'));
-    expect(settingsOpened, 1);
-    await tester.pumpWidget(const SizedBox());
-    host.dispose();
-  });
+      );
+      key.currentState!.input.text = 'Continue task';
+      await tester.pump();
+      await tester.tap(find.byTooltip('发送'));
+      await tester.pumpAndSettle();
+      expect(host.error, 'model_settings_required');
+      expect(store.conversation(chat)['messages'], isEmpty);
+      // Never reached the chat: it stays there to resend.
+      expect(key.currentState!.input.text, isEmpty);
+      expect(find.widgetWithText(FailedSend, 'Continue task'), findsOneWidget);
+      expect(find.text('还没有可用的模型，去设置里添加一个。'), findsOneWidget);
+      await tester.tap(find.text('配置密钥'));
+      expect(settingsOpened, 1);
+      await tester.pumpWidget(const SizedBox());
+      host.dispose();
+    },
+  );
 
   testWidgets(
     'shared idea retains draft and attachments without double sending',

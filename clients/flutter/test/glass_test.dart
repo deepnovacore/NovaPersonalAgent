@@ -542,10 +542,18 @@ void main() {
   ) async {
     debugNovaGlass = true;
     var searched = 0;
+    final navigator = GlobalKey<NavigatorState>();
     await tester.pumpWidget(
       MaterialApp(
+        navigatorKey: navigator,
         theme: novaTheme(),
-        home: Scaffold(
+        home: const Scaffold(),
+      ),
+    );
+    // The back key shows only where the route can pop, so push the page.
+    navigator.currentState!.push(
+      MaterialPageRoute<void>(
+        builder: (_) => Scaffold(
           appBar: NovaNavBar(
             title: 'Works',
             trailing: HeaderKey(
@@ -557,7 +565,9 @@ void main() {
         ),
       ),
     );
+    await tester.pumpAndSettle();
     expect(find.byType(NovaGlassSurface), findsNWidgets(2));
+    expect(find.byTooltip('返回'), findsOneWidget);
     expect(
       find.ancestor(of: find.text('Works'), matching: find.byType(NovaGlass)),
       findsNothing,
