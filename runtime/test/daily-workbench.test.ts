@@ -406,3 +406,22 @@ test('upgrading old cards before an empty synthesis retains the generated idea a
   assert.equal(daily.snapshot().idea_history.length,0,'saving removes the actionable history entry')
  },async(request,signal)=>{const response=await generate(request,signal);return abstain&&request.phase==='compose'?{...(response as object),suggestions:[]}:response})
 })
+
+test('sources withdrawn every minute stop the automatic run, which waits for them to settle instead of restarting seconds later',async t=>{
+ t.mock.timers.enable({apis:['setTimeout','Date'],now:Date.parse('2026-10-18T03:00:00Z')})
+ // File writes finish on real I/O, which mocked timers do not advance.
+ const drain=async(until?:()=>boolean)=>{const end=performance.now()+(until?5000:40);while(performance.now()<end&&!until?.())await new Promise(resolve=>setImmediate(resolve))}
+ let starts=0
+ await fixture(async({daily,setInputs})=>{
+  const pool=(replaced:number)=>Array.from({length:20},(_,i)=>input(i<replaced?'m'+i+'-again':'m'+i))
+  setInputs(pool(0));daily.startGeneration();await drain();t.mock.timers.tick(3000);await drain(()=>starts===1);assert.equal(starts,1)
+  // A re-import records one message again under a new id each minute: the earlier id is withdrawn.
+  setInputs(pool(1));await daily.sync();await drain();t.mock.timers.tick(60_000);await drain(()=>starts===2)
+  for(let replaced=2;replaced<=20;replaced++){setInputs(pool(replaced));await daily.sync();await drain();t.mock.timers.tick(60_000);await drain()}
+  assert.equal(starts,2,'one ordinary restart after the first stop, then none while sources keep being withdrawn')
+  for(let i=0;i<3;i++){t.mock.timers.tick(60_000);await drain()}
+  assert.equal(starts,2,'four quiet minutes are not yet settled')
+  for(let i=0;i<2;i++){t.mock.timers.tick(60_000);await drain(()=>starts===3)}
+  assert.equal(starts,3,'one run once they settle')
+ },(request,signal)=>{if(request.phase==='extract')starts++;return new Promise((_resolve,reject)=>{signal.addEventListener('abort',()=>reject(Error('aborted')))})})
+})

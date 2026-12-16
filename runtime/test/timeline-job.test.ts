@@ -78,3 +78,42 @@ test('a card written from an earlier version of a note is not sent back once the
  brief.update([{...note,version:'v2',text:'Synthetic plan: date withdrawn'}],'2026-10-17','Asia/Shanghai');await brief.refresh()
  assert.deepEqual(seen,[undefined,undefined],'the old wording never reaches the model again')
 }))
+
+test('messages replaced every minute for an hour stop the synthesis, which waits for them to settle instead of restarting each minute',async t=>{
+ t.mock.timers.enable({apis:['setTimeout','Date'],now:Date.parse('2026-10-17T02:00:00Z')})
+ // File writes and the job ledger finish on real I/O, which mocked timers do not advance.
+ const drain=async(until?:()=>boolean)=>{const end=performance.now()+(until?5000:40);while(performance.now()<end&&!until?.())await new Promise(resolve=>setImmediate(resolve))}
+ const minute=60_000,ids=Array.from({length:80},(_,i)=>'m'+i)
+ const pool=(replaced:number)=>ids.map((id,i):TimelineInput=>({...input,id:i<replaced?id+'-again':id,text:'Synthetic message '+i}))
+ await fixture(async f=>{
+  let starts=0;const brief=f.make((_inputs,_context,signal)=>new Promise((_resolve,reject)=>{starts++;signal.addEventListener('abort',()=>reject(Error('aborted')))}))
+  await brief.open();brief.startGeneration();brief.update(pool(0),'2026-10-17','Asia/Shanghai')
+  t.mock.timers.tick(1000);await drain(()=>starts===1);assert.equal(starts,1)
+  // A re-import records one message again under a new id each minute: the earlier id is withdrawn.
+  brief.update(pool(1),'2026-10-17','Asia/Shanghai');await drain();t.mock.timers.tick(minute);await drain(()=>starts===2)
+  for(let replaced=2;replaced<=20;replaced++){brief.update(pool(replaced),'2026-10-17','Asia/Shanghai');await drain();t.mock.timers.tick(minute);await drain()}
+  assert.equal(starts,2,'one ordinary restart a minute after the first stop, then none while messages keep being withdrawn')
+  for(let i=0;i<3;i++){t.mock.timers.tick(minute);await drain()}
+  assert.equal(starts,2,'four quiet minutes are not yet settled')
+  for(let i=0;i<2;i++){t.mock.timers.tick(minute);await drain(()=>starts===3)}
+  assert.equal(starts,3,'one run once they settle')
+ })
+})
+
+test('a source that never quiets down still gets a run half an hour after the second stop in a row',async t=>{
+ t.mock.timers.enable({apis:['setTimeout','Date'],now:Date.parse('2026-10-17T02:00:00Z')})
+ const drain=async(until?:()=>boolean)=>{const end=performance.now()+(until?5000:40);while(performance.now()<end&&!until?.())await new Promise(resolve=>setImmediate(resolve))}
+ const minute=60_000,ids=Array.from({length:80},(_,i)=>'m'+i)
+ const pool=(replaced:number)=>ids.map((id,i):TimelineInput=>({...input,id:i<replaced?id+'-again':id,text:'Synthetic message '+i}))
+ await fixture(async f=>{
+  let starts=0;const brief=f.make((_inputs,_context,signal)=>new Promise((_resolve,reject)=>{starts++;signal.addEventListener('abort',()=>reject(Error('aborted')))}))
+  await brief.open();brief.startGeneration();brief.update(pool(0),'2026-10-17','Asia/Shanghai')
+  t.mock.timers.tick(1000);await drain(()=>starts===1);assert.equal(starts,1)
+  // The first stop restarts a minute later as before; the second (at 1 min) begins the wait.
+  brief.update(pool(1),'2026-10-17','Asia/Shanghai');await drain();t.mock.timers.tick(minute);await drain(()=>starts===2)
+  for(let replaced=2;replaced<=30;replaced++){brief.update(pool(replaced),'2026-10-17','Asia/Shanghai');await drain();t.mock.timers.tick(minute);await drain()}
+  assert.equal(starts,2,'still waiting 29 minutes after the second stop')
+  brief.update(pool(31),'2026-10-17','Asia/Shanghai');await drain();t.mock.timers.tick(minute);await drain(()=>starts===3)
+  assert.equal(starts,3)
+ })
+})
