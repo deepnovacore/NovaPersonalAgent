@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import {test} from 'node:test'
 import {mkdtempSync, readFileSync, rmSync, statSync, existsSync} from 'node:fs'
 import {tmpdir} from 'node:os'
-import {join} from 'node:path'
+import {join, resolve} from 'node:path'
 import {parseEnv} from 'node:util'
 import {handoffEnvironment, handoffLocks, handoffOwnedBy, inheritableNames, removeHandoffOwner, writeHandoffOwner, handoffPath, handoffText, removeHandoff, runtimeLockPath, waitForRuntimeRelease, writeHandoff} from '../src/main/shared-host.mjs'
 
@@ -60,7 +60,7 @@ test('handoff file is private, atomic, and removable', () => {
 
 test('runtime lock path follows BLACKBOARD_PATH, default under the root', () => {
   assert.equal(runtimeLockPath('/r', {}, '/h'), join('/r', 'blackboard.sqlite.personal.json.owner.sqlite'))
-  assert.equal(runtimeLockPath('/r', {BLACKBOARD_PATH: '~/x/b.sqlite'}, '/h'), join('/h', 'x', 'b.sqlite.personal.json.owner.sqlite'))
+  assert.equal(runtimeLockPath('/r', {BLACKBOARD_PATH: '~/x/b.sqlite'}, '/h'), resolve('/h', 'x', 'b.sqlite.personal.json.owner.sqlite'))
   assert.deepEqual(handoffLocks('/r', {}, '/h'), [join('/r', 'shared-host.owner.sqlite'), join('/r', 'blackboard.sqlite.personal.json.owner.sqlite')])
 })
 
