@@ -42,7 +42,7 @@ test('Retry-After reads seconds and HTTP dates', () => {
 test('calls made at the same time share one login', async () => {
   let challenges = 0
   const client = new HubClient('https://hub.example', async (input, init) => {
-    const path = new URL(String(input)).pathname
+    const path = new URL(input instanceof Request ? input.url : input).pathname
     if (path === '/v1/auth/challenge') {
       challenges++
       await new Promise(resolve => setTimeout(resolve, 10))

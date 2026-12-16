@@ -35,7 +35,7 @@ export class BuildTaskExecutor implements TaskExecutor {
       if (stopping) return
       stopping = true
       // Synchronously revokes the Build's authority and aborts its run; not awaited, since it waits for that run.
-      void this.host.stopLocalBuild(id).catch(() => {})
+      void this.host.stopLocalBuild(id).catch(() => { /* the run is gone either way */ })
     }
     const stop = () => { if (admitted) halt() }
     // Registered before the Build is admitted, so a cancel during admission still stops it.
@@ -62,10 +62,10 @@ export class BuildTaskExecutor implements TaskExecutor {
       if (signal.aborted || released) stop()
       // Until the Build is no longer running or waiting (stopped ones too), so its approvals keep their route.
       await new Promise<void>(resolve => {
-        let off: () => void = () => {}
+        let off: () => void = () => { /* not subscribed yet */ }
         const check = () => {
           const view = this.host.spaceBuildView(id)
-          if (view !== null && view.active) return
+          if (view?.active) return
           off()
           resolve()
         }

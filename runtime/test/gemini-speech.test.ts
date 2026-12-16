@@ -1,4 +1,4 @@
-/* eslint-disable @typescript-eslint/require-await -- Fetch doubles implement the asynchronous network boundary. */
+ 
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
 import {createGeminiAsrFactory, createGeminiTtsFactory} from '../src/realtime/cascaded/gemini-speech.js'

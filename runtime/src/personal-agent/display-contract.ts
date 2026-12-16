@@ -130,6 +130,7 @@ export function profileEntryIds(prefix:string,keys:readonly string[]):string[]{
 export const USER_TOKEN='{user}'
 /** Swaps the token for the form of address the assistant uses for the owner, or 你 when none is set. Strings without it are kept as they are. */
 export function addressUser<T>(value:T,name:string|undefined):T{
+ // eslint-disable-next-line @typescript-eslint/prefer-nullish-coalescing -- a blank name counts as none
  const address=name?.trim()||'你'
  const walk=(item:unknown):unknown=>typeof item==='string'?(item.includes(USER_TOKEN)?item.replaceAll(USER_TOKEN,address):item)
   :Array.isArray(item)?item.map(walk):item&&typeof item==='object'?Object.fromEntries(Object.entries(item).map(([key,entry])=>[key,walk(entry)])):item

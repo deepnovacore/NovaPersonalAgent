@@ -865,7 +865,7 @@ export function resolveVoiceRoute(settings: Settings): ResolvedModelRoute | null
   const support = settings.model_routes.support?.provider ?? effectiveTextProvider(settings)
   if (support === 'self-hosted') return null
   const connection = resolveProviderModelConnection(settings, RECOMMENDED_VOICE_MODEL.provider)
-  if (connection === null || connection.missing !== null) return null
+  if (connection?.missing !== null) return null
   return Object.freeze({
     provider: connection.provider,
     model: RECOMMENDED_VOICE_MODEL.model,

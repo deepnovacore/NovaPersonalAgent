@@ -16,8 +16,8 @@ export function feishuGate(event:FeishuEvent,selected:ReadonlySet<string>,self:s
   if(isBot(event))return mentioned||event.chat_type==='p2p'&&!!app&&event.sender_id!==app
   return event.chat_type==='p2p'||mentioned||participated
 }
-export type FeishuUserIdentity = { account:string; self:string; displayName?:string; app?:string }
-type FeishuMessageDetail={id:string;chatId:string;senderId:string;senderName:string;content:string}
+export interface FeishuUserIdentity { account:string; self:string; displayName?:string; app?:string }
+interface FeishuMessageDetail {id:string;chatId:string;senderId:string;senderName:string;content:string}
 export interface FeishuUserReader {
   identity(signal:AbortSignal):Promise<FeishuUserIdentity>
   page(identity:FeishuUserIdentity,chat:FeishuChatChoice,start:number,end:number,page:string|null,signal:AbortSignal):Promise<{messages:FeishuEvent[];next:string|null}>
@@ -27,7 +27,7 @@ export interface FeishuUserReader {
 const POLL_MS=30_000, OVERLAP_MS=60_000, MIGRATION_WINDOW_MS=4*3600_000
 const ACCOUNT_KEY='feishu:user_reader_account', ACTIVATED_KEY='feishu:user_reader_activated_at'
 const chatCursor=(account:string,chat:string)=>'feishu:user_cursor:'+digest(account+':'+chat)
-type Scan={start:number;end?:number;page?:string}
+interface Scan {start:number;end?:number;page?:string}
 
 export class FeishuSource {
   #timer:ReturnType<typeof setTimeout>|undefined
@@ -36,7 +36,7 @@ export class FeishuSource {
   #self:string|null=null
   #app:string|null=null
   #displayAccount:string|undefined
-  constructor(readonly store:OrchestrationStore,readonly reader:FeishuUserReader,readonly changed:()=>void=()=>{}){}
+  constructor(readonly store:OrchestrationStore,readonly reader:FeishuUserReader,readonly changed:()=>void=()=>{ /* nobody listens */ }){}
   status():OrchSnapshot['feishu'] {return this.store.get<OrchSnapshot['feishu']>('config','feishu')??{state:'needs_setup',chats:[],last_event_at:null,error:null}}
   #save(value:OrchSnapshot['feishu']):void {
     this.store.transaction(()=>this.store.put('config','feishu',value))
@@ -57,7 +57,7 @@ export class FeishuSource {
     return this.status()
   }
   async authorizeDispatch(card:OrchCard):Promise<FeishuUserIdentity> {
-    const messageId=card.source.source_ref.match(/^feishu:\/\/message\/(om_[A-Za-z0-9_-]{1,124})$/u)?.[1]
+    const messageId=(/^feishu:\/\/message\/(om_[A-Za-z0-9_-]{1,124})$/u.exec(card.source.source_ref))?.[1]
     const identity=await this.reader.identity(AbortSignal.timeout(15000))
     if(!messageId||this.store.cursor(ACCOUNT_KEY)!==identity.account||
        !this.store.hasEvent('feishu',digest(identity.self),messageId))throw Error('feishu_card_account_mismatch')
@@ -77,6 +77,7 @@ export class FeishuSource {
     if(event.sender_id===self)return false
     if(!feishuGate(event,selected,self,participated,this.#app))return false
     if(detail?.chatId!==event.chat_id||detail.senderId!==event.sender_id)detail=undefined
+    // eslint-disable-next-line @typescript-eslint/prefer-nullish-coalescing -- an empty fetched body falls back to the event's text too
     const content=detail?.content||event.content
     const priorId=this.store.cursor(`feishu:thread:${key}`),prior=priorId?this.store.get<OrchCard>('card',priorId):null
     const merge=prior&&Date.parse(prior.updated_at)>now-3600000
@@ -154,7 +155,7 @@ export class FeishuSource {
     const selected=new Set(chats.map(chat=>chat.chat_id)),cards=new Map<string,OrchCard>()
     for(const card of this.store.snapshot().cards){
       if(card.source.source_kind!=='feishu'||card.source.sender_name||!selected.has(card.source.chat_id??''))continue
-      const id=card.source.source_ref.match(/^feishu:\/\/message\/(om_[A-Za-z0-9_-]{1,124})$/u)?.[1]
+      const id=(/^feishu:\/\/message\/(om_[A-Za-z0-9_-]{1,124})$/u.exec(card.source.source_ref))?.[1]
       if(id&&this.store.hasEvent('feishu',digest(identity.self),id))cards.set(id,card)
     }
     const ids=[...cards.keys()]
@@ -164,8 +165,9 @@ export class FeishuSource {
       this.store.transaction(()=>{
         for(const detail of details){
           const previous=cards.get(detail.id)
-          const card=previous&&this.store.get<OrchCard>('card',previous.id)
-          if(!card||card.source.revision!==previous?.source.revision||detail.chatId!==card.source.chat_id)continue
+          if(!previous)continue
+          const card=this.store.get<OrchCard>('card',previous.id)
+          if(card?.source.revision!==previous.source.revision||detail.chatId!==card.source.chat_id)continue
           if(detail.senderName)card.source.sender_name=externalText(detail.senderName,120)
           if(detail.content){
             const old=card.why_now

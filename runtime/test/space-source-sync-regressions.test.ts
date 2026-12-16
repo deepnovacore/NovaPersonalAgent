@@ -120,7 +120,7 @@ test('a timeline too large for one entry lists fewer cards, and every card sent 
   const base = fixture.ops.find(op => op.type === 'derived.card.set')!
   const card = (id: string) => ({card_id: id, card: base.card, refs: [], feishu_refs: [], foreign_refs: 0})
   const cards = Array.from({length: 40}, (_, i) => card('card-' + String(i).padStart(3, '0') + '-' + 'x'.repeat(100)))
-  const results: DerivedResults = {cards: cards as never, timeline: {local_date: '2026-12-10', card_ids: cards.map(c => c.card_id)}, profile: null}
+  const results: DerivedResults = {cards: cards, timeline: {local_date: '2026-12-10', card_ids: cards.map(c => c.card_id)}, profile: null}
   const one = Buffer.byteLength(JSON.stringify({type: 'derived.card.set', publisher: 'dev-mac', version: '0123456789abcdef', ...cards[0]})) + 64
   const m = new DerivedModel({device: 'dev-mac', results: async () => results, allows: () => true, budget: Math.max(one, 2000)}, null)
   const ops = await m.changes()
@@ -264,7 +264,7 @@ test('a snapshot that cannot say what was deleted deletes nothing', async () => 
   const held = new SourcesLogModel(new Host(), 'space-1', null, () => now)
   await held.apply([logged({id: 'g1', type: 'source.grant', source_id: 'chat-1', revision: 1}), logged(fact('f1', 'a', now - 60000)), logged(fact('f2', 'b', now - 60000)),
     logged({id: 'g2', type: 'source.grant', source_id: 'calendar-1', revision: 1})])
-  const good = held.snapshot() as Obj
+  const good = held.snapshot()
   assert.equal(good.complete, true)
   /** The snapshot without fact `a` and source calendar-1, then spoiled by `spoil`. */
   const without = (spoil: (s: Obj) => void): Obj => {
@@ -293,9 +293,9 @@ test('a snapshot that cannot say what was deleted deletes nothing', async () => 
     assert.deepEqual(host.items.filter(item => item.input.kind === 'delete_fact' || item.input.kind === 'delete_source'), [], reason)
     assert.deepEqual(lines, [`[sources] reconcile_skipped reason=${reason}`])
     // What it held stays known, and its own snapshots say they may lack facts.
-    assert.ok('a' in (model.state as Obj).held.phone['chat-1'].facts)
+    assert.ok('a' in (model.state).held.phone['chat-1'].facts)
     // Not published: it may be what was deleted.
-    assert.ok(!('a' in ((model.snapshot() as Obj).senders.phone?.['chat-1']?.facts ?? {})))
+    assert.ok(!('a' in ((model.snapshot()).senders.phone?.['chat-1']?.facts ?? {})))
     assert.equal(model.snapshot().complete, false)
     // A later complete snapshot still deletes it.
     const again = new Host()
@@ -388,19 +388,19 @@ test('a source a desktop may lack is never taken for deleted, however long ago t
   await b.apply([grant('chat-1'), grant('calendar-1')].map(log(now)))
   await b.restore(snapshot)
   assert.deepEqual(removals(host), [])
-  assert.ok('calendar-1' in (b.state as Obj).held.phone, 'it stays known')
-  assert.deepEqual((b.snapshot() as Obj).senders.phone['calendar-1'].facts, {}, 'only its grant is published')
+  assert.ok('calendar-1' in (b.state).held.phone, 'it stays known')
+  assert.deepEqual((b.snapshot()).senders.phone['calendar-1'].facts, {}, 'only its grant is published')
 })
 
 test('a snapshot that cannot be reconciled keeps the grant held for a listed source', async () => {
   const now = Date.now()
   const held = new SourcesLogModel(new Host(), 'space-1', null, () => now)
   await held.apply([{id: 'g1', type: 'source.grant', source_id: 'chat-1', revision: 1}, fact('f1', 'a', now - 60000)].map(log(now)))
-  const snapshot = structuredClone(held.snapshot()) as Obj
+  const snapshot = structuredClone(held.snapshot())
   snapshot.senders.phone['chat-1'].grant = null
   snapshot.complete = false
   await held.restore(snapshot)
-  assert.equal((held.state as Obj).senders.phone['chat-1'].grant?.id, 'g1')
+  assert.equal((held.state).senders.phone['chat-1'].grant?.id, 'g1')
 })
 
 test('an earlier version sent again after its delete was compacted away is live evidence, not the retired one', () => {
@@ -472,12 +472,12 @@ test('a snapshot complete in facts but not in sources keeps the grant held for a
   const now = Date.now(), grant = {id: 'g1', type: 'source.grant', source_id: 'chat-1', revision: 1}
   const held = new SourcesLogModel(new Host(), 'space-1', null, () => now)
   await held.apply([grant, fact('f1', 'a', now - 60000)].map(log(now)))
-  const snapshot = structuredClone(held.snapshot()) as Obj
+  const snapshot = structuredClone(held.snapshot())
   snapshot.senders.phone['chat-1'].grant = null
   snapshot.sources_complete = false
   snapshot.entries = 2
   await held.restore(snapshot)
-  assert.equal((held.state as Obj).senders.phone['chat-1'].grant?.id, 'g1')
+  assert.equal((held.state).senders.phone['chat-1'].grant?.id, 'g1')
 })
 
 // ---- review round 3 ----
@@ -549,7 +549,7 @@ test('a held source the phone sends a fact for again is published with its grant
   // A partial snapshot that lists nothing moves chat-1 into what B only holds.
   await b.restore({format: 2, complete: false, sources_complete: false, cutoff: now - 30 * day, entries: 0, senders: {}})
   await b.apply([fact('f2', 'b', now - 30000)].map(log(now)))
-  assert.equal((b.snapshot() as Obj).senders.phone['chat-1'].grant?.id, 'g1')
+  assert.equal((b.snapshot()).senders.phone['chat-1'].grant?.id, 'g1')
 })
 
 // ---- review round 5 ----
@@ -560,7 +560,7 @@ test('a held source\'s grant goes out even when the log only deletes from it', a
   await b.apply([grant, fact('f1', 'a', now - 60000)].map(log(now)))
   await b.restore({format: 2, complete: false, sources_complete: false, cutoff: now - 30 * day, entries: 0, senders: {}})
   await b.apply([{id: 'd1', type: 'source.delete_fact', source_id: 'chat-1', resource_id: 'a'}].map(log(now)))
-  const snapshot = b.snapshot() as Obj
+  const snapshot = b.snapshot()
   assert.equal(snapshot.senders.phone['chat-1'].grant?.id, 'g1')
   assert.deepEqual(snapshot.senders.phone['chat-1'].facts, {})
 })
@@ -618,13 +618,13 @@ test('a page that failed at its second sender, compacted away meanwhile, still h
   assert.ok(hub.snapshot !== null && hub.entries.length === 0)
   // B restarts from its file and restores the snapshot.
   const file = saved as unknown as {model: Obj}
-  const b2 = OpLog.open({name: 'sources', space: 'space-1', model: new SourcesLogModel(hostB, 'space-1', file.model), file: saved as never,
+  const b2 = OpLog.open({name: 'sources', space: 'space-1', model: new SourcesLogModel(hostB, 'space-1', file.model), file: saved,
     options: {identity: new FakeIdentity('dev-b', keys), save: () => {}}})
   await b2.sync(hub.as('dev-b'))
   assert.equal(hostB.retired(factA), true, 'the fact withdrawn meanwhile is deleted')
   assert.equal(hostB.retired(hostB.evidence('b')), false)
   assert.equal(hostB.retired(hostB.evidence('p')), false)
-  assert.deepEqual((b2.model.state as Obj).held, undefined, 'nothing stays held once the page is settled')
+  assert.deepEqual((b2.model.state).held, undefined, 'nothing stays held once the page is settled')
 })
 
 test('an applied page leaves nothing held', async () => {

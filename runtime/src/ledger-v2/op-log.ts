@@ -1,3 +1,4 @@
+import {asPromise} from '../core/guards.js'
 import type {Hub, HubEntry, HubSnapshot, SyncIdentity} from './sync.js'
 import {MissingKey} from './sync.js'
 
@@ -126,7 +127,7 @@ export class OpLog {
    * running round: mid-round the model may hold ops already handed over but not yet in the file, or applied ops
    * whose cursor is not yet committed.
    */
-  persist(): Promise<void> { return this.#exclusive(async () => { if (!this.closed) this.#save() }) }
+  persist(): Promise<void> { return this.#exclusive(() => asPromise(() => { if (!this.closed) this.#save() })) }
   /** Set when another log took over this file: saves already queued by persist() are dropped. */
   closed = false
   /** The hub refused this device's snapshots of this log (snapshot_not_allowed): no more tries in this process. */
@@ -240,7 +241,7 @@ export class OpLog {
       if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) continue
       const op = raw as Obj
       if (!Number.isInteger(op.n) || op.n <= last || typeof op.at !== 'string' || !this.model.valid(op)) continue
-      last = op.n
+      last = op.n as number
       out.push({op, from: entry.from, own})
     }
     applied[entry.from] = last
@@ -364,7 +365,7 @@ export class OpLog {
   /** With `past`, the cursor the hub said had expired: a snapshot not past it would roll this device back. */
   async #restore(hub: Hub, past?: number): Promise<void> {
     const snapshot: HubSnapshot | null = await hub.getSnapshot()
-    if (!snapshot || snapshot.space !== this.space || !this.#identity.verifySnapshot(snapshot)) throw new OpLogStop('bad_snapshot')
+    if (snapshot?.space !== this.space || !this.#identity.verifySnapshot(snapshot)) throw new OpLogStop('bad_snapshot')
     if (past !== undefined && snapshot.snapshotSeq <= past) throw new OpLogStop('hub_reset')
     if (!Array.isArray(snapshot.parts) || !snapshot.parts.every(p => typeof p === 'string') || !Number.isInteger(snapshot.epoch)) {
       throw new OpLogStop('bad_snapshot')
@@ -390,7 +391,7 @@ export class OpLog {
       throw new OpLogStop('bad_snapshot')
     }
     const applied = {...(value.applied as Record<string, number>)}
-    await this.model.restore(value.state as Obj, () => { this.#save() })
+    await this.model.restore(value.state, () => { this.#save() })
     const mine = applied[this.#identity.device] ?? 0
     this.model.settled?.([...this.f.pending, ...this.f.outbox.flatMap(r => r.ops)].filter(op => (op.n as number) <= mine))
     this.f.pending = this.f.pending.filter(op => op.n > mine)

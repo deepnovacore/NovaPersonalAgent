@@ -41,7 +41,7 @@ export function readSpec(v: unknown): TaskSpec | null {
   return {goal, acceptance, title: text(o.title, 120) ?? goal.slice(0, 40), conversation, ...(origin ? {origin} : {}), created, ...(workspace ? {workspace: {name: workspace}} : {})}
 }
 
-export type TaskRunResult = {status: 'done' | 'failed', text: string}
+export interface TaskRunResult {status: 'done' | 'failed', text: string}
 
 export interface TaskRunInput {
   task: string
@@ -526,7 +526,7 @@ export class SpaceTasks {
     const hours = Math.max(1, Math.round(waited / 3_600_000))
     try {
       // The answer arrives as a log change; the waiter's promise is not needed.
-      void approvals.request({task, critical: false, ask: {summary: '开始做', title: spec.title, detail: `这个任务排了 ${hours} 小时，还要做吗？`, kind: 'start'}}).outcome.catch(() => {})
+      void approvals.request({task, critical: false, ask: {summary: '开始做', title: spec.title, detail: `这个任务排了 ${hours} 小时，还要做吗？`, kind: 'start'}}).outcome.catch(() => { /* the answer arrives as a log change */ })
     } catch {
       this.#written.delete(mark)
     }
@@ -545,7 +545,7 @@ export class SpaceTasks {
     // rerun (D12). Only a question past its hold parked the run (Q18).
     const hold = this.#options.approvals()?.holdMs ?? APPROVAL_HOLD_MS
     const heldOn = latest?.state === 'pending' && this.#now() >= Date.parse(latest.asked) + hold
-    const parked = this.#parked.get(task) ?? (heldOn ? latest!.approval : undefined)
+    const parked = this.#parked.get(task) ?? (heldOn ? latest.approval : undefined)
     if (parked !== undefined && item.cancelRequested) {
       // Cancelled while parked: no run to stop, so say it ended.
       this.#finish(model, task, {status: 'failed', text: ''}, 'cancelled')
@@ -610,7 +610,7 @@ export class SpaceTasks {
       const raw = typeof input === 'string' ? {text: input} : input
       const step = String(raw.text).replace(/\s+/gu, ' ').trim().slice(0, TASK_STEP_MAX)
       if (!step || running.quiet || this.#running.get(task) !== running) return
-      this.#steps.add(task, {text: step, at: stamp(Date.now()), ...(typeof input === 'string' ? {} : stepFields(input as Record<string, unknown>))})
+      this.#steps.add(task, {text: step, at: stamp(Date.now()), ...(typeof input === 'string' ? {} : stepFields(input))})
     }
     void (async () => {
       let result: TaskRunResult

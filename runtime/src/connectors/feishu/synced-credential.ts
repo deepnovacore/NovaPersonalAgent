@@ -1,3 +1,4 @@
+import {asPromise} from '../../core/guards.js'
 import {randomUUID} from 'node:crypto'
 import {mkdirSync, readFileSync, renameSync, rmSync, writeFileSync} from 'node:fs'
 import {join} from 'node:path'
@@ -171,26 +172,28 @@ export class FeishuSpaceSettings {
     return out
   }
 
-  async write(values: Record<string, unknown>): Promise<void> {
-    const changed = new Set<string>()
-    for (const [key, value] of Object.entries(values)) {
-      const entry = this.#files[key]
-      if (!entry) continue
-      const prior = this.#read(key)
-      if (value === null || value === undefined) { if (prior === null) continue; rmSync(entry.file, {force: true}) }
-      else {
-        const next = entry.parse(value)
-        // Unchanged values are not news: the estimate is rewritten on every publish.
-        if (next === null || JSON.stringify(next) === JSON.stringify(prior)) continue
-        mkdirSync(this.directory, {recursive: true, mode: 0o700})
-        writeAtomic(entry.file, JSON.stringify(next))
+  write(values: Record<string, unknown>): Promise<void> {
+    return asPromise(() => {
+      const changed = new Set<string>()
+      for (const [key, value] of Object.entries(values)) {
+        const entry = this.#files[key]
+        if (!entry) continue
+        const prior = this.#read(key)
+        if (value === null || value === undefined) { if (prior === null) continue; rmSync(entry.file, {force: true}) }
+        else {
+          const next = entry.parse(value)
+          // Unchanged values are not news: the estimate is rewritten on every publish.
+          if (next === null || JSON.stringify(next) === JSON.stringify(prior)) continue
+          mkdirSync(this.directory, {recursive: true, mode: 0o700})
+          writeAtomic(entry.file, JSON.stringify(next))
+        }
+        changed.add(key)
       }
-      changed.add(key)
-    }
-    if (!changed.size) return
-    for (const listener of this.#listeners) {
-      try { listener(changed) } catch { /* A listener's failure is its own. */ }
-    }
+      if (!changed.size) return
+      for (const listener of this.#listeners) {
+        try { listener(changed) } catch { /* A listener's failure is its own. */ }
+      }
+    })
   }
 
   /** Told which keys changed. */

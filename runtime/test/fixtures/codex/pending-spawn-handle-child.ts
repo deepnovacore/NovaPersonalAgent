@@ -1,5 +1,5 @@
-/* eslint-disable @typescript-eslint/require-await -- executable fixture implements async host contracts */
-/* eslint-disable @typescript-eslint/no-empty-function -- pending promise and no-op cleanup are the fixture behavior */
+ 
+ 
 import {OwnedCodexAppServerTransport} from '../../../src/executors/codex/app-server-transport.js'
 import {
   hostBinaryForTest,

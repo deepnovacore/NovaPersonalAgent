@@ -1,3 +1,4 @@
+import {asPromise} from '../core/guards.js'
 import {opBudget, type LogModel, type LoggedOp, type Obj} from './op-log.js'
 
 // 16-work-log-spec.md: the `work` log's model on the 14 op-log engine. On every key the first effective claim (or
@@ -26,7 +27,7 @@ export interface WorkItem {
   since?: string
   cancelRequested?: boolean
   /** The executor's latest steps, oldest first (`task.progress`, "查看进展" on board A ①). */
-  progress?: Array<{text: string, at?: string}>
+  progress?: {text: string, at?: string}[]
   status?: string
   result?: Obj
   task?: string | null
@@ -42,6 +43,9 @@ export interface WorkItem {
   def?: Obj
   editedBy?: string
 }
+/** An op workKey() accepted: each type carries the fields checked there (16 §2). */
+interface WorkOp {type: string, at?: unknown, executor: string, spec: Obj, expires: string, step: string, status: string, result: Obj,
+  task: string | null, critical: boolean, ask: Obj, asked?: unknown, decision: string, forTask?: unknown, def: Obj}
 /** `claims`: keys this device claimed, and its standing once its own claim was read back. */
 /** `edits`: per definition key, this device's define/remove ops written and not read back yet. */
 interface WorkState {items: Record<string, WorkItem>, finished: number, unsent: Obj[], claims: Record<string, ClaimStanding>, edits: Record<string, number>}
@@ -84,7 +88,7 @@ export function workKey(op: Obj): string | null {
     case 'task.progress':
       return id(op.task) && step(op.step) ? taskKey(op.task) : null
     case 'task.result':
-      return id(op.task) && ['done', 'failed', 'unknown', 'expired'].includes(op.status) && object(op.result) ? taskKey(op.task) : null
+      return id(op.task) && typeof op.status === 'string' && ['done', 'failed', 'unknown', 'expired'].includes(op.status) && object(op.result) ? taskKey(op.task) : null
     case 'approval.request':
       return id(op.approval) && (op.task === null || id(op.task)) && typeof op.critical === 'boolean' && object(op.ask) ? approvalKey(op.approval) : null
     case 'approval.answer':
@@ -92,7 +96,7 @@ export function workKey(op: Obj): string | null {
     case 'schedule.claim':
       return id(op.schedule) && time(op.slot) ? scheduleKey(op.schedule, op.slot) : null
     case 'schedule.result':
-      return id(op.schedule) && time(op.slot) && ['done', 'failed', 'unknown'].includes(op.status) && object(op.result) ? scheduleKey(op.schedule, op.slot) : null
+      return id(op.schedule) && time(op.slot) && typeof op.status === 'string' && ['done', 'failed', 'unknown'].includes(op.status) && object(op.result) ? scheduleKey(op.schedule, op.slot) : null
     case 'credential.refresh.claim':
       return id(op.credential) && generation(op.generation) ? credentialKey(op.credential, op.generation) : null
     case 'schedule.define':
@@ -188,34 +192,38 @@ export class WorkModel implements LogModel {
     else delete this.#state.edits[key]
   }
 
-  async changes(): Promise<Obj[]> {
-    const out = this.#state.unsent
-    this.#state.unsent = []
-    return out
+  changes(): Promise<Obj[]> {
+    return asPromise(() => {
+      const out = this.#state.unsent
+      this.#state.unsent = []
+      return out
+    })
   }
 
   valid(op: Obj): boolean { return workKey(op) !== null }
   erases(): boolean { return false }
 
-  async apply(ops: LoggedOp[]): Promise<void> {
-    let changed = false
-    for (const {op, from, own} of ops) {
-      changed = this.#apply(op, from) || changed
-      // This device's claim read back: it won only if it is now the holder (a claim that took no effect lost).
-      const key = workKey(op)
-      if (own && key !== null && EDITS.has(op.type as string)) {this.#edited(key);changed = true}
-      if (own && key !== null && CLAIMS.has(op.type as string) && key in this.#state.claims) {
-        const item = this.#state.items[key]
-        this.#state.claims[key] = (item?.claimer ?? item?.answeredBy) === this.device ? 'won' : 'lost'
-        changed = true
+  apply(ops: LoggedOp[]): Promise<void> {
+    return asPromise(() => {
+      let changed = false
+      for (const {op, from, own} of ops) {
+        changed = this.#apply(op, from) || changed
+        // This device's claim read back: it won only if it is now the holder (a claim that took no effect lost).
+        const key = workKey(op)
+        if (own && key !== null && EDITS.has(op.type as string)) {this.#edited(key);changed = true}
+        if (own && key !== null && CLAIMS.has(op.type as string) && key in this.#state.claims) {
+          const item = this.#state.items[key]
+          this.#state.claims[key] = (item?.claimer ?? item?.answeredBy) === this.device ? 'won' : 'lost'
+          changed = true
+        }
       }
-    }
-    // Standings of claims whose item has gone (pruned, or a claim on nothing) are dropped once there are many.
-    const claims = Object.keys(this.#state.claims)
-    if (claims.length > 2 * WORK_KEEP_FINISHED) {
-      for (const key of claims) if (!(key in this.#state.items) && this.#state.claims[key] !== 'pending') delete this.#state.claims[key]
-    }
-    if (changed) this.#notify()
+      // Standings of claims whose item has gone (pruned, or a claim on nothing) are dropped once there are many.
+      const claims = Object.keys(this.#state.claims)
+      if (claims.length > 2 * WORK_KEEP_FINISHED) {
+        for (const key of claims) if (!(key in this.#state.items) && this.#state.claims[key] !== 'pending') delete this.#state.claims[key]
+      }
+      if (changed) this.#notify()
+    })
   }
 
   /** A claim the snapshot already holds: it won only if this device holds the key there (no read-back will come). */
@@ -236,12 +244,14 @@ export class WorkModel implements LogModel {
 
   snapshot(): Obj { return {items: structuredClone(this.#state.items), finished: this.#state.finished} }
 
-  async restore(snapshot: Obj): Promise<void> {
-    this.#state.items = structuredClone((snapshot.items as Record<string, WorkItem> | undefined) ?? {})
-    this.#state.finished = typeof snapshot.finished === 'number' ? snapshot.finished : 0
-    // A settled standing on a key the snapshot no longer holds says nothing any more; a pending one still waits.
-    for (const [key, standing] of Object.entries(this.#state.claims)) if (standing !== 'pending' && !(key in this.#state.items)) delete this.#state.claims[key]
-    this.#notify()
+  restore(snapshot: Obj): Promise<void> {
+    return asPromise(() => {
+      this.#state.items = structuredClone((snapshot.items as Record<string, WorkItem> | undefined) ?? {})
+      this.#state.finished = typeof snapshot.finished === 'number' ? snapshot.finished : 0
+      // A settled standing on a key the snapshot no longer holds says nothing any more; a pending one still waits.
+      for (const [key, standing] of Object.entries(this.#state.claims)) if (standing !== 'pending' && !(key in this.#state.items)) delete this.#state.claims[key]
+      this.#notify()
+    })
   }
 
   #notify(): void {
@@ -262,9 +272,10 @@ export class WorkModel implements LogModel {
   }
 
   /** One confirmed op; true when it changed the state (16 §2). */
-  #apply(op: Obj, from: string): boolean {
-    const key = workKey(op)
+  #apply(raw: Obj, from: string): boolean {
+    const key = workKey(raw)
     if (key === null) return false
+    const op = raw as WorkOp
     const items = this.#state.items, item = items[key]
     switch (op.type) {
       case 'task.create':
@@ -272,11 +283,11 @@ export class WorkModel implements LogModel {
         items[key] = {kind: 'task', by: from, state: 'open', executor: op.executor, spec: op.spec, expires: op.expires}
         return true
       case 'task.reassign':
-        if (!item || item.by !== from || item.state !== 'open') return false
+        if (item?.by !== from || item.state !== 'open') return false
         item.executor = op.executor
         return true
       case 'task.cancel':
-        if (!item || item.by !== from) return false
+        if (item?.by !== from) return false
         if (item.state === 'open') {
           item.state = 'cancelled'
           this.#finish(key, item)
@@ -286,14 +297,14 @@ export class WorkModel implements LogModel {
         item.cancelRequested = true
         return true
       case 'task.claim':
-        if (!item || item.state !== 'open' || item.executor !== from) return false
+        if (item?.state !== 'open' || item.executor !== from) return false
         item.state = 'running'
         item.claimer = from
         if (typeof op.at === 'string' && op.at.length <= 40) item.since = op.at
         return true
       case 'task.progress': {
-        if (!item || item.state !== 'running' || item.claimer !== from) return false
-        const entry = {text: op.step as string, ...(typeof op.at === 'string' && op.at.length <= 40 ? {at: op.at} : {})}
+        if (item?.state !== 'running' || item.claimer !== from) return false
+        const entry = {text: op.step, ...(typeof op.at === 'string' && op.at.length <= 40 ? {at: op.at} : {})}
         item.progress = [...(item.progress ?? []), entry].slice(-TASK_PROGRESS_KEEP)
         return true
       }
@@ -307,12 +318,14 @@ export class WorkModel implements LogModel {
         this.#finish(key, item)
         return true
       }
-      case 'approval.request':
+      case 'approval.request': {
         if (item) return false
-        items[key] = {kind: 'approval', by: from, state: 'pending', task: op.task, critical: op.critical, ask: op.ask, ...(typeof (op.asked ?? op.at) === 'string' && String(op.asked ?? op.at).length <= 40 ? {asked: op.asked ?? op.at} : {})}
+        const asked = op.asked ?? op.at
+        items[key] = {kind: 'approval', by: from, state: 'pending', task: op.task, critical: op.critical, ask: op.ask, ...(typeof asked === 'string' && asked.length <= 40 ? {asked} : {})}
         return true
+      }
       case 'approval.answer':
-        if (!item || item.state !== 'pending' || (item.critical && from === item.by)) return false
+        if (item?.state !== 'pending' || (item.critical && from === item.by)) return false
         item.state = 'answered'
         item.decision = op.decision
         item.answeredBy = from
@@ -325,7 +338,7 @@ export class WorkModel implements LogModel {
         items[key] = {kind: 'schedule', by: from, state: 'running', claimer: from}
         return true
       case 'schedule.result':
-        if (!item || item.state !== 'running' || item.claimer !== from) return false
+        if (item?.state !== 'running' || item.claimer !== from) return false
         item.state = 'finished'
         item.status = op.status
         item.result = op.result
@@ -334,7 +347,7 @@ export class WorkModel implements LogModel {
       case 'credential.refresh.claim':
         if (item) return false
         items[key] = {kind: 'credential', by: from, state: 'claimed', claimer: from}
-        this.#finish(key, items[key]!)
+        this.#finish(key, items[key])
         return true
       case 'schedule.define':
         // Any member edits; the later one in hub order wins. A removed definition stays removed.
@@ -343,7 +356,7 @@ export class WorkModel implements LogModel {
         else Object.assign(item, {def: op.def, editedBy: from})
         return true
       case 'schedule.remove':
-        if (!item || item.state !== 'active') return false
+        if (item?.state !== 'active') return false
         item.state = 'removed'
         item.editedBy = from
         delete item.def

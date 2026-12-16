@@ -28,7 +28,7 @@ export interface FeishuMessage {
   id: string; source_id: string; source_kind: 'im'; locator: string; raw_text: string;
   observed_at: string; retention_until: string; sender_id: string; account_id: string;
 }
-type FeishuChat = {id: string; name: string; kind?: FeishuChatKind};
+interface FeishuChat {id: string; name: string; kind?: FeishuChatKind}
 export const FEISHU_LOGIN_ON_PHONE = '这台电脑使用手机上的飞书登录，请在手机 NearSide 的「设置 → 飞书」中重新登录，登录后会自动同步过来。';
 export interface FeishuSnapshot {
   available: boolean; configured: boolean; state: 'unauthorized' | 'ready' | 'paused' | 'disconnected' | 'error';
@@ -213,8 +213,14 @@ export function structuredMention(row: Record<string, unknown>, openId: string):
   return 'none';
 }
 
+/** A Feishu SDK or HTTP error carries its numeric or string code beside the message. */
+function errorCode(error: Error): string {
+  const code = (error as {code?: unknown}).code;
+  return typeof code === 'string' || typeof code === 'number' ? String(code) : '';
+}
+
 function fetchFailure(error: unknown): FeishuFetchCode {
-  const text = error instanceof Error ? `${error.message} ${String((error as {code?: unknown}).code ?? '')}` : String(error);
+  const text = error instanceof Error ? `${error.message} ${errorCode(error)}` : String(error);
   if (/99991400|rate.?limit|too many|频率|429/iu.test(text)) return 'rate_limited';
   if (/99991672|99991679|scope|permission|权限/iu.test(text)) return 'missing_scopes';
   if (/99991677|expired|过期/iu.test(text)) return 'expired';
@@ -325,7 +331,7 @@ export class FeishuConnector {
       const item=object(value);
       return [[str(item.key),item.id===self?'@你':str(item.name)?'@'+str(item.name):'']] as const;
     }));
-    return content.replace(/@_user_\d+\b/gu,key=>targets.get(key)||'').trim().slice(0,16000);
+    return content.replace(/@_user_\d+\b/gu,key=>targets.get(key)??'').trim().slice(0,16000);
   }
   private run: FeishuRun;
   private readonly cliRun: FeishuRun;

@@ -35,7 +35,7 @@ export function allowsProcessing(db:LedgerDatabase,sourceId:string,purpose:'extr
   const admitted=row?processingGrantSchema.parse(JSON.parse(String(row.payload_json))):null
   // The scope's consent is its epoch and models; a chat's revision is its own (chats added or removed move only theirs).
   // A grant older than the consent (one a late message carried from before it) is never admitted under it.
-  if(!admitted||admitted.scope_revision!==grant.scope_revision||grant.revision<admitted.revision||!permitted(admitted))return false
+  if(admitted?.scope_revision!==grant.scope_revision||grant.revision<admitted.revision||!permitted(admitted))return false
  }
  const object=sourceObjectFor(db,sourceId)
  if(!object)return true

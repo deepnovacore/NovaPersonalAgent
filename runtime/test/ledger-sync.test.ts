@@ -1,8 +1,11 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
+import {readFileSync} from 'node:fs'
+import {resolve} from 'node:path'
 import {SyncLedger, type Hub, type SyncFile} from '../src/ledger-v2/sync.js'
 import {emptyCheckpoint, replay, type Json, type LedgerState} from '../src/ledger-v2/index.js'
 import {FakeHub, FakeIdentity, Keyring, MemoryCounters, NetworkError, reveal} from './support/sync-fake-hub.js'
+import {runScenario, type Scenario} from './support/sync-scenarios.js'
 
 // 11-sync-spec.md against an in-process hub.
 
@@ -916,7 +919,7 @@ test('genesis parts from anyone but the creator are ignored', async () => {
   assert.equal(a.saved!.genesis.state, 'closing')
   const m = new FakeIdentity('M', keys)
   const fake = emptyCheckpoint(SPACE)
-  fake.state.life.todos.push({id: 'evil', version: 1, title: 'evil'} as never)
+  fake.state.life.todos.push({id: 'evil', version: 1, title: 'evil'})
   const entry = {v: 1 as const, space: SPACE, id: 'r-1', from: 'M', epoch: 1, body: ''}
   entry.body = m.seal(1, `${SPACE}|M|1|r-1`, JSON.stringify({v: 1, ledger: 2, kind: 'part', of: 'genesis', k: 1, total: 1, gen: 9, data: Buffer.from(JSON.stringify(fake)).toString('base64')}))
   await hub.as('M').append({...entry, sig: m.sign(entry)})
@@ -1066,7 +1069,10 @@ test('random offline writes, lost acks and reorderings always converge to the fo
           write(device, put(entry, `model-${step}`, 'model', current?.op as string | undefined))
         } else if (roll < 0.5 && device.ledger.state().entries[entry] !== undefined) write(device, forget(entry))
         else if (roll < 0.62) write(device, todo(`r${step}`, `t${step}`))
-        else if (roll < 0.72) hub.offline.has(device.name) ? hub.offline.delete(device.name) : hub.offline.add(device.name)
+        else if (roll < 0.72) {
+          if (hub.offline.has(device.name)) hub.offline.delete(device.name)
+          else hub.offline.add(device.name)
+        }
         else if (roll < 0.8) hub.dropAck.add(device.name)
         else await trySync(device)
       } catch (error) {
@@ -1102,7 +1108,7 @@ test('random offline writes, lost acks and reorderings always converge to the fo
       }
       assert.doesNotMatch(text, /SECRET/, `seed ${seed} ${device.name}`)
     }
-    if (/SECRET/.test(hub.plaintext())) {
+    if (hub.plaintext().includes('SECRET')) {
       await settle(devices, 4)
       assert.doesNotMatch(hub.plaintext(), /SECRET/, `seed ${seed} hub`)
     }
@@ -1117,11 +1123,8 @@ test('random offline writes, lost acks and reorderings always converge to the fo
 // ---- shared scenario vectors (also run by the Dart engine) ----
 
 test('shared sync scenarios end in their expected state', async () => {
-  const {readFileSync} = await import('node:fs')
-  const {resolve} = await import('node:path')
-  const {runScenario} = await import('./support/sync-scenarios.js')
   const path = resolve(import.meta.dirname, '../../../tests/fixtures/personal-agent/v1/contract/sync/scenarios.json')
-  const {scenarios} = JSON.parse(readFileSync(path, 'utf8')) as {scenarios: import('./support/sync-scenarios.js').Scenario[]}
+  const {scenarios} = JSON.parse(readFileSync(path, 'utf8')) as {scenarios: Scenario[]}
   assert.ok(scenarios.length >= 10)
   for (const scenario of scenarios) {
     const out = await runScenario(scenario)

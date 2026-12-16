@@ -1,6 +1,7 @@
 import {z} from 'zod'
 import {BoundedJsonStore} from '../storage/bounded-json.js'
 import {emptyTimelineGroupIndex,readTimelineGroupIndex,type TimelineGroupIndex} from '../model/timeline-groups.js'
+import type {TimelineReplyCard} from './timeline-brief.js'
 
 const HOUR=60*60*1000
 /** Positive and negative screening indexes age out with the timeline's own two-week window. */
@@ -88,7 +89,7 @@ export interface TimelineRunOptions {
  /** Told of each model call as it is sent, for the run's record. */
  readonly onModelCall?:()=>void
  /** The ids the host will publish these generated cards under (undefined for one it would drop); the group index records them. */
- readonly identify?:(cards:readonly import('./timeline-brief.js').TimelineReplyCard[])=>(string|undefined)[]
+ readonly identify?:(cards:readonly TimelineReplyCard[])=>(string|undefined)[]
 }
 export interface TimelineCacheOptions {
  readonly now?:()=>number

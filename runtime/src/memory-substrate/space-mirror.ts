@@ -122,7 +122,7 @@ function entryOp(db: LedgerDatabase, row: EntryRevision, state: LedgerState, id:
   }
   // The ledger already holds this revision as it is (sent before, then the app stopped before the mirror recorded it;
   // the op may still wait for the hub): nothing to send, or every open would append it once more.
-  if (current !== undefined && current.deleted === null && current.kind === row.kind && current.origin === row.origin &&
+  if (current?.deleted === null && current.kind === row.kind && current.origin === row.origin &&
     current.written_by === (byUser ? 'user' : 'model') && equalJson(current.content!, body.content!) &&
     equalJson(current.evidence!, body.evidence!) && equalJson(current.valid_until ?? null, body.valid_until!)) return null
   if (!byUser && current !== undefined) body.base = current.op as string

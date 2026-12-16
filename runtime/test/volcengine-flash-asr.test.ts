@@ -1,4 +1,4 @@
-/* eslint-disable @typescript-eslint/require-await -- Fetch doubles model the asynchronous network boundary. */
+ 
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
 import {createVolcengineFlashAsrFactory, servesOfficialVolcengine, VOLCENGINE_FLASH_ASR_ENDPOINT} from '../src/realtime/volcengine/flash-asr.js'

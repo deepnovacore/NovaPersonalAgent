@@ -309,7 +309,7 @@ test('incoming messages trickle in: organized once per window or once enough pil
 
 test('a claim that scanned its page budget without anything to organize keeps the round going',async()=>{
  const dir=await mkdtemp(join(await realpath(tmpdir()),'source-cadence-scan-'))
- let clock=Date.parse('2026-12-15T09:00:00Z')
+ const clock=Date.parse('2026-12-15T09:00:00Z')
  const f=pipelineFixture(dir)
  let resource:PersonalMemoryResource|undefined
  const memory=()=>resource??=({sourceProcessing:(request:ProcessingRequest)=>f.op(request),sourceProcessingConsumer:()=>pipelineProvider}) as unknown as PersonalMemoryResource

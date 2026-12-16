@@ -18,7 +18,7 @@ test('writing asks for absolute dates only and marks old originals instead of se
   return {text:'{"cards":[]}'}
  }}
  const inputs=[{id:'old',version:'1',kind:'im',text:'Plan agreed',observed_at:'2026-09-20T00:00:00Z',group:'c'},{id:'new',version:'1',kind:'im',text:'Plan shipped',observed_at:'2026-10-16T00:00:00Z',group:'c'}]
- await new GatewayPersonalWriter({gateway:gateway as never,model:'fixture'}).generateTimeline(inputs,{local_date:'2026-10-17',timezone:'UTC'},new AbortController().signal)
+ await new GatewayPersonalWriter({gateway:gateway,model:'fixture'}).generateTimeline(inputs,{local_date:'2026-10-17',timezone:'UTC'},new AbortController().signal)
  const compose=requests.find(request=>request.operation==='compose')!
  // Kept in step with clients/flutter/lib/context/timeline_brief.dart (timelineEntryInstructions).
  assert.ok(compose.system.includes('禁止写今天、昨天、明天、近两天、几天前、距今多久这类相对说法'))

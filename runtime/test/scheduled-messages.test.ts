@@ -164,7 +164,7 @@ test('only a task with the messages scope reads the messages section; it keeps i
   assert.equal(first.evidence_refs.length,1,'a page of digests is cited by one ref');assert.match(first.evidence_refs[0]!,/^app:messages:[a-f0-9]{64}$/u)
   assert.ok(first.items.every(item=>item.trust==='untrusted_external'))
   // A cursor is opaque and signed: an edited window, a forged cursor or one from another run is refused before any read.
-  const reads=windows.length,decoded=JSON.parse(Buffer.from(first.next_cursor!,'base64url').toString('utf8')) as {p:string;m:string}
+  const reads=windows.length,decoded=JSON.parse(Buffer.from(first.next_cursor,'base64url').toString('utf8')) as {p:string;m:string}
   const widened=JSON.stringify({...JSON.parse(decoded.p) as object,window:{since:'1970-01-01T00:00:00.000Z',before:'2099-01-01T00:00:00.000Z'}})
   for(const forged of [Buffer.from(JSON.stringify({p:widened,m:decoded.m})).toString('base64url'),Buffer.from(JSON.stringify({section:'messages',version:'v',offset:20,window:{since:'1970-01-01T00:00:00.000Z',before:'2099-01-01T00:00:00.000Z'}})).toString('base64url')])
    await assert.rejects(host.readAppContext('messages',forged,grant,{digester}),/context_cursor_invalid/)

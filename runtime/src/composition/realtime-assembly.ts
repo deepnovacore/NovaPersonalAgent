@@ -332,7 +332,7 @@ export function deviceNamesOf(settings: Pick<SettingsSyncModel, 'deviceNames'>, 
 }
 
 /** Other member devices that can take a task: name and kind (phones publish tools with their kind, 15 §P3). */
-export function delegateTargetsOf(settings: Pick<SettingsSyncModel, 'device' | 'deviceNames' | 'deviceTools'>, members: ReadonlySet<string> | null): Array<{device: string, name: string, kind: 'desktop' | 'phone'}> {
+export function delegateTargetsOf(settings: Pick<SettingsSyncModel, 'device' | 'deviceNames' | 'deviceTools'>, members: ReadonlySet<string> | null): {device: string, name: string, kind: 'desktop' | 'phone'}[] {
   const names = deviceNamesOf(settings, members)
   return Object.entries(settings.deviceNames).filter(([device]) => device !== settings.device && (!members || members.has(device)))
     .map(([device, info]) => ({device, name: names[device] ?? device, kind: settings.deviceTools[device]?.kind ?? (/iphone|ipad|android|phone/iu.test(info.model) ? 'phone' : 'desktop')}))
@@ -699,7 +699,7 @@ export class RealtimeAssembly {
   }
 
   /** 15 §P5: the Space's approval cards with each device's name, for the desktop's card list. */
-  spaceApprovalCards(): Array<Record<string, unknown>> {
+  spaceApprovalCards(): Record<string, unknown>[] {
     const names = this.#shownNames(), self = this.#spaceLogs?.work?.device
     const name = (device: string | undefined) => device === undefined ? undefined : names[device] ?? device
     return (this.#spaceApprovals?.cards() ?? []).map(card => ({...card, from_name: name(card.from), mine: card.from === self,
@@ -707,7 +707,7 @@ export class RealtimeAssembly {
   }
 
   /** 15 §P4: the Space's delegated tasks for the desktop's cards, with device names. */
-  spaceTaskCards(): Array<Record<string, unknown>> {
+  spaceTaskCards(): Record<string, unknown>[] {
     const names = this.#shownNames(), name = (device: string) => names[device] ?? device
     const targets = this.#delegateTargets()
     return (this.#spaceTasks?.cards() ?? []).map(card => ({...card, executor_name: name(card.executor), by_name: name(card.by),
@@ -715,7 +715,7 @@ export class RealtimeAssembly {
   }
 
   /** Other member devices that can take a task: name and kind (phones publish tools with their kind, 15 §P3). */
-  #delegateTargets(): Array<{device: string, name: string, kind: 'desktop' | 'phone'}> {
+  #delegateTargets(): {device: string, name: string, kind: 'desktop' | 'phone'}[] {
     const settings = this.#spaceLogs?.settings
     return settings ? delegateTargetsOf(settings, this.#spaceLogs?.members ?? null) : []
   }
@@ -892,7 +892,7 @@ export class RealtimeAssembly {
             return settings ? peerToolEntries(settings.deviceTools, settings.deviceNames, settings.device, language, this.#spaceLogs?.members) : []
           },
           call: (entry, args, language) => callPeerTool(async (to, method, params, timeoutMs) =>
-            await this.space({action: 'call', to, method, params, timeoutMs}) as {value?: JsonValue, error?: string}, entry, args, language),
+            await this.space({action: 'call', to, method, params, timeoutMs}), entry, args, language),
         }
         if (this.#spaceApprovals === undefined) {
           const logs = this.#spaceLogs, approvals = new SpaceApprovals({work: () => logs.work, watch: listener => logs.watchWork(listener), members: () => logs.members,
@@ -905,7 +905,7 @@ export class RealtimeAssembly {
           // 15 §P4: tasks the other devices hand to this desktop run as Builds; results of its own come back here.
           const logs = this.#spaceLogs, host = this.personalAgent, executor = new BuildTaskExecutor(host), directory = this.#spaceDirectory
           const tasks = new SpaceTasks({work: () => logs.work, watch: listener => logs.watchWork(listener), approvals: () => this.#spaceApprovals,
-            executor, canRun: () => executor.canRun(), deliver: message => host.deliverSpaceResult(message).then(() => {}),
+            executor, canRun: () => executor.canRun(), deliver: message => host.deliverSpaceResult(message).then(() => undefined),
             delivered: fileDeliveredSet(join(this.#spaceDirectory, 'space-tasks-delivered.json')),
             parkedFile: join(this.#spaceDirectory, 'space-tasks-parked.json'),
             stepsFile: join(this.#spaceDirectory, 'space-tasks-steps.json'),
@@ -913,7 +913,7 @@ export class RealtimeAssembly {
             name: device => this.#shownNames()[device] ?? device})
           this.#spaceTasks = tasks
           // 12 §7.1: "查看进展" from another device reaches the memory worker, which hands it here.
-          // eslint-disable-next-line @typescript-eslint/require-await -- async so a throw answers as a rejection
+           
           this.#spaceServedOff = serveForwardedCalls(this.#spaceDirectory, async (_from, method, params) => {
             if (method === 'dev.proactive' && devProactiveServed()) return devProactiveCall(host, params)
             // 15 §P3: the desktop's one published tool, read-only (board connector-read-1211).

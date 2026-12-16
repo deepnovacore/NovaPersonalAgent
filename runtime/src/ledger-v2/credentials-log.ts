@@ -41,6 +41,9 @@ const object = (v: unknown): v is Obj => v !== null && typeof v === 'object' && 
 /** The kind an id names, or null for an id that is malformed. */
 export const credentialKind = (id: unknown): string | null => typeof id === 'string' ? ID.exec(id)?.[1] ?? null : null
 
+/** An op that passed validCredentialOp. */
+type CredentialOp = {credential: string, kind: string, generation: number} & ({type: 'credential.set', value: Obj} | {type: 'credential.delete'})
+
 /** 17 §3: the shape of an op; values are checked by each end's binding, not here. */
 export function validCredentialOp(op: Obj): boolean {
   if (op.type !== 'credential.set' && op.type !== 'credential.delete') return false
@@ -221,10 +224,11 @@ export class CredentialsModel implements LogModel {
     return this.#guard(async () => {
       const touched = new Set<string>(), credentials = this.#state.credentials
       for (const {op} of ops) {
-        const id = op.credential as string
-        if (!credentialWins(op.generation as number, credentials[id])) continue
-        credentials[id] = op.type === 'credential.delete' ? {kind: op.kind, generation: op.generation, deleted: true}
-          : {kind: op.kind, generation: op.generation, value: structuredClone(op.value)}
+        const credentialOp = op as CredentialOp
+        const {credential: id, kind, generation} = credentialOp
+        if (!credentialWins(generation, credentials[id])) continue
+        credentials[id] = credentialOp.type === 'credential.delete' ? {kind, generation, deleted: true}
+          : {kind, generation, value: structuredClone(credentialOp.value)}
         touched.add(id)
       }
       if (touched.size === 0) return false

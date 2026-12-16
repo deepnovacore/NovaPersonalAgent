@@ -361,7 +361,7 @@ test('a provider that ignores cancellation cannot outlive the deadline or the ca
 test('a send that settles after cancellation submits nothing more to the closed session',async()=>{
  const calls:string[]=[];let release!:()=>void;const gate=new Promise<void>(resolve=>{release=resolve})
  const factory={openClient:()=>({open:()=>Promise.resolve({sendText:(text:string)=>{calls.push(text);return gate},finish:()=>{calls.push('finish');return Promise.resolve()},cancel:()=>Promise.resolve(),close:()=>Promise.resolve(),
-  // eslint-disable-next-line @typescript-eslint/require-await -- an empty stream
+   
   events:async function*(){yield* []}})})} satisfies TtsFactory
  const controller=new AbortController(),pending=assert.rejects(synthesizeSpeech(factory,'句'.repeat(450),controller.signal),{name:'AbortError'})
  await new Promise(resolve=>setImmediate(resolve));controller.abort();await pending
@@ -370,7 +370,7 @@ test('a send that settles after cancellation submits nothing more to the closed 
 
 test('a failed audio stream is reported at once even while sending is blocked',async()=>{
  const factory={openClient:()=>({open:()=>Promise.resolve({sendText:()=>new Promise<never>(()=>{/* blocked */}),finish:()=>Promise.resolve(),cancel:()=>Promise.resolve(),close:()=>Promise.resolve(),
-  // eslint-disable-next-line @typescript-eslint/require-await -- a stream that fails before any audio
+   
   events:async function*():AsyncGenerator<{pcm:Uint8Array}>{throw Error('broken')}})})} satisfies TtsFactory
  const started=performance.now();await assert.rejects(synthesizeSpeech(factory,'x',undefined,{timeoutMs:5000}),{message:'speech_failed'});assert.ok(performance.now()-started<2000)
 })

@@ -19,7 +19,7 @@ const sse=(events:unknown[])=>new Response(events.map(event=>`data: ${JSON.strin
 
 test('a Responses-only extraction endpoint (the ChatGPT account proxy) is called on /responses, never /chat/completions',async()=>{
  const urls:string[]=[]
- const fetch=(url:string|URL|Request)=>{urls.push(String(url));return Promise.resolve(String(url).endsWith('/responses')?sse([{type:'response.output_text.delta',delta:'{"ok":true}'},{type:'response.completed',response:{id:'r',output:[],usage:{input_tokens:1,output_tokens:1}}}]):new Response('',{status:404}))}
+ const fetch=(input:string|URL|Request)=>{const url=input instanceof Request?input.url:input.toString();urls.push(url);return Promise.resolve(url.endsWith('/responses')?sse([{type:'response.output_text.delta',delta:'{"ok":true}'},{type:'response.completed',response:{id:'r',output:[],usage:{input_tokens:1,output_tokens:1}}}]):new Response('',{status:404}))}
  const responses=createLocalMemoryGateway({baseUrl:'http://127.0.0.1:1/v1',apiKey:'synthetic',clock:new VirtualClock(),metrics:{record:()=>undefined},fetch},'responses')
  assert.deepEqual(await responses.complete({model:'m',system:'s',prompt:'p',jsonSchema:{type:'object'}}),{text:'{"ok":true}'})
  assert.deepEqual(urls,['http://127.0.0.1:1/v1/responses'])

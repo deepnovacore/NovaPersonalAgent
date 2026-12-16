@@ -207,7 +207,8 @@ test('second review: reused profile versions, invalid fallback answers, stale pa
  const score=(interests:{id:string}[],articles:{id:string}[])=>articles.map(a=>({id:a.id,matches:[{interest_id:interests[0]!.id,score:0.9,quote:'AI research'}],reason:'相关'}))
  try{
   // A withdrawn-then-reseeded profile reuses its version; the round in flight must not reach the fallback.
-  let release:()=>void=()=>{},started=0,fallbackInterests:string[]=[]
+  let release:()=>void=()=>{},started=0
+  const fallbackInterests:string[]=[]
   const a=new NewsService({path:join(dir,'a.json'),sources:[source],now,firstRefreshMs:null,fetcher:()=>Promise.resolve(new Response(xml)),
    rank:()=>new Promise((_,reject)=>{started++;release=()=>reject(Error('jev_http_401'))}),
    rankFallback:()=>(interests,articles)=>{fallbackInterests.push(...interests.map(i=>i.text));return Promise.resolve(score(interests,articles))}})
@@ -267,7 +268,7 @@ test('a page recheck never loosens a thin verdict on a failed or judgment-less s
  const thin={provider:'jev' as const,substance:'thin' as const,confidence:0.9,probabilities:{concrete:0.1,thin:0.9,promotional:0}}
  const service=new NewsService({path:join(dir,'news.json'),sources:[source],now,firstRefreshMs:null,fetcher:()=>Promise.resolve(new Response(xml)),
   articleText:url=>{reads++;const title=`AI research ${url.slice(-1)}`;return Promise.resolve(`${title} - 站点 导航 ${title} `+'研究团队发布了新的语音模型，延迟降低到 120 毫秒，并公开了评测数据与代码。'.repeat(4))},
-  rank:(interests,articles)=>{calls++;if(calls>1)return Promise.reject(Object.assign(Error('jev_http_429')));return Promise.resolve(articles.map(a=>({id:a.id,matches:[{interest_id:interests[0]!.id,score:0.95,quote:'AI research'}],reason:'相关',judgment:thin})))},
+  rank:(interests,articles)=>{calls++;if(calls>1)return Promise.reject(Error('jev_http_429'));return Promise.resolve(articles.map(a=>({id:a.id,matches:[{interest_id:interests[0]!.id,score:0.95,quote:'AI research'}],reason:'相关',judgment:thin})))},
   rankFallback:()=>(interests,articles)=>{fallbackSeen.push(articles[0]!.summary);return Promise.resolve(articles.map(a=>({id:a.id,matches:[{interest_id:interests[0]!.id,score:0.95,quote:'AI research'}],reason:'相关',judgment:{...thin,substance:'concrete' as const,probabilities:{concrete:0.9,thin:0.1,promotional:0}}})))}})
  await service.open()
  try{

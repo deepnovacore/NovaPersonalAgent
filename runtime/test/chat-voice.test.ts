@@ -50,7 +50,7 @@ test('chatVoice falls back on a failing or unfaithful writer and reports why', a
 
 test('chatVoice propagates a cancelled host signal', async () => {
   const controller = new AbortController()
-  const pending = chatVoice(input(), (_input, signal) => new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason))), controller.signal)
+  const pending = chatVoice(input(), (_input, signal) => new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason as Error))), controller.signal)
   controller.abort()
   await assert.rejects(pending)
 })

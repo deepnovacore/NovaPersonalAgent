@@ -4,7 +4,7 @@ import {DeviceCallError} from '../src/ledger-v2/device-calls.js'
 import {ServedCallForwarder, serveForwardedCalls} from '../src/ledger-v2/served-calls.js'
 
 test('a forwarded call is answered by the main thread serving the same directory, errors keep their code', async () => {
-  // eslint-disable-next-line @typescript-eslint/require-await -- the handler's throw must reject
+   
   const stop = serveForwardedCalls('/space-a', async (from, method, params) => {
     if (method === 'task.progress' && (params as {task?: string}).task === 't1') return {steps: [{text: from, at: '2026-12-07T10:00:00.000Z'}]}
     throw new DeviceCallError('unknown_task')

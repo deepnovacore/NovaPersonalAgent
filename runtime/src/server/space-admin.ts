@@ -36,7 +36,7 @@ export class SpaceAdmin {
           const params = frame.params as {action?: unknown} | null
           if (params === null || typeof params !== 'object' || !ACTIONS.has(String(params.action))) result = {error: 'invalid_action'}
           else {
-            const answer = (this.answer === undefined ? {error: 'space_unavailable'} : await this.answer(params as Record<string, unknown>)) as Record<string, unknown>
+            const answer = (this.answer === undefined ? {error: 'space_unavailable'} : await this.answer(params)) as Record<string, unknown>
             // The terminal draws its own QR from the invitation text.
             const {qr: _qr, ...rest} = answer
             result = rest

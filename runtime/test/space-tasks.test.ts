@@ -13,7 +13,7 @@ import {FakeHub, FakeIdentity, Keyring} from './support/sync-fake-hub.js'
 // 15 §P4 on the desktop runtime: delegated tasks between devices on the work log, over the in-process hub.
 
 class FakeExecutor implements TaskExecutor {
-  runs: Array<{input: TaskRunInput, finish: (r: TaskRunResult) => void, fail: (e: unknown) => void}> = []
+  runs: {input: TaskRunInput, finish: (r: TaskRunResult) => void, fail: (e: unknown) => void}[] = []
   onRun: ((input: TaskRunInput) => void) | null = null
   run(input: TaskRunInput): Promise<TaskRunResult> {
     this.onRun?.(input)
@@ -259,7 +259,7 @@ test('task mode: auto asks for nothing ordinary; confirm asks and "这个任务�
   await phone.round()
   const [card] = phone.approvals.cards()
   assert.equal(card?.critical, false)
-  assert.deepEqual(phone.approvals.answer(card!.approval, 'approve', {forTask: true}), {ok: true})
+  assert.deepEqual(phone.approvals.answer(card.approval, 'approve', {forTask: true}), {ok: true})
   await phone.round()
   await mac.round()
   assert.equal(await first, true)
@@ -310,7 +310,7 @@ class FakeBuildHost {
   listeners = new Set<() => void>()
   stopped: string[] = []
   ended: string[] = []
-  begun: Array<{id: string, title: string, text: string}> = []
+  begun: {id: string, title: string, text: string}[] = []
   async beginSpaceBuild(input: {id: string, title: string, text: string, approve: (ask: {summary: string, detail?: string}, critical: boolean) => Promise<boolean>, progress?: ((step: string) => void) | undefined}) {
     this.begun.push(input)
     this.builds.set(input.id, {active: true, status: 'running', reply: '', approve: input.approve, progress: input.progress})

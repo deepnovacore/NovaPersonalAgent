@@ -1,4 +1,4 @@
-/* eslint-disable @typescript-eslint/require-await -- test owner methods implement the async production contract */
+ 
 import {spawn, type ChildProcess} from 'node:child_process'
 import {fileURLToPath} from 'node:url'
 import type {Readable, Writable} from 'node:stream'

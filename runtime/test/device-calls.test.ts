@@ -181,7 +181,7 @@ test('shared vectors open on this side', () => {
     assert.equal(callAd(frame.space, frame.from, frame.to, frame.epoch, frame.id), frame.ad)
     const text = openRecord(Buffer.from(vectors.key, 'base64'), frame.ad, frame.body)
     assert.equal(text, frame.plaintext)
-    const signed = JSON.parse(text!) as {m: string, sig: string}
+    const signed = JSON.parse(text) as {m: string, sig: string}
     assert.equal(signed.m, frame.message)
     assert.ok(verifyDetached(signed.sig, `${frame.ad}\n${signed.m}`, frame.signer, 'nova-call'))
   }

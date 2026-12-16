@@ -705,7 +705,7 @@ test('a feedback value the desktop cannot hold stays in the model only and is ne
 test('a voiced bubble carries its report through sync, clipped and type-checked', async () => {
   const {syncedMessage: synced, validConversationOp: valid} = await import('../src/personal-agent/conversation-sync.js')
   const message = {id: 'feed:x', conversation_id: 'chat:main', role: 'assistant' as const, text: '收盘小结好啦。', report: '原报告', created_at: '2026-12-13T08:00:00.000Z'}
-  const out = synced(message as any)
+  const out = synced(message)
   assert.equal(out.report, '原报告')
   assert.equal(valid({session: 'chat:main', type: 'message.append', message: {...out, report: 1}}), false)
   assert.equal(valid({session: 'chat:main', type: 'message.append', message: out}), true)

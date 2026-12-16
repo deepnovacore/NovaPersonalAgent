@@ -1,3 +1,4 @@
+import {asPromise} from '../core/guards.js'
 import {createHash} from 'node:crypto'
 import type {LogModel, LoggedOp, Obj} from './op-log.js'
 
@@ -30,6 +31,8 @@ export interface SourcesHost {
 
 /** Per sender, per source: its grant and its current facts, as the ops that stated them (with their ids). */
 interface SourceState {grant: Obj | null, facts: Record<string, Obj>}
+/** An op that passed valid(); `resource_id` is set on fact and delete_fact ops. */
+interface SourceOp extends Obj {id: string, type: string, source_id: string, resource_id: string}
 interface State {senders: Record<string, Record<string, SourceState>>}
 /** Why a restore deleted nothing: the snapshot cannot say what was deleted. */
 export type ReconcileSkip = 'unknown_format' | 'partial' | 'malformed' | 'truncated'
@@ -48,8 +51,8 @@ const entries = (state: State): number => Object.values(state.senders).reduce((n
   n + Object.values(sources).reduce((m, source) => m + 1 + Object.keys(source.facts).length, 0), 0)
 
 /** The ledger's input for an op (memory-substrate/space-source-input.ts). Syncing is the consent: a grant allows both. */
-export function sourceInput(op: Obj): Obj {
-  const kind = KINDS[op.type]
+export function sourceInput(op: Readonly<Record<string, unknown>>): Obj {
+  const kind = typeof op.type === 'string' ? KINDS[op.type] : undefined
   if (kind === 'grant') return {kind, source_id: op.source_id, revision: op.revision, allow_upload: true, allow_processing: true}
   if (kind === 'delete_fact') return {kind, source_id: op.source_id, resource_id: op.resource_id}
   if (kind === 'delete_source') return {kind, source_id: op.source_id}
@@ -109,7 +112,7 @@ export class SourcesLogModel implements LogModel {
   #dirty = false
 
   constructor(readonly host: SourcesHost, readonly space: string, state?: Obj | null, private readonly now: () => number = Date.now,
-    private readonly diagnostic: (line: string) => void = () => {}) {
+    private readonly diagnostic: (line: string) => void = () => { /* no diagnostics wanted */ }) {
     const saved = isObject(state) ? state : null
     this.#state = readState(saved?.senders)
     this.#held = readState(saved?.held)
@@ -134,9 +137,11 @@ export class SourcesLogModel implements LogModel {
   drop(sender: string): void { delete this.#state.senders[sender]; delete this.#held.senders[sender] }
 
   /** This side never writes the log; it only lets what passed retention go, and saves that (PRIVACY.md). */
-  async changes(): Promise<Obj[]> {
-    this.#expire()
-    return []
+  changes(): Promise<Obj[]> {
+    return asPromise(() => {
+      this.#expire()
+      return []
+    })
   }
 
   /** Until a save of the engine file succeeds: a failed one is tried again with the next round. */
@@ -158,7 +163,7 @@ export class SourcesLogModel implements LogModel {
       case 'source.grant': return Number.isSafeInteger(op.revision) && op.revision > 0
       case 'source.delete_fact': return text(op.resource_id)
       case 'source.delete_source': return true
-      default: return text(op.resource_id) && text(op.source_version, 100) && text(op.text, 16000) && FACT_KINDS.has(op.source_kind) &&
+      default: return text(op.resource_id) && text(op.source_version, 100) && text(op.text, 16000) && typeof op.source_kind === 'string' && FACT_KINDS.has(op.source_kind) &&
         Number.isSafeInteger(op.grant_revision) && Number.isFinite(Date.parse(String(op.occurred_at)))
     }
   }
@@ -173,11 +178,11 @@ export class SourcesLogModel implements LogModel {
   erasesForeign(op: Obj): boolean { return op.type === 'source.delete_fact' || op.type === 'source.delete_source' }
 
   async apply(ops: LoggedOp[], checkpoint?: () => void): Promise<void> {
-    const bySender = new Map<string, Obj[]>()
+    const bySender = new Map<string, SourceOp[]>()
     for (const {op, from, own} of ops) {
       if (own) continue
       const list = bySender.get(from) ?? []
-      list.push(plain(op))
+      list.push(plain(op) as SourceOp)
       bySender.set(from, list)
     }
     // What this batch hands memory is held, and saved, before any of it lands: if a later sender fails and the history
@@ -226,7 +231,7 @@ export class SourcesLogModel implements LogModel {
     this.#held = held
   }
 
-  #record(state: State, sender: string, op: Obj): void {
+  #record(state: State, sender: string, op: SourceOp): void {
     const sources = state.senders[sender] ??= {}
     if (op.type === 'source.delete_source') {
       delete sources[op.source_id]
@@ -289,10 +294,12 @@ export class SourcesLogModel implements LogModel {
     for (const [sender, sources] of Object.entries(isObject(snapshot.senders) ? snapshot.senders : {})) {
       if (!isObject(sources)) { malformed(); continue }
       for (const [sourceId, source] of Object.entries(sources)) {
-        if (!isObject(source) || !isObject(source.facts) || !(source.grant === null || isObject(source.grant))) { malformed(); continue }
+        if (!isObject(source)) { malformed(); continue }
+        const grant: unknown = source.grant
+        if (!isObject(source.facts) || !(grant === null || isObject(grant))) { malformed(); continue }
         const kept: SourceState = {grant: null, facts: {}}
-        if (source.grant !== null) {
-          if (source.grant.type === 'source.grant' && source.grant.source_id === sourceId && this.valid(source.grant)) kept.grant = source.grant
+        if (isObject(grant)) {
+          if (grant.type === 'source.grant' && grant.source_id === sourceId && this.valid(grant)) kept.grant = grant
           else malformed()
         }
         for (const [resource, op] of Object.entries(source.facts)) {
@@ -327,8 +334,8 @@ export class SourcesLogModel implements LogModel {
     for (const [sender, sourcesOf] of Object.entries(state.senders)) {
       const items: SourceInputItem[] = []
       for (const source of Object.values(sourcesOf)) {
-        if (source.grant) items.push({opId: source.grant.id, input: sourceInput(source.grant)})
-        for (const op of Object.values(source.facts).sort((a, b) => factTime(a) - factTime(b))) items.push({opId: op.id, input: sourceInput(op)})
+        if (source.grant) items.push({opId: source.grant.id as string, input: sourceInput(source.grant)})
+        for (const op of Object.values(source.facts).sort((a, b) => factTime(a) - factTime(b))) items.push({opId: op.id as string, input: sourceInput(op)})
       }
       if (items.length > 0) await this.host.receiveSourceInputs({space: this.space, sender}, items)
     }

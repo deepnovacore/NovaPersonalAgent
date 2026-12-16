@@ -1,4 +1,4 @@
-/* eslint-disable @typescript-eslint/require-await -- Fetch doubles model the asynchronous network boundary. */
+ 
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
 import {createCompatibleAsrFactory, createCompatibleTtsFactory} from '../src/realtime/cascaded/openai-compatible-speech.js'

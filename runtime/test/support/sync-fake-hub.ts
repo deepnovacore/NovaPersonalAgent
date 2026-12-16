@@ -279,7 +279,8 @@ export class FakeIdentity implements SyncIdentity {
     return `${snapshot.from}:${digest(snapshot)}`
   }
 
-  knows(_device: string): boolean {
+  knows(device: string): boolean {
+    void device // this fake knows every device; subclasses decide by it
     return true
   }
 

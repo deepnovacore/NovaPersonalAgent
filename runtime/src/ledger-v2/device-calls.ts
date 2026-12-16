@@ -131,7 +131,7 @@ export class DeviceCalls {
     const keys = this.keys()
     // Only while the hub session and the frame are both on the newest key: right after reconnecting to a newer epoch,
     // an older-epoch frame (possibly from a removed device) is not run.
-    if (keys === null || frame.epoch !== keys.epoch || this.transport.epoch !== keys.epoch) return
+    if (frame.epoch !== keys?.epoch || this.transport.epoch !== keys.epoch) return
     const signer = keys.signer(frame.from)
     if (signer === null) return
     const ad = callAd(keys.space, frame.from, keys.device, frame.epoch, frame.id)
@@ -176,7 +176,7 @@ export class DeviceCalls {
     const send = (body: ReturnType<typeof reply>): void => {
       if (body === 'offline' || body === 'too_large') return
       try {
-        this.transport.send(frame.from, id, body).catch(() => {})
+        this.transport.send(frame.from, id, body).catch(() => { /* The caller times out or sees offline. */ })
       } catch {
         // The socket went away; the caller times out or sees offline.
       }
@@ -211,7 +211,7 @@ export class DeviceCalls {
     const re = message.re
     if (typeof re !== 'string' || frame.id !== `${re}-r`) return
     const pending = this.pending.get(re)
-    if (pending === undefined || pending.to !== frame.from) return
+    if (pending?.to !== frame.from) return
     if (message.ok === true && 'value' in message) this.settle(re, message.value as JsonValue)
     else if (message.ok === false && typeof message.error === 'string' && CODE.test(message.error)) this.settle(re, new DeviceCallError(message.error))
   }
@@ -225,10 +225,11 @@ export class DeviceCalls {
     else pending.resolve(outcome)
   }
 
-  private seal(to: string, id: string, message: JsonValue): string | 'offline' | 'too_large' {
+  /** The sealed frame body, or 'offline' / 'too_large' when the message cannot go out. */
+  private seal(to: string, id: string, message: JsonValue): string {
     const keys = this.keys()
     // The hub routes by the session's epoch: one this device holds no newest key for cannot carry a call.
-    if (keys === null || this.transport.epoch !== keys.epoch) return 'offline'
+    if (this.transport.epoch !== keys?.epoch) return 'offline'
     const ad = callAd(keys.space, keys.device, to, keys.epoch, id)
     const m = JSON.stringify(message)
     const body = sealRecord(keys.key, ad, JSON.stringify({m, sig: signDetached(`${ad}\n${m}`, keys.seed, SIG_TYPE)}))

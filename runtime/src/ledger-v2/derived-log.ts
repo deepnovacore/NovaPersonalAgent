@@ -1,3 +1,4 @@
+import {asPromise} from '../core/guards.js'
 import {z} from 'zod'
 import type {LogModel, LoggedOp, Obj} from './op-log.js'
 import {derivedCardSchema, derivedProfileSchema, derivedRefsSchema, derivedVersion, type DerivedResults} from '../personal-agent/derived-results.js'
@@ -119,36 +120,38 @@ export class DerivedModel implements LogModel {
   /** A withdrawn card or profile, or a set that replaced what this device published before. */
   erases(op: Obj): boolean { return op.type === 'derived.card.delete' || op.type === 'derived.profile.clear' || this.#superseding.has(op) }
 
-  async apply(ops: LoggedOp[]): Promise<void> {
-    for (const {op, from, own} of ops) {
-      // Only the author speaks for itself.
-      if (op.publisher !== from) continue
-      const state = this.#state.publishers[from] ??= {cards: {}, timeline: null, profile: null}
-      const value = plain(op)
-      let replaced = false
-      switch (op.type) {
-        case 'derived.card.set':
-          replaced = op.card_id in state.cards
-          state.cards[op.card_id] = value
-          break
-        case 'derived.card.delete':
-          delete state.cards[op.card_id]
-          break
-        case 'derived.timeline.set':
-          replaced = state.timeline !== null
-          state.timeline = value
-          break
-        case 'derived.profile.set':
-          replaced = state.profile !== null
-          state.profile = value
-          break
-        case 'derived.profile.clear':
-          replaced = state.profile !== null
-          state.profile = null
-          break
+  apply(ops: LoggedOp[]): Promise<void> {
+    return asPromise(() => {
+      for (const {op, from, own} of ops) {
+        // Only the author speaks for itself.
+        if (op.publisher !== from) continue
+        const state = this.#state.publishers[from] ??= {cards: {}, timeline: null, profile: null}
+        const value = plain(op)
+        let replaced = false
+        switch (op.type) {
+          case 'derived.card.set':
+            replaced = (op.card_id as string) in state.cards
+            state.cards[op.card_id as string] = value
+            break
+          case 'derived.card.delete':
+            delete state.cards[op.card_id as string]
+            break
+          case 'derived.timeline.set':
+            replaced = state.timeline !== null
+            state.timeline = value
+            break
+          case 'derived.profile.set':
+            replaced = state.profile !== null
+            state.profile = value
+            break
+          case 'derived.profile.clear':
+            replaced = state.profile !== null
+            state.profile = null
+            break
+        }
+        if (own && replaced) this.#superseding.add(op)
       }
-      if (own && replaced) this.#superseding.add(op)
-    }
+    })
   }
 
   /** Publishers that are no longer members of the Space: their results go with them. */
@@ -161,19 +164,21 @@ export class DerivedModel implements LogModel {
   snapshot(): Obj { return {publishers: structuredClone(this.#state.publishers)} }
 
   /** Keeps only what each publisher stated for itself. */
-  async restore(snapshot: Obj): Promise<void> {
-    const publishers: Record<string, PublisherState> = {}
-    const given = (snapshot as {publishers?: unknown}).publishers
-    if (given !== null && typeof given === 'object') {
-      for (const [device, raw] of Object.entries(given as Record<string, Partial<PublisherState>>)) {
-        const own = (op: unknown): op is Obj => valid(op) && (op as Obj).publisher === device
-        const cards: Record<string, Obj> = {}
-        for (const [id, op] of Object.entries(raw?.cards ?? {})) if (own(op) && op.type === 'derived.card.set' && op.card_id === id) cards[id] = op
-        const timeline = own(raw?.timeline) && raw.timeline.type === 'derived.timeline.set' ? raw.timeline : null
-        const profile = own(raw?.profile) && raw.profile.type === 'derived.profile.set' ? raw.profile : null
-        publishers[device] = {cards, timeline, profile}
+  restore(snapshot: Obj): Promise<void> {
+    return asPromise(() => {
+      const publishers: Record<string, PublisherState> = {}
+      const given = (snapshot as {publishers?: unknown}).publishers
+      if (given !== null && typeof given === 'object') {
+        for (const [device, raw] of Object.entries(given as Record<string, Partial<PublisherState>>)) {
+          const own = (op: unknown): op is Obj => valid(op) && (op as Obj).publisher === device
+          const cards: Record<string, Obj> = {}
+          for (const [id, op] of Object.entries(raw?.cards ?? {})) if (own(op) && op.type === 'derived.card.set' && op.card_id === id) cards[id] = op
+          const timeline = own(raw?.timeline) && raw.timeline.type === 'derived.timeline.set' ? raw.timeline : null
+          const profile = own(raw?.profile) && raw.profile.type === 'derived.profile.set' ? raw.profile : null
+          publishers[device] = {cards, timeline, profile}
+        }
       }
-    }
-    this.#state.publishers = structuredClone(publishers)
+      this.#state.publishers = structuredClone(publishers)
+    })
   }
 }

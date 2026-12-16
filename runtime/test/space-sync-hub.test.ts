@@ -163,7 +163,7 @@ test('a hub address with a path prefix keeps it on every route', async () => {
   assert.equal(underBase('https://hub.test', '/v1/live').href, 'https://hub.test/v1/live')
   const urls: string[] = []
   const client = new HubClient('https://hub.test/space/hub', async url => {
-    urls.push(String(url))
+    urls.push(url instanceof Request ? url.url : url.toString())
     return Response.json({records: [], length: 0})
   })
   await client.request('GET', '/v1/chain?space=s&after=0')

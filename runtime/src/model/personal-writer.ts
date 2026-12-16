@@ -273,7 +273,7 @@ export class GatewayPersonalWriter {
       while(next<batches.length&&fits()){
         signal.throwIfAborted();const batch=next++;running++
 
-        try{const composed=await this.#composeTimelineBatch(batches[batch]!,perspective,delta,signal,diagnostics,batch,counted,stage,reconciled,batchPrior[batch]!,notices);results[batch]=composed.cards;openings[batch]=composed.opening;retainedBy[batch]=composed.retained;completed.add(batch)}
+        try{const composed=await this.#composeTimelineBatch(batches[batch]!,perspective,delta,signal,diagnostics,batch,counted,stage,reconciled,batchPrior[batch],notices);results[batch]=composed.cards;openings[batch]=composed.opening;retainedBy[batch]=composed.retained;completed.add(batch)}
         catch(error){signal.throwIfAborted();const reason=error instanceof z.ZodError?'invalid_format':error instanceof SyntaxError?'invalid_json':error instanceof Error&&error.message==='invalid_timeline_evidence'?'invalid_evidence':'generation_failed';diagnostics.failed_batches.push({batch,reason})
           // Only an unusable reply counts against the batch's groups; a provider or network failure is retried as it was.
           if(TIMELINE_CONTENT_FAILURES.has(reason)){const failed=failTimelineGroups(groups,batchGroups[batch]!);groups=failed.groups;diagnostics.groups_set_aside+=failed.set_aside;saveGroups()}}

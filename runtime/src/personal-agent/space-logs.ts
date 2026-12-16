@@ -432,7 +432,8 @@ export class SpaceLogs {
       failure ??= error
     }
     if (!settings.pushPending) rmSync(marker, {force: true})
-    this.lastError = failure === null ? null : failure instanceof OpLogStop ? failure.reason : failure instanceof Error ? failure.message : String(failure)
+    // eslint-disable-next-line @typescript-eslint/no-base-to-string -- objects are JSON above; what reaches String() is a primitive TS cannot narrow `{}` to
+    this.lastError = failure === null ? null : failure instanceof OpLogStop ? failure.reason : failure instanceof Error ? failure.message : typeof failure === 'object' ? JSON.stringify(failure) : String(failure)
   }
 
   #setHubMissing(next: readonly string[]): void {
@@ -461,8 +462,8 @@ export class SpaceLogs {
   async joinSettings(): Promise<{key: string, space: unknown, mine: unknown}[]> {
     const link = this.options.link ? this.options.link() : await joiningLink(this.options.directory)
     if (link === null) throw new Error('not_joining')
-    const model = new SettingsSyncModel({read: () => ({}), write: async () => {}})
-    const log = OpLog.open({name: 'settings', space: link.hubSpace, model, options: {identity: link.identity, owner: false, ownerNow: () => false, save: () => {}}})
+    const model = new SettingsSyncModel({read: () => ({}), write: () => Promise.resolve()})
+    const log = OpLog.open({name: 'settings', space: link.hubSpace, model, options: {identity: link.identity, owner: false, ownerNow: () => false, save: () => { /* a one-off pull keeps nothing */ }}})
     await log.pull(link.log('settings'))
     const space = (model.state as {settings: Record<string, unknown>}).settings
     return joinSettingConflicts(space, this.options.host.syncSettings().read(), personalSettingsView(initialState().settings))

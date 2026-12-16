@@ -111,7 +111,8 @@ export class LiveChannel {
       if (this.socket !== socket || isBinary) return
       let frame: unknown
       try {
-        frame = JSON.parse(data.toString())
+        // ws hands over a Buffer unless binaryType is changed; the other RawData shapes are decoded the same way.
+        frame = JSON.parse(Buffer.isBuffer(data) ? data.toString() : Array.isArray(data) ? Buffer.concat(data).toString() : Buffer.from(data).toString())
       } catch {
         return
       }
