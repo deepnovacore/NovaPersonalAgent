@@ -62,7 +62,7 @@ test('FCM releases response bodies it does not read',async()=>{
 });
 test('APNs transport keeps one HTTP/2 connection per origin',async()=>{
  const {createServer}=await import('node:http2');const {apnsHttp2}=await import('../src/providers.js');
- let sessions=0;const server=createServer();server.on('session',()=>sessions++);
+ let sessions=0;const open:import('node:http2').ServerHttp2Session[]=[];const server=createServer();server.on('session',s=>{sessions++;open.push(s);});
  server.on('stream',(stream,headers)=>{stream.respond({':status':headers[':path']==='/3/device/bad'?410:200});stream.end(headers[':path']==='/3/device/bad'?'{"reason":"Unregistered"}':'');});
  await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));
  const origin=`http://127.0.0.1:${(server.address() as {port:number}).port}`;
@@ -71,7 +71,11 @@ test('APNs transport keeps one HTTP/2 connection per origin',async()=>{
   assert.deepEqual(await apnsHttp2(origin,'/3/device/bad',{},'{}'),{status:410,reason:'Unregistered'});
   await Promise.all([1,2,3].map(()=>apnsHttp2(origin,'/3/device/a',{},'{}')));
   assert.equal(sessions,1);
- }finally{server.close();}
+ }finally{
+  // The client keeps its connection, as APNs asks; close it from this end so the test process can exit.
+  for(const s of open)s.destroy();
+  await new Promise<void>(resolve=>server.close(()=>resolve()));
+ }
 });
 test('a notice is a visible APNs alert with mutable-content and a generic fallback; collapse follows the tag',async()=>{
  const pair=await generateKeyPair('ES256',{extractable:true});const privateKey=await exportPKCS8(pair.privateKey);const seen:{headers:Record<string,string>;body:Record<string,unknown>}[]=[];
