@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import {chmod, cp, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile} from 'node:fs/promises'
+import {chmod, cp, mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, writeFile} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {basename, resolve, join} from 'node:path'
 import {spawnSync} from 'node:child_process'
@@ -75,8 +75,10 @@ export async function stageServerNative({root = resolve(import.meta.dirname, '..
 export async function packServer({root = resolve(import.meta.dirname, '..'), destination, natives}) {
   const output = resolve(destination ?? join(root, 'server-cli/dist'))
   await mkdir(output, {recursive: true})
-  const stage = await mkdtemp(join(tmpdir(), 'nova-server-package-'))
-  const scratch = await mkdtemp(join(tmpdir(), 'nova-server-native-'))
+  // The resolved temp path: through macOS's /var -> /private/var link, npm 11 leaves the bundled relay out.
+  const temp = await realpath(tmpdir())
+  const stage = await mkdtemp(join(temp, 'nova-server-package-'))
+  const scratch = await mkdtemp(join(temp, 'nova-server-native-'))
   try {
     const staged = natives?.length ? natives.map(path => resolve(path)) : [await stageServerNative({root, output: scratch})]
     const targets = staged.map(path => basename(path))
@@ -128,8 +130,8 @@ export async function packServer({root = resolve(import.meta.dirname, '..'), des
       assert.equal(mode & 0o777, executables.has(path) ? 0o755 : 0o644, `server package mode: ${path}`)
     }
     for (const path of expected) assert.ok(files.some(file => file.path === path), `server package missing: ${path}`)
-    // npm 11 silently leaves this bundled workspace package out; npm 10 (CI's Node 22) keeps it.
-    assert.ok(files.some(file => file.path === 'node_modules/@nova-personal-agent/relay/dist/src/server.js'), 'server package lost the bundled relay; pack with npm 10')
+    // npm leaves this bundled workspace package out when the stage sits behind a symlink.
+    assert.ok(files.some(file => file.path === 'node_modules/@nova-personal-agent/relay/dist/src/server.js'), 'server package lost the bundled relay; stage it on a path without symlinks')
     return join(output, filename)
   } finally {
     await rm(stage, {recursive: true, force: true})

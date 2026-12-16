@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {createServer} from 'node:http';
+import {createServer, request} from 'node:http';
 import type {AddressInfo} from 'node:net';
 import {TelemetryStore, retentionCutoff} from '../src/store.js';
 import {createTelemetryHandler, clientAddress, RateLimiter, MAX_BODY_BYTES} from '../src/server.js';
@@ -63,7 +63,15 @@ test('routing, media type, size, JSON and day window', async () => {
     assert.equal((await s.post('/v1/other', envelope)).status, 404);
     assert.equal((await s.post('/v1/active', envelope, {'content-type': 'text/plain'})).status, 415);
     assert.equal((await s.post('/v1/active', '{"v":')).status, 400);
-    assert.equal((await s.post('/v1/active', JSON.stringify(envelope) + ' '.repeat(MAX_BODY_BYTES))).status, 413);
+    // The declared length is refused before any body is read. Only the headers go out: a client still uploading when
+    // the server closes can see the connection reset before the answer (macOS does).
+    const oversized = await new Promise<number>((resolve, reject) => {
+      const req = request(s.base + '/v1/active', {method: 'POST', headers: {'content-type': 'application/json', 'content-length': MAX_BODY_BYTES + 1}},
+        res => {res.resume(); resolve(res.statusCode ?? 0);});
+      req.on('error', reject);
+      req.flushHeaders();
+    });
+    assert.equal(oversized, 413);
     assert.equal((await s.post('/v1/active', {...envelope, day: '2026-12-09'})).status, 400);
     assert.equal((await s.post('/v1/active', {...envelope, day: '2026-12-08'})).status, 204);
     assert.equal((await s.post('/v1/active', {...envelope, day: '2026-11-01'})).status, 400);
