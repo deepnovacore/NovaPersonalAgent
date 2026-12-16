@@ -46,6 +46,8 @@ const _allowedLiterals = <String, List<String>>{
     'A plain reminder is a NearSide',
     'Every reminder the user asks for',
   ],
+  // Screens the model's spoken reply for report talk and self-introductions.
+  'lib/conversation/chat_voice.dart': ['I am (?:Nova|NearSide)'],
   'lib/agent_core/workspace_browser.dart': ['X-Nova-Token', '#!/bin/sh'],
   'lib/agent_core/model_client.dart': ['under NearSide authority'],
   'lib/sync/peer_tools.dart': ['not the NearSide todo list'],

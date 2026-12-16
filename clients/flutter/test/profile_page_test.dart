@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nova_mobile/conversation/local_conversation_store.dart';
 import 'package:nova_mobile/memory/local_memory_store.dart';
+import 'package:nova_mobile/ui/pending_delete.dart';
 import 'package:nova_mobile/ui/profile/profile_page.dart';
 import 'package:nova_mobile/ui/profile/profile_view.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -134,7 +135,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('忘掉这段'));
     await tester.pumpAndSettle();
-    await tester.pump(const Duration(seconds: 5));
+    await tester.pump(PendingDelete.defaultWindow);
     await tester.pumpAndSettle();
     expect(forgotten.single.names, ['兴趣5']);
     expect(find.text('兴趣5'), findsNothing);

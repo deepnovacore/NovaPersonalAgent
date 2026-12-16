@@ -49,7 +49,9 @@ void main() {
       await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 10)),
       );
-      await tester.pump();
+      // Advance the clock too: a failed start retries once on its own after
+      // a second before it offers Retry.
+      await tester.pump(const Duration(milliseconds: 50));
       if (find.text('Retry').evaluate().isNotEmpty ||
           find.byType(LocalChatPanel).evaluate().isNotEmpty) {
         break;

@@ -165,13 +165,15 @@ String pickKimiModel(Object? body) {
 /// biz_data: …}}`; anything else is a failure whose details stay unreported.
 Object? parseDeepSeekEnvelope(AccountResponse response) {
   final body = response.body;
-  if (response.status == 401)
+  if (response.status == 401) {
     throw const AgentFailure('deepseek_account_expired');
+  }
   if (response.status != 200 || body is! Map) {
     throw const AgentFailure('deepseek_account_unavailable');
   }
-  if (body['code'] == 40003)
+  if (body['code'] == 40003) {
     throw const AgentFailure('deepseek_account_expired');
+  }
   final data = body['data'];
   if (body['code'] != 0 || data is! Map || data['biz_code'] != 0) {
     throw const AgentFailure('deepseek_account_unavailable');

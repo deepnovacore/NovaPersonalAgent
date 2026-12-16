@@ -7,7 +7,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:nova_mobile/agent_core/model_client.dart';
 import 'package:nova_mobile/agent_core/model_presets.dart';
 import 'package:nova_mobile/settings/model_settings_backend.dart';
-import 'package:nova_mobile/ui/components.dart' show NovaTile;
 import 'package:nova_mobile/ui/model_settings_editor.dart';
 import 'package:nova_mobile/ui/theme.dart';
 
