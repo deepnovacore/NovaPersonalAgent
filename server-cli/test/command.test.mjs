@@ -97,7 +97,9 @@ test('changing a key removes every duplicate, including a multi-line quoted one'
     for (const [key, value] of Object.entries(changes)) { if (value === undefined) delete expected[key]; else expected[key] = value }
     assert.deepEqual({...parseEnv(updateEnvText(text, changes))}, expected, JSON.stringify(text))
   }
-  assert.equal(parseEnv(updateEnvText('', {['__proto__']: 'x'}))['__proto__'], 'x', 'never silently dropped')
+  // Never silently dropped: where parseEnv cannot hold a key named __proto__ (Node 22 returns a plain object), the edit is refused.
+  if (Object.hasOwn(parseEnv('__proto__=x'), '__proto__')) assert.equal(parseEnv(updateEnvText('', {['__proto__']: 'x'}))['__proto__'], 'x', 'never silently dropped')
+  else assert.throws(() => updateEnvText('', {['__proto__']: 'x'}), {name: 'ServerConfigurationError'})
   const huge = `A="\n${'x\n'.repeat(200000)}"\n`
   assert.equal(updateEnvText(huge, {B: '1'}), `${huge}B=1\n`, 'a huge multi-line value does not overflow')
   // One that cannot be requoted (quotes plus a literal \n) stops the edit instead of losing what follows.
@@ -120,7 +122,7 @@ test('an empty SERVER_PORT in server.env falls back to the default port', () => 
   assert.equal(env.EMPTY, '')
 })
 
-test('server.env is written through a fresh private temporary file and leaves none behind', () => {
+test('server.env is written through a fresh private temporary file and leaves none behind', posixOnly, () => {
   const home = scratch(), path = join(home, 'server.env')
   writeEnvText(path, 'A=1\n'); writeEnvText(path, 'A=2\n')
   assert.equal(readFileSync(path, 'utf8'), 'A=2\n')
@@ -128,13 +130,13 @@ test('server.env is written through a fresh private temporary file and leaves no
   assert.deepEqual(readdirSync(home), ['server.env'])
 })
 
-test('an empty NEARSIDE_SERVER_HOME counts as unset', () => {
+test('an empty NEARSIDE_SERVER_HOME counts as unset', posixOnly, () => {
   assert.equal(resolveHome(undefined, {HOME: '/u', NEARSIDE_SERVER_HOME: ''}), '/u/.nearside-server')
   assert.equal(resolveHome(undefined, {HOME: '/u', NEARSIDE_SERVER_HOME: '/x'}), '/x')
   assert.equal(resolveHome('/x/', {}), '/x', 'a trailing slash is dropped, so a symlinked home is not followed')
 })
 
-test('the home, data and logs directories end up private even when they already existed', () => {
+test('the home, data and logs directories end up private even when they already existed', posixOnly, () => {
   const home = scratch()
   mkdirSync(join(home, 'data'), {mode: 0o755}); chmodSync(join(home, 'data'), 0o755)
   mkdirSync(join(home, 'logs'), {mode: 0o755}); chmodSync(join(home, 'logs'), 0o755)
@@ -147,7 +149,7 @@ test('the home, data and logs directories end up private even when they already 
   assert.equal(statSync(shared).mode & 0o777, 0o755, 'a symlinked data directory keeps its own permissions')
 })
 
-test('config set/get/list/unset with secrets masked and a private file', async () => {
+test('config set/get/list/unset with secrets masked and a private file', posixOnly, async () => {
   const home = join(scratch(), 'home')
   const options = {environment: {...ZH}, write: () => {}}
   assert.equal(await main(['--home', home, 'config', 'set', 'DASHSCOPE_API_KEY', 'sk-1234567890abcdef'], options), 0)
@@ -169,7 +171,7 @@ test('config set/get/list/unset with secrets masked and a private file', async (
   assert.equal(readFileSync(join(home, 'server.env'), 'utf8'), "NOTE='a`\\n\nSERVER_PORT=1\n")
 })
 
-test('gateway run needs onboarding first, then reuses the runtime entry with a home-derived environment', async () => {
+test('gateway run needs onboarding first, then reuses the runtime entry with a home-derived environment', posixOnly, async () => {
   const home = scratch()
   const out = collect()
   const options = {environment: {...ZH}, ...out, platform: 'darwin', arch: 'arm64'}
