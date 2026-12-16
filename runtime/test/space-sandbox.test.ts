@@ -11,7 +11,8 @@ const record=(value:JsonValue)=>value as Record<string,JsonValue>
 const signal=()=>new AbortController().signal
 const exists=(path:string)=>access(path).then(()=>true,()=>false)
 
-test('the profile denies writes outside its paths, hides secrets and gives the project back',()=>{
+// Seatbelt profiles exist only on macOS, and the expected paths are POSIX.
+test('the profile denies writes outside its paths, hides secrets and gives the project back',{skip:process.platform==='win32'&&'seatbelt profiles are macOS-only'},()=>{
  const write=spaceShellSandbox({project:'/w/p "q"',readOnly:false,home:'/h',temporary:'/t'})
  const profile=seatbeltProfile(write)
  assert.match(profile,/\(deny file-write\*\)/u)

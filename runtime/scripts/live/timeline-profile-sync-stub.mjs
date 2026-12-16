@@ -16,15 +16,17 @@ const messages = () => [
   {id: 'om_synthetic_new', text: '合成兰花展的灯光明早再确认一次。', at: hoursAgo(1)},
 ]
 
-export async function createTestConnectors() {
+export async function createTestConnectors({dist}) {
   const log = process.env.NOVA_TP_SYNC_COMMAND_LOG
+  // The synthetic user granted whatever the connector asks for today.
+  const {FEISHU_SCOPES} = await import(pathToFileURL(join(dist, 'src/connectors/feishu/index.js')).href)
   return {
     identity: {userId: SYNC_SYNTHETIC.userId, fingerprint: SYNC_SYNTHETIC.fingerprint, conversationProviders: []},
     async run(args) {
       if (log) appendFileSync(log, JSON.stringify(args) + '\n')
       if (args[0] === '--version') return 'lark-cli version 1.0.97\n'
       if (args[0] === 'auth') return JSON.stringify({appId: SYNC_SYNTHETIC.app, identities: {user: {openId: SYNC_SYNTHETIC.self, tenantKey: SYNC_SYNTHETIC.tenant, status: 'authenticated', tokenStatus: 'valid', verified: true,
-        userName: '合成用户', scope: 'offline_access im:chat:read im:message:readonly im:message.reactions:read'}}})
+        userName: '合成用户', scope: FEISHU_SCOPES.join(' ')}}})
       if (args[1] === '+chat-messages-list') return JSON.stringify({data: {has_more: false, items: messages().map(message => ({message_id: message.id, chat_id: SYNC_SYNTHETIC.chat, msg_type: 'text', content: message.text,
         sender: {id: 'ou_synthetic_colleague', sender_type: 'user'}, create_time: String(message.at), mentions: []}))}})
       throw Error('stub_unhandled_command')

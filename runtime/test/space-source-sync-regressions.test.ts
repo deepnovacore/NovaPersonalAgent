@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {DatabaseSync} from 'node:sqlite'
 import {readFileSync} from 'node:fs'
-import {mkdtemp, rm} from 'node:fs/promises'
+import {mkdtemp, realpath, rm} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {initializeMemory, memoryOperation} from '../src/memory-substrate/store.js'
@@ -70,7 +70,8 @@ test('a phone delete makes the desktop, which holds the whole state, compact: a 
 })
 
 test('more than one call\'s worth of inputs from one sender all land, in order (no ZodError that would stop the cursor)', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'nova-space-source-page-'))
+  // The memory repository refuses symlinked ancestors, and a temporary directory may be one.
+  const root = await mkdtemp(join(await realpath(tmpdir()), 'nova-space-source-page-'))
   const gateway: ModelGateway = {async *stream() { /* not used */ }, complete: () => Promise.resolve({text: '{"entries":[]}'})}
   const memory = new SubstrateMemoryResource({client: new MemoryLedgerClient(join(root, 'memory.sqlite')), userId: 'page', gateway, model: 'fixture', personalMemoryEnabled: false})
   try {
