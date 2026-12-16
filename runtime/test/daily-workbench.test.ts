@@ -416,7 +416,11 @@ test('sources withdrawn every minute stop the automatic run, which waits for the
   const pool=(replaced:number)=>Array.from({length:20},(_,i)=>input(i<replaced?'m'+i+'-again':'m'+i))
   setInputs(pool(0));daily.startGeneration();await drain();t.mock.timers.tick(3000);await drain(()=>starts===1);assert.equal(starts,1)
   // A re-import records one message again under a new id each minute: the earlier id is withdrawn.
-  setInputs(pool(1));await daily.sync();await drain();t.mock.timers.tick(60_000);await drain(()=>starts===2)
+  // The restart is scheduled only once the sync's writes land, on real I/O: on a slow runner that is after a single
+  // minute-long tick. Advancing the minute a second at a time lets it be scheduled inside that minute.
+  setInputs(pool(1));await daily.sync();await drain()
+  for(let elapsed=0;elapsed<60_000&&starts<2;elapsed+=1000){t.mock.timers.tick(1000);await drain()}
+  await drain(()=>starts===2)
   for(let replaced=2;replaced<=20;replaced++){setInputs(pool(replaced));await daily.sync();await drain();t.mock.timers.tick(60_000);await drain()}
   assert.equal(starts,2,'one ordinary restart after the first stop, then none while sources keep being withdrawn')
   for(let i=0;i<3;i++){t.mock.timers.tick(60_000);await drain()}

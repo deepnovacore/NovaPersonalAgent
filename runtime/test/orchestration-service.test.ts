@@ -1,6 +1,6 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {mkdtemp,realpath,rm} from 'node:fs/promises'
+import {mkdir,mkdtemp,realpath,rm} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {TaskService} from '../src/personal-agent/tasks.js'
@@ -15,8 +15,10 @@ test('service binds host-only paths and frozen snapshots validate',async t=>{
   await tasks.open()
   const service=new OrchestrationService(join(directory,'orch.sqlite'),{tasks,changed:()=>{ /* test observer */ },coding:()=>undefined,feishu:()=>Promise.resolve({chats:[{id:'test-chat',name:'Test'}]}),feishuUser:{identity:async()=>({account:'test',self:'ou_self'}),page:async()=>({messages:[],next:null})}})
   t.after(async()=>{await service.close();await tasks.close();await rm(directory,{recursive:true,force:true})})
-  gitWorkspace(directory)
-  const params={name:'Test',directory,repo_url:'https://github.com/acme/test',backend:'opencode'}
+  // A project a few levels down, as real ones are: its label then names only its last two folders, never the root.
+  const project=join(directory,'code','projects','test');await mkdir(project,{recursive:true})
+  gitWorkspace(project)
+  const params={name:'Test',directory:project,repo_url:'https://github.com/acme/test',backend:'opencode'}
   await assert.rejects(service.command('orch.workspace.bind',params),/local_desktop_required/u)
   await assert.rejects(service.command('orch.worker.permission',{worker_id:'w',request_id:'forged',allow:true}),/local_desktop_required/u)
   assert.deepEqual(await service.command('orch.worker.permission',{worker_id:'w',request_id:'forged',allow:true},true),{accepted:false})
@@ -38,7 +40,7 @@ test('service binds host-only paths and frozen snapshots validate',async t=>{
     await service.command('orch.workspace.unbind',{workspace_id:workspaceId},true)
   assert.equal(service.snapshot().github.bound_repos.length,0)
   await assert.rejects(service.command('orch.workspace.bind',{...params,directory:'relative'},true))
-  await assert.rejects(service.command('orch.workspace.bind',{name:'x',directory,backend:'opencode'},true),/repo_url/u)
+  await assert.rejects(service.command('orch.workspace.bind',{name:'x',directory:project,backend:'opencode'},true),/repo_url/u)
   await assert.rejects(service.command('orch.workspace.bind',{...params,repo_url:'acme/other'},true),/workspace_remote_mismatch/u)
   await service.command('orch.feishu.configure',{chat_ids:['test-chat']})
   assert.equal(service.snapshot().feishu.chats[0]!.selected,true)

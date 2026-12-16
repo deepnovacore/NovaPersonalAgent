@@ -1,7 +1,7 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {execFileSync} from 'node:child_process'
-import {mkdtemp,realpath,rm,readFile,stat} from 'node:fs/promises'
+import {mkdir,mkdtemp,realpath,rm,readFile,stat} from 'node:fs/promises'
 import {join} from 'node:path'
 import {tmpdir} from 'node:os'
 import {PersonalAgentHost} from '../src/personal-agent/host.js'
@@ -18,8 +18,10 @@ test('host publishes orchestration and restricts its personal.command channel to
   t.after(async()=>{await host.close();await rm(directory,{recursive:true,force:true})})
   await host.open({deferBackground:true})
   orchSnapshotSchema.parse(host.snapshot().orchestration)
-  gitWorkspace(directory)
-  const request={type:'personal.command',request_id:'orch-bind',method:'orch.workspace.bind',params:{name:'Test',directory,repo_url:'acme/test',backend:'opencode'}}
+  // A project a few levels down, as real ones are: its label then names only its last two folders, never the root.
+  const project=join(directory,'code','projects','test');await mkdir(project,{recursive:true})
+  gitWorkspace(project)
+  const request={type:'personal.command',request_id:'orch-bind',method:'orch.workspace.bind',params:{name:'Test',directory:project,repo_url:'acme/test',backend:'opencode'}}
   assert.deepEqual(await host.command(request,{client_id:'remote:test'}),{type:'personal.result',request_id:'orch-bind',ok:false,error:'local_desktop_required'})
   const result=await host.command(request,{client_id:'desktop:local'}) as {ok:boolean}
   assert.equal(result.ok,true)
