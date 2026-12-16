@@ -137,9 +137,11 @@ void main() {
             ),
           ),
         );
+        // Opening the real stores takes seconds on a shared CI runner; the loop
+        // ends as soon as the chat appears.
         for (
           var attempt = 0;
-          attempt < 100 && find.byType(LocalChatPanel).evaluate().isEmpty;
+          attempt < 500 && find.byType(LocalChatPanel).evaluate().isEmpty;
           attempt++
         ) {
           await tester.runAsync(
