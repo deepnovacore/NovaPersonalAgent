@@ -13,7 +13,8 @@ import {generateSmokeCertificate} from '../clients/desktop/scripts/smoke-tls.mjs
 
 // Exercise the installed package without a display, Electron or external providers.
 const executable = resolve(process.argv[2])
-const root = await mkdtemp(join(tmpdir(), 'nova-installed-server-'))
+// The resolved temp path: private stores refuse a symlinked ancestor, and macOS's /var is one.
+const root = await mkdtemp(join(await realpath(tmpdir()), 'nova-installed-server-'))
 let child, provider, sockets
 let output = ''
 async function exchange(port, path, frame) {
