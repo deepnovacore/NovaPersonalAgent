@@ -458,15 +458,17 @@ class ProviderCredentials {
     return (value['credentials'] as List).map((v) {
       final entry = ProviderCredential(
         id: v['id'] as String,
-        endpoint: v['endpoint'] as String,
+        // An address a provider has since moved from, or a full request
+        // address an earlier build kept for what is now a preset, reads as
+        // today's address; duplicates that makes are merged afterwards. Only
+        // an address that is not valid at all makes the registry unreadable.
+        endpoint: scopeForEndpoint(v['endpoint'] as String),
         label: v['label'] as String,
         key: v['key'] as String,
         protocol: _storedProtocol(v['protocol']),
         auth: CredentialAuth.parse(v['auth']),
       );
-      if (entry.id.isEmpty ||
-          !ids.add(entry.id) ||
-          scopeForEndpoint(entry.endpoint) != entry.endpoint) {
+      if (entry.id.isEmpty || !ids.add(entry.id)) {
         throw const FormatException('invalid_registry');
       }
       _validateKey(entry.key);
