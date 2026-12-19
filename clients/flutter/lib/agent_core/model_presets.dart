@@ -2,7 +2,6 @@
 // Copyright 2026 wangzan101. Modified by NearSide: preset catalogue and capability
 // defaults ported from ProviderPresets.kt; NearSide keeps its own ids, endpoints and
 // OpenAI-compatible routes for Anthropic and Gemini.
-import 'package:flutter/foundation.dart' show TargetPlatform;
 
 import 'model_catalog.dart';
 import 'model_client.dart';
@@ -78,13 +77,6 @@ class ModelPreset {
 
   /// The overseas site of a brand that also has a mainland one.
   bool get international => _international.contains(id);
-
-  /// Whether NearSide's chat on [platform] can use this provider. The session id
-  /// header is sent only by the Dart model client; iOS chats through the native
-  /// transfer (`IosModelClient`), which does not send it, so every request to a
-  /// provider that requires one would be refused there.
-  bool availableOn(TargetPlatform platform) =>
-      sessionHeader == null || platform != TargetPlatform.iOS;
 
   /// Matches a saved endpoint whether it is a Base URL or a complete route.
   static ModelPreset? forEndpoint(String endpoint) {

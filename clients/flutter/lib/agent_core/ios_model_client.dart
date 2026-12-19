@@ -134,6 +134,10 @@ class IosModelClient extends ModelClient {
             'configuration': {
               ...configuration.toJson(),
               'endpoint': configuration.requestUri.toString(),
+              // A provider that routes by conversation (OpenCode Go) refuses
+              // a request without its session header (named in the
+              // configuration), which carries this client's id.
+              if (configuration.sessionHeader != null) 'session_id': sessionId,
             },
             'body': body,
           },

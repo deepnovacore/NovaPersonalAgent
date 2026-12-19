@@ -1,6 +1,5 @@
 import 'dart:convert';
 import 'dart:io';
-import 'package:flutter/foundation.dart' show TargetPlatform;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nova_mobile/agent_core/model_catalog.dart';
 import 'package:nova_mobile/agent_core/model_client.dart';
@@ -61,28 +60,12 @@ void main() {
         final plan = ModelPreset.byId(id)!;
         expect(ModelPreset.forEndpoint(plan.endpoint)?.id, id);
         expect(plan.endpoint, contains('coding'), reason: id);
-        expect(plan.availableOn(TargetPlatform.iOS), isTrue, reason: id);
       }
       // Typing a vendor's address still offers its pay-as-you-go preset.
       expect(ModelPreset.forHost('https://open.bigmodel.cn/x')?.id, 'zhipu');
       expect(
         ModelPreset.forHost('https://ark.cn-beijing.volces.com/x')?.id,
         'ark',
-      );
-    });
-
-    test('a provider that needs the session header is not offered on iOS', () {
-      for (final p in modelPresets) {
-        expect(p.availableOn(TargetPlatform.android), isTrue, reason: p.id);
-        expect(
-          p.availableOn(TargetPlatform.iOS),
-          p.sessionHeader == null,
-          reason: p.id,
-        );
-      }
-      expect(
-        ModelPreset.byId('opencode-go')!.availableOn(TargetPlatform.iOS),
-        isFalse,
       );
     });
 

@@ -610,20 +610,15 @@ void main() {
     }
   });
 
-  testWidgets('OpenCode Go is hidden on iOS, where chat cannot send its '
+  testWidgets('OpenCode Go is offered on iOS, whose chat now sends its '
       'session header', (tester) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
     addTearDown(() => debugDefaultTargetPlatformOverride = null);
     await _open(tester, _Backend());
-    expect(_key('provider.chip.opencode-go'), findsNothing);
+    expect(_key('provider.chip.opencode-go'), findsOneWidget);
     expect(_key('provider.chip.deepseek'), findsOneWidget);
     expect(_key('provider.chip.custom'), findsOneWidget);
     debugDefaultTargetPlatformOverride = null;
-    await tester.pageBack();
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Open'));
-    await tester.pumpAndSettle();
-    expect(_key('provider.chip.opencode-go'), findsOneWidget);
   });
 
   testWidgets('the ChatGPT sign-in group reuses the supplied sign-in', (

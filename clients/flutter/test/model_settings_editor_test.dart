@@ -384,8 +384,8 @@ void main() {
     expect(backend.saved!.model, 'host-model');
   });
 
-  testWidgets('the editor names providers in the reader\'s language '
-      'and hides those iOS cannot chat with', (tester) async {
+  testWidgets('the editor names providers in the reader\'s language and '
+      'offers every one on iOS too', (tester) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
     addTearDown(() => debugDefaultTargetPlatformOverride = null);
     final backend = _Backend(
@@ -400,21 +400,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Zhipu GLM'), findsOneWidget);
     expect(find.text('智谱 GLM'), findsNothing);
-    expect(find.text('OpenCode Go'), findsNothing);
-    await tester.tap(find.text('Host provider').last);
-    await tester.pumpAndSettle();
-    debugDefaultTargetPlatformOverride = null;
-    // The choice is unsaved: leaving asks, and discarding leaves.
-    await tester.tap(find.byType(BackButton));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Discard'));
-    await tester.pumpAndSettle();
-    expect(backend.saved, isNull);
-    await tester.tap(find.text('Open'));
-    await tester.pumpAndSettle();
-    await tester.tap(_key('model.provider'));
-    await tester.pumpAndSettle();
     expect(find.text('OpenCode Go'), findsOneWidget);
+    debugDefaultTargetPlatformOverride = null;
   });
 
   testWidgets('Host save error names the visible provider and model fields', (

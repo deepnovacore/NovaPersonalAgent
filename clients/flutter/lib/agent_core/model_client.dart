@@ -185,6 +185,7 @@ class ModelConfiguration {
     'key': key,
     'protocol': protocol.name,
     'auth_header': ?authHeader,
+    'session_header': ?sessionHeader,
   };
 
   /// Header that carries [key] instead of `Authorization: Bearer`.

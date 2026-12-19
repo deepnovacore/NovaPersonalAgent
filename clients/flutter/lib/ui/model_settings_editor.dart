@@ -2,7 +2,7 @@ import '../ui/motion.dart';
 import 'dart:async';
 
 import 'package:flutter/cupertino.dart';
-import 'package:flutter/foundation.dart' show defaultTargetPlatform, setEquals;
+import 'package:flutter/foundation.dart' show setEquals;
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -662,10 +662,7 @@ class _ModelSettingsPageState extends State<ModelSettingsPage> {
         return cmp != 0 ? cmp : index[a.id]!.compareTo(index[b.id]!);
       });
     final options = <(String, String)>[
-      for (final p in providers)
-        // Providers iOS cannot chat with stay hidden, unless already chosen.
-        if (p.availableOn(defaultTargetPlatform) || p.id == _providerId)
-          (p.id, p.label(widget.language)),
+      for (final p in providers) (p.id, p.label(widget.language)),
       if (_providerId != null && _preset == null) (_providerId!, _providerId!),
       if (_view.customEndpoint)
         (_customId, t('自定义（OpenAI 兼容）', 'Custom (OpenAI-compatible)')),
