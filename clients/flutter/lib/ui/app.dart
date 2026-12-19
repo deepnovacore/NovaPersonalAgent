@@ -144,6 +144,8 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:nova_audio/channel_audio.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../services/app_update_check.dart';
+import '../services/app_version.dart';
 import '../services/preferences.dart';
 import '../personal/personal_store.dart';
 import 'package:nova_audio/nova_audio.dart';
@@ -222,6 +224,7 @@ import '../ledger/ledger.dart' show LedgerFailure;
 import '../sync/peer_tools.dart';
 import '../sync/space_approvals.dart';
 import 'app_layer.dart';
+import 'app_update_ui.dart';
 import 'space_task_cards.dart';
 import '../sync/space_task_runner.dart';
 import '../sync/space_tasks.dart';
@@ -771,6 +774,8 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     // 15 §P4: tasks handed to the phone run only in the foreground.
     _tasks.poke();
     unawaited(_reportSetup());
+    // A sideloaded build looks for a newer release at most once a day.
+    unawaited(AppUpdateChecker.shared.autoCheck());
   });
 
   /// Today's setup snapshot for usage statistics: which kind of model and
@@ -1123,6 +1128,7 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
     unawaited(ExperienceReveal.load());
     OnDeviceDot.openModels = () => unawaited(_openSetting('chat_model'));
     WidgetsBinding.instance.addObserver(_resumed);
+    unawaited(AppUpdateChecker.shared.autoCheck());
     unawaited(AutoRead.load());
     ScheduleWake.onOpened(() => unawaited(_takeOpenedTask()));
     _homeWidgets.onRoute(() => unawaited(_takeWidgetRoute()));
@@ -6160,6 +6166,26 @@ class _WorkbenchShellState extends State<_WorkbenchShell> {
                                 ),
                               if (compactCall && !callInHeader)
                                 _compactCallPanel(),
+                              // A newer Android release, on the chat only
+                              // and never while a reply is being written.
+                              if (_tab == HomeTab.chat &&
+                                  agentCore?.busy != true)
+                                ListenableBuilder(
+                                  listenable: AppUpdateChecker.shared,
+                                  builder: (_, _) {
+                                    final updates = AppUpdateChecker.shared;
+                                    final update = updates.update;
+                                    if (update == null || !updates.showsStrip) {
+                                      return const SizedBox.shrink();
+                                    }
+                                    return AppUpdateStrip(
+                                      update: update,
+                                      language: language,
+                                      onLater: () => unawaited(updates.later()),
+                                      onSkip: () => unawaited(updates.skip()),
+                                    );
+                                  },
+                                ),
                             ],
                           ),
                         ),
