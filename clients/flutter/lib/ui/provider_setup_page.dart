@@ -5,7 +5,6 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/cupertino.dart';
-import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -801,12 +800,9 @@ class _ProviderSetupPageState extends State<ProviderSetupPage> {
                   runSpacing: 0,
                   children: [
                     for (final p in _orderedProviders())
-                      // Providers iOS cannot chat with stay hidden, unless it is
-                      // the one already chosen. A plan sold beside
-                      // pay-as-you-go shares its brand's chip.
-                      if (ModelPreset.chipOf(p.id) == null &&
-                          (p.availableOn(defaultTargetPlatform) ||
-                              _chipFor(_presetId) == p.id))
+                      // A plan sold beside pay-as-you-go shares its brand's
+                      // chip.
+                      if (ModelPreset.chipOf(p.id) == null)
                         _ProviderChip(
                           key: ValueKey('provider.chip.${p.id}'),
                           logo: ProviderLogo(

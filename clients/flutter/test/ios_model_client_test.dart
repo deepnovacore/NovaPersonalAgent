@@ -53,6 +53,44 @@ void main() {
     });
   }
 
+  test('a provider that needs a session id gets this client\'s id on every '
+      'native request; others get none', () async {
+    final seen = <Map>[];
+    handleTransfers((call) async {
+      seen.add((call.arguments as Map)['configuration'] as Map);
+      return {
+        'choices': [
+          {
+            'message': {'content': 'ok'},
+          },
+        ],
+      };
+    });
+    final client = IosModelClient();
+    final go = ModelConfiguration(
+      endpoint: 'https://opencode.ai/inference/go/v1',
+      model: 'glm-5.3',
+      key: 'k',
+    );
+    await client.stream(go, []).toList();
+    await client.stream(go, []).toList();
+    await IosModelClient()
+        .stream(
+          ModelConfiguration(
+            endpoint: 'https://example.com/v1',
+            model: 'm',
+            key: 'k',
+          ),
+          [],
+        )
+        .toList();
+    expect(seen[0]['session_header'], 'x-opencode-session');
+    expect(seen[0]['session_id'], client.sessionId);
+    expect(seen[0]['session_id'], matches(RegExp(r'^[0-9a-f]{32}$')));
+    expect(seen[1]['session_id'], client.sessionId);
+    expect(seen[2].containsKey('session_header'), isFalse);
+    expect(seen[2].containsKey('session_id'), isFalse);
+  });
   test(
     'Responses native transfer keeps explicit protocol, normalized URL and reasoning',
     () async {

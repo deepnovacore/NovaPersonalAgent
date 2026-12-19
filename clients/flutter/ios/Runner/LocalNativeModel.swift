@@ -9,8 +9,15 @@ struct NativeModelConfiguration: Codable {
   var expiresAt: Double? = nil
   /// Header that carries the key instead of `Authorization: Bearer` (an account sign-in).
   var authHeader: String? = nil
-  enum CodingKeys: String, CodingKey { case endpoint, model, key; case apiProtocol = "protocol"; case expiresAt = "expires_at"; case authHeader = "auth_header" }
+  /// Header a provider that routes by conversation requires on every request
+  /// (OpenCode Go), and the id it carries. The header is stored with the
+  /// settings; the id belongs to one chat client or one native task and is
+  /// never stored.
+  var sessionHeader: String? = nil
+  var sessionId: String? = nil
+  enum CodingKeys: String, CodingKey { case endpoint, model, key; case apiProtocol = "protocol"; case expiresAt = "expires_at"; case authHeader = "auth_header"; case sessionHeader = "session_header" }
   static let accountAuthHeaders: Set<String> = ["x-dsh-auth-token"]
+  static let sessionHeaders: Set<String> = ["x-opencode-session"]
   /// The header name and value that carry the key.
   var authorization: (name: String, value: String) { authHeader.map { ($0, key) } ?? ("Authorization", "Bearer \(key)") }
   var isResponses: Bool { ["responses", "chatgptResponses"].contains(apiProtocol ?? "") }
@@ -27,6 +34,8 @@ struct NativeModelConfiguration: Codable {
       guard endpoint == "https://api.openai.com/v1" || endpoint == "https://api.openai.com/v1/responses" else { throw LocalAgentError("invalid_chatgpt_endpoint") }
     }
     guard authHeader == nil || Self.accountAuthHeaders.contains(authHeader!) else { throw LocalAgentError("invalid_model_settings") }
+    guard sessionHeader.map(Self.sessionHeaders.contains) ?? true,
+          sessionId == nil || (sessionHeader != nil && sessionId!.range(of: "^[0-9a-f]{32}$", options: .regularExpression) != nil) else { throw LocalAgentError("invalid_model_settings") }
     guard apiProtocol == nil || ["chatCompletions","responses","chatgptResponses"].contains(apiProtocol!),
           let url = URLComponents(string: endpoint), url.scheme == "https", url.host?.isEmpty == false,
           url.user == nil, url.password == nil, url.query == nil, url.fragment == nil,
@@ -65,7 +74,8 @@ final class NativeModelSettings {
     guard let endpoint = value["endpoint"] as? String, let model = value["model"] as? String, let key = value["key"] as? String else { throw LocalAgentError("invalid_model_settings") }
     let old = try read()
     let config = NativeModelConfiguration(endpoint: endpoint, model: model,
-      key: key.isEmpty && old?.endpoint == endpoint ? old?.key ?? "" : key, apiProtocol:value["protocol"] as? String, expiresAt:value["expires_at"] as? Double, authHeader:value["auth_header"] as? String)
+      key: key.isEmpty && old?.endpoint == endpoint ? old?.key ?? "" : key, apiProtocol:value["protocol"] as? String, expiresAt:value["expires_at"] as? Double, authHeader:value["auth_header"] as? String,
+      sessionHeader:value["session_header"] as? String)
     try config.validate()
     let data = try JSONEncoder().encode(config)
     let attrs: [String: Any] = [kSecValueData as String: data, kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly]
@@ -85,7 +95,12 @@ final class NoModelRedirects: NSObject, URLSessionTaskDelegate {
 @MainActor final class LocalNativeModel {
   let config: NativeModelConfiguration
   private var activeRequest: String?
-  init(_ config: NativeModelConfiguration) { self.config = config }
+  init(_ config: NativeModelConfiguration) {
+    // One session id per task, for a provider that routes by conversation.
+    var config = config
+    if config.sessionHeader != nil { config.sessionId = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased() }
+    self.config = config
+  }
   func cancel() { if let id = activeRequest { NativeModelTransfer.shared.cancel(id) } }
   func decide(task: [String: Any], observation: [String: Any], schema: [String: Any]) async throws -> [String: Any] {
     try Task.checkCancellation()

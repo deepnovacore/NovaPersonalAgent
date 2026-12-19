@@ -151,7 +151,8 @@ final class NativeModelTransfer: NSObject, URLSessionDataDelegate, URLSessionTas
       }
       guard call.method == "request", let raw = input["configuration"] as? [String: Any], let body = input["body"] as? [String: Any],
         let endpoint = raw["endpoint"] as? String, let model = raw["model"] as? String, let key = raw["key"] as? String else { reply(FlutterMethodNotImplemented); return }
-      let configuration = NativeModelConfiguration(endpoint: endpoint, model: model, key: key, apiProtocol:raw["protocol"] as? String, authHeader:raw["auth_header"] as? String)
+      let configuration = NativeModelConfiguration(endpoint: endpoint, model: model, key: key, apiProtocol:raw["protocol"] as? String, authHeader:raw["auth_header"] as? String,
+        sessionHeader: raw["session_header"] as? String, sessionId: raw["session_id"] as? String)
       self.request(id: id, reservation: token, configuration: configuration, body: body) { result in
         switch result {
         case .success(let value): reply(value)
@@ -207,6 +208,7 @@ final class NativeModelTransfer: NSObject, URLSessionDataDelegate, URLSessionTas
       var request = URLRequest(url: configuration.requestURL)
       request.httpMethod = "POST"; request.setValue(configuration.authorization.value, forHTTPHeaderField: configuration.authorization.name)
       request.setValue("application/json", forHTTPHeaderField: "Content-Type"); request.setValue(body["stream"] as? Bool == true ? "text/event-stream" : "application/json", forHTTPHeaderField: "Accept")
+      if let header = configuration.sessionHeader, let session = configuration.sessionId { request.setValue(session, forHTTPHeaderField: header) }
       let streaming = body["stream"] as? Bool == true
       let description = "scope=" + spaceId + "/" + id + "/token=" + token + "/authority=" + epoch + (configuration.isResponses ? "/responses" : "") + (streaming ? "/stream" : "")
       let value = Pending(id: id, spaceId: spaceId, token: token, authorityGeneration: epoch, completion: completion)

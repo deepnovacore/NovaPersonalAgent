@@ -250,6 +250,34 @@ void main() {
       expect(native.calls.last.$2['protocol'], 'chatCompletions');
     });
 
+    test('native tasks are told the session header a provider needs', () async {
+      final native = _Native();
+      final settings = ModelSettings(native: native);
+      await settings.save(
+        endpoint: 'https://opencode.ai/inference/go/v1',
+        model: 'glm-5.3',
+        key: 'secret',
+      );
+      await settings.read();
+      final saved = native.calls.lastWhere((c) => c.$1 == 'saveModelSettings');
+      expect(saved.$2['session_header'], 'x-opencode-session');
+      // The id is per task, made natively; it is never projected.
+      expect(saved.$2.containsKey('session_id'), isFalse);
+      await settings.save(
+        endpoint: 'https://model.example/v1',
+        model: 'cloud',
+        key: 'secret',
+      );
+      await settings.read();
+      expect(
+        native.calls
+            .lastWhere((c) => c.$1 == 'saveModelSettings')
+            .$2
+            .containsKey('session_header'),
+        isFalse,
+      );
+    });
+
     test('local is never stored as a provider or support route', () async {
       final settings = ModelSettings(native: _Native());
       expect(
