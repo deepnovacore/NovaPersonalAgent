@@ -61,6 +61,7 @@ extension _SettingsRoutes on _WorkbenchShellState {
         ?agentCore,
         ?callController,
         SkillStore.shared,
+        AppUpdateChecker.shared,
         _settingsChanges,
       ]),
     );
@@ -218,6 +219,24 @@ extension _SettingsRoutes on _WorkbenchShellState {
         subtitles: {'message_display': _messageDisplaySummary()},
         hue: NovaHue.conversation,
       ),
+      // Sideloaded Android builds only: which version this is, and whether
+      // a newer one is out (board app-update-1218 ①). iOS updates through
+      // TestFlight.
+      if (AppUpdateChecker.shared.enabled)
+        SettingsSection(
+          null,
+          [('app_version', _t('版本', 'Version'), LucideIcons.info)],
+          details: {'app_version': appVersion},
+          subtitles: {
+            if (AppUpdateChecker.shared.update case final update?)
+              'app_version': _t(
+                'v${update.version} 可用',
+                'v${update.version} available',
+              ),
+          },
+          attention: {'app_version'},
+          hue: Nova.secondary,
+        ),
       // A redeemed code sits at the bottom; one never redeemed or revealed
       // shows nowhere.
       if (trialRow == ExperienceCodeRow.active ||
@@ -284,6 +303,12 @@ extension _SettingsRoutes on _WorkbenchShellState {
   Future<void> _openSetting(String choice) async {
     if (!mounted) return;
     switch (choice) {
+      case 'app_version':
+        await showAppUpdateSheet(
+          context,
+          checker: AppUpdateChecker.shared,
+          language: language,
+        );
       case 'connectors':
         await _openConnectors();
       case 'skills':

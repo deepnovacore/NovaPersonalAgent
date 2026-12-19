@@ -152,6 +152,9 @@ const _allowedLiterals = <String, List<String>>{
   'lib/ui/feishu_direct_page.dart': ['返回 NearSide', 'return to NearSide'],
   'lib/ui/document_font_license.dart': ['Nova Document Sans SC'],
   'lib/ui/appearance.dart': ['NearSide 蓝', 'NearSide blue'],
+  // The app's release and version, and the client name sent to GitHub.
+  'lib/ui/app_update_ui.dart': ['NearSide'],
+  'lib/services/app_update_check.dart': ['NearSide/'],
   'lib/space/push_client.dart': ['[NearSide] push wake'],
   'lib/main.dart': ['[NearSide] debug log started'],
 };
